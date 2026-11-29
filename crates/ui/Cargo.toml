@@ -11,8 +11,13 @@ name = "pirsa_ui"
 path = "src/lib.rs"
 
 [dependencies]
+pirsa-calc.workspace = true
 pirsa-core.workspace = true
 iced.workspace = true
+
+# Numbat enables codespan-reporting's termcolor feature. Naga's own cfg must
+# match it, or its String diagnostic buffer misses the WriteColor bound.
+naga = { version = "=27.0.3", default-features = false, features = ["termcolor"] }
 
 [dev-dependencies]
 iced_tester = "0.14"

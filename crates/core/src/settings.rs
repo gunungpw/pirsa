@@ -291,6 +291,81 @@ impl fmt::Display for HotkeyChoice {
     }
 }
 
+/// The local chord that switches the launcher into calculator mode.
+///
+/// The default is Alt+C: open Pirsa with its global hotkey (Alt+Space), then
+/// hold Alt and press C. The settings label spells the sequence out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalculatorHotkey {
+    AltC,
+    CtrlAltC,
+    AltK,
+    CtrlAltK,
+    Disabled,
+}
+
+impl CalculatorHotkey {
+    pub const ALL: &'static [Self] = &[
+        Self::AltC,
+        Self::CtrlAltC,
+        Self::AltK,
+        Self::CtrlAltK,
+        Self::Disabled,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::AltC => "Alt+Space, then C",
+            Self::CtrlAltC => "Ctrl+Alt+C",
+            Self::AltK => "Alt+Space, then K",
+            Self::CtrlAltK => "Ctrl+Alt+K",
+            Self::Disabled => "Disabled",
+        }
+    }
+
+    /// Compact label used in the launcher footer.
+    #[must_use]
+    pub const fn key_label(self) -> &'static str {
+        match self {
+            Self::AltC => "Alt+C",
+            Self::CtrlAltC => "Ctrl+Alt+C",
+            Self::AltK => "Alt+K",
+            Self::CtrlAltK => "Ctrl+Alt+K",
+            Self::Disabled => "Off",
+        }
+    }
+
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::AltC => "alt-c",
+            Self::CtrlAltC => "ctrl-alt-c",
+            Self::AltK => "alt-k",
+            Self::CtrlAltK => "ctrl-alt-k",
+            Self::Disabled => "disabled",
+        }
+    }
+
+    fn from_key(value: &str) -> Option<Self> {
+        let normalized = value
+            .trim()
+            .to_ascii_lowercase()
+            .replace([' ', '+', '-'], "");
+
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|choice| choice.key().replace([' ', '+', '-'], "") == normalized)
+    }
+}
+
+impl fmt::Display for CalculatorHotkey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.label())
+    }
+}
+
 /// User appearance settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -303,6 +378,8 @@ pub struct Settings {
     pub theme: ThemeChoice,
     /// The system-wide hotkey that opens the launcher.
     pub hotkey: HotkeyChoice,
+    /// The local chord that switches to calculator mode.
+    pub calc_hotkey: CalculatorHotkey,
 }
 
 impl Default for Settings {
@@ -313,6 +390,7 @@ impl Default for Settings {
             category_font: FontChoice::SegoeUi,
             theme: ThemeChoice::Dark,
             hotkey: HotkeyChoice::AltSpace,
+            calc_hotkey: CalculatorHotkey::AltC,
         }
     }
 }
@@ -372,6 +450,11 @@ impl Settings {
                         settings.hotkey = hotkey;
                     }
                 }
+                "calc-hotkey" => {
+                    if let Some(hotkey) = CalculatorHotkey::from_key(value) {
+                        settings.calc_hotkey = hotkey;
+                    }
+                }
                 // `version` is reserved for future migrations and unknown keys
                 // are ignored; old files simply lack it.
                 _ => {}
@@ -399,12 +482,13 @@ impl Settings {
     /// Persists settings to an explicit path, replacing it atomically.
     pub fn save_to(&self, path: &Path) {
         let body = format!(
-            "version={VERSION}\nfont={}\napp-name-font={}\ncategory-font={}\ntheme={}\nhotkey={}\n",
+            "version={VERSION}\nfont={}\napp-name-font={}\ncategory-font={}\ntheme={}\nhotkey={}\ncalc-hotkey={}\n",
             self.font.key(),
             self.app_name_font.key(),
             self.category_font.key(),
             self.theme.key(),
-            self.hotkey.key()
+            self.hotkey.key(),
+            self.calc_hotkey.key()
         );
 
         if let Some(parent) = path.parent() {
@@ -488,6 +572,7 @@ mod tests {
         assert_eq!(settings.font, FontChoice::SegoeUi);
         assert_eq!(settings.theme, ThemeChoice::Dark);
         assert_eq!(settings.hotkey, HotkeyChoice::AltSpace);
+        assert_eq!(settings.calc_hotkey, CalculatorHotkey::AltC);
     }
 
     #[test]
@@ -499,6 +584,7 @@ mod tests {
             category_font: FontChoice::CascadiaMono,
             theme: ThemeChoice::CatppuccinMocha,
             hotkey: HotkeyChoice::CtrlAltP,
+            calc_hotkey: CalculatorHotkey::CtrlAltK,
         };
 
         settings.save_to(&path);
@@ -582,6 +668,26 @@ mod tests {
                 .iter()
                 .any(|label| label.eq_ignore_ascii_case("system"))
         );
+    }
+
+    #[test]
+    fn calculator_hotkey_labels_and_keys_are_distinct() {
+        let mut labels: Vec<&str> = CalculatorHotkey::ALL
+            .iter()
+            .map(|hotkey| hotkey.label())
+            .collect();
+        labels.sort_unstable();
+        labels.dedup();
+
+        let mut keys: Vec<&str> = CalculatorHotkey::ALL
+            .iter()
+            .map(|hotkey| hotkey.key())
+            .collect();
+        keys.sort_unstable();
+        keys.dedup();
+
+        assert_eq!(labels.len(), CalculatorHotkey::ALL.len());
+        assert_eq!(keys.len(), CalculatorHotkey::ALL.len());
     }
 
     #[test]

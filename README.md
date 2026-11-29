@@ -23,11 +23,13 @@ Press **Alt+Space** (the default) anywhere to open it, type a few letters, press
 - **Frequently used first** — apps and files you launch most often rise to the
   top of the list and win close search ties. Frecency is stored in the same
   durable redb index as the file paths.
-- **Calculator** — type `2 * (3 + 4)` or `sqrt(16)` and the answer appears above
-  the app list. Press Enter to copy it.
-- **Unit conversion** — type `1 inch` to see it converted to millimetres,
-  centimetres, metres, feet, yards, miles and kilometres, or use
-  `1 inch to cm` for a single target.
+- **Calculator mode** — open Pirsa, then hold Alt and press C (the default
+  `Alt+Space, then C`) to switch to a dedicated Numbat calculator. Type
+  `2 * (3 + 4)`, `sqrt(16)`, `1 inch to cm`, `100 km/h to mph`, or
+  `1 GiB to MB`. Press Enter to copy the result. The calculator is separate
+  from app and file search, so app names are never parsed as expressions.
+- **Numbat units** — SI, imperial, US customary, data, time, mass, speed,
+  temperature, cooking, and more, with native Numbat syntax and semantics.
 - **File search** — prefix a query with the trigger (default `:`) to search
   files and folders across the indexed drives, e.g. `:report`. Paths are
   matched with nucleo and ranked by match quality plus frecency. The durable
@@ -144,9 +146,10 @@ footer or with **Ctrl+Q** while it is focused.
 | Key / action | Result |
 | --- | --- |
 | `Alt+Space` (default) | Open or hide the launcher; configurable in Settings |
+| `Alt+Space, then C` (default) | Switch to calculator mode; configurable in Settings |
 | `:` (configurable) at the start | Search files and folders |
-| `↑` / `↓` | Move the selection (the calculation card comes first) |
-| `Enter` | Copy the selected calculation, launch the selected app, or open the selected file or folder |
+| `↑` / `↓` | Move the app or file selection |
+| `Enter` | Launch the selected app, open the selected file or folder, or copy the calculator result |
 | `Ctrl+1` … `Ctrl+8` | Launch the nth app row (or open the nth file result) |
 | `Tab` | Open the settings window |
 | `Esc` | Hide the launcher |
@@ -154,7 +157,8 @@ footer or with **Ctrl+Q** while it is focused.
 | `Ctrl+,` | Open the settings window |
 | `Esc` (Settings focused) | Close the settings window |
 | `F5` | Rescan the Start Menu and rebuild the file index |
-| Click a row | Launch that app, open that folder, or copy that calculation |
+| Click a row | Launch that app or open that folder |
+| Click the calculator result | Copy the result |
 | Drag the app-list heading | Move the window |
 | Tray icon left-click | Open Pirsa |
 | Tray icon right-click | Open, Settings, or quit Pirsa |
@@ -299,21 +303,54 @@ rebuilds it. To clear only launch history, use `pirsa-cli --reset-usage`.
 redb reuses free pages after deletes but does not necessarily shrink the file;
 delete the index for a compact rebuild.
 
-## Calculator and unit conversion
+## Calculator mode
 
-Type an expression and the result card appears above the app results:
+The calculator is a separate mode, so app names are never evaluated as
+expressions. Open Pirsa with its global hotkey, then hold **Alt** and press
+**C** (the default `Alt+Space, then C`). The launcher switches to a dedicated
+Numbat calculator. Press **Enter** to copy the result; **Esc** hides the
+launcher; the same chord returns to app search.
 
-- Math: `2 + 2`, `2 * (3 + 4)`, `2^10`, `sqrt(16)`, `sin(pi)`.
-  Supported operators are `+ - * / ^` and parentheses. Functions are `sqrt`,
-  `abs`, `round`, `floor`, `ceil`, `sin`, `cos`, `tan`, `ln`, and `log`.
-- Length units: `mm`, `cm`, `m`, `km`, `in`, `ft`, `yd`, `mi`, including
-  aliases such as `inch`, `inches`, `feet`, `meter`, `metres`, `yard`, and
-  `mile`.
-- `1 inch` shows a primary conversion plus several equivalents.
-- `1 inch to cm` or `1 inch -> cm` converts to one target unit.
+The calculator uses **Numbat 1.24** with its native syntax, behavior, and
+prelude. Examples:
 
-The calculation card is selected first; pressing Enter copies its result.
-Press ↓ to select the first app row instead.
+```text
+2 + 2
+sqrt(16)
+1 inch to cm
+1 m + 2 ft
+100 km/h to mph
+1 GiB to MB
+5 kg to lb
+50% * 80
+1 lightyear
+```
+
+Numbat keeps state while the launcher is running, so definitions work:
+
+```text
+let x = 5
+x + 1
+```
+
+Numbat semantics are preserved rather than translated to the old parser:
+
+- `log(100)` is the natural logarithm (4.60517); use `log10(100)` for base 10.
+- `1"` and `1'` are not Numbat aliases; use `1 in` and `1 ft`.
+- `4K` means 4 kelvin, and other Numbat unit spellings behave natively.
+- Exchange-rate fetching and Plotly plotting are disabled. Currency
+  conversions and plots are therefore unavailable; there is no network
+  dependency.
+- Errors and non-finite results are shown as Numbat reports them.
+
+The first calculator entry loads Numbat's prelude (about 100 ms in release).
+The engine is created lazily only when calculator mode is first used; normal
+app and file search never pay that cost.
+
+The calculator key can be changed in **Settings → Behavior → Calculator key**.
+Choices include `Alt+Space, then C` (default), `Ctrl+Alt+C`,
+`Alt+Space, then K`, `Ctrl+Alt+K`, and **Disabled**. Changes apply
+immediately and are stored as `calc-hotkey` in `settings.txt`.
 
 ## Settings
 
@@ -342,6 +379,9 @@ category on the right — and you can change:
   Alt+Shift+Space, Ctrl+Shift+Space, Alt+`, Ctrl+`, Alt+Q, Ctrl+Alt+Q, or
   Ctrl+Alt+P. The new hotkey is registered immediately. If Windows rejects it
   because another app already owns it, the previous hotkey stays active.
+- **Calculator key** — the local chord that enters calculator mode after the
+  launcher is open: Alt+Space, then C (default), Ctrl+Alt+C, Alt+Space, then K,
+  Ctrl+Alt+K, or Disabled. Local only; no extra system-wide registration.
 - **File search** — trigger, scope, drives, extra folders, exclusions, depth,
   and hidden-entry handling, plus the redb index state and a **Rebuild**
   button.
@@ -390,7 +430,6 @@ crates/
     src/
       lib.rs           public models and module re-exports
       model.rs         AppEntry, FileEntry, LaunchTarget, ScanResult, Icon, HotkeyStatus
-      calc.rs          safe expression parser and length-unit conversion
       folders.rs       file-search trigger parsing and path labels
       results.rs       result row model
       search_scope.rs  drives/includes/excludes/depth/frecency, `search.txt`
@@ -398,6 +437,8 @@ crates/
       frecency.rs      usage stats, decay, normalization, boost
       settings.rs      font/theme/hotkey choices and persistent settings
       util.rs          normalization, SearchText, noise filter, logging
+  calc/                Numbat-backed calculator, isolated for compile speed
+    src/lib.rs         Calculator, CalcResult, CalcKind, native Numbat output
   index/               redb + nucleo file index (background scan and live search)
     src/
       schema.rs        redb tables, EntryMeta/UsageStats, migrations
@@ -457,8 +498,10 @@ Release history is documented in [CHANGELOG.md](CHANGELOG.md).
 
 ## Limitations
 
-- Up to eight results are shown (seven while a calculation card is visible);
-  refine the query to narrow further.
+- Up to eight app or file results are shown; refine the query to narrow
+  further.
+- Calculator mode loads Numbat's prelude on first use (~100 ms) and does not
+  fetch exchange rates or draw plots.
 - Single-user installation; no MSI installer or auto-updater.
 
 ## License

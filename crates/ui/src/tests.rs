@@ -1,6 +1,7 @@
 //! Headless view tests for the launcher and settings windows.
 
 use super::*;
+use pirsa_calc::{CalcKind, CalcResult};
 use pirsa_core::LaunchTarget;
 use pirsa_core::search_scope::DriveKind;
 use pirsa_core::settings::Settings;
@@ -26,9 +27,11 @@ fn app_state<'a>(
     theme: &'a Theme,
 ) -> ViewState<'a> {
     ViewState {
+        mode: Mode::Search,
         apps,
         rows,
         calc: None,
+        calc_error: None,
         icons,
         files: &[],
         scope: empty_scope(),
@@ -39,6 +42,7 @@ fn app_state<'a>(
         selected: 0,
         hotkey: HotkeyStatus::Ready,
         hotkey_choice: HotkeyChoice::AltSpace,
+        calc_hotkey: CalculatorHotkey::AltC,
         error: None,
         warning: None,
         indexing: false,
@@ -229,6 +233,58 @@ fn a_bare_trigger_labels_the_recent_list() {
 
     assert!(ui.find("1 RECENT").is_ok());
     assert!(ui.find("annual-report.txt").is_ok());
+}
+
+#[test]
+fn calculator_mode_renders_numbat_result_and_copies() {
+    let apps = [];
+    let rows = [];
+    let icons = HashMap::new();
+    let theme = Theme::Dark;
+    let calc = CalcResult {
+        kind: CalcKind::Math,
+        expression: "2 + 2".to_owned(),
+        primary: "4".to_owned(),
+        detail: String::new(),
+        copy_text: "4".to_owned(),
+    };
+
+    let mut state = app_state(&apps, &rows, &icons, &theme);
+    state.mode = Mode::Calculator;
+    state.query = "2 + 2";
+    state.calc = Some(&calc);
+
+    let mut ui = iced_tester::test::simulator(view(state));
+
+    assert!(ui.find("2 + 2").is_ok());
+    assert!(ui.find("4").is_ok());
+    ui.click("4")
+        .expect("the calculator result should be clickable");
+
+    let messages: Vec<Message> = ui.into_messages().collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| matches!(message, Message::CopyCalc))
+    );
+}
+
+#[test]
+fn calculator_mode_shows_errors() {
+    let apps = [];
+    let rows = [];
+    let icons = HashMap::new();
+    let theme = Theme::Dark;
+
+    let mut state = app_state(&apps, &rows, &icons, &theme);
+    state.mode = Mode::Calculator;
+    state.query = "2 / 0";
+    state.calc_error = Some("Division by zero");
+
+    let mut ui = iced_tester::test::simulator(view(state));
+
+    assert!(ui.find("Calculation error").is_ok());
+    assert!(ui.find("Division by zero").is_ok());
 }
 
 #[test]
@@ -467,6 +523,7 @@ fn settings_view_shows_hotkey_notice_headlessly() {
 
     assert!(ui.find(notice).is_ok());
     assert!(ui.find("Global hotkey").is_ok());
+    assert!(ui.find("Calculator key").is_ok());
 }
 
 #[test]

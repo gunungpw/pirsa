@@ -11,10 +11,18 @@ use std::sync::OnceLock;
 use iced::widget::image::Handle;
 use iced::{Color, Font, Theme};
 
-use pirsa_core::calc::CalcResult;
+use pirsa_calc::CalcResult;
 use pirsa_core::search_scope::{DriveDetails, DriveMode, IndexStatus, SearchScope};
-use pirsa_core::settings::{FontChoice, HotkeyChoice, Settings, ThemeChoice};
+use pirsa_core::settings::{CalculatorHotkey, FontChoice, HotkeyChoice, Settings, ThemeChoice};
 use pirsa_core::{AppEntry, FileEntry, HotkeyStatus, ResultRow};
+
+/// Which mode the launcher window is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    #[default]
+    Search,
+    Calculator,
+}
 
 /// UI-originated actions.
 #[derive(Debug, Clone)]
@@ -40,6 +48,7 @@ pub enum SettingsMessage {
     CategoryFontChanged(FontChoice),
     ThemeChanged(ThemeChoice),
     HotkeyChanged(HotkeyChoice),
+    CalcHotkeyChanged(CalculatorHotkey),
     Close,
     ScopePresetChanged(ScopePreset),
     DriveToggled(char, bool),
@@ -135,11 +144,13 @@ impl std::fmt::Display for ScopePreset {
 /// test fixture.
 #[derive(Debug, Clone, Copy)]
 pub struct ViewState<'a> {
+    pub mode: Mode,
     pub apps: &'a [AppEntry],
     /// Rows for the active query: apps in app mode, files and folders in file
     /// mode. The view shows the first [`ViewState::result_limit`] rows.
     pub rows: &'a [ResultRow],
     pub calc: Option<&'a CalcResult>,
+    pub calc_error: Option<&'a str>,
     /// Real icons keyed by [`AppEntry::search_key`].
     pub icons: &'a HashMap<String, Handle>,
     /// File and folder matches, indexed by [`ResultRow::File`].
@@ -153,6 +164,7 @@ pub struct ViewState<'a> {
     pub selected: usize,
     pub hotkey: HotkeyStatus,
     pub hotkey_choice: HotkeyChoice,
+    pub calc_hotkey: CalculatorHotkey,
     pub error: Option<&'a str>,
     pub warning: Option<&'a str>,
     pub indexing: bool,
@@ -173,10 +185,8 @@ pub const INPUT_ID: &str = "pirsa-search-input";
 const SETTINGS_NAV_WIDTH: f32 = 168.0;
 
 pub const MAX_RESULTS: usize = 8;
-pub const MAX_RESULTS_WITH_CALC: usize = MAX_RESULTS - 1;
 const ROW_HEIGHT: f32 = 46.0;
 const ROW_GAP: f32 = 2.0;
-const CALC_GAP: f32 = 8.0;
 
 const ICON_COLORS: [Color; 8] = [
     Color::from_rgb8(0x4c, 0x7d, 0xf2),

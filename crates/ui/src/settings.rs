@@ -7,7 +7,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Font, Length};
 
 use pirsa_core::search_scope::{DriveDetails, DriveKind, DriveMode};
-use pirsa_core::settings::{HotkeyChoice, ThemeChoice};
+use pirsa_core::settings::{CalculatorHotkey, HotkeyChoice, ThemeChoice};
 
 use super::style::*;
 use super::*;
@@ -75,6 +75,17 @@ pub fn settings_view<'a>(view: SettingsView<'a>) -> Element<'a, SettingsMessage>
         HotkeyChoice::ALL,
         Some(settings.hotkey),
         SettingsMessage::HotkeyChanged,
+    )
+    .text_size(14)
+    .padding([8, 10])
+    .font(font)
+    .width(Length::Fill)
+    .style(pick_list_style);
+
+    let calc_hotkey_picker = pick_list(
+        CalculatorHotkey::ALL,
+        Some(settings.calc_hotkey),
+        SettingsMessage::CalcHotkeyChanged,
     )
     .text_size(14)
     .padding([8, 10])
@@ -156,13 +167,22 @@ pub fn settings_view<'a>(view: SettingsView<'a>) -> Element<'a, SettingsMessage>
         font,
     );
 
-    let behavior_items = vec![settings_field(
-        "Global hotkey",
-        "Summons the launcher from anywhere.",
-        hotkey_picker.into(),
-        colors,
-        font,
-    )];
+    let behavior_items = vec![
+        settings_field(
+            "Global hotkey",
+            "Summons the launcher from anywhere.",
+            hotkey_picker.into(),
+            colors,
+            font,
+        ),
+        settings_field(
+            "Calculator key",
+            "After opening Pirsa, hold Alt and press C. Changes apply immediately.",
+            calc_hotkey_picker.into(),
+            colors,
+            font,
+        ),
+    ];
 
     let behavior = settings_pane(
         "How the launcher responds to input.",

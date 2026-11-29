@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 use iced::widget::{Image, Space, button, column, container, mouse_area, row, text, text_input};
 use iced::{Alignment, Color, Element, Font, Length};
 
-use pirsa_core::calc::{CalcKind, CalcResult};
+use pirsa_calc::CalcKind;
 use pirsa_core::folders;
 use pirsa_core::{AppEntry, FileEntry, LaunchTarget, ResultRow};
 
@@ -24,21 +24,22 @@ const FOLDER_ICON_SIZE: u32 = 24;
 pub fn view(app: ViewState<'_>) -> Element<'_, Message> {
     let colors = Colors::from_theme(app.theme);
     let font = app.font;
-    let mut content = column![search_row(app, colors, font), Space::new().height(12)];
 
-    if let Some(calc) = app.calc {
-        content = content.push(calc_card(app, calc, colors, font));
-        content = content.push(Space::new().height(CALC_GAP));
+    if app.mode == Mode::Calculator {
+        return calculator_view(app, colors, font);
     }
 
-    content = content
-        .push(section_label(app, colors, font))
-        .push(Space::new().height(6))
-        .push(result_list(app, colors, font))
-        .push(Space::new().height(Length::Fill))
-        .push(footer(app, colors, font))
-        .width(Length::Fill)
-        .height(Length::Fill);
+    let content = column![
+        search_row(app, colors, font),
+        Space::new().height(12),
+        section_label(app, colors, font),
+        Space::new().height(6),
+        result_list(app, colors, font),
+        Space::new().height(Length::Fill),
+        footer(app, colors, font),
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill);
 
     container(content)
         .width(Length::Fill)
@@ -49,8 +50,11 @@ pub fn view(app: ViewState<'_>) -> Element<'_, Message> {
 }
 
 fn search_row(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message> {
-    let file_mode = folders::folder_term(app.query, &app.scope.trigger).is_some();
-    let placeholder = if file_mode {
+    let file_mode =
+        app.mode == Mode::Search && folders::folder_term(app.query, &app.scope.trigger).is_some();
+    let placeholder = if app.mode == Mode::Calculator {
+        "Calculate…".to_owned()
+    } else if file_mode {
         "Search files and folders…".to_owned()
     } else {
         "Type to Search".to_owned()
@@ -84,71 +88,125 @@ fn search_row(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Mes
         .into()
 }
 
-fn calc_card<'a>(
-    app: ViewState<'a>,
-    calc: &'a CalcResult,
-    colors: Colors,
-    font: Font,
-) -> Element<'a, Message> {
-    let glyph = match calc.kind {
-        CalcKind::Math => "=",
-        CalcKind::Unit => "↔",
-    };
-
-    let badge = container(
-        text(glyph)
-            .size(16)
-            .font(bold_font(font))
-            .color(colors.on_accent),
-    )
-    .width(30)
-    .height(30)
-    .align_x(Alignment::Center)
-    .align_y(Alignment::Center)
-    .style(calc_badge_style);
-
-    let mut labels = column![
-        text(calc.expression.as_str())
-            .size(13)
-            .font(medium_font(font))
-            .color(colors.text)
-            .wrapping(Wrapping::None)
-    ]
-    .spacing(2);
-
-    if !calc.detail.is_empty() {
-        labels = labels.push(
-            text(calc.detail.as_str())
-                .size(9.5)
-                .font(font)
-                .color(colors.dim)
-                .wrapping(Wrapping::None),
-        );
-    }
-
-    let content = row![
-        badge,
-        labels.width(Length::Fill),
-        text(calc.primary.as_str())
-            .size(17)
-            .font(semibold_font(font))
-            .color(colors.accent)
-            .wrapping(Wrapping::None),
+fn calculator_view(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message> {
+    let content = column![
+        search_row(app, colors, font),
+        Space::new().height(16),
+        calculator_panel(app, colors, font),
+        footer(app, colors, font),
     ]
     .width(Length::Fill)
-    .height(Length::Fill)
-    .align_y(Alignment::Center)
-    .spacing(12);
+    .height(Length::Fill);
 
-    let selected = app.selected == 0;
-
-    button(content)
-        .on_press(Message::CopyCalc)
+    container(content)
         .width(Length::Fill)
-        .height(ROW_HEIGHT)
-        .padding([0, 12])
-        .style(move |theme, status| result_button_style(theme, status, selected))
+        .height(Length::Fill)
+        .padding([18, 22])
+        .style(root_style)
         .into()
+}
+
+fn calculator_panel(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message> {
+    if let Some(calc) = app.calc {
+        let glyph = match calc.kind {
+            CalcKind::Math => "=",
+            CalcKind::Unit => "↔",
+        };
+        let badge = container(
+            text(glyph)
+                .size(18)
+                .font(bold_font(font))
+                .color(colors.on_accent),
+        )
+        .width(34)
+        .height(34)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .style(calc_badge_style);
+
+        let detail = if calc.detail.is_empty() {
+            "Enter copies the result".to_owned()
+        } else {
+            calc.detail.clone()
+        };
+        let content = row![
+            badge,
+            column![
+                text(calc.expression.as_str())
+                    .size(13)
+                    .font(medium_font(font))
+                    .color(colors.dim)
+                    .wrapping(Wrapping::Word),
+                text(calc.primary.as_str())
+                    .size(34)
+                    .font(medium_font(font))
+                    .color(colors.accent)
+                    .wrapping(Wrapping::Word),
+                text(detail)
+                    .size(11)
+                    .font(font)
+                    .color(colors.dim)
+                    .wrapping(Wrapping::Word),
+            ]
+            .spacing(6)
+            .width(Length::Fill),
+        ]
+        .spacing(16)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
+
+        return mouse_area(
+            container(content)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding([22, 24])
+                .style(settings_card_style),
+        )
+        .on_press(Message::CopyCalc)
+        .into();
+    }
+
+    if let Some(error) = app.calc_error {
+        return container(
+            column![
+                text("Calculation error")
+                    .size(16)
+                    .font(medium_font(font))
+                    .color(colors.danger),
+                text(error)
+                    .size(12)
+                    .font(font)
+                    .color(colors.danger)
+                    .wrapping(Wrapping::Word),
+            ]
+            .spacing(8),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding([22, 24])
+        .style(settings_card_style)
+        .into();
+    }
+
+    container(
+        column![
+            text("Calculator")
+                .size(20)
+                .font(medium_font(font))
+                .color(colors.text),
+            text("Numbat is ready. Try 2 + 2, 1 inch to cm, or 100 km/h to mph.")
+                .size(12)
+                .font(font)
+                .color(colors.dim)
+                .wrapping(Wrapping::Word),
+        ]
+        .spacing(8),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .padding([22, 24])
+    .style(settings_card_style)
+    .into()
 }
 
 fn section_label(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message> {
@@ -216,11 +274,7 @@ fn result_list(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Me
     let height = limit as f32 * ROW_HEIGHT + (limit.saturating_sub(1)) as f32 * ROW_GAP;
 
     let content: Element<'_, Message> = if app.rows.is_empty() {
-        if app.calc.is_some() {
-            Space::new().into()
-        } else {
-            empty_state(app, colors, font)
-        }
+        empty_state(app, colors, font)
     } else {
         let rows: Vec<Element<'_, Message>> = app
             .rows
@@ -311,7 +365,7 @@ fn result_row(
         return Space::new().into();
     };
 
-    let selected = position + usize::from(app.calc.is_some()) == app.selected;
+    let selected = position == app.selected;
 
     // `button` places its content at the top-left, so the row has to claim the
     // full height and center its items itself. Otherwise the selected
@@ -461,10 +515,19 @@ fn footer(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message
         HotkeyStatus::Pending => (colors.dim, std::borrow::Cow::Borrowed("Starting…")),
     };
 
-    let primary_action = if app.calc.is_some() && app.selected == 0 {
-        "Copy"
+    let primary_action = if app.mode == Mode::Calculator {
+        if app.calc.is_some() {
+            "Copy"
+        } else {
+            "Calculate"
+        }
     } else {
         "Open"
+    };
+    let calc_action = if app.mode == Mode::Calculator {
+        "Search"
+    } else {
+        "Calc"
     };
 
     row![
@@ -476,7 +539,10 @@ fn footer(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message
         Space::new().width(10),
         text("Hide").size(10.5).font(font).color(colors.dim),
         keycap("Esc", colors, font),
-        Space::new().width(14),
+        Space::new().width(10),
+        text(calc_action).size(10.5).font(font).color(colors.dim),
+        keycap(app.calc_hotkey.key_label(), colors, font),
+        Space::new().width(10),
         settings,
         Space::new().width(8),
         quit,

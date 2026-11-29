@@ -30,9 +30,11 @@ impl Launcher {
     /// Borrows the read-only slice of state the launcher view renders.
     fn view_state(&self) -> ui::ViewState<'_> {
         ui::ViewState {
+            mode: self.mode,
             apps: &self.apps,
             rows: &self.rows,
             calc: self.calc.as_ref(),
+            calc_error: self.calc_error.as_deref(),
             icons: &self.icons,
             files: &self.files,
             scope: &self.scope,
@@ -43,6 +45,7 @@ impl Launcher {
             selected: self.selected,
             hotkey: self.hotkey,
             hotkey_choice: self.settings.hotkey,
+            calc_hotkey: self.settings.calc_hotkey,
             error: self.error.as_deref(),
             warning: self.warning.as_deref(),
             indexing: self.indexing,

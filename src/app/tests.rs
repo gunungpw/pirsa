@@ -10,7 +10,11 @@ fn launcher_with_results(count: usize) -> Launcher {
     Launcher {
         apps: Vec::new(),
         rows: (0..count).map(ResultRow::App).collect(),
+        mode: ui::Mode::Search,
         calc: None,
+        calc_error: None,
+        calculator: None,
+        calculator_failed: None,
         usage: Arc::new(RwLock::new(HashMap::new())),
         frecency: FrecencyConfig::default(),
         icons: HashMap::new(),
@@ -158,24 +162,87 @@ fn icons_of_removed_apps_are_pruned() {
 }
 
 #[test]
-fn calculation_card_is_the_first_selection() {
-    let mut launcher = launcher_with_results(10);
-    launcher.calc = Some(CalcResult {
-        kind: calc::CalcKind::Math,
-        expression: "2 + 2".to_owned(),
-        primary: "4".to_owned(),
-        detail: String::new(),
-        copy_text: "4".to_owned(),
-    });
+fn search_mode_does_not_evaluate_math() {
+    let mut launcher = launcher_with_results(0);
 
-    assert_eq!(launcher.result_limit(), ui::MAX_RESULTS_WITH_CALC);
-    assert_eq!(launcher.selectable_count(), ui::MAX_RESULTS_WITH_CALC + 1);
+    let _ = launcher.change_query("2 + 2".to_owned());
 
-    let _ = launcher.update(Message::Ui(ui::Message::Navigate(100)));
-    assert_eq!(launcher.selected, ui::MAX_RESULTS_WITH_CALC);
+    assert!(launcher.calc.is_none());
+    assert!(launcher.calc_error.is_none());
+    assert_eq!(launcher.mode, ui::Mode::Search);
+}
 
-    let _ = launcher.update(Message::Ui(ui::Message::Navigate(-100)));
-    assert_eq!(launcher.selected, 0);
+#[test]
+fn the_calculator_hotkey_toggles_modes() {
+    let mut launcher = launcher_with_results(0);
+    launcher.settings.calc_hotkey = CalculatorHotkey::AltC;
+
+    let _ = launcher.handle_key(Key::Character("c".into()), Modifiers::ALT, false);
+
+    assert_eq!(launcher.mode, ui::Mode::Calculator);
+    assert!(launcher.calculator.is_some());
+
+    let _ = launcher.handle_key(Key::Character("c".into()), Modifiers::ALT, false);
+
+    assert_eq!(launcher.mode, ui::Mode::Search);
+}
+
+#[test]
+fn calculator_mode_uses_native_numbat_results() {
+    let mut launcher = launcher_with_results(0);
+    launcher.mode = ui::Mode::Calculator;
+    launcher.calculator = Some(Calculator::new().unwrap());
+
+    let _ = launcher.change_query("2 + 2".to_owned());
+    assert_eq!(launcher.calc.as_ref().unwrap().primary, "4");
+
+    let _ = launcher.change_query("1 inch".to_owned());
+    assert_eq!(launcher.calc.as_ref().unwrap().primary, "1 in");
+
+    let _ = launcher.change_query("log(100)".to_owned());
+    assert_eq!(launcher.calc.as_ref().unwrap().primary, "4.60517");
+
+    let _ = launcher.change_query("2 / 0".to_owned());
+    assert!(launcher.calc.is_none());
+    assert!(launcher.calc_error.is_some());
+}
+
+#[test]
+fn calc_hotkey_setting_controls_the_shortcut() {
+    let mut launcher = launcher_with_results(0);
+    launcher.settings.calc_hotkey = CalculatorHotkey::CtrlAltC;
+
+    let _ = launcher.handle_key(Key::Character("c".into()), Modifiers::ALT, false);
+    assert_eq!(launcher.mode, ui::Mode::Search);
+
+    let _ = launcher.handle_key(
+        Key::Character("c".into()),
+        Modifiers::ALT | Modifiers::CTRL,
+        false,
+    );
+    assert_eq!(launcher.mode, ui::Mode::Calculator);
+}
+
+#[test]
+fn changing_calc_hotkey_updates_settings() {
+    let mut launcher = launcher_with_results(0);
+
+    let _ = launcher.update(Message::Settings(ui::SettingsMessage::CalcHotkeyChanged(
+        CalculatorHotkey::AltK,
+    )));
+
+    assert_eq!(launcher.settings.calc_hotkey, CalculatorHotkey::AltK);
+}
+
+#[test]
+fn hiding_resets_calculator_mode() {
+    let mut launcher = launcher_with_results(0);
+    launcher.mode = ui::Mode::Calculator;
+
+    let _ = launcher.hide();
+
+    assert_eq!(launcher.mode, ui::Mode::Search);
+    assert!(launcher.calc.is_none());
 }
 
 #[test]
@@ -283,18 +350,6 @@ fn a_bare_trigger_clears_file_rows() {
     let _ = launcher.change_query(":".to_owned());
     assert!(launcher.rows.is_empty());
     assert!(launcher.files.is_empty());
-}
-
-#[test]
-fn file_mode_disables_the_calculator() {
-    let mut launcher = launcher_with_results(0);
-
-    let _ = launcher.change_query("1+1".to_owned());
-    assert!(launcher.calc.is_some());
-
-    let _ = launcher.change_query(":1+1".to_owned());
-    assert!(launcher.calc.is_none());
-    assert!(launcher.rows.is_empty());
 }
 
 #[test]

@@ -12,13 +12,13 @@ use iced::widget::image::Handle;
 use iced::widget::operation;
 use iced::{Event, Subscription, Task, Theme, window};
 
-use pirsa_core::calc::{self, CalcResult};
+use pirsa_calc::{CalcOutcome, CalcResult, Calculator};
 use pirsa_core::folders;
 use pirsa_core::frecency::{FrecencyConfig, UsageStats};
 use pirsa_core::results::ResultRow;
 use pirsa_core::search;
 use pirsa_core::search_scope::{DriveDetails, DriveInfo, DriveMode, IndexStatus, SearchScope};
-use pirsa_core::settings::{FontChoice, HotkeyChoice, Settings, ThemeChoice};
+use pirsa_core::settings::{CalculatorHotkey, FontChoice, HotkeyChoice, Settings, ThemeChoice};
 use pirsa_core::util;
 use pirsa_core::{AppEntry, FileEntry, HotkeyStatus, Icon, ScanResult};
 use pirsa_index::IndexHandle;
@@ -32,8 +32,16 @@ pub struct Launcher {
     pub(crate) apps: Vec<AppEntry>,
     /// Rows for the active query: apps, or files and folders from the index.
     pub(crate) rows: Vec<ResultRow>,
-    /// Optional calculator/unit-conversion result for the current query.
+    /// Which mode the launcher is showing.
+    pub(crate) mode: ui::Mode,
+    /// Optional calculator result in calculator mode.
     pub(crate) calc: Option<CalcResult>,
+    /// Error from the calculator engine.
+    pub(crate) calc_error: Option<String>,
+    /// Numbat calculator, created lazily on the first calculator entry.
+    pub(crate) calculator: Option<Calculator>,
+    /// Store a calculator startup failure instead of retrying every keystroke.
+    pub(crate) calculator_failed: Option<String>,
     /// Shared launch history for apps and files. The index persists it in redb.
     pub(crate) usage: Arc<RwLock<HashMap<String, UsageStats>>>,
     /// Frecency tunables for app and file ranking.
@@ -143,7 +151,11 @@ impl Launcher {
         let mut launcher = Self {
             apps: Vec::new(),
             rows: Vec::new(),
+            mode: ui::Mode::Search,
             calc: None,
+            calc_error: None,
+            calculator: None,
+            calculator_failed: None,
             usage,
             frecency,
             icons: HashMap::new(),
@@ -323,15 +335,20 @@ impl Launcher {
         self.query = query;
         self.error = None;
 
+        if self.mode == ui::Mode::Calculator {
+            return self.evaluate_calculator();
+        }
+
+        self.calc = None;
+        self.calc_error = None;
+
         let term = folders::folder_term(&self.query, &self.scope.trigger).map(str::to_owned);
 
         if let Some(term) = term {
-            self.calc = None;
             self.cancel_file_search();
             self.selected = 0;
             self.search_files(term)
         } else {
-            self.calc = calc::evaluate(&self.query);
             self.cancel_file_search();
             self.recompute();
             self.selected = 0;
@@ -341,11 +358,71 @@ impl Launcher {
 
     fn clear_query(&mut self) -> Task<Message> {
         self.query.clear();
-        self.calc = None;
-        self.cancel_file_search();
         self.error = None;
+
+        if self.mode == ui::Mode::Calculator {
+            self.calc = None;
+            self.calc_error = self.calculator_failed.clone();
+            self.selected = 0;
+            return Task::none();
+        }
+
+        self.calc = None;
+        self.calc_error = None;
+        self.cancel_file_search();
         self.recompute();
         self.selected = 0;
+        Task::none()
+    }
+
+    /// Creates the Numbat engine on first use. The prelude takes about 100 ms
+    /// in release, so leaving calculator mode untouched keeps launcher startup
+    /// cheap.
+    fn ensure_calculator(&mut self) -> bool {
+        if self.calculator.is_some() {
+            return true;
+        }
+
+        if let Some(error) = &self.calculator_failed {
+            self.calc_error = Some(error.clone());
+            return false;
+        }
+
+        match Calculator::new() {
+            Ok(calculator) => {
+                self.calculator = Some(calculator);
+                true
+            }
+            Err(error) => {
+                util::log(format!("could not start the calculator: {error}"));
+                self.calculator_failed = Some(error);
+                self.calc_error = self.calculator_failed.clone();
+                false
+            }
+        }
+    }
+
+    fn evaluate_calculator(&mut self) -> Task<Message> {
+        self.calc = None;
+        self.calc_error = self.calculator_failed.clone();
+        self.selected = 0;
+
+        if self.query.trim().is_empty() {
+            return Task::none();
+        }
+
+        if !self.ensure_calculator() {
+            return Task::none();
+        }
+
+        if let Some(calculator) = self.calculator.as_mut() {
+            match calculator.evaluate(&self.query) {
+                CalcOutcome::Empty => {}
+                CalcOutcome::Result(result) => self.calc = Some(result),
+                CalcOutcome::Error(error) => self.calc_error = Some(error),
+            }
+        }
+
         Task::none()
     }
 
@@ -487,6 +564,12 @@ impl Launcher {
                         status,
                     }
                 })
+            }
+            ui::SettingsMessage::CalcHotkeyChanged(hotkey) => {
+                self.settings.calc_hotkey = hotkey;
+                self.settings.save();
+                self.settings_notice = None;
+                Task::none()
             }
             ui::SettingsMessage::Close => self.close_settings(),
             ui::SettingsMessage::ScopePresetChanged(preset) => {
@@ -773,14 +856,11 @@ impl Launcher {
     }
 
     fn activate_selected(&mut self) -> Task<Message> {
-        if self.calc.is_some() && self.selected == 0 {
+        if self.mode == ui::Mode::Calculator {
             return self.copy_calc();
         }
 
-        self.activate_row(
-            self.selected
-                .saturating_sub(usize::from(self.calc.is_some())),
-        )
+        self.activate_row(self.selected)
     }
 
     /// Launches whatever row sits at `position`: an app, file, or folder.
@@ -920,8 +1000,10 @@ impl Launcher {
 
     /// Clears the query and any error, then rebuilds the result list.
     fn reset_search(&mut self) {
+        self.mode = ui::Mode::Search;
         self.query.clear();
         self.calc = None;
+        self.calc_error = None;
         self.cancel_file_search();
         self.error = None;
         self.recompute();
@@ -952,8 +1034,10 @@ impl Launcher {
     }
 
     fn recompute(&mut self) {
-        if folders::folder_term(&self.query, &self.scope.trigger).is_some() {
-            // File-mode rows come directly from the redb snapshot.
+        if self.mode == ui::Mode::Calculator
+            || folders::folder_term(&self.query, &self.scope.trigger).is_some()
+        {
+            // Calculator mode has its own view; file-mode rows come from redb.
             return;
         }
 
@@ -1003,17 +1087,14 @@ impl Launcher {
     }
 
     /// Number of rows that fit on screen.
+    #[allow(clippy::unused_self)]
     pub(crate) fn result_limit(&self) -> usize {
-        if self.calc.is_some() {
-            ui::MAX_RESULTS_WITH_CALC
-        } else {
-            ui::MAX_RESULTS
-        }
+        ui::MAX_RESULTS
     }
 
-    /// Calculation card first, then the visible app and folder rows.
+    /// Number of visible app or file rows.
     fn selectable_count(&self) -> usize {
-        self.rows.len().min(self.result_limit()) + usize::from(self.calc.is_some())
+        self.rows.len().min(self.result_limit())
     }
 
     fn handle_event(&mut self, window_id: window::Id, event: Event) -> Task<Message> {
@@ -1061,6 +1142,61 @@ impl Launcher {
         }
     }
 
+    fn calc_hotkey_matches<S: AsRef<str>>(&self, key: &Key<S>, modifiers: Modifiers) -> bool {
+        let character = match key {
+            Key::Character(character) => character.as_ref(),
+            _ => "",
+        };
+        let no_extra = !modifiers.control() && !modifiers.shift() && !modifiers.logo();
+
+        match self.settings.calc_hotkey {
+            CalculatorHotkey::AltC => {
+                modifiers.alt() && no_extra && character.eq_ignore_ascii_case("c")
+            }
+            CalculatorHotkey::CtrlAltC => {
+                modifiers.control()
+                    && modifiers.alt()
+                    && !modifiers.shift()
+                    && !modifiers.logo()
+                    && character.eq_ignore_ascii_case("c")
+            }
+            CalculatorHotkey::AltK => {
+                modifiers.alt() && no_extra && character.eq_ignore_ascii_case("k")
+            }
+            CalculatorHotkey::CtrlAltK => {
+                modifiers.control()
+                    && modifiers.alt()
+                    && !modifiers.shift()
+                    && !modifiers.logo()
+                    && character.eq_ignore_ascii_case("k")
+            }
+            CalculatorHotkey::Disabled => false,
+        }
+    }
+
+    fn toggle_calculator(&mut self) -> Task<Message> {
+        if self.mode == ui::Mode::Calculator {
+            self.mode = ui::Mode::Search;
+            self.query.clear();
+            self.calc = None;
+            self.calc_error = None;
+            self.cancel_file_search();
+            self.recompute();
+            self.selected = 0;
+        } else {
+            self.mode = ui::Mode::Calculator;
+            self.query.clear();
+            self.calc = None;
+            self.calc_error = None;
+            self.cancel_file_search();
+            self.rows.clear();
+            self.selected = 0;
+            let _ = self.ensure_calculator();
+        }
+
+        focus_input()
+    }
+
     fn handle_key(&mut self, key: Key, modifiers: Modifiers, repeat: bool) -> Task<Message> {
         let key = key.as_ref();
 
@@ -1072,6 +1208,10 @@ impl Launcher {
                 Key::Named(Named::ArrowDown) => self.update(Message::Ui(ui::Message::Navigate(1))),
                 _ => Task::none(),
             };
+        }
+
+        if self.calc_hotkey_matches(&key, modifiers) {
+            return self.toggle_calculator();
         }
 
         if modifiers.control() && matches!(key, Key::Character("q" | "Q")) {

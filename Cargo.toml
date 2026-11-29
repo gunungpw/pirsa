@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/calc",
     "crates/core",
     "crates/index",
     "crates/platform",
@@ -39,6 +40,7 @@ format_push_string = "allow"
 assert_is_empty = "allow"
 
 [workspace.dependencies]
+pirsa-calc = { path = "crates/calc" }
 pirsa-core = { path = "crates/core" }
 pirsa-index = { path = "crates/index" }
 pirsa-platform = { path = "crates/platform" }
@@ -56,6 +58,7 @@ iced = { version = "0.14", default-features = false, features = [
 ] }
 ignore = "0.4"
 nucleo-matcher = "0.3"
+numbat = { version = "=1.24.0", default-features = false }
 redb = "2.6"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", default-features = false, features = [
@@ -95,6 +98,7 @@ path = "src/bin/pirsa-cli.rs"
 
 [dependencies]
 anyhow.workspace = true
+pirsa-calc.workspace = true
 pirsa-core.workspace = true
 pirsa-index.workspace = true
 pirsa-platform.workspace = true

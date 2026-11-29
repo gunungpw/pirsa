@@ -1,0 +1,17 @@
+[package]
+name = "pirsa-calc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Numbat-backed calculator for Pirsa's calculator mode"
+
+[lib]
+name = "pirsa_calc"
+path = "src/lib.rs"
+
+[dependencies]
+numbat.workspace = true
+
+[lints]
+workspace = true
