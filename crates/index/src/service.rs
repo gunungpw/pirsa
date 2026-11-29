@@ -808,4 +808,60 @@ mod tests {
         handle.shutdown();
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     }
+
+    #[tokio::test]
+    async fn watcher_updates_the_live_snapshot() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("root");
+        std::fs::create_dir_all(&root).unwrap();
+
+        let scope = SearchScope {
+            exclude: Vec::new(),
+            include_hidden: true,
+            depth: 8,
+            ..SearchScope::default()
+        };
+        let config = IndexConfig {
+            roots: vec![root.clone()],
+            scope,
+            fingerprint: 2,
+            frecency: FrecencyConfig::default(),
+        };
+        let handle = start(directory.path().join("index.redb"), config);
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+        while tokio::time::Instant::now() < deadline && !handle.status().ready {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(handle.status().ready);
+
+        let path = root.join("watcher-probe.txt");
+        std::fs::write(&path, b"probe").unwrap();
+
+        let mut visible = false;
+        for _ in 0..60 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let hits = handle.search("watcher-probe".to_owned(), 10).await;
+            if hits.iter().any(|hit| hit.name() == "watcher-probe.txt") {
+                visible = true;
+                break;
+            }
+        }
+        assert!(visible, "a created file should become searchable");
+
+        std::fs::remove_file(&path).unwrap();
+        let mut gone = false;
+        for _ in 0..60 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let hits = handle.search("watcher-probe".to_owned(), 10).await;
+            if !hits.iter().any(|hit| hit.name() == "watcher-probe.txt") {
+                gone = true;
+                break;
+            }
+        }
+        assert!(gone, "a removed file should leave the snapshot");
+
+        handle.shutdown();
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
 }
