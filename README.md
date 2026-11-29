@@ -23,8 +23,8 @@ Press **Alt+Space** (the default) anywhere to open it, type a few letters, press
 - **Frequently used first** — apps and files you launch most often rise to the
   top of the list and win close search ties. Frecency is stored in the same
   durable redb index as the file paths.
-- **Calculator mode** — open Pirsa, then hold Alt and press C (the default
-  `Alt+Space, then C`) to switch to a dedicated Numbat calculator. Type
+- **Calculator mode** — open Pirsa, then hold Alt and press C to switch to a
+  dedicated Numbat calculator. Type
   `2 * (3 + 4)`, `sqrt(16)`, `1 inch to cm`, `100 km/h to mph`, or
   `1 GiB to MB`. Press Enter to copy the result. The calculator is separate
   from app and file search, so app names are never parsed as expressions.
@@ -146,7 +146,7 @@ footer or with **Ctrl+Q** while it is focused.
 | Key / action | Result |
 | --- | --- |
 | `Alt+Space` (default) | Open or hide the launcher; configurable in Settings |
-| `Alt+Space, then C` (default) | Switch to calculator mode; configurable in Settings |
+| `Alt+C` after opening (default) | Switch to calculator mode; configurable in Settings |
 | `:` (configurable) at the start | Search files and folders |
 | `↑` / `↓` | Move the app or file selection |
 | `Enter` | Launch the selected app, open the selected file or folder, or copy the calculator result |
@@ -306,9 +306,9 @@ delete the index for a compact rebuild.
 ## Calculator mode
 
 The calculator is a separate mode, so app names are never evaluated as
-expressions. Open Pirsa with its global hotkey, then hold **Alt** and press
-**C** (the default `Alt+Space, then C`). The launcher switches to a dedicated
-Numbat calculator. Press **Enter** to copy the result; **Esc** hides the
+expressions. Open Pirsa with its global hotkey (Alt+Space by default), then
+hold **Alt** and press **C**. The launcher switches to a dedicated Numbat
+calculator. Press **Enter** to copy the result; **Esc** hides the
 launcher; the same chord returns to app search.
 
 The calculator uses **Numbat 1.24** with its native syntax, behavior, and
@@ -348,8 +348,8 @@ The engine is created lazily only when calculator mode is first used; normal
 app and file search never pay that cost.
 
 The calculator key can be changed in **Settings → Behavior → Calculator key**.
-Choices include `Alt+Space, then C` (default), `Ctrl+Alt+C`,
-`Alt+Space, then K`, `Ctrl+Alt+K`, and **Disabled**. Changes apply
+Choices include `Alt+C (after opening)` (default), `Ctrl+Alt+C`,
+`Alt+K (after opening)`, `Ctrl+Alt+K`, and **Disabled**. Changes apply
 immediately and are stored as `calc-hotkey` in `settings.txt`.
 
 ## Settings
@@ -380,8 +380,8 @@ category on the right — and you can change:
   Ctrl+Alt+P. The new hotkey is registered immediately. If Windows rejects it
   because another app already owns it, the previous hotkey stays active.
 - **Calculator key** — the local chord that enters calculator mode after the
-  launcher is open: Alt+Space, then C (default), Ctrl+Alt+C, Alt+Space, then K,
-  Ctrl+Alt+K, or Disabled. Local only; no extra system-wide registration.
+  launcher is open: Alt+C (default), Ctrl+Alt+C, Alt+K, Ctrl+Alt+K, or
+  Disabled. Local only; no extra system-wide registration.
 - **File search** — trigger, scope, drives, extra folders, exclusions, depth,
   and hidden-entry handling, plus the redb index state and a **Rebuild**
   button.

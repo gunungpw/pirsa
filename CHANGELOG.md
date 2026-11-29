@@ -18,11 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pirsa-cli.exe` with `--reindex`, `--top-usage`, `--reset-usage`,
   `--add-root`, `--remove-root`, and `--list-roots`.
 - A bare `:` trigger lists the most-used and most-recent files.
-- A dedicated Numbat 1.24 calculator mode, opened with `Alt+Space, then C` by
-  default. It lives in its own `crates/calc` crate so `pirsa-core` stays fast
-  to compile. Calculator results are native Numbat values and errors.
-- A **Calculator key** setting with Alt+Space-then-C (default), Ctrl+Alt+C,
-  Alt+Space-then-K, Ctrl+Alt+K, and Disabled.
+- A dedicated Numbat 1.24 calculator mode, opened with `Alt+C` after the
+  launcher is open (after Alt+Space by default). It lives in its own
+  `crates/calc` crate so `pirsa-core` stays fast to compile. Calculator
+  results are native Numbat values and errors.
+- A **Calculator key** setting with Alt+C (default), Ctrl+Alt+C, Alt+K,
+  Ctrl+Alt+K, and Disabled.
 
 ### Changed
 

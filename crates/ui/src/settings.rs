@@ -177,7 +177,7 @@ pub fn settings_view<'a>(view: SettingsView<'a>) -> Element<'a, SettingsMessage>
         ),
         settings_field(
             "Calculator key",
-            "After opening Pirsa, hold Alt and press C. Changes apply immediately.",
+            "After opening Pirsa, press this chord. The default is hold Alt and press C. Changes apply immediately.",
             calc_hotkey_picker.into(),
             colors,
             font,

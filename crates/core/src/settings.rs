@@ -316,9 +316,9 @@ impl CalculatorHotkey {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::AltC => "Alt+Space, then C",
+            Self::AltC => "Alt+C (after opening)",
             Self::CtrlAltC => "Ctrl+Alt+C",
-            Self::AltK => "Alt+Space, then K",
+            Self::AltK => "Alt+K (after opening)",
             Self::CtrlAltK => "Ctrl+Alt+K",
             Self::Disabled => "Disabled",
         }

@@ -235,7 +235,7 @@ impl Launcher {
                     self.settings.hotkey = choice;
                     self.hotkey = status;
                     self.settings_notice = None;
-                    self.settings.save();
+                    self.persist_settings();
                 } else {
                     // The platform restored the previous binding, so the stored
                     // choice and status stay as they were.
@@ -488,7 +488,7 @@ impl Launcher {
     /// Persists a scope edit. The running index keeps its old scope until the
     /// next start, so say so instead of pretending the change is live.
     fn scope_changed(&mut self) -> Task<Message> {
-        self.scope.save();
+        self.persist_scope();
         self.drives = platform::drives::list();
         self.frecency = FrecencyConfig::from_scope(&self.scope);
         self.cancel_file_search();
@@ -525,27 +525,43 @@ impl Launcher {
         }
     }
 
+    /// Persists settings only in the real app. The root test binary links
+    /// pirsa-core without cfg(test), so calling Settings::save directly from a
+    /// test would overwrite the installed launcher's settings.
+    #[allow(clippy::unused_self)]
+    fn persist_settings(&self) {
+        #[cfg(not(test))]
+        self.settings.save();
+    }
+
+    /// Same isolation rule for search.txt.
+    #[allow(clippy::unused_self)]
+    fn persist_scope(&self) {
+        #[cfg(not(test))]
+        self.scope.save();
+    }
+
     fn update_settings(&mut self, message: ui::SettingsMessage) -> Task<Message> {
         match message {
             ui::SettingsMessage::FontChanged(font) => {
                 self.settings.font = font;
-                self.settings.save();
+                self.persist_settings();
                 Task::none()
             }
             ui::SettingsMessage::AppNameFontChanged(font) => {
                 self.settings.app_name_font = font;
-                self.settings.save();
+                self.persist_settings();
                 Task::none()
             }
             ui::SettingsMessage::CategoryFontChanged(font) => {
                 self.settings.category_font = font;
-                self.settings.save();
+                self.persist_settings();
                 Task::none()
             }
             ui::SettingsMessage::ThemeChanged(theme) => {
                 self.settings.theme = theme;
                 self.theme = theme_from_choice(theme);
-                self.settings.save();
+                self.persist_settings();
                 Task::none()
             }
             ui::SettingsMessage::HotkeyChanged(hotkey) => {
@@ -567,7 +583,7 @@ impl Launcher {
             }
             ui::SettingsMessage::CalcHotkeyChanged(hotkey) => {
                 self.settings.calc_hotkey = hotkey;
-                self.settings.save();
+                self.persist_settings();
                 self.settings_notice = None;
                 Task::none()
             }
@@ -639,7 +655,7 @@ impl Launcher {
                 // Only stores the new depth; the rebuild waits for release so a
                 // drag does not restart the indexer on every step.
                 self.scope.set_depth(depth as usize);
-                self.scope.save();
+                self.persist_scope();
                 Task::none()
             }
             ui::SettingsMessage::ScopeCommitted => self.scope_changed(),
@@ -654,7 +670,7 @@ impl Launcher {
             ui::SettingsMessage::TriggerCommitted => {
                 if self.scope.set_trigger(&self.trigger_draft) {
                     self.trigger_draft = self.scope.trigger.clone();
-                    self.scope.save();
+                    self.persist_scope();
                     self.settings_notice = None;
                     self.apply_trigger_change()
                 } else {
@@ -686,7 +702,7 @@ impl Launcher {
         // A saved font may no longer be installed. Normalize before the
         // pickers are built so they only show working choices.
         if self.settings.use_available_fonts(available_fonts()) {
-            self.settings.save();
+            self.persist_settings();
             util::log("configured fonts are not installed; using available fonts");
         }
 
