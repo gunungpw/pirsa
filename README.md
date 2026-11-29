@@ -212,7 +212,9 @@ waits for redb or the filesystem. A filesystem watcher reconciles events after a
 500 ms debounce. It re-stats changed paths, so Create, Modify, Remove, and the
 platform-specific Rename variants all converge on the same insert/delete logic.
 Events inside excluded and system folders are dropped, so AppData and Program
-Files writes do not keep the indexer busy.
+Files writes do not keep the indexer busy. Renames are reconciled as
+remove + create, so a renamed item starts again at zero frecency; this avoids
+fragile pairing of platform-specific rename events.
 
 The index is a snapshot plus live watcher updates; a full reconciliation happens
 after a scope change or when you press **Rebuild**. Scope edits are saved

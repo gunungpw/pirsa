@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The persisted index is reused until the scope changes or **Rebuild** is
   pressed. Scope changes still require a restart.
 - File and folder results share one ranked list; folders record usage like
-  files.
+  files. Renames are treated as remove + create, so they reset frecency.
 
 ### Fixed
 
