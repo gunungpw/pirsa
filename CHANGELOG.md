@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   results are native Numbat values and errors.
 - A **Calculator key** setting with Alt+C (default), Ctrl+Alt+C, Alt+K,
   Ctrl+Alt+K, and Disabled.
+- cargo-nextest CI coverage with `.config/nextest.toml`; doctests run as a
+  separate `cargo test --doc` step.
 
 ### Changed
 
@@ -54,7 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   into redb once and the old file is removed; the old `index.db` is no longer
   read and can be deleted.
 - The legacy binary folder index and the folder-only result model.
-- `deny.toml`; cargo-deny configuration is no longer part of the repository.
+- `deny.toml`; cargo-deny configuration and its CI job are no longer part of
+  the repository.
 - The hand-written expression parser and length-unit table from
   `crates/core/src/calc.rs`. Numbat's native syntax is used in calculator mode:
   `log` is natural log, `log10` is base 10, and `1"`/`1'` are not aliases.

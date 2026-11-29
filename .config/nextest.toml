@@ -1,0 +1,14 @@
+# cargo-nextest configuration.
+#
+# Install the runner with:
+#   cargo install cargo-nextest --locked
+#
+# Run the suite with:
+#   cargo nextest run --workspace
+
+[profile.default]
+# Show every failing test instead of stopping at the first one.
+fail-fast = false
+
+# Do not let a hung test hold the CI job forever.
+slow-timeout = { period = "120s", terminate-after = 2 }

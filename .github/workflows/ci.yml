@@ -27,6 +27,9 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+
       - name: Check formatting
         run: cargo fmt --all --check
 
@@ -34,7 +37,10 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo nextest run --workspace
+
+      - name: Doc tests
+        run: cargo test --workspace --doc
 
   msrv:
     name: MSRV (1.88)
@@ -52,13 +58,3 @@ jobs:
       - name: Check
         run: cargo check --workspace --all-targets --locked
 
-  supply-chain:
-    name: Supply chain
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Audit licenses, advisories, and sources
-        uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check

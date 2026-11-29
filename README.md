@@ -104,9 +104,22 @@ for the configured global hotkey (Alt+Space by default).
 
 ### Testing
 
+Tests run with [cargo-nextest](https://nexte.st/). Install it once:
+
 ```powershell
-cargo test --workspace
+cargo install cargo-nextest --locked
 ```
+
+Then run the suite from the repository root:
+
+```powershell
+cargo nextest run --workspace
+cargo test --workspace --doc
+```
+
+Nextest runs each test binary in parallel and stops slow tests after a timeout;
+the repository settings live in `.config/nextest.toml`. Doctests are run
+separately with `cargo test --doc`, because nextest does not execute them.
 
 `pirsa-ui` uses the `iced_tester` dev-dependency to exercise the launcher and
 settings views headlessly. GUI tests must not launch the app or use screenshots.
@@ -468,7 +481,8 @@ src/
   main.rs              iced daemon bootstrap
   app.rs               launcher state, settings window, query modes, view state
   bin/pirsa-cli.rs     index, usage, and root maintenance
-.github/workflows/ci.yml     fmt, clippy, and tests
+.config/nextest.toml        nextest timeout and failure-reporting policy
+.github/workflows/ci.yml     fmt, clippy, nextest, and doctests
 assets/
   andrsrxn--app-window.svg  source window glyph
   material-symbols--folder.rgba  folder result icon (24x24 RGBA)
