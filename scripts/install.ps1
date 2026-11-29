@@ -24,8 +24,10 @@ if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
 }
 
 $source = Join-Path $root 'target\release\pirsa.exe'
+$cliSource = Join-Path $root 'target\release\pirsa-cli.exe'
 $destination = Join-Path $localAppData 'Programs\Pirsa'
 $target = Join-Path $destination 'pirsa.exe'
+$cliTarget = Join-Path $destination 'pirsa-cli.exe'
 $processName = 'pirsa'
 $quitEventName = 'Local\Pirsa.Quit.v1'
 $eventModifyState = 0x0002
@@ -195,24 +197,35 @@ try {
         throw "Build succeeded but $source was not produced."
     }
 
+    if (-not (Test-Path -LiteralPath $cliSource -PathType Leaf)) {
+        throw "Build succeeded but $cliSource was not produced."
+    }
+
     Initialize-NativeMethods | Out-Null
     Stop-PirsaInstances
 
     New-Item -ItemType Directory -Force -Path $destination | Out-Null
 
-    for ($attempt = 1; $attempt -le 5; $attempt++) {
-        try {
-            Copy-Item -LiteralPath $source -Destination $target -Force -ErrorAction Stop
-            break
-        }
-        catch {
-            if ($attempt -eq 5) {
-                throw "Could not replace ${target}: $($_.Exception.Message)"
-            }
+    $copies = @(
+        [pscustomobject]@{ From = $source; To = $target },
+        [pscustomobject]@{ From = $cliSource; To = $cliTarget }
+    )
 
-            # A virus scanner or a process still releasing its image can hold
-            # the file for a moment; retry briefly before giving up.
-            Start-Sleep -Milliseconds 300
+    foreach ($copy in $copies) {
+        for ($attempt = 1; $attempt -le 5; $attempt++) {
+            try {
+                Copy-Item -LiteralPath $copy.From -Destination $copy.To -Force -ErrorAction Stop
+                break
+            }
+            catch {
+                if ($attempt -eq 5) {
+                    throw "Could not replace $($copy.To): $($_.Exception.Message)"
+                }
+
+                # A virus scanner or a process still releasing its image can hold
+                # the file for a moment; retry briefly before giving up.
+                Start-Sleep -Milliseconds 300
+            }
         }
     }
 

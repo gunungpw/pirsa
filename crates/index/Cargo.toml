@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Durable Turso file index and instant search for Pirsa"
+description = "Durable redb file index and nucleo search for Pirsa"
 
 [lib]
 name = "pirsa_index"
@@ -12,9 +12,14 @@ path = "src/lib.rs"
 
 [dependencies]
 pirsa-core.workspace = true
+anyhow.workspace = true
+bincode.workspace = true
+ignore.workspace = true
+nucleo-matcher.workspace = true
 notify = "8"
+redb.workspace = true
+serde.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
-turso = "=0.9.0-pre.6"
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true

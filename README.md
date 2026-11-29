@@ -20,18 +20,19 @@ Press **Alt+Space** (the default) anywhere to open it, type a few letters, press
   shortcuts.
 - **Fuzzy matching** — prefix, substring, word-boundary, acronym (`vsc` →
   Visual Studio Code) and subsequence matches, ranked sensibly.
-- **Frequently used first** — apps you launch most often rise to the top of the
-  list and win close search ties. The history is saved to
-  `%LOCALAPPDATA%\Pirsa\usage.txt`.
+- **Frequently used first** — apps and files you launch most often rise to the
+  top of the list and win close search ties. Frecency is stored in the same
+  durable redb index as the file paths.
 - **Calculator** — type `2 * (3 + 4)` or `sqrt(16)` and the answer appears above
   the app list. Press Enter to copy it.
 - **Unit conversion** — type `1 inch` to see it converted to millimetres,
   centimetres, metres, feet, yards, miles and kilometres, or use
   `1 inch to cm` for a single target.
 - **File search** — prefix a query with the trigger (default `:`) to search
-  files and folders across the indexed drives, e.g. `:report`. The index is a
-  durable Turso database, ranked by match quality and usage history, and is
-  built in the background. Enter opens the selected file or folder.
+  files and folders across the indexed drives, e.g. `:report`. Paths are
+  matched with nucleo and ranked by match quality plus frecency. The durable
+  redb index is built in the background. Enter opens the selected file or
+  folder.
 - **Real application icons** — every row shows the app's actual Windows icon,
   read from the shell for Start Menu shortcuts, with a colored initial tile only
   as a fallback. Icons are cached on disk, so later launches only ask the shell
@@ -170,7 +171,8 @@ reports    apps whose name matches
 
 The trigger can be changed in **Settings → File search** to `>`, `::`, or any
 other short token (1–8 characters, no spaces or `=`). A plain query never
-touches the file index, and a bare trigger shows a prompt.
+touches the file index. A bare trigger lists the most-used and most-recent
+items, so pressing `:` is also a quick “open recent” view.
 
 File rows show the name and the last two folders of the path, and are marked
 **File** or **Folder** on the right. **Enter** (or a click) opens the selected
@@ -197,23 +199,103 @@ Exclusions always win over includes and drives, nested roots are deduplicated
 
 ### How it stays fast
 
-The durable index is a Turso database at
-`%LOCALAPPDATA%\Pirsa\index.db`. On first run, or after the scope changes and
-Pirsa restarts, the walker scans the roots on a dedicated background thread in
-batched transactions. The FTS index uses Turso's ngram tokenizer, and its
-segments are optimized after the initial load. While a scan is running, the
-launcher still reads the last committed rows; searches never wait for the scan.
+The durable index is a redb database at
+`%LOCALAPPDATA%\Pirsa\index.redb`. On first run, or after the scope changes
+and Pirsa restarts, the walker scans the roots on a background thread in
+batched transactions. The scan uses the `ignore` walker, so `.gitignore`,
+hidden entries, explicit exclusions, and Windows system folders are handled
+consistently.
 
-A filesystem watcher keeps the index current while Pirsa runs. An empty query
-searches nothing. Typing pauses are debounced, and a newer query always wins
-over an older result.
+At startup the file paths are loaded into an in-memory snapshot. Searches run
+against the snapshot on a worker thread with `nucleo-matcher`; the UI never
+waits for redb or the filesystem. A filesystem watcher reconciles events after a
+500 ms debounce. It re-stats changed paths, so Create, Modify, Remove, and the
+platform-specific Rename variants all converge on the same insert/delete logic.
+Events inside excluded and system folders are dropped, so AppData and Program
+Files writes do not keep the indexer busy.
 
 The index is a snapshot plus live watcher updates; a full reconciliation happens
-after a scope change or when you press **Rebuild**. The watcher ignores events
-inside excluded and system folders, so AppData and Program Files writes do not
-keep the indexer busy. Scope edits are saved immediately but the running index
-keeps its old roots until Pirsa restarts; the settings window shows that
-reminder, and **Rebuild** uses the scope the running index loaded.
+after a scope change or when you press **Rebuild**. Scope edits are saved
+immediately but the running index keeps its old roots until Pirsa restarts; the
+settings window shows that reminder, and **Rebuild** uses the scope the running
+index loaded.
+
+### Frecency ranking
+
+Frecency combines how often and how recently an item was launched:
+
+```text
+raw   = ln(1 + launch_count) * 0.5 ^ (age / half_life)
+norm  = clamp(raw / 5.0, 0, 1)
+boost = norm * freq_boost * 10_000 ranking points
+```
+
+The boost is additive and sits inside a match tier. Tiers are a million points
+apart and the maximum boost is 5,000 points, so an exact match always beats a
+weaker match even if the weaker one is launched constantly. Apps and files use
+the same usage table and the same formula.
+
+For an empty file query, items are ordered by raw frecency first and then by
+modification time, so the list is useful even before anything has been launched.
+The empty-query list is capped by `empty-query-top-n`.
+
+The tunables live in `%LOCALAPPDATA%\Pirsa\search.txt`:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `frecency-half-life-days` | `30` | Time for the recency factor to halve |
+| `frecency-boost` | `0.5` | Maximum additive boost; 0.5 means up to 5,000 points |
+| `empty-query-top-n` | `20` | Number of items shown for an empty file query |
+
+The saturation constant is fixed at `5.0` (about 150 launches “today”). These
+are ranking-only settings: changing them does not rebuild the index.
+
+### Usage migration
+
+Older versions stored app history in `%LOCALAPPDATA%\Pirsa\usage.txt`. On the
+first start after upgrading, Pirsa imports those rows into redb (as
+`app:<search key>`), then removes the old file. The previous Turso
+`index.db` is no longer read; you can delete it to reclaim its disk space. The
+new index is `index.redb`.
+
+### Command-line maintenance
+
+The GUI binary has no console. A separate console binary, `pirsa-cli.exe`, is
+installed next to it:
+
+```text
+pirsa-cli --reindex             rebuild the file index (close Pirsa first)
+pirsa-cli --top-usage [N]       show the N highest-frecency items
+pirsa-cli --reset-usage [--yes] clear launch history, keep the index
+pirsa-cli --add-root <PATH>     add an extra root; restart Pirsa to apply
+pirsa-cli --remove-root <PATH>  remove an extra root; restart Pirsa to apply
+pirsa-cli --list-roots          show the effective roots
+```
+
+redb holds a write lock, so `--reindex`, `--top-usage`, and
+`--reset-usage` need Pirsa to be closed. Root edits go through `search.txt`
+and take effect on the next start. `--reset-usage` asks for confirmation in a
+terminal; pass `--yes` in scripts.
+
+### On-disk data
+
+`%LOCALAPPDATA%\Pirsa\index.redb` contains three redb tables:
+
+- `entries` — key `file:<normalized path>`, value bincode `EntryMeta`
+  (display path, name, is_dir, mtime, size, indexed_at)
+- `usage` — key `app:<search key>` or `file:<normalized path>`, value bincode
+  `UsageStats` (launch count, first seen, last used)
+- `meta` — schema version, scope fingerprint, completion flag, roots, and
+  last full scan
+
+Paths are keyed in lower case with backslash separators so Windows
+case-insensitive paths cannot create duplicate entries. The display spelling is
+stored in the value. A directory removal deletes its descendants by key prefix.
+
+To clear the whole index, close Pirsa and delete `index.redb`; the next start
+rebuilds it. To clear only launch history, use `pirsa-cli --reset-usage`.
+redb reuses free pages after deletes but does not necessarily shrink the file;
+delete the index for a compact rebuild.
 
 ## Calculator and unit conversion
 
@@ -259,9 +341,10 @@ category on the right — and you can change:
   Ctrl+Alt+P. The new hotkey is registered immediately. If Windows rejects it
   because another app already owns it, the previous hotkey stays active.
 - **File search** — trigger, scope, drives, extra folders, exclusions, depth,
-  and hidden-entry handling, plus the Turso index state and a **Rebuild**
+  and hidden-entry handling, plus the redb index state and a **Rebuild**
   button.
-  These persist in `%LOCALAPPDATA%\Pirsa\search.txt`.
+  These persist in `%LOCALAPPDATA%\Pirsa\search.txt`. The frecency tunables are
+  in the same file and documented below.
 
 There is deliberately **no “follow system”** theme option. Changes apply to both
 windows immediately and are saved to
@@ -308,17 +391,18 @@ crates/
       calc.rs          safe expression parser and length-unit conversion
       folders.rs       file-search trigger parsing and path labels
       results.rs       result row model
-      search_scope.rs  drives/includes/excludes/depth, `search.txt` persistence
-      search.rs        fuzzy ranking with unit tests
+      search_scope.rs  drives/includes/excludes/depth/frecency, `search.txt`
+      search.rs        nucleo app search with frecency
+      frecency.rs      usage stats, decay, normalization, boost
       settings.rs      font/theme/hotkey choices and persistent settings
-      usage.rs         persistent launch history
       util.rs          normalization, SearchText, noise filter, logging
-  index/               Turso file index (background scan and live search)
+  index/               redb + nucleo file index (background scan and live search)
     src/
-      db.rs            schema/migrations, FTS queries, usage, ranking
-      indexer.rs       recursive walker, batched writes, filesystem watcher
-      rank.rs          match-quality tiers and capped frecency
-      service.rs       worker thread, runtime, and the UI's async handle
+      schema.rs        redb tables, EntryMeta/UsageStats, migrations
+      search.rs        in-memory nucleo snapshot, tiers, empty-query list
+      walker.rs        ignore-based scan, system/exclusion filters
+      watcher.rs       notify setup and event filtering
+      service.rs       writer thread, debounce, usage, async handle
   platform/            Windows-specific integration (no iced)
     src/
       lib.rs           startup, shared request flags, platform re-exports
@@ -340,8 +424,8 @@ crates/
 src/
   main.rs              iced daemon bootstrap
   app.rs               launcher state, settings window, query modes, view state
-crates/core/benches/rank.rs  criterion benchmark for the search ranking
-.github/workflows/ci.yml     fmt, clippy, tests, and benchmark build
+  bin/pirsa-cli.rs     index, usage, and root maintenance
+.github/workflows/ci.yml     fmt, clippy, and tests
 assets/
   andrsrxn--app-window.svg  source window glyph
   material-symbols--folder.rgba  folder result icon (24x24 RGBA)

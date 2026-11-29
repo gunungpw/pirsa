@@ -9,44 +9,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- A durable Turso-backed file and folder index in `crates/index`, stored at
-  `%LOCALAPPDATA%\Pirsa\index.db`. It indexes files and folders from the
-  configured scope (fixed drives by default), uses Turso's ngram FTS index,
-  ranks by match quality and frecency, and updates from a background watcher.
-- File results in trigger mode, with **File**/**Folder** labels and usage
-  recording when an item is opened.
+- A durable redb file and folder index in `crates/index`, stored at
+  `%LOCALAPPDATA%\Pirsa\index.redb`. Paths are keyed by a normalized Windows
+  path and loaded into an in-memory nucleo snapshot for search.
+- Frecency is stored in the same redb database for both apps and files:
+  `ln(1 + launches)` with a configurable half-life, a bounded additive boost,
+  and an empty-query list ordered by raw frecency then mtime.
+- `pirsa-cli.exe` with `--reindex`, `--top-usage`, `--reset-usage`,
+  `--add-root`, `--remove-root`, and `--list-roots`.
+- A bare `:` trigger lists the most-used and most-recent files.
 
 ### Changed
 
-- The `:` trigger now searches the Turso file index rather than the legacy
-  binary folder index. The default scope is all fixed drives; profile-only and
-  selected-drive scopes remain available.
-- Index scope changes take effect after restarting Pirsa. Until then the
-  settings window says a restart is pending, and **Rebuild** rescans the scope
-  the running index already loaded rather than pretending the new one is live.
-- File-mode rows now share one ranked list, so files and folders interleave by
-  match quality and a folder launch records usage just like a file launch.
-- Index writes run below normal priority, and a very large scan is capped at
-  2,000,000 entries so a pathological volume cannot fill the disk.
+- File search moved from Turso FTS to redb plus nucleo. App search also uses
+  nucleo and the same frecency table instead of `usage.txt`.
+- The index uses the `ignore` walker for `.gitignore`, hidden entries,
+  exclusions, and system folders, with a 500 ms watcher debounce.
+- The persisted index is reused until the scope changes or **Rebuild** is
+  pressed. Scope changes still require a restart.
+- File and folder results share one ranked list; folders record usage like
+  files.
 
 ### Fixed
 
-- Filesystem events inside excluded or system folders (AppData, Program Files,
-  Windows, excluded project folders) no longer enter the index. The watcher
-  delivered complete leaf paths, so the old leaf-name check let those writes
-  through and kept the indexer running at idle.
-- A persisted complete index is reused until the scope changes or the user
-  presses **Rebuild**. The previous six-hour full rescan could peg a core for
-  many minutes while Pirsa was idle.
-- The first start after this fix rebuilds once to remove entries that earlier
-  watcher events added from excluded folders.
+- Watcher events inside excluded or system folders (AppData, Program Files,
+  Windows, excluded projects) are filtered by full path, so they no longer keep
+  the indexer busy at idle.
+- Removing or renaming a directory deletes its indexed descendants by key
+  prefix; case-only path changes do not create duplicates.
+- The previous six-hour full rescan was removed.
 
 ### Removed
 
-- The legacy binary folder index (`folders.index`) and its bounded live
-  filesystem walk. File search now reads only the Turso index.
-- The folder-only result row and in-memory folder ranker; the Turso query ranker
-  replaces them.
+- Turso, the ngram/FTS index, and `usage.txt`. Existing app usage is imported
+  into redb once and the old file is removed; the old `index.db` is no longer
+  read and can be deleted.
+- The legacy binary folder index and the folder-only result model.
 
 ## [0.14.0] - 2026-11-28
 

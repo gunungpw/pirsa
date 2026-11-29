@@ -169,7 +169,7 @@ impl DriveMode {
 }
 
 /// A configured file-search scope.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SearchScope {
     /// Prefix that makes a query search files and folders instead of apps.
     pub trigger: String,
@@ -181,6 +181,12 @@ pub struct SearchScope {
     pub depth: usize,
     pub max_results: usize,
     pub include_hidden: bool,
+    /// Frecency half-life in days. Ranking-only; changing it does not rebuild.
+    pub frecency_half_life_days: f64,
+    /// Scale for the additive frecency boost (0.5 means up to 5,000 points).
+    pub frecency_boost: f64,
+    /// Items shown for an empty file query.
+    pub empty_query_top_n: usize,
 }
 
 impl Default for SearchScope {
@@ -193,6 +199,9 @@ impl Default for SearchScope {
             depth: DEFAULT_DEPTH,
             max_results: DEFAULT_RESULTS,
             include_hidden: false,
+            frecency_half_life_days: 30.0,
+            frecency_boost: 0.5,
+            empty_query_top_n: 20,
         }
     }
 }
@@ -429,6 +438,25 @@ impl SearchScope {
                     }
                 }
                 "include-hidden" => scope.include_hidden = value.eq_ignore_ascii_case("true"),
+                "frecency-half-life-days" => {
+                    if let Ok(days) = value.parse::<f64>()
+                        && days > 0.0
+                    {
+                        scope.frecency_half_life_days = days.clamp(0.01, 3_650.0);
+                    }
+                }
+                "frecency-boost" => {
+                    if let Ok(boost) = value.parse::<f64>()
+                        && boost >= 0.0
+                    {
+                        scope.frecency_boost = boost.clamp(0.0, 10.0);
+                    }
+                }
+                "empty-query-top-n" => {
+                    if let Ok(count) = value.parse::<usize>() {
+                        scope.empty_query_top_n = count.clamp(1, 500);
+                    }
+                }
                 _ => {}
             }
         }
@@ -464,6 +492,12 @@ impl SearchScope {
         body.push_str(&format!("depth={}\n", self.depth));
         body.push_str(&format!("max-results={}\n", self.max_results));
         body.push_str(&format!("include-hidden={}\n", self.include_hidden));
+        body.push_str(&format!(
+            "frecency-half-life-days={}\n",
+            self.frecency_half_life_days
+        ));
+        body.push_str(&format!("frecency-boost={}\n", self.frecency_boost));
+        body.push_str(&format!("empty-query-top-n={}\n", self.empty_query_top_n));
 
         body
     }
@@ -767,6 +801,9 @@ mod tests {
         scope.set_depth(9);
         scope.set_max_results(12);
         scope.include_hidden = true;
+        scope.frecency_half_life_days = 45.0;
+        scope.frecency_boost = 0.75;
+        scope.empty_query_top_n = 30;
 
         let parsed = SearchScope::parse(&scope.render());
 
@@ -783,6 +820,9 @@ mod tests {
         assert_eq!(scope.drives, DriveMode::Fixed);
         assert_eq!(scope.depth, DEFAULT_DEPTH);
         assert_eq!(scope.max_results, MAX_RESULTS);
+        assert_eq!(scope.frecency_half_life_days, 30.0);
+        assert_eq!(scope.frecency_boost, 0.5);
+        assert_eq!(scope.empty_query_top_n, 20);
         assert!(scope.include.is_empty());
         // No exclusion line survived, so the defaults come back.
         assert_eq!(scope.exclude, default_excludes());

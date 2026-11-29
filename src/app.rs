@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
 use iced::futures::{StreamExt, stream};
@@ -14,11 +14,11 @@ use iced::{Event, Subscription, Task, Theme, window};
 
 use pirsa_core::calc::{self, CalcResult};
 use pirsa_core::folders;
+use pirsa_core::frecency::{FrecencyConfig, UsageStats};
 use pirsa_core::results::ResultRow;
 use pirsa_core::search;
 use pirsa_core::search_scope::{DriveDetails, DriveInfo, DriveMode, IndexStatus, SearchScope};
 use pirsa_core::settings::{FontChoice, HotkeyChoice, Settings, ThemeChoice};
-use pirsa_core::usage::Usage;
 use pirsa_core::util;
 use pirsa_core::{AppEntry, FileEntry, HotkeyStatus, Icon, ScanResult};
 use pirsa_index::IndexHandle;
@@ -34,13 +34,15 @@ pub struct Launcher {
     pub(crate) rows: Vec<ResultRow>,
     /// Optional calculator/unit-conversion result for the current query.
     pub(crate) calc: Option<CalcResult>,
-    /// Launch history: how often each app was opened, used for ordering.
-    pub(crate) usage: Usage,
+    /// Shared launch history for apps and files. The index persists it in redb.
+    pub(crate) usage: Arc<RwLock<HashMap<String, UsageStats>>>,
+    /// Frecency tunables for app and file ranking.
+    pub(crate) frecency: FrecencyConfig,
     /// Real application icons, keyed by display name.
     pub(crate) icons: HashMap<String, Handle>,
     /// File and folder entries from the index, indexed by [`ResultRow::File`].
     pub(crate) files: Vec<FileEntry>,
-    /// Durable Turso file index, if it started.
+    /// Durable redb file index, if it started.
     pub(crate) file_index: Option<IndexHandle>,
     /// Scope fingerprint the running index was built with.
     pub(crate) index_fingerprint: u64,
@@ -100,7 +102,7 @@ pub enum Message {
         choice: HotkeyChoice,
         status: HotkeyStatus,
     },
-    /// Result of a Turso file-index search for the current query.
+    /// Result of a redb file-index search for the current query.
     FileSearchComplete {
         generation: u64,
         files: Vec<FileEntry>,
@@ -126,7 +128,15 @@ impl Launcher {
         // Keep the index out of the install directory at all costs: without
         // LOCALAPPDATA there is no durable per-user location to write to.
         let file_index = util::data_directory()
-            .map(|directory| pirsa_index::start(directory.join("index.db"), index_config));
+            .map(|directory| pirsa_index::start(directory.join("index.redb"), index_config));
+        if let Some(index) = &file_index {
+            migrate_usage(index);
+        }
+        let usage = file_index.as_ref().map_or_else(
+            || Arc::new(RwLock::new(HashMap::new())),
+            IndexHandle::usage_map,
+        );
+        let frecency = FrecencyConfig::from_scope(&scope);
         let index_status = file_index
             .as_ref()
             .map_or_else(IndexStatus::default, IndexHandle::status);
@@ -134,7 +144,8 @@ impl Launcher {
             apps: Vec::new(),
             rows: Vec::new(),
             calc: None,
-            usage: Usage::load(),
+            usage,
+            frecency,
             icons: HashMap::new(),
             files: Vec::new(),
             file_index,
@@ -244,7 +255,16 @@ impl Launcher {
                     .file_index
                     .as_ref()
                     .map_or_else(IndexStatus::default, IndexHandle::status);
-                self.start_index_tick()
+
+                let refresh = if self.index_status.building {
+                    folders::folder_term(&self.query, &self.scope.trigger)
+                        .map(str::to_owned)
+                        .map_or_else(Task::none, |term| self.search_files(term))
+                } else {
+                    Task::none()
+                };
+
+                Task::batch([refresh, self.start_index_tick()])
             }
             Message::WindowReady(id, hwnd) => {
                 self.window_id = Some(id);
@@ -309,11 +329,6 @@ impl Launcher {
             self.calc = None;
             self.cancel_file_search();
             self.selected = 0;
-
-            if term.is_empty() {
-                return Task::none();
-            }
-
             self.search_files(term)
         } else {
             self.calc = calc::evaluate(&self.query);
@@ -349,7 +364,7 @@ impl Launcher {
 
         Task::perform(
             async move {
-                // Short debounce; Turso answers from the FTS/B-tree index.
+                // Short debounce; the in-memory snapshot answers without disk I/O.
                 tokio::time::sleep(Duration::from_millis(40)).await;
                 index.search(term, 200).await
             },
@@ -398,7 +413,9 @@ impl Launcher {
     fn scope_changed(&mut self) -> Task<Message> {
         self.scope.save();
         self.drives = platform::drives::list();
+        self.frecency = FrecencyConfig::from_scope(&self.scope);
         self.cancel_file_search();
+        self.recompute();
         self.settings_notice = self.scope_dirty().then(|| SCOPE_RESTART_NOTICE.to_owned());
         self.index_status = self
             .file_index
@@ -415,6 +432,10 @@ impl Launcher {
         let term = folders::folder_term(&self.query, &self.scope.trigger)
             .filter(|term| !term.is_empty())
             .map(str::to_owned);
+
+        if term.is_none() {
+            self.recompute();
+        }
 
         term.map_or_else(Task::none, |term| self.search_files(term))
     }
@@ -736,9 +757,11 @@ impl Launcher {
         match platform::launch(app) {
             Ok(()) => {
                 // Remember the launch before hiding so the next visit already
-                // shows this app near the top of the list.
-                self.usage.record(key);
-                self.usage.save();
+                // shows this app near the top of the list. The index updates
+                // the shared map immediately and persists the row in redb.
+                if let Some(index) = &self.file_index {
+                    index.record_launch(pirsa_index::app_item_id(key));
+                }
                 self.hide()
             }
             Err(error) => {
@@ -930,14 +953,31 @@ impl Launcher {
 
     fn recompute(&mut self) {
         if folders::folder_term(&self.query, &self.scope.trigger).is_some() {
-            // File-mode rows come directly from the Turso index.
+            // File-mode rows come directly from the redb snapshot.
             return;
         }
 
-        let apps = search::rank_scores(&self.apps, &self.query, &self.usage);
-        self.rows = apps
+        let usage = self
+            .usage
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let hits = search::rank_apps(
+            &self.apps,
+            &self.query,
+            &usage,
+            &self.frecency,
+            self.result_limit(),
+        );
+        drop(usage);
+
+        self.rows = hits
             .into_iter()
-            .map(|(_, index)| ResultRow::App(index))
+            .filter_map(|hit| {
+                self.apps
+                    .iter()
+                    .position(|app| app.search_key() == hit.key)
+                    .map(ResultRow::App)
+            })
             .collect();
 
         let selectable = self.selectable_count();
@@ -947,7 +987,7 @@ impl Launcher {
         }
     }
 
-    /// Builds file and folder rows from the Turso index, preserving its
+    /// Builds file and folder rows from the redb snapshot, preserving its
     /// ranking. Both kinds share one list so a folder launch records usage just
     /// like a file launch.
     fn apply_file_hits(&mut self, hits: Vec<FileEntry>) {
@@ -1091,6 +1131,73 @@ fn available_fonts() -> &'static [FontChoice] {
 
         fonts
     })
+}
+
+fn parse_usage(contents: &str) -> Vec<(String, UsageStats)> {
+    let mut rows = Vec::new();
+
+    for line in contents.lines() {
+        let line = line.trim();
+
+        if line.is_empty() || line.starts_with('#') || line.starts_with("version=") {
+            continue;
+        }
+
+        let mut fields = line.splitn(3, '\t');
+        let (Some(launches), Some(last_used), Some(key)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+
+        let (Ok(launches), Ok(last_used)) = (
+            launches.trim().parse::<u32>(),
+            last_used.trim().parse::<u64>(),
+        ) else {
+            continue;
+        };
+
+        let key = key.trim();
+        if key.is_empty() {
+            continue;
+        }
+
+        rows.push((
+            pirsa_index::app_item_id(key),
+            UsageStats {
+                launch_count: launches,
+                first_seen: last_used as i64,
+                last_used: last_used as i64,
+            },
+        ));
+    }
+
+    rows
+}
+
+fn migrate_usage(index: &IndexHandle) {
+    let Some(directory) = util::data_directory() else {
+        return;
+    };
+    let path = directory.join("usage.txt");
+    let Ok(contents) = std::fs::read_to_string(&path) else {
+        return;
+    };
+
+    let rows = parse_usage(&contents);
+
+    if !rows.is_empty() {
+        util::log(format!(
+            "imported {} app usage rows from usage.txt",
+            rows.len()
+        ));
+        index.import_usage(rows);
+    }
+
+    match std::fs::remove_file(&path) {
+        Ok(()) => util::log("removed the old usage.txt after import"),
+        Err(error) => util::log(format!("could not remove usage.txt: {error}")),
+    }
 }
 
 mod view;

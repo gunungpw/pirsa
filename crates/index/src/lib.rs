@@ -1,34 +1,17 @@
-//! Durable file and folder index for the launcher.
+//! Durable redb file index with an in-memory nucleo search snapshot.
 //!
-//! Turso stores the metadata and the Tantivy-backed FTS index. The indexer runs
-//! on its own thread/runtime so scanning and writes never block iced.
+//! One background worker owns redb writes. File search runs against a
+//! read-only in-memory snapshot, so the UI never waits for disk or locks.
 
-mod db;
-mod indexer;
-mod rank;
+mod schema;
+mod search;
 mod service;
+mod walker;
+mod watcher;
 
-use std::path::Path;
-
-use pirsa_core::search_scope::{DriveInfo, SearchScope};
+pub use schema::{EntryMeta, app_item_id};
+pub use service::{
+    IndexConfig, IndexHandle, clear_usage, load_entries, load_usage, open_database, reindex, start,
+};
 
 pub use pirsa_core::FileEntry;
-pub use service::{IndexConfig, IndexHandle, start};
-
-pub(crate) fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs() as i64)
-}
-
-impl IndexConfig {
-    /// Builds the index configuration from the user's folder-search scope.
-    #[must_use]
-    pub fn from_scope(scope: &SearchScope, profile: &Path, drives: &[DriveInfo]) -> Self {
-        Self {
-            roots: scope.roots(profile, drives),
-            scope: scope.clone(),
-            fingerprint: scope.fingerprint(),
-        }
-    }
-}

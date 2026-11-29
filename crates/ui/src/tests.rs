@@ -207,6 +207,31 @@ fn file_mode_uses_the_files_label() {
 }
 
 #[test]
+fn a_bare_trigger_labels_the_recent_list() {
+    let apps = [];
+    let rows = [ResultRow::File(0)];
+    let icons = HashMap::new();
+    let theme = Theme::Dark;
+    let files = [FileEntry::new(
+        PathBuf::from("C:\\Users\\me\\Documents\\annual-report.txt"),
+        "annual-report.txt".to_owned(),
+        false,
+        12,
+        0,
+        "file:c:\\users\\me\\documents\\annual-report.txt".to_owned(),
+    )];
+
+    let mut state = app_state(&apps, &rows, &icons, &theme);
+    state.files = &files;
+    state.query = ":";
+
+    let mut ui = iced_tester::test::simulator(view(state));
+
+    assert!(ui.find("1 RECENT").is_ok());
+    assert!(ui.find("annual-report.txt").is_ok());
+}
+
+#[test]
 fn a_bare_trigger_shows_the_file_hint() {
     let apps = [];
     let rows = [];

@@ -1,14 +1,18 @@
 //! Headless tests for the launcher state machine.
 
 use super::*;
+use std::sync::{Arc, RwLock};
+
 use pirsa_core::LaunchTarget;
+use pirsa_core::frecency::FrecencyConfig;
 
 fn launcher_with_results(count: usize) -> Launcher {
     Launcher {
         apps: Vec::new(),
         rows: (0..count).map(ResultRow::App).collect(),
         calc: None,
-        usage: Usage::default(),
+        usage: Arc::new(RwLock::new(HashMap::new())),
+        frecency: FrecencyConfig::default(),
         icons: HashMap::new(),
         files: Vec::new(),
         file_index: None,
@@ -393,4 +397,19 @@ fn exclusion_rules_are_added_and_removed() {
     )));
 
     assert!(!launcher.scope.exclude.contains(&"scratch".to_owned()));
+}
+
+#[test]
+fn legacy_usage_is_migrated_to_app_item_ids() {
+    let rows = parse_usage(
+        "version=1\n# Pirsa usage history\n3\t100\tnotepad\n8\t200\tvisual studio code\nbroken\n",
+    );
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].0, "app:notepad");
+    assert_eq!(rows[0].1.launch_count, 3);
+    assert_eq!(rows[0].1.first_seen, 100);
+    assert_eq!(rows[0].1.last_used, 100);
+    assert_eq!(rows[1].0, "app:visual studio code");
+    assert_eq!(rows[1].1.launch_count, 8);
 }

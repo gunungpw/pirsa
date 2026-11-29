@@ -169,7 +169,8 @@ fn section_label(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, 
 
     let count = if file_mode {
         match folder_term {
-            Some("") => "TYPE TO SEARCH".to_owned(),
+            Some("") if app.rows.is_empty() => "TYPE TO SEARCH".to_owned(),
+            Some("") => format!("{} RECENT", app.rows.len()),
             _ => format!("{} FOUND", app.rows.len()),
         }
     } else if indexing {
