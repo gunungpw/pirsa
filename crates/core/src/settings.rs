@@ -1,14 +1,9 @@
 //! Persistent appearance settings.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::util;
-
-/// File name inside the launcher's data directory.
-const FILE_NAME: &str = "settings.txt";
-/// Schema version written to the file header.
-const VERSION: u32 = 1;
+use toml::{Table, Value};
 
 /// A font offered by the settings window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -396,19 +391,118 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Loads settings from `%LOCALAPPDATA%\Pirsa\settings.txt`.
+    /// Loads settings from the shared TOML configuration file.
     #[must_use]
     pub fn load() -> Self {
-        Self::load_from(&settings_path())
+        crate::config::load_settings()
     }
 
-    /// Loads settings from an explicit path.
+    /// Loads settings from an explicit TOML path.
     #[must_use]
     pub fn load_from(path: &Path) -> Self {
-        let Ok(contents) = std::fs::read_to_string(path) else {
-            return Self::default();
-        };
+        crate::config::load_settings_from(path)
+    }
 
+    /// Persists settings to the shared TOML configuration file.
+    pub fn save(&self) {
+        // Unit tests share the real user data directory; never overwrite the
+        // installed launcher's settings from a test run.
+        if cfg!(test) {
+            return;
+        }
+
+        crate::config::save_settings(self);
+    }
+
+    /// Persists settings to an explicit TOML path, merging other sections.
+    pub fn save_to(&self, path: &Path) {
+        crate::config::save_settings_to(path, self);
+    }
+
+    pub(crate) fn from_table(table: &Table) -> Self {
+        let mut settings = Self::default();
+        let mut app_name_font = None;
+        let mut category_font = None;
+
+        if let Some(Value::Table(appearance)) = table.get("appearance") {
+            if let Some(Value::String(value)) = appearance.get("font")
+                && let Some(font) = FontChoice::from_key(value)
+            {
+                settings.font = font;
+            }
+
+            if let Some(Value::String(value)) = appearance.get("app-name-font")
+                && let Some(font) = FontChoice::from_key(value)
+            {
+                app_name_font = Some(font);
+            }
+
+            if let Some(Value::String(value)) = appearance.get("category-font")
+                && let Some(font) = FontChoice::from_key(value)
+            {
+                category_font = Some(font);
+            }
+
+            if let Some(Value::String(value)) = appearance.get("theme")
+                && let Some(theme) = ThemeChoice::from_key(value)
+            {
+                settings.theme = theme;
+            }
+        }
+
+        if let Some(Value::Table(behavior)) = table.get("behavior") {
+            if let Some(Value::String(value)) = behavior.get("hotkey")
+                && let Some(hotkey) = HotkeyChoice::from_key(value)
+            {
+                settings.hotkey = hotkey;
+            }
+
+            if let Some(Value::String(value)) = behavior.get("calculator-hotkey")
+                && let Some(hotkey) = CalculatorHotkey::from_key(value)
+            {
+                settings.calc_hotkey = hotkey;
+            }
+        }
+
+        // Older files only had one font. It applied to everything.
+        settings.app_name_font = app_name_font.unwrap_or(settings.font);
+        settings.category_font = category_font.unwrap_or(settings.font);
+
+        settings
+    }
+
+    pub(crate) fn write_table(&self, table: &mut Table) {
+        let mut appearance = Table::new();
+        let _ = appearance.insert("font".to_owned(), Value::String(self.font.key().to_owned()));
+        let _ = appearance.insert(
+            "app-name-font".to_owned(),
+            Value::String(self.app_name_font.key().to_owned()),
+        );
+        let _ = appearance.insert(
+            "category-font".to_owned(),
+            Value::String(self.category_font.key().to_owned()),
+        );
+        let _ = appearance.insert(
+            "theme".to_owned(),
+            Value::String(self.theme.key().to_owned()),
+        );
+
+        let mut behavior = Table::new();
+        let _ = behavior.insert(
+            "hotkey".to_owned(),
+            Value::String(self.hotkey.key().to_owned()),
+        );
+        let _ = behavior.insert(
+            "calculator-hotkey".to_owned(),
+            Value::String(self.calc_hotkey.key().to_owned()),
+        );
+
+        let _ = table.insert("appearance".to_owned(), Value::Table(appearance));
+        let _ = table.insert("behavior".to_owned(), Value::Table(behavior));
+    }
+
+    /// Parses the old line-based settings.txt format during migration.
+    pub(crate) fn parse_legacy(contents: &str) -> Self {
         let mut settings = Self::default();
         let mut app_name_font = None;
         let mut category_font = None;
@@ -455,51 +549,14 @@ impl Settings {
                         settings.calc_hotkey = hotkey;
                     }
                 }
-                // `version` is reserved for future migrations and unknown keys
-                // are ignored; old files simply lack it.
                 _ => {}
             }
         }
 
-        // Older settings files only had one font. It applied to everything.
         settings.app_name_font = app_name_font.unwrap_or(settings.font);
         settings.category_font = category_font.unwrap_or(settings.font);
 
         settings
-    }
-
-    /// Persists settings to `%LOCALAPPDATA%\Pirsa\settings.txt`.
-    pub fn save(&self) {
-        // Unit tests share the real user data directory; never overwrite the
-        // installed launcher's settings from a test run.
-        if cfg!(test) {
-            return;
-        }
-
-        self.save_to(&settings_path());
-    }
-
-    /// Persists settings to an explicit path, replacing it atomically.
-    pub fn save_to(&self, path: &Path) {
-        let body = format!(
-            "version={VERSION}\nfont={}\napp-name-font={}\ncategory-font={}\ntheme={}\nhotkey={}\ncalc-hotkey={}\n",
-            self.font.key(),
-            self.app_name_font.key(),
-            self.category_font.key(),
-            self.theme.key(),
-            self.hotkey.key(),
-            self.calc_hotkey.key()
-        );
-
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-
-        let temporary = path.with_extension("tmp");
-
-        if let Err(error) = util::write_atomic(&temporary, path, body.as_bytes()) {
-            util::log(format!("could not save settings: {error}"));
-        }
     }
 
     /// Replaces font choices that are not in `available` with the first
@@ -543,16 +600,10 @@ impl Settings {
     }
 }
 
-fn settings_path() -> PathBuf {
-    util::data_directory().map_or_else(
-        || PathBuf::from(FILE_NAME),
-        |directory| directory.join(FILE_NAME),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -560,7 +611,7 @@ mod tests {
     fn temp_path() -> PathBuf {
         let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
         std::env::temp_dir().join(format!(
-            "pirsa-settings-{}-{unique}.txt",
+            "pirsa-settings-{}-{unique}.toml",
             std::process::id()
         ))
     }
@@ -613,47 +664,32 @@ mod tests {
 
     #[test]
     fn legacy_single_font_applies_to_app_and_category() {
-        let path = temp_path();
-        std::fs::write(&path, "font=consolas\ntheme=dark\n").unwrap();
-
-        let settings = Settings::load_from(&path);
+        let settings = Settings::parse_legacy("font=consolas\ntheme=dark\n");
 
         assert_eq!(settings.font, FontChoice::Consolas);
         assert_eq!(settings.app_name_font, FontChoice::Consolas);
         assert_eq!(settings.category_font, FontChoice::Consolas);
         assert_eq!(settings.theme, ThemeChoice::Dark);
         assert_eq!(settings.hotkey, HotkeyChoice::AltSpace);
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn hotkey_accepts_legacy_spellings() {
-        let path = temp_path();
-        std::fs::write(&path, "hotkey=Alt+`\n").unwrap();
-
-        let settings = Settings::load_from(&path);
+        let settings = Settings::parse_legacy("hotkey=Alt+`\n");
 
         assert_eq!(settings.hotkey, HotkeyChoice::AltBacktick);
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn invalid_values_fall_back() {
-        let path = temp_path();
-        std::fs::write(
-            &path,
-            "font=missing\ntheme=system\nhotkey=none\nunknown=value\n",
-        )
-        .unwrap();
-
-        let settings = Settings::load_from(&path);
+        let settings =
+            Settings::parse_legacy("font=missing\ntheme=system\nhotkey=none\nunknown=value\n");
 
         assert_eq!(settings.font, FontChoice::SegoeUi);
         assert_eq!(settings.app_name_font, FontChoice::SegoeUi);
         assert_eq!(settings.category_font, FontChoice::SegoeUi);
         assert_eq!(settings.theme, ThemeChoice::Dark);
         assert_eq!(settings.hotkey, HotkeyChoice::AltSpace);
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]

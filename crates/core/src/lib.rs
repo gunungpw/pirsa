@@ -5,6 +5,7 @@
 //! its own crate so this one stays fast to compile. It intentionally has no
 //! Windows or iced dependencies.
 
+pub(crate) mod config;
 pub mod folders;
 pub mod frecency;
 pub mod model;

@@ -1,17 +1,12 @@
 //! Where file search looks and what it skips.
 //!
-//! The scope is persisted in `%LOCALAPPDATA%\Pirsa\search.txt` as line-based
-//! `key=value` pairs, matching the launcher's other configuration files. The
-//! default scope is exactly the launcher's original behaviour: the user
+//! The scope is stored in the shared `settings.toml` under `[file-search]`.
+//! The default scope is exactly the launcher's original behaviour: the user
 //! profile, six levels deep, with development and shell noise excluded.
 
 use std::path::{Path, PathBuf};
 
-use crate::util;
-
-/// File name inside the launcher's data directory.
-const FILE_NAME: &str = "search.txt";
-const VERSION: u32 = 1;
+use toml::{Table, Value};
 
 pub const MIN_DEPTH: usize = 1;
 pub const MAX_DEPTH: usize = 12;
@@ -144,7 +139,7 @@ impl DriveMode {
         }
     }
 
-    fn from_key(value: &str) -> Option<Self> {
+    pub(crate) fn from_key(value: &str) -> Option<Self> {
         match value.trim() {
             "profile" => Some(Self::Profile),
             "all" => Some(Self::All),
@@ -362,27 +357,170 @@ impl SearchScope {
         hash
     }
 
-    /// Loads the scope from `%LOCALAPPDATA%\Pirsa\search.txt`.
+    /// Loads the scope from the shared TOML configuration file.
     #[must_use]
     pub fn load() -> Self {
-        Self::load_from(&scope_path())
+        crate::config::load_scope()
     }
 
-    /// Loads the scope from an explicit path.
+    /// Loads the scope from an explicit TOML path.
     #[must_use]
     pub fn load_from(path: &Path) -> Self {
-        let Ok(contents) = std::fs::read_to_string(path) else {
-            return Self::default();
-        };
-
-        Self::parse(&contents)
+        crate::config::load_scope_from(path)
     }
 
-    /// Parses the file format. Missing or damaged entries fall back to defaults
-    /// one field at a time.
+    pub(crate) fn from_table(table: &Table) -> Self {
+        let mut scope = Self {
+            // Start with an empty exclusion list so the file's rules replace the
+            // defaults instead of being merged with them.
+            exclude: Vec::new(),
+            ..Self::default()
+        };
+        let mut saw_exclude = false;
+
+        if let Some(Value::Table(search)) = table.get("file-search") {
+            if let Some(Value::String(value)) = search.get("trigger")
+                && let Some(trigger) = normalize_trigger(value)
+            {
+                scope.trigger = trigger;
+            }
+
+            if let Some(Value::String(value)) = search.get("drives")
+                && let Some(mode) = DriveMode::from_key(value)
+            {
+                scope.drives = mode;
+            }
+
+            if let Some(Value::Array(values)) = search.get("include") {
+                for value in values {
+                    if let Value::String(path) = value
+                        && !path.is_empty()
+                    {
+                        scope.include.push(PathBuf::from(path));
+                    }
+                }
+            }
+
+            if let Some(Value::Array(values)) = search.get("exclude") {
+                saw_exclude = true;
+
+                for value in values {
+                    if let Value::String(rule) = value {
+                        let rule = rule.trim().to_lowercase();
+
+                        if !rule.is_empty() && !scope.exclude.contains(&rule) {
+                            scope.exclude.push(rule);
+                        }
+                    }
+                }
+            }
+
+            if let Some(Value::Integer(depth)) = search.get("depth")
+                && let Ok(depth) = usize::try_from(*depth)
+            {
+                scope.set_depth(depth);
+            }
+
+            if let Some(Value::Integer(results)) = search.get("max-results")
+                && let Ok(results) = usize::try_from(*results)
+            {
+                scope.set_max_results(results);
+            }
+
+            if let Some(Value::Boolean(hidden)) = search.get("include-hidden") {
+                scope.include_hidden = *hidden;
+            }
+
+            let days = match search.get("frecency-half-life-days") {
+                Some(Value::Float(days)) => Some(*days),
+                Some(Value::Integer(days)) => Some(*days as f64),
+                _ => None,
+            };
+            if let Some(days) = days
+                && days > 0.0
+            {
+                scope.frecency_half_life_days = days.clamp(0.01, 3_650.0);
+            }
+
+            let boost = match search.get("frecency-boost") {
+                Some(Value::Float(boost)) => Some(*boost),
+                Some(Value::Integer(boost)) => Some(*boost as f64),
+                _ => None,
+            };
+            if let Some(boost) = boost
+                && boost >= 0.0
+            {
+                scope.frecency_boost = boost.clamp(0.0, 10.0);
+            }
+
+            if let Some(Value::Integer(count)) = search.get("empty-query-top-n")
+                && let Ok(count) = usize::try_from(*count)
+            {
+                scope.empty_query_top_n = count.clamp(1, 500);
+            }
+        }
+
+        if !saw_exclude {
+            scope.exclude = default_excludes();
+        }
+
+        scope.include.sort_by_key(|path| path_key(path));
+        scope.exclude.sort();
+
+        scope
+    }
+
+    pub(crate) fn write_table(&self, table: &mut Table) {
+        let mut search = Table::new();
+        let _ = search.insert("trigger".to_owned(), Value::String(self.trigger.clone()));
+        let _ = search.insert("drives".to_owned(), Value::String(self.drives.key()));
+        let _ = search.insert(
+            "include".to_owned(),
+            Value::Array(
+                self.include
+                    .iter()
+                    .map(|path| Value::String(path.to_string_lossy().into_owned()))
+                    .collect(),
+            ),
+        );
+        let _ = search.insert(
+            "exclude".to_owned(),
+            Value::Array(
+                self.exclude
+                    .iter()
+                    .map(|rule| Value::String(rule.clone()))
+                    .collect(),
+            ),
+        );
+        let _ = search.insert("depth".to_owned(), Value::Integer(self.depth as i64));
+        let _ = search.insert(
+            "max-results".to_owned(),
+            Value::Integer(self.max_results as i64),
+        );
+        let _ = search.insert(
+            "include-hidden".to_owned(),
+            Value::Boolean(self.include_hidden),
+        );
+        let _ = search.insert(
+            "frecency-half-life-days".to_owned(),
+            Value::Float(self.frecency_half_life_days),
+        );
+        let _ = search.insert(
+            "frecency-boost".to_owned(),
+            Value::Float(self.frecency_boost),
+        );
+        let _ = search.insert(
+            "empty-query-top-n".to_owned(),
+            Value::Integer(self.empty_query_top_n as i64),
+        );
+
+        let _ = table.insert("file-search".to_owned(), Value::Table(search));
+    }
+
+    /// Parses the old line-based search.txt format during migration.
     #[must_use]
     #[allow(clippy::match_same_arms)] // unknown and ignored keys both fall through by design
-    pub fn parse(contents: &str) -> Self {
+    pub(crate) fn parse_legacy(contents: &str) -> Self {
         let mut scope = Self {
             // Start with an empty exclusion list so the file's rules replace the
             // defaults instead of being merged with them.
@@ -473,36 +611,7 @@ impl SearchScope {
         scope
     }
 
-    /// Renders the current format.
-    #[must_use]
-    pub fn render(&self) -> String {
-        let mut body = String::from("# Pirsa file search scope\n");
-        body.push_str(&format!("version={VERSION}\n"));
-        body.push_str(&format!("trigger={}\n", self.trigger));
-        body.push_str(&format!("drives={}\n", self.drives.key()));
-
-        for path in &self.include {
-            body.push_str(&format!("include={}\n", path.display()));
-        }
-
-        for rule in &self.exclude {
-            body.push_str(&format!("exclude={rule}\n"));
-        }
-
-        body.push_str(&format!("depth={}\n", self.depth));
-        body.push_str(&format!("max-results={}\n", self.max_results));
-        body.push_str(&format!("include-hidden={}\n", self.include_hidden));
-        body.push_str(&format!(
-            "frecency-half-life-days={}\n",
-            self.frecency_half_life_days
-        ));
-        body.push_str(&format!("frecency-boost={}\n", self.frecency_boost));
-        body.push_str(&format!("empty-query-top-n={}\n", self.empty_query_top_n));
-
-        body
-    }
-
-    /// Persists to `%LOCALAPPDATA%\Pirsa\search.txt`.
+    /// Persists to the shared TOML configuration file.
     pub fn save(&self) {
         // Unit tests share the real user data directory; never overwrite the
         // installed launcher's scope from a test run.
@@ -510,24 +619,17 @@ impl SearchScope {
             return;
         }
 
-        self.save_to(&scope_path());
+        crate::config::save_scope(self);
     }
 
+    /// Persists to an explicit TOML path, merging other sections.
     pub fn save_to(&self, path: &Path) {
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-
-        let temporary = path.with_extension("tmp");
-
-        if let Err(error) = util::write_atomic(&temporary, path, self.render().as_bytes()) {
-            util::log(format!("could not save the search scope: {error}"));
-        }
+        crate::config::save_scope_to(path, self);
     }
 }
 
 /// Trims and validates a trigger. None means the value cannot be stored
-/// unambiguously in search.txt or used as a prefix.
+/// unambiguously in settings.toml or used as a prefix.
 fn normalize_trigger(value: &str) -> Option<String> {
     let value = value.trim();
 
@@ -645,13 +747,6 @@ fn glob_match(pattern: &str, text: &str) -> bool {
     pattern_index == pattern.len()
 }
 
-fn scope_path() -> PathBuf {
-    util::data_directory().map_or_else(
-        || PathBuf::from(FILE_NAME),
-        |directory| directory.join(FILE_NAME),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -675,6 +770,12 @@ mod tests {
 
     fn profile() -> PathBuf {
         PathBuf::from("C:\\Users\\me")
+    }
+
+    fn temp_path() -> PathBuf {
+        static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::env::temp_dir().join(format!("pirsa-scope-{}-{unique}.toml", std::process::id()))
     }
 
     #[test]
@@ -805,14 +906,17 @@ mod tests {
         scope.frecency_boost = 0.75;
         scope.empty_query_top_n = 30;
 
-        let parsed = SearchScope::parse(&scope.render());
+        let path = temp_path();
+        scope.save_to(&path);
+        let parsed = SearchScope::load_from(&path);
 
         assert_eq!(parsed, scope);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn damaged_lines_fall_back_per_field() {
-        let scope = SearchScope::parse(
+        let scope = SearchScope::parse_legacy(
             "version=1\ntrigger=bad value\ndrives=selected:\ndepth=oops\nmax-results=999\ninclude=\nexclude=\n",
         );
 

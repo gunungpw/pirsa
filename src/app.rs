@@ -646,7 +646,7 @@ impl Launcher {
         self.settings.save();
     }
 
-    /// Same isolation rule for search.txt.
+    /// Same isolation rule for settings.toml.
     #[allow(clippy::unused_self)]
     fn persist_scope(&self) {
         #[cfg(not(test))]

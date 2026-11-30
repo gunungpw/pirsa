@@ -61,6 +61,7 @@ nucleo-matcher = "0.3"
 numbat = { version = "=1.24.0", default-features = false }
 redb = "2.6"
 serde = { version = "1", features = ["derive", "rc"] }
+toml = "1"
 tokio = { version = "1", default-features = false, features = [
     "rt",
     "sync",

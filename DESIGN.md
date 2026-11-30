@@ -62,7 +62,7 @@ pull Numbat into `pirsa-core`.
 
 1. `main` checks for maintenance arguments. If one is present, Pirsa attaches to
    the invoking console, runs the command, and exits without starting the GUI.
-2. Otherwise it loads `settings.txt`, initialises the global hotkey, and decides
+2. Otherwise it loads `settings.toml`, initialises the global hotkey, and decides
    whether the launcher should start visible.
 3. Local custom fonts are discovered, but only the families already selected in
    settings are read and loaded into iced.
@@ -232,7 +232,7 @@ inside a match tier; tiers are a million points apart, so an exact match cannot
 be defeated by usage.
 
 Apps and files share the same usage table and formula. The tunables live in
-`search.txt`:
+`settings.toml` under `[file-search]`:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -297,20 +297,23 @@ Pirsa stores its state under `%LOCALAPPDATA%\Pirsa`:
 
 | File | Contents |
 | --- | --- |
-| `settings.txt` | Fonts, theme, global hotkey, calculator hotkey |
-| `search.txt` | File-search trigger, scope, drives, includes, exclusions, depth, frecency tunables |
+| `settings.toml` | All user-editable settings: fonts, theme, hotkeys, file-search scope, and frecency tunables |
 | `index.redb` | Durable file entries, usage rows, and index metadata |
 | `icons` | Cached application icons |
-| `window.txt` | Per-monitor window placement |
+| `window.txt` | Runtime placement state, not a user setting |
 | `launcher.log` | Startup, index, and error diagnostics |
 
 Settings changes apply immediately. Scope changes that alter the index are
 saved immediately but require a restart, and the settings window says so.
 
+On the first start after upgrading, the config module reads the legacy
+`settings.txt` and `search.txt`, writes `settings.toml`, and removes the old
+files only after the TOML write succeeds.
+
 Test isolation matters here: the root test binary links `pirsa-core` without
 `cfg(test)`, so the launcher routes settings and scope saves through guards that
 are disabled in test builds. Tests must never overwrite the installed app's
-real `settings.txt` or `search.txt`.
+real `settings.toml`.
 
 ## Maintenance interface
 
@@ -330,7 +333,7 @@ pirsa.exe --list-roots
 The release binary uses the Windows GUI subsystem. A shell that needs to wait
 for completion should use `Start-Process -NoNewWindow -Wait`. redb holds a write
 lock, so index and usage commands require Pirsa to be closed. Root edits change
-`search.txt` and take effect on the next start.
+`settings.toml` and take effect on the next start.
 
 The same operations are exposed in Settings:
 
@@ -379,10 +382,11 @@ crates/
       model.rs         AppEntry, FileEntry, LaunchTarget, ScanResult, Icon, HotkeyStatus
       folders.rs       file-search trigger parsing and path labels
       results.rs       result row model
-      search_scope.rs  drives/includes/excludes/depth/frecency, search.txt
+      config.rs        one settings.toml reader/writer and legacy migration
+      search_scope.rs  drives/includes/excludes/depth/frecency, [file-search]
       search.rs        nucleo app search with frecency
       frecency.rs      usage stats, decay, normalization, boost
-      settings.rs      font/theme/hotkey choices and persistent settings
+      settings.rs      font/theme/hotkey choices, [appearance] and [behavior]
       util.rs          normalization, SearchText, noise filter, logging
   calc/                Numbat-backed calculator, isolated for compile speed
     src/lib.rs         Calculator, CalcResult, CalcKind, native Numbat output
@@ -453,7 +457,7 @@ build.rs                    embeds icon and version metadata
 - **Solid surfaces and one mode shell.** App search, file search, and calculator
   share the same header, content height, padding, and footer. Window backgrounds
   use solid theme colors rather than gradients, and the theme choice is stored as
-  `theme=` in `settings.txt`.
+  `[appearance].theme` in `settings.toml`.
 - **Eight visible results.** The launcher is designed for fast keyboard
   selection, not browsing; refining the query is cheaper than scrolling.
 
