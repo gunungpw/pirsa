@@ -39,6 +39,9 @@ fn launcher_with_results(count: usize) -> Launcher {
         hotkey_pending: None,
         settings_notice: None,
         settings_category: ui::SettingsCategory::default(),
+        usage_rows: Vec::new(),
+        confirm_reset_usage: false,
+        usage_generation: 0,
         error: None,
         warning: None,
         indexing: false,
@@ -452,6 +455,71 @@ fn exclusion_rules_are_added_and_removed() {
     )));
 
     assert!(!launcher.scope.exclude.contains(&"scratch".to_owned()));
+}
+
+#[test]
+fn maintenance_usage_rows_resolve_apps_and_files_then_reset() {
+    let mut launcher = launcher_with_results(0);
+    launcher.apps.push(AppEntry::new(
+        "Notepad".to_owned(),
+        "Start Menu".to_owned(),
+        LaunchTarget::Shell("test:notepad".to_owned()),
+    ));
+    let now = now_secs();
+
+    {
+        let mut usage = launcher
+            .usage
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        usage.insert(
+            "app:notepad".to_owned(),
+            UsageStats {
+                launch_count: 5,
+                first_seen: now,
+                last_used: now,
+            },
+        );
+        usage.insert(
+            "file:c:\\work\\notes.txt".to_owned(),
+            UsageStats {
+                launch_count: 3,
+                first_seen: now,
+                last_used: now,
+            },
+        );
+    }
+
+    let labels = HashMap::from([(
+        "file:c:\\work\\notes.txt".to_owned(),
+        "C:\\Work\\Notes.txt".to_owned(),
+    )]);
+    launcher.apply_usage_rows(&labels);
+
+    assert!(
+        launcher
+            .usage_rows
+            .iter()
+            .any(|row| { row.label == "Notepad" && row.launches == 5 })
+    );
+    assert!(
+        launcher
+            .usage_rows
+            .iter()
+            .any(|row| { row.label == "C:\\Work\\Notes.txt" && row.launches == 3 })
+    );
+
+    let _ = launcher.reset_usage();
+
+    assert!(launcher.usage_rows.is_empty());
+    assert!(
+        launcher
+            .usage
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty(),
+        "resetting launch history should clear the in-memory map"
+    );
 }
 
 #[test]

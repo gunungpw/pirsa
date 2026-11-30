@@ -283,22 +283,32 @@ new index is `index.redb`.
 
 ### Command-line maintenance
 
-The GUI binary has no console. A separate console binary, `pirsa-cli.exe`, is
-installed next to it:
+The maintenance commands live in the main `pirsa.exe`; there is no separate
+CLI executable. When a command is present, Pirsa attaches to the invoking
+terminal instead of starting the launcher:
 
 ```text
-pirsa-cli --reindex             rebuild the file index (close Pirsa first)
-pirsa-cli --top-usage [N]       show the N highest-frecency items
-pirsa-cli --reset-usage [--yes] clear launch history, keep the index
-pirsa-cli --add-root <PATH>     add an extra root; restart Pirsa to apply
-pirsa-cli --remove-root <PATH>  remove an extra root; restart Pirsa to apply
-pirsa-cli --list-roots          show the effective roots
+pirsa.exe --reindex             rebuild the file index (close Pirsa first)
+pirsa.exe --top-usage [N]       show the N highest-frecency items
+pirsa.exe --reset-usage [--yes] clear launch history, keep the index
+pirsa.exe --add-root <PATH>     add an extra root; restart Pirsa to apply
+pirsa.exe --remove-root <PATH>  remove an extra root; restart Pirsa to apply
+pirsa.exe --list-roots          show the effective roots
 ```
 
-redb holds a write lock, so `--reindex`, `--top-usage`, and
-`--reset-usage` need Pirsa to be closed. Root edits go through `search.txt`
-and take effect on the next start. `--reset-usage` asks for confirmation in a
-terminal; pass `--yes` in scripts.
+The release binary uses the Windows GUI subsystem. From PowerShell, wrap a
+command with `Start-Process -NoNewWindow -Wait` when the shell must wait for it
+and keep the output in the current terminal:
+
+```powershell
+Start-Process .\pirsa.exe -ArgumentList '--top-usage' -NoNewWindow -Wait
+```
+
+The same maintenance actions are available in **Settings → Maintenance** and
+**Settings → File search**. redb holds a write lock, so `--reindex`,
+`--top-usage`, and `--reset-usage` need Pirsa to be closed. Root edits go
+through `search.txt` and take effect on the next start. `--reset-usage` asks
+for confirmation in a terminal; pass `--yes` in scripts.
 
 ### On-disk data
 
@@ -316,7 +326,8 @@ case-insensitive paths cannot create duplicate entries. The display spelling is
 stored in the value. A directory removal deletes its descendants by key prefix.
 
 To clear the whole index, close Pirsa and delete `index.redb`; the next start
-rebuilds it. To clear only launch history, use `pirsa-cli --reset-usage`.
+rebuilds it. To clear only launch history, use **Settings → Maintenance →
+Reset history** or `pirsa.exe --reset-usage`.
 redb reuses free pages after deletes but does not necessarily shrink the file;
 delete the index for a compact rebuild.
 
@@ -375,8 +386,8 @@ Open the settings window with **Ctrl+,**, the **Settings** button in the footer,
 or the tray menu. The window is borderless like the launcher: drag it by its
 header and close it with the **×** beside the title or the **Close** button. It
 has two columns — the categories **Appearance**, **Behavior**,
-**File search**, and **Preview** on the left, and the settings of the selected
-category on the right — and you can change:
+**File search**, **Maintenance**, and **Preview** on the left, and the settings
+of the selected category on the right — and you can change:
 
 - **UI font** — the supported families installed on this machine: Segoe UI,
   Segoe UI Variable, Arial, Calibri, Cambria, Cascadia Code, Cascadia Mono,
@@ -402,9 +413,11 @@ category on the right — and you can change:
   Disabled. Local only; no extra system-wide registration.
 - **File search** — trigger, scope, drives, extra folders, exclusions, depth,
   and hidden-entry handling, plus the redb index state and a **Rebuild**
-  button.
-  These persist in `%LOCALAPPDATA%\Pirsa\search.txt`. The frecency tunables are
-  in the same file and documented below.
+  button. These persist in `%LOCALAPPDATA%\Pirsa\search.txt`. The frecency
+  tunables are in the same file and documented below.
+- **Maintenance** — index status and rebuild, the ten most-used apps and files,
+  a **Refresh** action, and **Reset history** for launch history. Resetting
+  asks for confirmation and clears both app and file frecency.
 
 There is deliberately **no “follow system”** theme option. Changes apply to both
 windows immediately and are saved to
@@ -483,9 +496,9 @@ crates/
   ui/                  iced view layer (no direct Windows or FFI code)
     src/lib.rs         launcher/settings views, theme colors, widget styles
 src/
-  main.rs              iced daemon bootstrap
+  main.rs              iced daemon bootstrap and maintenance entry point
   app.rs               launcher state, settings window, query modes, view state
-  bin/pirsa-cli.rs     index, usage, and root maintenance
+  cli.rs               --reindex, usage, and root maintenance commands
 .config/nextest.toml        nextest timeout and failure-reporting policy
 .github/workflows/ci.yml     fmt, clippy, nextest, and doctests
 assets/

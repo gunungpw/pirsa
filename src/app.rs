@@ -14,7 +14,7 @@ use iced::{Event, Subscription, Task, Theme, window};
 
 use pirsa_calc::{CalcOutcome, CalcResult, Calculator};
 use pirsa_core::folders;
-use pirsa_core::frecency::{FrecencyConfig, UsageStats};
+use pirsa_core::frecency::{self, FrecencyConfig, UsageStats};
 use pirsa_core::results::ResultRow;
 use pirsa_core::search;
 use pirsa_core::search_scope::{DriveDetails, DriveInfo, DriveMode, IndexStatus, SearchScope};
@@ -26,6 +26,8 @@ use pirsa_platform as platform;
 use pirsa_ui as ui;
 
 const SCOPE_RESTART_NOTICE: &str = "Restart Pirsa to apply file-index scope changes.";
+/// Number of rows in the Settings → Maintenance most-used list.
+const SETTINGS_USAGE_LIMIT: usize = 10;
 
 /// The application's complete state.
 pub struct Launcher {
@@ -76,6 +78,12 @@ pub struct Launcher {
     pub(crate) settings_notice: Option<String>,
     /// Category shown in the settings window's right column.
     pub(crate) settings_category: ui::SettingsCategory,
+    /// Most-used apps and files shown in Settings → Maintenance.
+    pub(crate) usage_rows: Vec<ui::UsageRow>,
+    /// Whether the maintenance pane is asking for reset confirmation.
+    pub(crate) confirm_reset_usage: bool,
+    /// Generation for asynchronous usage-label resolution.
+    pub(crate) usage_generation: u64,
     pub(crate) error: Option<String>,
     pub(crate) warning: Option<String>,
     pub(crate) indexing: bool,
@@ -119,6 +127,11 @@ pub enum Message {
     FolderPicked(Option<PathBuf>),
     /// Periodic refresh while the file index is building.
     IndexTick,
+    /// Indexed display paths for the usage list.
+    UsageResolved {
+        generation: u64,
+        labels: HashMap<String, String>,
+    },
     Event(window::Id, Event),
 }
 
@@ -180,6 +193,9 @@ impl Launcher {
             hotkey_pending: None,
             settings_notice: None,
             settings_category: ui::SettingsCategory::default(),
+            usage_rows: Vec::new(),
+            confirm_reset_usage: false,
+            usage_generation: 0,
             error: None,
             warning: None,
             indexing: true,
@@ -253,6 +269,13 @@ impl Launcher {
                 }
 
                 self.apply_file_hits(files);
+                Task::none()
+            }
+            Message::UsageResolved { generation, labels } => {
+                if generation == self.usage_generation {
+                    self.apply_usage_rows(&labels);
+                }
+
                 Task::none()
             }
             Message::FolderPicked(picked) => match picked {
@@ -480,6 +503,95 @@ impl Launcher {
         self.start_index_tick()
     }
 
+    /// Refreshes the Settings → Maintenance usage list.
+    fn refresh_usage(&mut self) -> Task<Message> {
+        self.usage_generation = self.usage_generation.wrapping_add(1);
+        let generation = self.usage_generation;
+        self.apply_usage_rows(&HashMap::new());
+
+        let Some(index) = self.file_index.clone() else {
+            return Task::none();
+        };
+        let ids = self.top_usage_ids();
+
+        if ids.is_empty() {
+            return Task::none();
+        }
+
+        Task::perform(
+            async move { index.resolve_labels(ids).await },
+            move |labels| Message::UsageResolved { generation, labels },
+        )
+    }
+
+    /// Clears launch history for apps and files.
+    fn reset_usage(&mut self) -> Task<Message> {
+        if let Some(index) = &self.file_index {
+            index.reset_usage();
+        } else {
+            self.usage
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clear();
+        }
+
+        self.confirm_reset_usage = false;
+        self.usage_generation = self.usage_generation.wrapping_add(1);
+        self.apply_usage_rows(&HashMap::new());
+        Task::none()
+    }
+
+    /// Builds the most-used rows, using resolved paths for files when available.
+    fn apply_usage_rows(&mut self, labels: &HashMap<String, String>) {
+        let now = now_secs();
+        let mut rows: Vec<(f64, String, u32)> = {
+            let usage = self
+                .usage
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+            usage
+                .iter()
+                .map(|(item_id, stats)| {
+                    (
+                        frecency::raw(stats, now, &self.frecency),
+                        item_id.clone(),
+                        stats.launch_count,
+                    )
+                })
+                .collect()
+        };
+
+        rows.sort_by(|left, right| right.0.total_cmp(&left.0));
+        rows.truncate(SETTINGS_USAGE_LIMIT);
+
+        self.usage_rows = rows
+            .into_iter()
+            .map(|(_, item_id, launches)| ui::UsageRow {
+                label: usage_label(&item_id, labels, &self.apps),
+                launches,
+            })
+            .collect();
+    }
+
+    fn top_usage_ids(&self) -> Vec<String> {
+        let now = now_secs();
+        let usage = self
+            .usage
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut rows: Vec<(f64, &String)> = usage
+            .iter()
+            .map(|(item_id, stats)| (frecency::raw(stats, now, &self.frecency), item_id))
+            .collect();
+
+        rows.sort_by(|left, right| right.0.total_cmp(&left.0));
+        rows.into_iter()
+            .take(SETTINGS_USAGE_LIMIT)
+            .map(|(_, item_id)| item_id.clone())
+            .collect()
+    }
+
     /// Whether the saved scope differs from the running index's scope.
     fn scope_dirty(&self) -> bool {
         self.scope.fingerprint() != self.index_fingerprint
@@ -684,6 +796,16 @@ impl Launcher {
                     Task::none()
                 }
             }
+            ui::SettingsMessage::ResetUsageRequested => {
+                self.confirm_reset_usage = true;
+                Task::none()
+            }
+            ui::SettingsMessage::ResetUsageConfirmed => self.reset_usage(),
+            ui::SettingsMessage::ResetUsageCancelled => {
+                self.confirm_reset_usage = false;
+                Task::none()
+            }
+            ui::SettingsMessage::RefreshUsage => self.refresh_usage(),
             ui::SettingsMessage::RebuildIndex => self.rebuild_index(),
             ui::SettingsMessage::DragWindow => self
                 .settings_window
@@ -712,6 +834,7 @@ impl Launcher {
         // Drives can be plugged in after boot, so refresh before showing the
         // scope controls.
         self.drives = platform::drives::list();
+        self.confirm_reset_usage = false;
 
         let task = if let Some(id) = self.settings_window {
             window::gain_focus::<Message>(id)
@@ -725,7 +848,9 @@ impl Launcher {
             open.map(Message::SettingsOpened)
         };
 
-        Task::batch([task, self.hide()])
+        let usage = self.refresh_usage();
+
+        Task::batch([task, self.hide(), usage])
     }
 
     // Signature is fixed by `iced::daemon`, which passes the state.
@@ -1314,6 +1439,27 @@ fn available_fonts() -> &'static [FontChoice] {
 
         fonts
     })
+}
+
+fn usage_label(item_id: &str, labels: &HashMap<String, String>, apps: &[AppEntry]) -> String {
+    if let Some(key) = item_id.strip_prefix("app:") {
+        apps.iter()
+            .find(|app| app.search_key() == key)
+            .map_or_else(|| key.to_owned(), |app| app.name().to_owned())
+    } else if let Some(path) = item_id.strip_prefix("file:") {
+        labels
+            .get(item_id)
+            .cloned()
+            .unwrap_or_else(|| path.to_owned())
+    } else {
+        item_id.to_owned()
+    }
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs() as i64)
 }
 
 fn parse_usage(contents: &str) -> Vec<(String, UsageStats)> {

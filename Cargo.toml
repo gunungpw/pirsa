@@ -72,6 +72,7 @@ windows = { version = "0.62", features = [
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_Console",
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
@@ -91,10 +92,6 @@ repository.workspace = true
 [[bin]]
 name = "pirsa"
 path = "src/main.rs"
-
-[[bin]]
-name = "pirsa-cli"
-path = "src/bin/pirsa-cli.rs"
 
 [dependencies]
 anyhow.workspace = true

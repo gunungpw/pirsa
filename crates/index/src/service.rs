@@ -52,6 +52,11 @@ enum Command {
     },
     Usage(Vec<(String, UsageStats)>),
     ImportUsage(Vec<(String, UsageStats)>),
+    ResolveLabels {
+        item_ids: Vec<String>,
+        reply: oneshot::Sender<HashMap<String, String>>,
+    },
+    ResetUsage,
     Rebuild,
     ApplyPaths(Vec<PathBuf>),
     Shutdown,
@@ -117,6 +122,30 @@ impl IndexHandle {
         }
 
         let _ = self.tx.send(Command::ImportUsage(rows));
+    }
+
+    /// Resolves indexed file ids to their original display paths.
+    pub async fn resolve_labels(&self, item_ids: Vec<String>) -> HashMap<String, String> {
+        let (reply, receiver) = oneshot::channel();
+
+        if self
+            .tx
+            .send(Command::ResolveLabels { item_ids, reply })
+            .is_err()
+        {
+            return HashMap::new();
+        }
+
+        receiver.await.unwrap_or_default()
+    }
+
+    /// Clears launch history in memory and deletes it from redb.
+    pub fn reset_usage(&self) {
+        self.usage
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        let _ = self.tx.send(Command::ResetUsage);
     }
 
     /// Shared usage map used by the app-search ranking.
@@ -326,6 +355,35 @@ async fn run(
             Command::ImportUsage(rows) => {
                 if let Err(error) = schema::store_usage(&db, &rows) {
                     pirsa_core::util::log(format!("could not import usage: {error:#}"));
+                }
+            }
+            Command::ResolveLabels { item_ids, reply } => {
+                let snapshot = snapshot.clone();
+
+                tokio::spawn(async move {
+                    let labels = tokio::task::spawn_blocking(move || {
+                        let snapshot = snapshot
+                            .read()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let mut labels = HashMap::new();
+
+                        for item_id in item_ids {
+                            if let Some(display) = snapshot.display_for(&item_id) {
+                                labels.insert(item_id, display.to_owned());
+                            }
+                        }
+
+                        labels
+                    })
+                    .await
+                    .unwrap_or_default();
+
+                    let _ = reply.send(labels);
+                });
+            }
+            Command::ResetUsage => {
+                if let Err(error) = clear_usage(&db) {
+                    pirsa_core::util::log(format!("could not clear launch history: {error:#}"));
                 }
             }
             Command::Rebuild => {
@@ -794,16 +852,30 @@ mod tests {
                 .any(|hit| hit.name() == "reports" && hit.is_dir())
         );
 
-        let launched = hits
+        let annual = hits
             .iter()
             .find(|hit| hit.name() == "annual-report.txt")
-            .unwrap()
-            .usage_key()
-            .to_owned();
+            .unwrap();
+        let launched = annual.usage_key().to_owned();
+        let expected_label = annual.path().to_string_lossy().into_owned();
+
+        let labels = handle.resolve_labels(vec![launched.clone()]).await;
+        assert_eq!(labels.get(&launched), Some(&expected_label));
+
         handle.record_launch(launched);
 
         let empty = handle.search(String::new(), 10).await;
         assert_eq!(empty[0].name(), "annual-report.txt");
+
+        handle.reset_usage();
+        assert!(
+            handle
+                .usage_map()
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty(),
+            "reset_usage should clear the in-memory history immediately"
+        );
 
         handle.shutdown();
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;

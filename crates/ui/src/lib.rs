@@ -63,6 +63,13 @@ pub enum SettingsMessage {
     TriggerCommitted,
     /// The depth slider was released; rebuild the index for the new depth.
     ScopeCommitted,
+    /// Show the reset-history confirmation.
+    ResetUsageRequested,
+    /// Clear all app and file launch history.
+    ResetUsageConfirmed,
+    ResetUsageCancelled,
+    /// Refresh the most-used list.
+    RefreshUsage,
     RebuildIndex,
     /// Drag the borderless settings window by its header.
     DragWindow,
@@ -77,6 +84,7 @@ pub enum SettingsCategory {
     Appearance,
     Behavior,
     FileSearch,
+    Maintenance,
     Preview,
 }
 
@@ -85,6 +93,7 @@ impl SettingsCategory {
         Self::Appearance,
         Self::Behavior,
         Self::FileSearch,
+        Self::Maintenance,
         Self::Preview,
     ];
 
@@ -94,6 +103,7 @@ impl SettingsCategory {
             Self::Appearance => "Appearance",
             Self::Behavior => "Behavior",
             Self::FileSearch => "File search",
+            Self::Maintenance => "Maintenance",
             Self::Preview => "Preview",
         }
     }
@@ -356,6 +366,13 @@ fn installed_families() -> HashSet<String> {
         .collect()
 }
 
+/// One row in the Settings → Maintenance most-used list.
+#[derive(Debug, Clone)]
+pub struct UsageRow {
+    pub label: String,
+    pub launches: u32,
+}
+
 /// Read-only state the settings window renders.
 ///
 /// Mirrors [`ViewState`]: the view borrows one struct instead of taking a long
@@ -372,6 +389,10 @@ pub struct SettingsView<'a> {
     pub index_status: IndexStatus,
     pub theme: &'a Theme,
     pub notice: Option<&'a str>,
+    /// Most-used apps and files shown in the maintenance category.
+    pub usage_rows: &'a [UsageRow],
+    /// Whether the reset-history confirmation is showing.
+    pub confirm_reset_usage: bool,
     /// Category selected in the first column.
     pub category: SettingsCategory,
 }

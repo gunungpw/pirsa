@@ -12,6 +12,7 @@ use tokio::sync::Notify;
 
 mod apps;
 mod com;
+mod console;
 pub mod drives;
 mod folder_picker;
 mod folders;
@@ -24,6 +25,7 @@ mod tray;
 mod window_memory;
 
 pub use apps::launch;
+pub use console::attach_console;
 pub use folder_picker::pick_async as pick_folder;
 pub use folders::open_path;
 pub use hotkey::status as hotkey_status;

@@ -4,6 +4,7 @@
 compile_error!("Pirsa only supports Windows.");
 
 mod app;
+mod cli;
 
 use iced::{Font, window};
 use pirsa_core::settings::{FontChoice, Settings};
@@ -13,6 +14,10 @@ use pirsa_platform as platform;
 use crate::app::Launcher;
 
 fn main() -> iced::Result {
+    if let Some(code) = cli::run_from_args() {
+        std::process::exit(code);
+    }
+
     std::panic::set_hook(Box::new(|info| {
         let profile = if cfg!(debug_assertions) {
             "debug"

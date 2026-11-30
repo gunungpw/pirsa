@@ -19,6 +19,8 @@ impl Launcher {
                 index_status: self.index_status,
                 theme: &self.theme,
                 notice: self.settings_notice.as_deref(),
+                usage_rows: &self.usage_rows,
+                confirm_reset_usage: self.confirm_reset_usage,
                 category: self.settings_category,
             })
             .map(Message::Settings)

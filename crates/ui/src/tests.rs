@@ -320,6 +320,8 @@ fn settings_state<'a>(
         index_status,
         theme,
         notice,
+        usage_rows: &[],
+        confirm_reset_usage: false,
         category,
     }
 }
@@ -503,6 +505,120 @@ fn settings_view_lists_drives_and_index_state() {
     assert!(ui.find(system.as_str()).is_ok());
     assert!(ui.find(work.as_str()).is_ok());
     assert!(ui.find("1234 entries indexed").is_ok());
+}
+
+#[test]
+fn settings_view_lists_maintenance_actions_and_usage_headlessly() {
+    let settings = Settings::default();
+    let scope = SearchScope::default();
+    let theme = Theme::Dark;
+    let usage = [
+        UsageRow {
+            label: "Notepad".to_owned(),
+            launches: 5,
+        },
+        UsageRow {
+            label: "C:\\work\\notes.txt".to_owned(),
+            launches: 3,
+        },
+    ];
+    let status = IndexStatus {
+        ready: true,
+        building: false,
+        entries: 1234,
+    };
+    let mut ui = iced_tester::test::simulator(settings_view(SettingsView {
+        settings: &settings,
+        fonts: FontChoice::ALL,
+        scope: &scope,
+        drives: &[],
+        trigger_draft: &scope.trigger,
+        exclude_draft: "",
+        index_status: status,
+        theme: &theme,
+        notice: None,
+        usage_rows: &usage,
+        confirm_reset_usage: false,
+        category: SettingsCategory::Maintenance,
+    }));
+
+    assert!(ui.find("1234 entries indexed").is_ok());
+    assert!(ui.find("Reset history…").is_ok());
+    assert!(ui.find("Most used").is_ok());
+    assert!(ui.find("Notepad").is_ok());
+    assert!(ui.find("5 launches").is_ok());
+    assert!(ui.find("C:\\work\\notes.txt").is_ok());
+    assert!(ui.find("3 launches").is_ok());
+
+    ui.click("Reset history…")
+        .expect("reset should ask for confirmation");
+
+    let messages: Vec<SettingsMessage> = ui.into_messages().collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| matches!(message, SettingsMessage::ResetUsageRequested)),
+        "reset should emit ResetUsageRequested"
+    );
+}
+
+#[test]
+fn settings_maintenance_confirmation_emits_reset_or_cancel() {
+    let settings = Settings::default();
+    let scope = SearchScope::default();
+    let theme = Theme::Dark;
+    let mut ui = iced_tester::test::simulator(settings_view(SettingsView {
+        settings: &settings,
+        fonts: FontChoice::ALL,
+        scope: &scope,
+        drives: &[],
+        trigger_draft: &scope.trigger,
+        exclude_draft: "",
+        index_status: IndexStatus::default(),
+        theme: &theme,
+        notice: None,
+        usage_rows: &[],
+        confirm_reset_usage: true,
+        category: SettingsCategory::Maintenance,
+    }));
+
+    assert!(ui.find("Clear all launch history?").is_ok());
+    ui.click("Reset")
+        .expect("the confirmation should provide a Reset button");
+
+    let messages: Vec<SettingsMessage> = ui.into_messages().collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| matches!(message, SettingsMessage::ResetUsageConfirmed)),
+        "Reset should emit ResetUsageConfirmed"
+    );
+
+    let mut ui = iced_tester::test::simulator(settings_view(SettingsView {
+        settings: &settings,
+        fonts: FontChoice::ALL,
+        scope: &scope,
+        drives: &[],
+        trigger_draft: &scope.trigger,
+        exclude_draft: "",
+        index_status: IndexStatus::default(),
+        theme: &theme,
+        notice: None,
+        usage_rows: &[],
+        confirm_reset_usage: true,
+        category: SettingsCategory::Maintenance,
+    }));
+
+    ui.click("Cancel")
+        .expect("the confirmation should provide a Cancel button");
+
+    let messages: Vec<SettingsMessage> = ui.into_messages().collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| matches!(message, SettingsMessage::ResetUsageCancelled)),
+        "Cancel should emit ResetUsageCancelled"
+    );
 }
 
 #[test]

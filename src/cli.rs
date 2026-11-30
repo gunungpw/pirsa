@@ -1,4 +1,7 @@
 //! Command-line maintenance for the Pirsa index.
+//!
+//! These commands live in the main GUI binary so there is no second executable
+//! to build, install, or keep in sync.
 
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -9,15 +12,46 @@ use pirsa_core::frecency::{self, FrecencyConfig};
 use pirsa_core::search_scope::SearchScope;
 use pirsa_core::util;
 
-fn main() {
-    if let Err(error) = run() {
-        eprintln!("pirsa-cli: {error:#}");
-        std::process::exit(1);
+/// Runs a maintenance command when the process was started with one.
+///
+/// Returns the exit code for a handled command, or None to start the GUI.
+pub fn run_from_args() -> Option<i32> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let command = args.first()?;
+
+    if !is_cli_command(command) {
+        return None;
     }
+
+    pirsa_platform::attach_console();
+
+    let code = match run(&args) {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("pirsa: {error:#}");
+            1
+        }
+    };
+
+    let _ = std::io::stdout().flush();
+    Some(code)
 }
 
-fn run() -> Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+fn is_cli_command(command: &str) -> bool {
+    matches!(
+        command,
+        "--reindex"
+            | "--top-usage"
+            | "--reset-usage"
+            | "--add-root"
+            | "--remove-root"
+            | "--list-roots"
+            | "--help"
+            | "-h"
+    )
+}
+
+fn run(args: &[String]) -> Result<()> {
     let Some(command) = args.first().map(String::as_str) else {
         print_help();
         return Ok(());
@@ -55,14 +89,16 @@ fn run() -> Result<()> {
 
 fn print_help() {
     println!(
-        "pirsa-cli <command>\n\
+        "pirsa.exe <command>\n\
          \n\
          --reindex             rebuild the file index (Pirsa must be closed)\n\
          --top-usage [N]       show the N most frecency-ranked items\n\
          --reset-usage [--yes] clear all launch history\n\
          --add-root <PATH>     add an extra search root\n\
          --remove-root <PATH>  remove an extra search root\n\
-         --list-roots          show the effective roots\n"
+         --list-roots          show the effective roots\n\
+         \n\
+         The same maintenance actions are available in Settings.\n"
     );
 }
 
@@ -207,4 +243,22 @@ fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs() as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_only_maintenance_commands() {
+        assert!(is_cli_command("--reindex"));
+        assert!(is_cli_command("--top-usage"));
+        assert!(is_cli_command("--reset-usage"));
+        assert!(is_cli_command("--add-root"));
+        assert!(is_cli_command("--remove-root"));
+        assert!(is_cli_command("--list-roots"));
+        assert!(is_cli_command("--help"));
+        assert!(!is_cli_command("--show"));
+        assert!(!is_cli_command("--unknown"));
+    }
 }

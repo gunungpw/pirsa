@@ -60,6 +60,15 @@ impl Snapshot {
         self.index.contains_key(item_id)
     }
 
+    /// Returns the display path for a file item id, if it is indexed.
+    #[must_use]
+    pub fn display_for(&self, item_id: &str) -> Option<&str> {
+        let position = *self.index.get(item_id)?;
+        self.entries
+            .get(position)
+            .map(|entry| entry.display.as_str())
+    }
+
     /// Inserts or replaces one entry.
     pub fn insert(&mut self, meta: EntryMeta) {
         let name = Utf32String::from(meta.name.as_str());

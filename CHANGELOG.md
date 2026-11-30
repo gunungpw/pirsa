@@ -15,8 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Frecency is stored in the same redb database for both apps and files:
   `ln(1 + launches)` with a configurable half-life, a bounded additive boost,
   and an empty-query list ordered by raw frecency then mtime.
-- `pirsa-cli.exe` with `--reindex`, `--top-usage`, `--reset-usage`,
-  `--add-root`, `--remove-root`, and `--list-roots`.
+- Maintenance commands in the main `pirsa.exe`: `--reindex`,
+  `--top-usage`, `--reset-usage`, `--add-root`, `--remove-root`, and
+  `--list-roots`. Pirsa attaches to the invoking terminal and exits instead of
+  starting the launcher.
 - A bare `:` trigger lists the most-used and most-recent files.
 - A dedicated Numbat 1.24 calculator mode, opened with `Alt+C` after the
   launcher is open (after Alt+Space by default). It lives in its own
@@ -53,6 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Watcher events inside excluded or system folders (AppData, Program Files,
   Windows, excluded projects) are filtered by full path, so they no longer keep
   the indexer busy at idle.
+- A new **Settings → Maintenance** category shows index status, the ten
+  most-used apps and files, a manual refresh, and a confirmed launch-history
+  reset. This replaces the maintenance side of the old CLI binary.
 - Removing or renaming a directory deletes its indexed descendants by key
   prefix; case-only path changes do not create duplicates.
 - The previous six-hour full rescan was removed.
@@ -63,6 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   into redb once and the old file is removed; the old `index.db` is no longer
   read and can be deleted.
 - The legacy binary folder index and the folder-only result model.
+- The separate `pirsa-cli.exe`. Its commands now live in `pirsa.exe`, and its
+  maintenance actions are available in Settings.
 - `deny.toml`; cargo-deny configuration and its CI job are no longer part of
   the repository.
 - The hand-written expression parser and length-unit table from

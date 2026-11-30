@@ -23,6 +23,8 @@ pub fn settings_view<'a>(view: SettingsView<'a>) -> Element<'a, SettingsMessage>
         index_status,
         theme,
         notice,
+        usage_rows,
+        confirm_reset_usage,
         category,
     } = view;
 
@@ -102,6 +104,13 @@ pub fn settings_view<'a>(view: SettingsView<'a>) -> Element<'a, SettingsMessage>
         .into(),
         None => Space::new().height(0).into(),
     };
+
+    let maintenance = settings_pane(
+        "Index and launch-history maintenance.",
+        maintenance_section_items(index_status, usage_rows, confirm_reset_usage, colors, font),
+        colors,
+        font,
+    );
 
     let preview = container(
         row![
@@ -250,6 +259,7 @@ pub fn settings_view<'a>(view: SettingsView<'a>) -> Element<'a, SettingsMessage>
         SettingsCategory::Appearance => appearance,
         SettingsCategory::Behavior => behavior,
         SettingsCategory::FileSearch => file_search,
+        SettingsCategory::Maintenance => maintenance,
         SettingsCategory::Preview => preview_pane,
     };
 
@@ -439,13 +449,7 @@ fn search_section_items<'a>(
         .text_size(12)
         .font(font);
 
-    let status_text = if index_status.building {
-        format!("Indexing… {} entries so far", index_status.entries)
-    } else if index_status.ready {
-        format!("{} entries indexed", index_status.entries)
-    } else {
-        "Index not built yet".to_owned()
-    };
+    let status_text = index_status_text(index_status);
 
     let rebuild = button(text("Rebuild").size(11).font(font).color(colors.muted))
         .on_press(SettingsMessage::RebuildIndex)
@@ -518,6 +522,155 @@ fn search_section_items<'a>(
     ];
 
     items
+}
+
+/// Maintenance actions that used to live in the separate CLI binary.
+fn maintenance_section_items<'a>(
+    index_status: IndexStatus,
+    usage_rows: &'a [UsageRow],
+    confirm_reset_usage: bool,
+    colors: Colors,
+    font: Font,
+) -> Vec<Element<'a, SettingsMessage>> {
+    let status_text = index_status_text(index_status);
+    let rebuild = button(text("Rebuild").size(11).font(font).color(colors.muted))
+        .on_press(SettingsMessage::RebuildIndex)
+        .padding([3, 10])
+        .style(ghost_button_style);
+
+    let index_group = settings_subgroup(
+        "Index",
+        vec![
+            row![
+                text(status_text)
+                    .size(10)
+                    .font(font)
+                    .color(colors.dim)
+                    .width(Length::Fill),
+                rebuild,
+            ]
+            .width(Length::Fill)
+            .align_y(Alignment::Center)
+            .into(),
+        ],
+        colors,
+        font,
+    );
+
+    let reset: Element<'a, SettingsMessage> = if confirm_reset_usage {
+        let cancel = button(text("Cancel").size(11).font(font).color(colors.muted))
+            .on_press(SettingsMessage::ResetUsageCancelled)
+            .padding([3, 10])
+            .style(ghost_button_style);
+        let confirm = button(
+            text("Reset")
+                .size(11)
+                .font(semibold_font(font))
+                .color(colors.on_accent),
+        )
+        .on_press(SettingsMessage::ResetUsageConfirmed)
+        .padding([3, 10])
+        .style(primary_button_style);
+
+        row![
+            text("Clear all launch history?")
+                .size(11)
+                .font(font)
+                .color(colors.warning)
+                .width(Length::Fill),
+            cancel,
+            confirm,
+        ]
+        .width(Length::Fill)
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        button(
+            text("Reset history…")
+                .size(11)
+                .font(font)
+                .color(colors.muted),
+        )
+        .on_press(SettingsMessage::ResetUsageRequested)
+        .padding([3, 10])
+        .style(ghost_button_style)
+        .into()
+    };
+
+    let refresh = button(text("Refresh").size(11).font(font).color(colors.muted))
+        .on_press(SettingsMessage::RefreshUsage)
+        .padding([3, 10])
+        .style(ghost_button_style);
+
+    let mut usage_items: Vec<Element<'a, SettingsMessage>> = Vec::new();
+
+    if usage_rows.is_empty() {
+        usage_items.push(
+            text("No launch history yet.")
+                .size(10)
+                .font(font)
+                .color(colors.dim)
+                .into(),
+        );
+    } else {
+        for row in usage_rows {
+            usage_items.push(
+                row![
+                    text(row.label.clone())
+                        .size(11)
+                        .font(font)
+                        .color(colors.muted)
+                        .width(Length::Fill),
+                    text(format!("{} launches", row.launches))
+                        .size(10)
+                        .font(font)
+                        .color(colors.dim),
+                ]
+                .width(Length::Fill)
+                .align_y(Alignment::Center)
+                .into(),
+            );
+        }
+    }
+
+    let history_group = settings_subgroup(
+        "Launch history",
+        vec![
+            text("Clears frecency for apps and files. This cannot be undone.")
+                .size(10)
+                .font(font)
+                .color(colors.dim)
+                .into(),
+            reset,
+            row![
+                text("Most used")
+                    .size(11)
+                    .font(font)
+                    .color(colors.muted)
+                    .width(Length::Fill),
+                refresh,
+            ]
+            .width(Length::Fill)
+            .align_y(Alignment::Center)
+            .into(),
+            column(usage_items).spacing(2).into(),
+        ],
+        colors,
+        font,
+    );
+
+    vec![index_group, history_group]
+}
+
+fn index_status_text(index_status: IndexStatus) -> String {
+    if index_status.building {
+        format!("Indexing… {} entries so far", index_status.entries)
+    } else if index_status.ready {
+        format!("{} entries indexed", index_status.entries)
+    } else {
+        "Index not built yet".to_owned()
+    }
 }
 
 fn drive_selected(mode: &DriveMode, drive: &DriveDetails) -> bool {
