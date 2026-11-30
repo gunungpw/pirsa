@@ -6,7 +6,7 @@ compile_error!("Pirsa only supports Windows.");
 mod app;
 
 use iced::{Font, window};
-use pirsa_core::settings::Settings;
+use pirsa_core::settings::{FontChoice, Settings};
 use pirsa_core::util;
 use pirsa_platform as platform;
 
@@ -46,7 +46,14 @@ fn main() -> iced::Result {
 
     let default_font = Font::with_name(settings.font.name());
     let boot_settings = settings.clone();
-    let local_fonts = platform::local_fonts();
+    let custom_fonts: Vec<FontChoice> = [
+        settings.font,
+        settings.app_name_font,
+        settings.category_font,
+    ]
+    .into_iter()
+    .filter(|font| matches!(font, FontChoice::Custom { .. }))
+    .collect();
 
     let mut daemon = iced::daemon(
         move || Launcher::boot(boot_settings.clone()),
@@ -59,9 +66,12 @@ fn main() -> iced::Result {
     .default_font(default_font)
     .antialiasing(true);
 
-    // Families in ~/.local/share/fonts are loaded alongside the system fonts.
-    for font in &local_fonts.files {
-        daemon = daemon.font(font.as_slice());
+    // Load only the configured custom families, and only when one is selected.
+    // The default system-font setup does not read the local font directory.
+    if !custom_fonts.is_empty() {
+        for font in platform::local_fonts().files_for(&custom_fonts) {
+            daemon = daemon.font(font);
+        }
     }
 
     daemon.run()

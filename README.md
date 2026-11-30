@@ -225,9 +225,13 @@ consistently.
 
 At startup the file paths are loaded into an in-memory snapshot. Searches run
 against the snapshot on a worker thread with `nucleo-matcher`; the UI never
-waits for redb or the filesystem. A filesystem watcher reconciles events after a
-500 ms debounce. It re-stats changed paths, so Create, Modify, Remove, and the
-platform-specific Rename variants all converge on the same insert/delete logic.
+waits for redb or the filesystem. Entries and their nucleo names are stored in
+parallel vectors, item IDs are shared with the lookup map instead of copied, and
+the redb page cache is capped at 32 MiB. Rebuilding the index releases the old
+snapshot allocations instead of keeping the previous capacity. A filesystem
+watcher reconciles events after a 500 ms debounce. It re-stats changed paths, so
+Create, Modify, Remove, and the platform-specific Rename variants all converge
+on the same insert/delete logic.
 Events inside excluded and system folders are dropped, so AppData and Program
 Files writes do not keep the indexer busy. Renames are reconciled as
 remove + create, so a renamed item starts again at zero frecency; this avoids
@@ -380,9 +384,10 @@ category on the right — and you can change:
   families are hidden, and a saved choice that is no longer installed falls back
   to an available font.
 - **Local fonts** — font files in `~/.local/share/fonts` (on Windows,
-  `%USERPROFILE%\.local\share\fonts`) are loaded at startup and their families
-  appear in all three font pickers. Restart Pirsa after adding or removing files
-  there.
+  `%USERPROFILE%\.local\share\fonts`) are discovered for all three font pickers.
+  Files are read lazily: startup loads only the custom families already
+  configured, and selecting another family loads it on demand. Restart Pirsa
+  after adding or removing files there.
 - **App name font** — a separate font for application names in the result list.
 - **Category font** — a separate font for the category/detail text beside app
   names.
@@ -466,7 +471,7 @@ crates/
       drives.rs        drive enumeration (letters, kinds, labels, free space)
       folder_picker.rs native folder picker for the file-search scope
       hotkey.rs        global hotkey via RegisterHotKey, changeable at runtime
-      local_fonts.rs   loads custom fonts from ~/.local/share/fonts
+      local_fonts.rs   discovers custom fonts; loads only selected families
       instance.rs      named mutex + named show/quit events
       shell.rs         dedicated shell workers for scans and icons
       tray.rs          notification-area icon and menu

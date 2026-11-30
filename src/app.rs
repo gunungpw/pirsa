@@ -545,16 +545,19 @@ impl Launcher {
         match message {
             ui::SettingsMessage::FontChanged(font) => {
                 self.settings.font = font;
+                load_custom_font(font);
                 self.persist_settings();
                 Task::none()
             }
             ui::SettingsMessage::AppNameFontChanged(font) => {
                 self.settings.app_name_font = font;
+                load_custom_font(font);
                 self.persist_settings();
                 Task::none()
             }
             ui::SettingsMessage::CategoryFontChanged(font) => {
                 self.settings.category_font = font;
+                load_custom_font(font);
                 self.persist_settings();
                 Task::none()
             }
@@ -1264,6 +1267,30 @@ impl Launcher {
             }
             _ => Task::none(),
         }
+    }
+}
+
+/// Loads a local font family on demand when it is selected in Settings.
+///
+/// Startup only loads the families already configured. This keeps the common
+/// Segoe UI setup from reading a multi-gigabyte font collection.
+fn load_custom_font(choice: FontChoice) {
+    if !matches!(choice, FontChoice::Custom { .. }) {
+        return;
+    }
+
+    let files = platform::local_fonts().files_for_family(choice.name());
+
+    if files.is_empty() {
+        return;
+    }
+
+    let mut font_system = iced::advanced::graphics::text::font_system()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    for bytes in files {
+        font_system.load_font(std::borrow::Cow::Owned(bytes));
     }
 }
 

@@ -109,7 +109,7 @@ fn top_usage(limit: usize) -> Result<()> {
 
     let names: std::collections::HashMap<String, String> = entries
         .into_iter()
-        .map(|entry| (entry.item_id, entry.display))
+        .map(|entry| (entry.item_id.to_string(), entry.display))
         .collect();
 
     let mut rows: Vec<(f64, String, u32, i64)> = usage
@@ -133,7 +133,9 @@ fn top_usage(limit: usize) -> Result<()> {
     }
 
     for (raw, item_id, count, last_used) in rows {
-        let label = names.get(&item_id).map_or(item_id.as_str(), String::as_str);
+        let label = names
+            .get(item_id.as_str())
+            .map_or(item_id.as_str(), String::as_str);
         println!("{raw:8.3}  {count:>6}  {last_used:>10}  {label}");
     }
 

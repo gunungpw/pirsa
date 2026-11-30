@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - App search no longer evaluates expressions or shows a calculation card.
   Calculator mode is separate, so app names such as `1Password` and `7-Zip`
   are never interpreted by Numbat.
+- Local fonts are discovered without retaining their bytes. Startup loads only
+  the configured custom families, and a family selected later in Settings is
+  read on demand. A large `~/.local/share/fonts` no longer adds multiple
+  gigabytes to the launcher process.
+- The in-memory index stores entries and nucleo names in parallel vectors,
+  shares item IDs with the lookup map, caps the redb page cache at 32 MiB, and
+  releases the previous snapshot when a rebuild starts.
 
 ### Fixed
 

@@ -3,6 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config as MatcherConfig, Matcher, Utf32String};
@@ -12,30 +13,36 @@ use pirsa_core::frecency::{self, FrecencyConfig, UsageStats};
 
 use crate::schema::EntryMeta;
 
-struct SnapshotEntry {
-    meta: EntryMeta,
-    name_utf32: Utf32String,
-}
+type Ranked = (u32, Reverse<Arc<str>>, usize);
+type Hit = (u32, Arc<str>, usize);
 
 /// The searchable in-memory view of the redb entries.
+///
+/// Entries and their nucleo names live in parallel vectors so loading the
+/// index does not allocate a second copy of every entry just to wrap it.
+#[derive(Default)]
 pub struct Snapshot {
-    entries: Vec<SnapshotEntry>,
-    index: HashMap<String, usize>,
+    entries: Vec<EntryMeta>,
+    names: Vec<Utf32String>,
+    index: HashMap<Arc<str>, usize>,
 }
 
 impl Snapshot {
     #[must_use]
     pub fn new(entries: Vec<EntryMeta>) -> Self {
-        let mut snapshot = Self {
-            entries: Vec::with_capacity(entries.len()),
-            index: HashMap::with_capacity(entries.len()),
-        };
+        let mut index = HashMap::with_capacity(entries.len());
+        let mut names = Vec::with_capacity(entries.len());
 
-        for entry in entries {
-            snapshot.insert(entry);
+        for (position, entry) in entries.iter().enumerate() {
+            index.insert(Arc::clone(&entry.item_id), position);
+            names.push(Utf32String::from(entry.name.as_str()));
         }
 
-        snapshot
+        Self {
+            entries,
+            names,
+            index,
+        }
     }
 
     #[must_use]
@@ -55,34 +62,41 @@ impl Snapshot {
 
     /// Inserts or replaces one entry.
     pub fn insert(&mut self, meta: EntryMeta) {
-        let name_utf32 = Utf32String::from(meta.name.as_str());
+        let name = Utf32String::from(meta.name.as_str());
 
-        if let Some(&position) = self.index.get(&meta.item_id) {
-            self.entries[position] = SnapshotEntry { meta, name_utf32 };
+        if let Some(&position) = self.index.get(&*meta.item_id) {
+            let old_id = Arc::clone(&self.entries[position].item_id);
+            self.entries[position] = meta;
+            self.names[position] = name;
+            self.index.remove(&*old_id);
+            self.index
+                .insert(Arc::clone(&self.entries[position].item_id), position);
             return;
         }
 
         let position = self.entries.len();
-        self.index.insert(meta.item_id.clone(), position);
-        self.entries.push(SnapshotEntry { meta, name_utf32 });
+        self.index.insert(Arc::clone(&meta.item_id), position);
+        self.entries.push(meta);
+        self.names.push(name);
     }
 
     /// Removes one entry by id.
     pub fn remove(&mut self, item_id: &str) -> Option<EntryMeta> {
         let position = self.index.remove(item_id)?;
         let removed = self.entries.swap_remove(position);
+        let _ = self.names.swap_remove(position);
 
         if position < self.entries.len() {
-            let moved = self.entries[position].meta.item_id.clone();
+            let moved = Arc::clone(&self.entries[position].item_id);
             self.index.insert(moved, position);
         }
 
-        Some(removed.meta)
+        Some(removed)
     }
 
+    /// Drops every entry and releases the allocations for the old index.
     pub fn clear(&mut self) {
-        self.entries.clear();
-        self.index.clear();
+        *self = Self::default();
     }
 
     /// Searches files and folders. Paths are ranked by a nucleo name match
@@ -106,20 +120,19 @@ impl Snapshot {
         let needle = term.to_lowercase();
         let pattern = Pattern::parse(term, CaseMatching::Smart, Normalization::Smart);
         let mut matcher = Matcher::new(MatcherConfig::DEFAULT);
-        let mut heap: BinaryHeap<Reverse<(u32, Reverse<String>, usize)>> =
-            BinaryHeap::with_capacity(limit + 1);
+        let mut heap: BinaryHeap<Reverse<Ranked>> = BinaryHeap::with_capacity(limit + 1);
 
         for (position, entry) in self.entries.iter().enumerate() {
-            let name_score = pattern.score(entry.name_utf32.slice(..), &mut matcher);
+            let name_score = pattern.score(self.names[position].slice(..), &mut matcher);
             let tier = if name_score.is_some() {
-                match_tier(&entry.meta.name, &needle)
-            } else if entry.meta.path_key.contains(&needle) {
+                match_tier(&entry.name, &needle)
+            } else if entry.path_key.contains(&needle) {
                 1
             } else {
                 continue;
             };
 
-            let stats = usage.get(&entry.meta.item_id).copied().unwrap_or_default();
+            let stats = usage.get(&*entry.item_id).copied().unwrap_or_default();
             let normalized = frecency::normalized(&stats, now, config);
             let score = tier * 1_000_000
                 + name_score.unwrap_or(0).min(999_999)
@@ -127,7 +140,7 @@ impl Snapshot {
 
             heap.push(Reverse((
                 score,
-                Reverse(entry.meta.item_id.clone()),
+                Reverse(Arc::clone(&entry.item_id)),
                 position,
             )));
             if heap.len() > limit {
@@ -135,18 +148,14 @@ impl Snapshot {
             }
         }
 
-        let mut hits: Vec<(u32, String, usize)> = heap
+        let mut hits: Vec<Hit> = heap
             .into_iter()
             .map(|Reverse((score, Reverse(item_id), position))| (score, item_id, position))
             .collect();
         hits.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
 
         hits.into_iter()
-            .filter_map(|(_, _, position)| {
-                self.entries
-                    .get(position)
-                    .map(|entry| file_entry(&entry.meta))
-            })
+            .filter_map(|(_, _, position)| self.entries.get(position).map(file_entry))
             .collect()
     }
 
@@ -158,12 +167,12 @@ impl Snapshot {
         now: i64,
     ) -> Vec<FileEntry> {
         let top = limit.min(config.empty_query_top_n).max(1);
-        let mut used: Vec<(f64, &SnapshotEntry)> = self
+        let mut used: Vec<(f64, &EntryMeta)> = self
             .entries
             .iter()
             .filter_map(|entry| {
                 usage
-                    .get(&entry.meta.item_id)
+                    .get(&*entry.item_id)
                     .map(|stats| (frecency::raw(stats, now, config), entry))
             })
             .collect();
@@ -172,13 +181,13 @@ impl Snapshot {
             right
                 .0
                 .total_cmp(&left.0)
-                .then_with(|| left.1.meta.item_id.cmp(&right.1.meta.item_id))
+                .then_with(|| left.1.item_id.cmp(&right.1.item_id))
         });
 
         let mut result: Vec<FileEntry> = used
             .into_iter()
             .take(top)
-            .map(|(_, entry)| file_entry(&entry.meta))
+            .map(|(_, entry)| file_entry(entry))
             .collect();
 
         if result.len() >= top {
@@ -189,22 +198,21 @@ impl Snapshot {
             .iter()
             .map(|entry| entry.usage_key().to_owned())
             .collect();
-        let mut rest: Vec<&SnapshotEntry> = self
+        let mut rest: Vec<&EntryMeta> = self
             .entries
             .iter()
-            .filter(|entry| !seen.contains(&entry.meta.item_id))
+            .filter(|entry| !seen.contains(&*entry.item_id))
             .collect();
         rest.sort_by(|left, right| {
             right
-                .meta
                 .mtime
-                .cmp(&left.meta.mtime)
-                .then_with(|| right.meta.indexed_at.cmp(&left.meta.indexed_at))
-                .then_with(|| left.meta.item_id.cmp(&right.meta.item_id))
+                .cmp(&left.mtime)
+                .then_with(|| right.indexed_at.cmp(&left.indexed_at))
+                .then_with(|| left.item_id.cmp(&right.item_id))
         });
 
         for entry in rest.into_iter().take(top - result.len()) {
-            result.push(file_entry(&entry.meta));
+            result.push(file_entry(entry));
         }
 
         result
@@ -218,7 +226,7 @@ fn file_entry(meta: &EntryMeta) -> FileEntry {
         meta.is_dir,
         meta.size,
         meta.mtime.max(0) as u64,
-        meta.item_id.clone(),
+        meta.item_id.to_string(),
     )
 }
 
@@ -248,7 +256,7 @@ mod tests {
     fn entry(name: &str, path: &str, mtime: i64) -> EntryMeta {
         let path = PathBuf::from(path);
         EntryMeta {
-            item_id: crate::schema::item_id(&crate::schema::path_key(&path)),
+            item_id: crate::schema::item_id(&crate::schema::path_key(&path)).into(),
             display: path.to_string_lossy().into_owned(),
             name: name.to_owned(),
             path_key: crate::schema::path_key(&path),
@@ -341,5 +349,32 @@ mod tests {
         assert!(snapshot.remove(&id).is_some());
         assert!(!snapshot.contains(&id));
         assert!(snapshot.is_empty());
+    }
+
+    #[test]
+    fn removing_an_entry_keeps_the_remaining_name_aligned() {
+        let mut snapshot = Snapshot::new(vec![
+            entry("alpha.txt", "C:\\work\\alpha.txt", 0),
+            entry("bravo.txt", "C:\\work\\bravo.txt", 0),
+        ]);
+        let id = crate::schema::item_id("c:\\work\\alpha.txt");
+
+        assert!(snapshot.remove(&id).is_some());
+
+        let hits = snapshot.search("bravo", 10, &HashMap::new(), &FrecencyConfig::default(), 0);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name(), "bravo.txt");
+    }
+
+    #[test]
+    fn clear_releases_entries_and_allows_reuse() {
+        let mut snapshot = Snapshot::new(vec![entry("notes.txt", "C:\\work\\notes.txt", 0)]);
+
+        snapshot.clear();
+        assert!(snapshot.is_empty());
+
+        snapshot.insert(entry("other.txt", "C:\\work\\other.txt", 0));
+        assert_eq!(snapshot.len(), 1);
+        assert!(snapshot.contains("file:c:\\work\\other.txt"));
     }
 }

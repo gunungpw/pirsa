@@ -1,29 +1,87 @@
 //! Fonts stored in the user's local font directory.
 //!
-//! `~/.local/share/fonts` is the XDG user font directory. On native Windows
-//! `~` resolves from `USERPROFILE` (with `HOME` as a fallback for environments
-//! that set it), so the directory is usually
-//! `%USERPROFILE%\.local\share\fonts`.
+//! The directory is the XDG user font directory. On native Windows the home
+//! directory resolves from USERPROFILE (with HOME as a fallback for
+//! environments that set it), so the directory is usually
+//! %USERPROFILE%\.local\share\fonts.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use pirsa_core::settings::FontChoice;
 use pirsa_core::util::log;
 
 const MAX_DEPTH: u8 = 3;
 
-/// Font files and the families they contain, loaded once at startup.
+/// A font file and the families it contains.
+#[derive(Debug)]
+struct LocalFontFile {
+    path: PathBuf,
+    families: Vec<String>,
+}
+
+/// Font files and the families they contain, discovered once at startup.
+///
+/// The file contents are intentionally not retained: a user font directory can
+/// contain gigabytes of fonts, and iced keeps its own copy of every file it
+/// loads. LocalFonts::files_for reads only the families the launcher needs.
 #[derive(Debug, Default)]
 pub struct LocalFonts {
-    /// Raw font files, passed to iced so it can render the families.
-    pub files: Vec<Vec<u8>>,
-    /// One choice per family found in `files`.
+    files: Vec<LocalFontFile>,
+    /// One choice per family found in the directory.
     pub choices: Vec<FontChoice>,
 }
 
-/// Returns the fonts found in `~/.local/share/fonts`, scanning on first use.
+impl LocalFonts {
+    /// Reads the font files that contain any of the requested families.
+    ///
+    /// System font families usually have no local files, so this returns an
+    /// empty vector for them.
+    #[must_use]
+    pub fn files_for(&self, choices: &[FontChoice]) -> Vec<Vec<u8>> {
+        self.files
+            .iter()
+            .filter(|file| {
+                choices.iter().any(|choice| {
+                    file.families
+                        .iter()
+                        .any(|family| family.eq_ignore_ascii_case(choice.name()))
+                })
+            })
+            .filter_map(|file| read_font(&file.path))
+            .collect()
+    }
+
+    /// Reads the font files for one family.
+    #[must_use]
+    pub fn files_for_family(&self, family: &str) -> Vec<Vec<u8>> {
+        self.files
+            .iter()
+            .filter(|file| {
+                file.families
+                    .iter()
+                    .any(|candidate| candidate.eq_ignore_ascii_case(family))
+            })
+            .filter_map(|file| read_font(&file.path))
+            .collect()
+    }
+}
+
+fn read_font(path: &Path) -> Option<Vec<u8>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) => {
+            log(format!(
+                "could not read local font {}: {error}",
+                path.display()
+            ));
+            None
+        }
+    }
+}
+
+/// Returns the fonts found in the user's local font directory, scanning once.
 pub fn local_fonts() -> &'static LocalFonts {
     static FONTS: OnceLock<LocalFonts> = OnceLock::new();
 
@@ -62,12 +120,7 @@ fn load_from(directory: &Path) -> LocalFonts {
     let mut families = BTreeSet::new();
 
     for path in paths {
-        let Ok(bytes) = std::fs::read(&path) else {
-            log(format!("could not read local font {}", path.display()));
-            continue;
-        };
-
-        let font_families = families_in(&bytes);
+        let font_families = families_in_file(&path);
 
         if font_families.is_empty() {
             log(format!(
@@ -77,8 +130,11 @@ fn load_from(directory: &Path) -> LocalFonts {
             continue;
         }
 
-        families.extend(font_families);
-        files.push(bytes);
+        families.extend(font_families.iter().cloned());
+        files.push(LocalFontFile {
+            path,
+            families: font_families,
+        });
     }
 
     let choices: Vec<FontChoice> = families
@@ -127,9 +183,11 @@ fn is_font_file(path: &Path) -> bool {
         })
 }
 
-fn families_in(bytes: &[u8]) -> Vec<String> {
+fn families_in_file(path: &Path) -> Vec<String> {
     let mut database = fontdb::Database::new();
-    let ids = database.load_font_source(fontdb::Source::Binary(Arc::new(bytes.to_vec())));
+    // Source::File memory-maps the font while it is parsed and drops the
+    // mapping afterward, instead of keeping every font file in memory.
+    let ids = database.load_font_source(fontdb::Source::File(path.to_path_buf()));
 
     ids.iter()
         .filter_map(|id| database.face(*id))
@@ -153,7 +211,13 @@ mod tests {
 
     #[test]
     fn invalid_font_data_has_no_families() {
-        assert!(families_in(b"not a font").is_empty());
+        let path =
+            std::env::temp_dir().join(format!("pirsa-invalid-font-{}.ttf", std::process::id()));
+        std::fs::write(&path, b"not a font").unwrap();
+
+        assert!(families_in_file(&path).is_empty());
+
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
@@ -162,12 +226,13 @@ mod tests {
             return;
         };
         let path = PathBuf::from(windows).join("Fonts").join("segoeui.ttf");
-        let Ok(bytes) = std::fs::read(path) else {
+
+        if !path.is_file() {
             return;
-        };
+        }
 
         assert!(
-            families_in(&bytes)
+            families_in_file(&path)
                 .iter()
                 .any(|family| family == "Segoe UI")
         );
@@ -198,6 +263,10 @@ mod tests {
                 .iter()
                 .any(|choice| choice.name() == "Segoe UI")
         );
+        assert_eq!(fonts.files_for(&[FontChoice::SegoeUi]).len(), 1);
+        assert!(fonts.files_for(&[FontChoice::Arial]).is_empty());
+        assert_eq!(fonts.files_for_family("Segoe UI").len(), 1);
+        assert!(fonts.files_for_family("Arial").is_empty());
 
         let _ = std::fs::remove_dir_all(directory);
     }

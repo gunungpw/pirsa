@@ -2,10 +2,11 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result};
-use redb::{Database, ReadableTable, TableDefinition};
+use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition};
 use serde::{Deserialize, Serialize};
 
 use pirsa_core::frecency::UsageStats;
@@ -18,11 +19,15 @@ pub const META: TableDefinition<'static, &'static str, &'static [u8]> =
     TableDefinition::new("meta");
 
 pub const SCHEMA_VERSION: u64 = 2;
+/// redb page cache limit. The default is 1 GiB, which is excessive for a
+/// launcher index and competes with the in-memory search snapshot.
+const CACHE_SIZE_BYTES: usize = 32 * 1024 * 1024;
 
 /// One indexed file or directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EntryMeta {
-    pub item_id: String,
+    /// Shared with the snapshot's id index so the path is not stored twice.
+    pub item_id: Arc<str>,
     pub display: String,
     pub name: String,
     pub path_key: String,
@@ -49,7 +54,7 @@ impl EntryMeta {
             .map_or(0, |duration| duration.as_secs() as i64);
 
         Self {
-            item_id: item_id(&path_key),
+            item_id: Arc::from(item_id(&path_key)),
             display,
             name,
             path_key,
@@ -88,7 +93,9 @@ pub fn open(path: &Path) -> Result<Database> {
         std::fs::create_dir_all(parent).context("creating the index directory")?;
     }
 
-    Database::create(path).context("opening the redb index")
+    let mut builder = Database::builder();
+    builder.set_cache_size(CACHE_SIZE_BYTES);
+    builder.create(path).context("opening the redb index")
 }
 
 /// Creates the tables and clears entries if the schema version changed.
@@ -147,7 +154,7 @@ pub fn load_entries(db: &Database) -> Result<Vec<EntryMeta>> {
         Err(error) => return Err(error.into()),
     };
 
-    let mut entries = Vec::new();
+    let mut entries = Vec::with_capacity(table.len()? as usize);
     for row in table.iter()? {
         let (_, value) = row?;
         let entry: EntryMeta = bincode::deserialize(value.value())?;
@@ -165,7 +172,7 @@ pub fn load_usage(db: &Database) -> Result<HashMap<String, UsageStats>> {
         Err(error) => return Err(error.into()),
     };
 
-    let mut usage = HashMap::new();
+    let mut usage = HashMap::with_capacity(table.len()? as usize);
     for row in table.iter()? {
         let (key, value) = row?;
         let stats: UsageStats = bincode::deserialize(value.value())?;
@@ -256,7 +263,7 @@ pub fn insert_entries(db: &Database, entries: &[EntryMeta]) -> Result<()> {
         let mut table = write.open_table(ENTRIES)?;
         for entry in entries {
             let bytes = bincode::serialize(entry)?;
-            table.insert(entry.item_id.as_str(), bytes.as_slice())?;
+            table.insert(&*entry.item_id, bytes.as_slice())?;
         }
     }
     write.commit()?;
@@ -304,7 +311,7 @@ mod tests {
     fn entry(name: &str) -> EntryMeta {
         let path = PathBuf::from(format!("C:\\work\\{name}"));
         EntryMeta {
-            item_id: item_id(&path_key(&path)),
+            item_id: item_id(&path_key(&path)).into(),
             display: path.to_string_lossy().into_owned(),
             name: name.to_owned(),
             path_key: path_key(&path),
