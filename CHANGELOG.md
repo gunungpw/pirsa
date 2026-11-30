@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Documentation is split: [README.md](README.md) is user-facing, while
+  [DESIGN.md](DESIGN.md) covers architecture, indexing, storage, and design
+  decisions.
 - File search moved from Turso FTS to redb plus nucleo. App search also uses
   nucleo and the same frecency table instead of `usage.txt`.
 - The index uses the `ignore` walker for `.gitignore`, hidden entries,

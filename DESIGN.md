@@ -1,0 +1,462 @@
+# Pirsa Design
+
+This document describes how Pirsa is built: its architecture, data flow,
+storage, search pipeline, and the tradeoffs behind the implementation.
+
+For user-facing documentation, see [README.md](README.md).
+
+## Goals and constraints
+
+Pirsa is a keyboard-first Windows launcher. The design optimizes for:
+
+- Opening immediately from a global hotkey.
+- Showing results before the user finishes typing.
+- Staying useful with no network connection, account, or telemetry.
+- Shipping as one executable with no WebView and no runtime installer.
+- Running on Windows 10 and Windows 11.
+- Keeping the UI responsive while files and Start Menu entries are indexed.
+
+Rust 1.88 or newer and edition 2024 are required to build it. The release binary
+uses the Windows GUI subsystem and statically links the MSVC C runtime.
+
+## High-level architecture
+
+```text
+ Global hotkey ─┐
+ Tray menu ─────┼──► pirsa-platform ──► iced daemon ──► Launcher state
+ Second launch ─┘         │                    │              │
+                          │                    │              ├──► pirsa-ui views
+                          │                    │              │
+                          ▼                    ▼              ▼
+                   Windows APIs        Start Menu shell     pirsa-index
+                   focus / COM /       scan + icon cache     worker thread
+                   single instance                              │
+                                                                ├── redb index
+                                                                ├── redb usage
+                                                                ├── nucleo snapshot
+                                                                └── filesystem watcher
+
+ Calculator mode ──► pirsa-calc (Numbat) ──► native value/error
+```
+
+The binary crate owns application state. Platform-specific code, the index,
+the calculator, and the view layer live in separate crates so that focused
+changes stay fast to compile.
+
+## Crate map
+
+| Crate | Responsibility |
+| --- | --- |
+| `pirsa` (binary) | Startup, iced daemon, launcher state and messages, settings wiring, maintenance commands. |
+| `pirsa-core` | Platform-independent models, search ranking, frecency, scope parsing, settings types, and utilities. |
+| `pirsa-index` | Durable redb index, in-memory nucleo snapshot, filesystem walker, watcher, usage persistence, and async index handle. |
+| `pirsa-platform` | Windows integration: hotkey, single instance, tray, shell workers, icons, drives, folder picker, fonts, focus, and window placement. |
+| `pirsa-ui` | iced views, settings layout, result rows, theme colors, and widget styles. |
+| `pirsa-calc` | Numbat-backed calculator isolated in its own crate for compile speed. |
+
+Dependency direction is intentionally one-way: `pirsa-core` has no Windows or
+iced dependency, `pirsa-ui` has no direct Windows FFI, and `pirsa-calc` does not
+pull Numbat into `pirsa-core`.
+
+## Startup sequence
+
+1. `main` checks for maintenance arguments. If one is present, Pirsa attaches to
+   the invoking console, runs the command, and exits without starting the GUI.
+2. Otherwise it loads `settings.txt`, initialises the global hotkey, and decides
+   whether the launcher should start visible.
+3. Local custom fonts are discovered, but only the families already selected in
+   settings are read and loaded into iced.
+4. The iced daemon opens the launcher window and calls `Launcher::boot`.
+5. `Launcher::boot` loads the search scope and drives, starts the file-index
+   worker, imports legacy usage if needed, and opens the window before the
+   Start Menu scan finishes.
+6. Background work proceeds independently:
+   - the shell worker scans both Start Menu roots;
+   - the index worker loads the redb snapshot or starts a full scan;
+   - the icon worker extracts missing application icons;
+   - the tray icon and global hotkey become available.
+
+A second launch of `pirsa.exe` does not start another instance. A named mutex
+identifies the running process, and named events request show, settings, or
+quit. The tray and hotkey use the same request queue.
+
+## Search pipeline
+
+### App search
+
+Start Menu shortcuts are collected from:
+
+1. `%APPDATA%\Microsoft\Windows\Start Menu\Programs`
+2. `%ProgramData%\Microsoft\Windows\Start Menu\Programs`
+
+Entries are de-duplicated by display name. Uninstallers, readmes, licence files,
+help files, release notes, and website shortcuts are filtered out by whole-word
+matching. Each remaining `AppEntry` stores its display name, detail text, launch
+target, and precomputed normalized search text.
+
+App ranking uses `nucleo-matcher` with smart case and smart normalization.
+`pirsa-core` combines the match score with frecency and returns the best rows.
+The launcher shows at most eight results.
+
+### File search
+
+A query is app search unless it starts with the configured file trigger
+(default `:`). The trigger is parsed in `pirsa-core::folders`. A bare trigger
+opens a most-used/most-recent list; text after it searches files and folders.
+
+File search does not query redb for every keystroke. At startup the index is
+loaded into an in-memory snapshot, and searches run against that snapshot on a
+blocking worker. This keeps the UI independent of disk latency and database
+locks.
+
+### Match quality and frecency
+
+Match tiers are one million ranking points apart:
+
+| Tier | Match |
+| --- | --- |
+| 5 | Exact name |
+| 4 | Name starts with the query |
+| 3 | A word in the name starts with the query |
+| 2 | Name contains the query |
+| 1 | Path contains the query |
+
+Within a tier, the best nucleo score wins, then frecency adds a bounded boost.
+An exact match always outranks a weaker match, even if the weaker item has a
+large launch history.
+
+## File index design
+
+### Storage
+
+The durable index is a redb database at `%LOCALAPPDATA%\Pirsa\index.redb`.
+It contains three tables:
+
+- `entries`: key `file:<normalized path>`, value bincode `EntryMeta`.
+- `usage`: key `app:<search key>` or `file:<normalized path>`, value bincode
+  `UsageStats`.
+- `meta`: schema version, scope fingerprint, completion flag, stored roots, and
+  last full scan time.
+
+`EntryMeta` stores the display path, name, normalized path key, directory flag,
+mtime, size, indexed timestamp, and an `Arc<str>` item id. Paths are keyed in
+lower case with backslash separators, so a case-only rename cannot create a
+duplicate. The original spelling is retained for display.
+
+redb is configured with a 32 MiB page cache. The default 1 GiB cache was too
+large for a launcher and competed with the in-memory snapshot.
+
+### In-memory snapshot
+
+`pirsa-index::search::Snapshot` stores:
+
+- `Vec<EntryMeta>` in index order;
+- a parallel `Vec<Utf32String>` of nucleo-ready names;
+- a `HashMap<Arc<str>, usize>` that maps item ids to positions.
+
+The item id is shared between the entry and the map instead of copied. Entries
+and names use parallel vectors so loading a snapshot does not allocate a second
+wrapper vector. Clears replace the snapshot, releasing the old capacity, and
+the index worker is the only writer.
+
+Memory therefore scales linearly with the number of indexed entries. This is a
+deliberate tradeoff: it makes every query an in-memory scan and keeps the UI
+responsive without a database read per keystroke.
+
+### Full scans and rebuilds
+
+A full scan:
+
+1. Marks the index incomplete.
+2. Clears the entries table and the live snapshot.
+3. Walks every configured root, batching 4096 entries per redb transaction.
+4. Updates the live snapshot as each batch commits.
+5. Marks the index complete and stores the scope fingerprint.
+
+If a scan fails or is interrupted, the completion flag remains false and the
+next start rescans instead of trusting a partial table.
+
+Scope changes are saved immediately but require a restart because the running
+index keeps the roots it loaded. **F5** and **Rebuild** rescan with the current
+running scope. A disconnected drive does not wipe a usable index.
+
+### Walker
+
+The index uses the `ignore` crate so that:
+
+- `.gitignore`, global git ignore, and git exclude files are honoured;
+- hidden entries can be skipped;
+- explicit exclusions win over includes;
+- Windows system directories are skipped;
+- symlinks and junctions are not followed.
+
+Exclusions can be whole names (`node_modules`), `*` globs (`temp*`), or path
+suffixes (`*\bin`). The walker checks ancestors as well as the entry itself, so
+a file inside an excluded tree is never indexed.
+
+### Watcher
+
+A `notify` watcher follows the same roots. Events are debounced for 500 ms and
+then reconciled by re-statting each changed path:
+
+- Create/Modify inserts or replaces the entry.
+- Remove deletes the path and, for directories, all descendants sharing the key
+  prefix.
+- Rename is treated as remove + create to avoid fragile platform-specific event
+  pairing.
+
+Events inside excluded or system folders are dropped before they reach the
+indexer. This was important for idle CPU: writing AppData or Program Files can
+otherwise generate endless events.
+
+### File ranking details
+
+The file snapshot uses the same tier model as app search. A name match uses
+nucleo; a path-only match enters at tier 1. Usage is looked up by item id and
+converted to a ranking boost. Empty queries are ordered by raw frecency first,
+then by modification time.
+
+## Frecency
+
+Frecency combines frequency and recency:
+
+```text
+raw   = ln(1 + launch_count) * 0.5 ^ (age / half_life)
+norm  = clamp(raw / 5.0, 0, 1)
+boost = norm * freq_boost * 10_000 ranking points
+```
+
+The default half-life is 30 days, the saturation constant is 5.0 (about 150
+launches “today”), and the maximum boost is 5,000 points. The boost is additive
+inside a match tier; tiers are a million points apart, so an exact match cannot
+be defeated by usage.
+
+Apps and files share the same usage table and formula. The tunables live in
+`search.txt`:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `frecency-half-life-days` | `30` | Time for the recency factor to halve |
+| `frecency-boost` | `0.5` | Maximum additive boost |
+| `empty-query-top-n` | `20` | Rows shown for an empty file query |
+
+Changing these values affects ranking only; it does not rebuild the index.
+
+Older versions used `usage.txt` and a Turso `index.db`. On first start after
+upgrading, app usage is imported into redb; the old file is removed and the old
+database is no longer read.
+
+## Calculator architecture
+
+The calculator lives in `crates/calc` and depends on Numbat 1.24 with default
+features disabled. Keeping Numbat out of `pirsa-core` means ordinary app and
+file search builds do not pay its compile cost.
+
+The calculator is created lazily on the first calculator-mode entry. It keeps a
+persistent Numbat context for the lifetime of the launcher, so definitions such
+as `let x = 5` remain available across entries. The first use pays the prelude
+cost, roughly 100 ms in release builds.
+
+Numbat semantics are preserved:
+
+- `log` is the natural logarithm; `log10` is base 10.
+- `4K` means 4 kelvin.
+- `1"` and `1'` are not aliases; use `1 in` and `1 ft`.
+- Errors and non-finite results are shown as Numbat reports them.
+- Exchange-rate fetching and Plotly plotting are disabled, so there is no
+  network dependency.
+
+Calculator mode is separate from app/file search. App names such as
+`1Password`, `7-Zip`, `4K`, and `5G` are never parsed as expressions.
+
+## Platform integration
+
+`pirsa-platform` owns Windows-specific behavior:
+
+- **Global hotkey** — registered with `RegisterHotKey` and changeable at runtime.
+- **Single instance** — named mutex plus named show/settings/quit events.
+- **Tray icon** — notification-area icon with Open, Settings, and Quit; it is
+  restored after Explorer restarts.
+- **Start Menu and icons** — dedicated shell workers with an STA COM apartment.
+  Icons are extracted through `IShellItemImageFactory` and cached on disk under
+  `%LOCALAPPDATA%\Pirsa\icons`.
+- **Focus and placement** — the launcher returns focus to the previous window
+  when hidden, and remembers per-monitor placement in `window.txt`.
+- **Fonts** — local fonts are discovered without keeping their bytes. Startup
+  loads only configured custom families; other families are loaded when chosen.
+- **Drives and folder picker** — drive enumeration and the native Windows folder
+  picker for extra search roots.
+
+The hotkey defaults to Alt+Space. Win+Space is reserved by Windows for keyboard
+layout switching, and intercepting it with a low-level hook fights the shell, so
+Pirsa does not try.
+
+## Settings and persistence
+
+Pirsa stores its state under `%LOCALAPPDATA%\Pirsa`:
+
+| File | Contents |
+| --- | --- |
+| `settings.txt` | Fonts, theme, global hotkey, calculator hotkey |
+| `search.txt` | File-search trigger, scope, drives, includes, exclusions, depth, frecency tunables |
+| `index.redb` | Durable file entries, usage rows, and index metadata |
+| `icons` | Cached application icons |
+| `window.txt` | Per-monitor window placement |
+| `launcher.log` | Startup, index, and error diagnostics |
+
+Settings changes apply immediately. Scope changes that alter the index are
+saved immediately but require a restart, and the settings window says so.
+
+Test isolation matters here: the root test binary links `pirsa-core` without
+`cfg(test)`, so the launcher routes settings and scope saves through guards that
+are disabled in test builds. Tests must never overwrite the installed app's
+real `settings.txt` or `search.txt`.
+
+## Maintenance interface
+
+Maintenance commands live in the main binary; there is no separate CLI
+executable. Commands are parsed before the GUI starts. When one is present,
+Pirsa attaches to the invoking terminal, runs the command, and exits.
+
+```text
+pirsa.exe --reindex
+pirsa.exe --top-usage [N]
+pirsa.exe --reset-usage [--yes]
+pirsa.exe --add-root <PATH>
+pirsa.exe --remove-root <PATH>
+pirsa.exe --list-roots
+```
+
+The release binary uses the Windows GUI subsystem. A shell that needs to wait
+for completion should use `Start-Process -NoNewWindow -Wait`. redb holds a write
+lock, so index and usage commands require Pirsa to be closed. Root edits change
+`search.txt` and take effect on the next start.
+
+The same operations are exposed in Settings:
+
+- **File search** — scope, drives, extra folders, exclusions, depth, hidden
+  entries, index state, and rebuild.
+- **Maintenance** — index state, most-used apps/files, refresh, and a confirmed
+  launch-history reset.
+
+## Build, release, and testing
+
+The workspace contains `core`, `index`, `platform`, `ui`, and `calc` crates plus
+the `pirsa` binary.
+
+Release builds:
+
+- statically link the MSVC C runtime via `.cargo/config.toml` (`+crt-static`);
+- use `panic = "abort"`, thin LTO, one code-generation unit, and symbol
+  stripping;
+- have no dependency on `VCRUNTIME140.dll` or the UCRT;
+- use `wgpu` for rendering, with Direct3D 12 or Vulkan.
+
+Tests run with cargo-nextest:
+
+```powershell
+cargo nextest run --workspace
+cargo test --workspace --doc
+```
+
+Nextest does not run doctests, so they are a separate step. `pirsa-ui` uses
+`iced_tester` to exercise the launcher and settings views headlessly. GUI tests
+must not launch the app, drive its windows, or take screenshots.
+
+The install script builds the release binary, copies it to
+`%LOCALAPPDATA%\Programs\Pirsa`, creates a Start Menu shortcut, and optionally
+creates a startup shortcut. It asks a running instance to quit through its named
+quit event and builds before touching the running copy, so a failed build leaves
+the existing installation intact.
+
+## Project layout
+
+```text
+crates/
+  core/                platform-independent logic (no iced or Windows deps)
+    src/
+      lib.rs           public models and module re-exports
+      model.rs         AppEntry, FileEntry, LaunchTarget, ScanResult, Icon, HotkeyStatus
+      folders.rs       file-search trigger parsing and path labels
+      results.rs       result row model
+      search_scope.rs  drives/includes/excludes/depth/frecency, search.txt
+      search.rs        nucleo app search with frecency
+      frecency.rs      usage stats, decay, normalization, boost
+      settings.rs      font/theme/hotkey choices and persistent settings
+      util.rs          normalization, SearchText, noise filter, logging
+  calc/                Numbat-backed calculator, isolated for compile speed
+    src/lib.rs         Calculator, CalcResult, CalcKind, native Numbat output
+  index/               redb + nucleo file index
+    src/
+      schema.rs        redb tables, EntryMeta/UsageStats, migrations
+      search.rs        in-memory nucleo snapshot, tiers, empty-query list
+      walker.rs        ignore-based scan, system/exclusion filters
+      watcher.rs       notify setup and event filtering
+      service.rs       writer thread, debounce, usage, async handle
+  platform/            Windows integration (no iced)
+    src/
+      lib.rs           startup, shared request flags, platform re-exports
+      apps.rs          Start Menu scanning, ShellExecute
+      com.rs           RAII STA COM apartment guard
+      console.rs       console attachment for maintenance commands
+      drives.rs        drive enumeration
+      folder_picker.rs native folder picker for the file-search scope
+      folders.rs       ShellExecute open for files and folders
+      hotkey.rs        global hotkey via RegisterHotKey
+      icons.rs         shell icon extraction and cache
+      instance.rs      named mutex and show/quit events
+      local_fonts.rs   discovers custom fonts without retaining every file
+      shell.rs         dedicated shell workers for scans and icons
+      tray.rs          notification-area icon and menu
+      window.rs        show/hide, focus, monitor enumeration
+      window_memory.rs per-monitor placement memory
+  ui/                  iced view layer
+    src/
+      lib.rs           public view types, categories, fonts, theme colors
+      launcher.rs      launcher view and result rows
+      settings.rs      settings categories and maintenance pane
+      style.rs         widget styles
+src/
+  main.rs              iced daemon bootstrap and maintenance entry point
+  app.rs               launcher state, settings window, query modes, view state
+  cli.rs               --reindex, usage, and root maintenance commands
+.config/nextest.toml        nextest timeout and failure-reporting policy
+.github/workflows/ci.yml     fmt, clippy, nextest, and doctests
+assets/                     icons and generated image assets
+docs/                       screenshots
+scripts/install.ps1         release build/install/startup helper
+scripts/make-icon.ps1       regenerate icon assets from the source SVG
+DESIGN.md                   this document
+README.md                   user documentation
+build.rs                    embeds icon and version metadata
+```
+
+## Design decisions and tradeoffs
+
+- **redb + nucleo instead of SQLite FTS.** The index is an in-memory snapshot
+  loaded from a durable log-structured store. Queries never wait for a database
+  lock or a disk read, and redb avoids a C dependency.
+- **Frecency inside tiers.** Tiers are far enough apart that an exact match
+  always wins, while usage still breaks ties among similar matches.
+- **Separate calculator crate.** Numbat is large; isolating it keeps
+  `pirsa-core` and normal search iteration fast.
+- **Lazy local fonts.** A font directory can contain gigabytes of files. Keeping
+  only paths and family names avoids a multi-gigabyte startup cost.
+- **One binary, no CLI executable.** Maintenance commands live in `pirsa.exe`
+  and the main actions are available in Settings, so there is no second artifact
+  to install or keep in sync.
+- **Scope changes require a restart.** The running snapshot and watcher are tied
+  to the roots they loaded. Restarting is simpler and safer than reconciling an
+  in-flight scope change.
+- **No “follow system” theme.** Themes are explicit so the launcher's appearance
+  is stable across Windows theme changes.
+- **Eight visible results.** The launcher is designed for fast keyboard
+  selection, not browsing; refining the query is cheaper than scrolling.
+
+## Known limitations
+
+- The file snapshot scales with the number of indexed entries.
+- Calculator mode does not fetch exchange rates or plot.
+- There is no MSI installer, auto-updater, or multi-user service mode.
+- The release binary uses the Windows GUI subsystem, so maintenance commands
+  need a waiting shell when invoked from PowerShell.
