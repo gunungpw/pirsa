@@ -212,8 +212,7 @@ const ICON_COLORS: [Color; 8] = [
 /// Colours derived from the active iced theme.
 #[derive(Debug, Clone, Copy)]
 struct Colors {
-    background_top: Color,
-    background_bottom: Color,
+    background: Color,
     surface: Color,
     text: Color,
     muted: Color,
@@ -240,16 +239,7 @@ impl Colors {
         let accent = palette.primary;
 
         Self {
-            background_top: if is_light {
-                blend(background, Color::WHITE, 0.35)
-            } else {
-                blend(background, Color::WHITE, 0.06)
-            },
-            background_bottom: if is_light {
-                blend(background, Color::BLACK, 0.08)
-            } else {
-                blend(background, Color::BLACK, 0.18)
-            },
+            background,
             surface: if is_light {
                 blend(background, Color::BLACK, 0.04)
             } else {

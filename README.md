@@ -147,7 +147,9 @@ Changes apply immediately.
 - **Preview** — a sample of the current fonts and colors.
 
 Themes include Light, Dark, Nord, Dracula, Gruvbox, Catppuccin, Tokyo Night,
-and Solarized. There is intentionally no “follow system” theme.
+and Solarized. The selected theme is saved automatically and applies to both
+the launcher and the settings window. There is intentionally no “follow
+system” theme.
 
 ## Tray and quitting
 

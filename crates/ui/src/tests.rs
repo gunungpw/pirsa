@@ -256,6 +256,8 @@ fn calculator_mode_renders_numbat_result_and_copies() {
 
     let mut ui = iced_tester::test::simulator(view(state));
 
+    assert!(ui.find("Calculator").is_ok());
+    assert!(ui.find("ENTER TO COPY").is_ok());
     assert!(ui.find("2 + 2").is_ok());
     assert!(ui.find("4").is_ok());
     ui.click("4")
@@ -283,6 +285,8 @@ fn calculator_mode_shows_errors() {
 
     let mut ui = iced_tester::test::simulator(view(state));
 
+    assert!(ui.find("Calculator").is_ok());
+    assert!(ui.find("ERROR").is_ok());
     assert!(ui.find("Calculation error").is_ok());
     assert!(ui.find("Division by zero").is_ok());
 }

@@ -51,29 +51,31 @@ pub(super) fn settings_nav_style(
 }
 
 pub(super) fn root_style(theme: &Theme) -> container::Style {
+    window_style(theme)
+}
+
+pub(super) fn settings_root_style(theme: &Theme) -> container::Style {
+    window_style(theme)
+}
+
+fn window_style(theme: &Theme) -> container::Style {
     let colors = Colors::from_theme(theme);
-    let background = iced::gradient::Linear::new(iced::Radians(std::f32::consts::FRAC_PI_2))
-        .add_stop(0.0, colors.background_top)
-        .add_stop(1.0, colors.background_bottom);
 
     container::Style {
-        background: Some(background.into()),
+        background: Some(Background::Color(colors.background)),
         text_color: Some(colors.text),
-        border: border::rounded(4).width(1).color(colors.hairline),
+        border: border::rounded(10).width(1).color(colors.hairline),
         ..container::Style::default()
     }
 }
 
-pub(super) fn settings_root_style(theme: &Theme) -> container::Style {
+pub(super) fn calculator_panel_style(theme: &Theme) -> container::Style {
     let colors = Colors::from_theme(theme);
-    let background = iced::gradient::Linear::new(iced::Radians(std::f32::consts::FRAC_PI_2))
-        .add_stop(0.0, colors.background_top)
-        .add_stop(1.0, colors.background_bottom);
 
     container::Style {
-        background: Some(background.into()),
+        background: Some(Background::Color(colors.surface)),
         text_color: Some(colors.text),
-        border: border::rounded(10).width(1).color(colors.hairline),
+        border: border::rounded(8).width(1).color(colors.hairline),
         ..container::Style::default()
     }
 }
@@ -222,5 +224,25 @@ pub(super) fn primary_button_style(theme: &Theme, status: button::Status) -> but
         border: border::rounded(8),
         shadow: iced::Shadow::default(),
         snap: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launcher_and_settings_use_the_same_solid_window_style() {
+        let theme = Theme::Dark;
+        let launcher = root_style(&theme);
+        let settings = settings_root_style(&theme);
+
+        assert!(matches!(launcher.background, Some(Background::Color(_))));
+        assert_eq!(launcher.background, settings.background);
+        assert_eq!(launcher.border.radius, settings.border.radius);
+        assert!(matches!(
+            calculator_panel_style(&theme).background,
+            Some(Background::Color(_))
+        ));
     }
 }

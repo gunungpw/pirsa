@@ -24,17 +24,18 @@ const FOLDER_ICON_SIZE: u32 = 24;
 pub fn view(app: ViewState<'_>) -> Element<'_, Message> {
     let colors = Colors::from_theme(app.theme);
     let font = app.font;
-
-    if app.mode == Mode::Calculator {
-        return calculator_view(app, colors, font);
-    }
+    let body = if app.mode == Mode::Calculator {
+        calculator_panel(app, colors, font)
+    } else {
+        result_list(app, colors, font)
+    };
 
     let content = column![
         search_row(app, colors, font),
         Space::new().height(12),
         section_label(app, colors, font),
         Space::new().height(6),
-        result_list(app, colors, font),
+        body,
         Space::new().height(Length::Fill),
         footer(app, colors, font),
     ]
@@ -44,7 +45,7 @@ pub fn view(app: ViewState<'_>) -> Element<'_, Message> {
     container(content)
         .width(Length::Fill)
         .height(Length::Fill)
-        .padding([18, 22])
+        .padding([20, 22])
         .style(root_style)
         .into()
 }
@@ -85,24 +86,6 @@ fn search_row(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Mes
         .height(54)
         .spacing(12)
         .align_y(Alignment::Center)
-        .into()
-}
-
-fn calculator_view(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message> {
-    let content = column![
-        search_row(app, colors, font),
-        Space::new().height(16),
-        calculator_panel(app, colors, font),
-        footer(app, colors, font),
-    ]
-    .width(Length::Fill)
-    .height(Length::Fill);
-
-    container(content)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding([18, 22])
-        .style(root_style)
         .into()
 }
 
@@ -158,9 +141,10 @@ fn calculator_panel(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'
         return mouse_area(
             container(content)
                 .width(Length::Fill)
-                .height(Length::Fill)
-                .padding([22, 24])
-                .style(settings_card_style),
+                .height(result_area_height(app))
+                .padding([16, 12])
+                .align_y(Alignment::Center)
+                .style(calculator_panel_style),
         )
         .on_press(Message::CopyCalc)
         .into();
@@ -182,9 +166,10 @@ fn calculator_panel(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'
             .spacing(8),
         )
         .width(Length::Fill)
-        .height(Length::Fill)
-        .padding([22, 24])
-        .style(settings_card_style)
+        .height(result_area_height(app))
+        .padding([16, 12])
+        .align_y(Alignment::Center)
+        .style(calculator_panel_style)
         .into();
     }
 
@@ -203,10 +188,17 @@ fn calculator_panel(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'
         .spacing(8),
     )
     .width(Length::Fill)
-    .height(Length::Fill)
-    .padding([22, 24])
-    .style(settings_card_style)
+    .height(result_area_height(app))
+    .padding([16, 12])
+    .align_y(Alignment::Center)
+    .style(calculator_panel_style)
     .into()
+}
+
+/// The fixed height shared by the result list and the calculator panel.
+fn result_area_height(app: ViewState<'_>) -> f32 {
+    let limit = app.result_limit;
+    limit as f32 * ROW_HEIGHT + (limit.saturating_sub(1)) as f32 * ROW_GAP
 }
 
 fn section_label(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message> {
@@ -215,33 +207,35 @@ fn section_label(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, 
     let query_empty = app.query.trim().is_empty();
     let indexing = app.indexing && app.apps.is_empty() && !file_mode;
 
-    let title = if file_mode {
-        "Files"
-    } else if indexing {
-        "Indexing"
-    } else if query_empty {
-        "All apps"
-    } else {
-        "Results"
-    };
+    let (title, count) = if app.mode == Mode::Calculator {
+        let count = if app.calc_error.is_some() {
+            "ERROR"
+        } else if app.calc.is_some() {
+            "ENTER TO COPY"
+        } else {
+            "TYPE AN EXPRESSION"
+        };
 
-    let count = if file_mode {
-        match folder_term {
+        ("Calculator", count.to_owned())
+    } else if file_mode {
+        let count = match folder_term {
             Some("") if app.rows.is_empty() => "TYPE TO SEARCH".to_owned(),
             Some("") => format!("{} RECENT", app.rows.len()),
             _ => format!("{} FOUND", app.rows.len()),
-        }
+        };
+
+        ("Files", count)
     } else if indexing {
-        "SCANNING…".to_owned()
+        ("Indexing", "SCANNING…".to_owned())
     } else if query_empty {
-        format!("{} APPS", app.apps.len())
+        ("All apps", format!("{} APPS", app.apps.len()))
     } else {
-        format!("{} FOUND", app.rows.len())
+        ("Results", format!("{} FOUND", app.rows.len()))
     };
 
     let mut details = row![Space::new().width(Length::Fill)].align_y(Alignment::Center);
 
-    if app.warning.is_some() {
+    if app.warning.is_some() && app.mode != Mode::Calculator {
         details = details.push(
             text("PARTIAL INDEX")
                 .size(9)
@@ -271,7 +265,7 @@ fn section_label(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, 
 
 fn result_list(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message> {
     let limit = app.result_limit;
-    let height = limit as f32 * ROW_HEIGHT + (limit.saturating_sub(1)) as f32 * ROW_GAP;
+    let height = result_area_height(app);
 
     let content: Element<'_, Message> = if app.rows.is_empty() {
         empty_state(app, colors, font)

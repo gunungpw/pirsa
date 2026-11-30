@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Launcher modes now share the same header, content height, outer padding, and
+  footer rhythm. Calculator mode has the same section header and result area as
+  app and file search.
+- Window backgrounds use a solid theme color instead of a gradient, and the
+  launcher and settings windows share the same window radius and background.
+- Theme selection remains persisted as `theme=` in `settings.txt`; tests now
+  cover both the stored choice and the live theme update.
+
 ## [0.15.0] - 2026-12-01
 
 ### Added

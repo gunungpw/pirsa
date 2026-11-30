@@ -450,6 +450,10 @@ build.rs                    embeds icon and version metadata
   in-flight scope change.
 - **No “follow system” theme.** Themes are explicit so the launcher's appearance
   is stable across Windows theme changes.
+- **Solid surfaces and one mode shell.** App search, file search, and calculator
+  share the same header, content height, padding, and footer. Window backgrounds
+  use solid theme colors rather than gradients, and the theme choice is stored as
+  `theme=` in `settings.txt`.
 - **Eight visible results.** The launcher is designed for fast keyboard
   selection, not browsing; refining the query is cheaper than scrolling.
 

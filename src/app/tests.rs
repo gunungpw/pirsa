@@ -413,6 +413,21 @@ fn a_scope_change_clears_stale_file_results() {
 }
 
 #[test]
+fn theme_change_updates_runtime_theme_and_settings() {
+    let mut launcher = launcher_with_results(0);
+
+    let _ = launcher.update(Message::Settings(ui::SettingsMessage::ThemeChanged(
+        ThemeChoice::Nord,
+    )));
+
+    assert_eq!(launcher.settings.theme, ThemeChoice::Nord);
+    assert_eq!(
+        launcher.theme.palette().background,
+        Theme::Nord.palette().background
+    );
+}
+
+#[test]
 fn a_scope_change_asks_for_a_restart_until_reverted() {
     let mut launcher = launcher_with_results(0);
     let original = launcher.scope.depth;
