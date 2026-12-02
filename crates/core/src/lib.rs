@@ -5,7 +5,7 @@
 //! its own crate so this one stays fast to compile. It intentionally has no
 //! Windows or iced dependencies.
 
-pub(crate) mod config;
+pub mod config;
 pub mod folders;
 pub mod frecency;
 pub mod model;
@@ -15,6 +15,7 @@ pub mod search_scope;
 pub mod settings;
 pub mod util;
 
+pub use config::{ConfigError, WindowMemory};
 pub use frecency::{FrecencyConfig, UsageStats};
 pub use model::{AppEntry, FileEntry, HotkeyStatus, Icon, LaunchTarget, ScanResult};
 pub use results::ResultRow;

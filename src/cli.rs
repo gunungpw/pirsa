@@ -195,7 +195,7 @@ fn reset_usage(confirmed: bool) -> Result<()> {
 fn add_root(path: &Path) -> Result<()> {
     let mut scope = SearchScope::load();
     scope.add_include(path.to_path_buf());
-    scope.save();
+    scope.save().context("saving settings.toml")?;
     println!(
         "Added {}. Restart Pirsa to rebuild the file index.",
         path.display()
@@ -207,7 +207,7 @@ fn add_root(path: &Path) -> Result<()> {
 fn remove_root(path: &Path) -> Result<()> {
     let mut scope = SearchScope::load();
     scope.remove_include(path);
-    scope.save();
+    scope.save().context("saving settings.toml")?;
     println!(
         "Removed {}. Restart Pirsa to rebuild the file index.",
         path.display()

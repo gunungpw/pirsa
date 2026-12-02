@@ -646,16 +646,20 @@ impl Launcher {
     /// pirsa-core without cfg(test), so calling Settings::save directly from a
     /// test would overwrite the installed launcher's settings.
     #[allow(clippy::unused_self)]
-    fn persist_settings(&self) {
+    fn persist_settings(&mut self) {
         #[cfg(not(test))]
-        self.settings.save();
+        if let Err(error) = self.settings.save() {
+            self.settings_notice = Some(format!("Could not save settings: {error}"));
+        }
     }
 
     /// Same isolation rule for settings.toml.
     #[allow(clippy::unused_self)]
-    fn persist_scope(&self) {
+    fn persist_scope(&mut self) {
         #[cfg(not(test))]
-        self.scope.save();
+        if let Err(error) = self.scope.save() {
+            self.settings_notice = Some(format!("Could not save settings: {error}"));
+        }
     }
 
     fn update_settings(&mut self, message: ui::SettingsMessage) -> Task<Message> {
@@ -1043,9 +1047,19 @@ impl Launcher {
         }
     }
 
-    /// `Ctrl+1` … `Ctrl+8` launch the nth row visible to the user.
+    /// Ctrl+1..9, Ctrl+0, Ctrl+-, and Ctrl+= launch rows 1..12.
     fn activate_number(&mut self, number: usize) -> Task<Message> {
         self.activate_row(number.saturating_sub(1))
+    }
+
+    fn quick_select_number(key: &str) -> Option<usize> {
+        match key {
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => key.parse().ok(),
+            "0" => Some(10),
+            "-" => Some(11),
+            "=" => Some(12),
+            _ => None,
+        }
     }
 
     fn open_file_path(&mut self, path: &std::path::Path) -> Task<Message> {
@@ -1387,16 +1401,12 @@ impl Launcher {
             return self.open_settings();
         }
 
-        // Ctrl+1 … Ctrl+8 launch the nth row.
+        // Ctrl+1..9, Ctrl+0, Ctrl+-, and Ctrl+= launch the visible rows.
         if modifiers.control()
             && let Key::Character(character) = &key
-            && let Some(digit) = character
-                .chars()
-                .next()
-                .and_then(|value| value.to_digit(10))
-            && (1..=8).contains(&digit)
+            && let Some(number) = Self::quick_select_number(character)
         {
-            return self.activate_number(digit as usize);
+            return self.activate_number(number);
         }
 
         match key {

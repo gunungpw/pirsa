@@ -6,13 +6,9 @@
 //! and each monitor keeps its own slot.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
-use pirsa_core::util::{data_directory, log};
-
-const FILE_NAME: &str = "window.txt";
-/// Schema version written to the file header.
-const VERSION: u32 = 1;
+use pirsa_core::WindowMemory;
+use pirsa_core::util::log;
 
 /// A monitor's usable area in physical pixels.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,70 +52,29 @@ impl Memory {
         self.last = Some(monitor.to_owned());
     }
 
-    /// Parses the saved file. Unknown and malformed lines are ignored, so a
-    /// damaged file simply behaves like an empty memory.
-    pub fn parse(text: &str) -> Self {
-        let mut memory = Self::default();
-
-        for line in text.lines() {
-            let line = line.trim();
-
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-
-            let key = key.trim();
-
-            if key == "version" {
-                continue;
-            }
-
-            if key == "last" {
-                let value = value.trim();
-
-                if !value.is_empty() {
-                    memory.last = Some(value.to_owned());
-                }
-
-                continue;
-            }
-
-            let Some((x, y)) = value.trim().split_once(',') else {
-                continue;
-            };
-
-            let (Ok(x), Ok(y)) = (x.trim().parse::<i32>(), y.trim().parse::<i32>()) else {
-                continue;
-            };
-
-            memory.offsets.insert(key.to_owned(), (x, y));
+    fn from_config(data: WindowMemory) -> Self {
+        Self {
+            last: data.last,
+            offsets: data
+                .offsets
+                .into_iter()
+                .map(|(name, x, y)| (name, (x, y)))
+                .collect(),
         }
-
-        memory
     }
 
-    /// Serializes to a stable, line-based format.
-    pub fn render(&self) -> String {
-        let mut body = format!("version={VERSION}\n");
+    fn to_config(&self) -> WindowMemory {
+        let mut offsets: Vec<(String, i32, i32)> = self
+            .offsets
+            .iter()
+            .map(|(name, (x, y))| (name.clone(), *x, *y))
+            .collect();
+        offsets.sort_by(|left, right| left.0.cmp(&right.0));
 
-        if let Some(last) = &self.last {
-            body.push_str(&format!("last={last}\n"));
+        WindowMemory {
+            last: self.last.clone(),
+            offsets,
         }
-
-        let mut names: Vec<&String> = self.offsets.keys().collect();
-        names.sort();
-
-        for name in names {
-            if let Some((x, y)) = self.offsets.get(name) {
-                body.push_str(&format!("{name}={x},{y}\n"));
-            }
-        }
-
-        body
     }
 }
 
@@ -155,32 +110,13 @@ fn clamp(value: i32, min: i32, max: i32) -> i32 {
 }
 
 pub(crate) fn load() -> Memory {
-    let Some(path) = memory_path() else {
-        return Memory::default();
-    };
-
-    match std::fs::read_to_string(path) {
-        Ok(text) => Memory::parse(&text),
-        Err(_) => Memory::default(),
-    }
+    Memory::from_config(pirsa_core::config::load_window())
 }
 
 pub(crate) fn save(memory: &Memory) {
-    let Some(path) = memory_path() else {
-        return;
-    };
-
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-
-    if let Err(error) = std::fs::write(&path, memory.render()) {
+    if let Err(error) = pirsa_core::config::save_window(&memory.to_config()) {
         log(format!("could not save the window position: {error}"));
     }
-}
-
-fn memory_path() -> Option<PathBuf> {
-    data_directory().map(|directory| directory.join(FILE_NAME))
 }
 
 #[cfg(test)]
@@ -205,24 +141,16 @@ mod tests {
     }
 
     #[test]
-    fn memory_round_trips() {
+    fn memory_round_trips_through_config() {
         let mut memory = Memory::default();
-        memory.remember("\\\\.\\DISPLAY1", (120, 80));
-        memory.remember("\\\\.\\DISPLAY2", (-30, 15));
+        memory.remember(r"\\.\DISPLAY1", (120, 80));
+        memory.remember(r"\\.\DISPLAY2", (-30, 15));
 
-        let parsed = Memory::parse(&memory.render());
+        let restored = Memory::from_config(memory.to_config());
 
-        assert_eq!(parsed, memory);
-        assert_eq!(parsed.last(), Some("\\\\.\\DISPLAY2"));
-        assert_eq!(parsed.offset("\\\\.\\DISPLAY1"), Some((120, 80)));
-    }
-
-    #[test]
-    fn damaged_lines_are_ignored() {
-        let memory = Memory::parse("garbage\nlast=\n\\\\.\\DISPLAY1=oops\n\\\\.\\DISPLAY2=-4,9\n");
-
-        assert_eq!(memory.offset("\\\\.\\DISPLAY2"), Some((-4, 9)));
-        assert!(memory.last().is_none());
+        assert_eq!(restored, memory);
+        assert_eq!(restored.last(), Some(r"\\.\DISPLAY2"));
+        assert_eq!(restored.offset(r"\\.\DISPLAY1"), Some((120, 80)));
     }
 
     #[test]

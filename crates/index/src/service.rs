@@ -48,6 +48,7 @@ enum Command {
     Search {
         term: String,
         limit: usize,
+        cancel: Arc<AtomicBool>,
         reply: oneshot::Sender<Vec<FileEntry>>,
     },
     Usage(Vec<(String, UsageStats)>),
@@ -62,22 +63,50 @@ enum Command {
     Shutdown,
 }
 
+#[derive(Default, Debug)]
+struct SearchState {
+    active: Option<Arc<AtomicBool>>,
+}
+
 /// Cheap handle used by iced tasks. The database lives on a worker thread.
 #[derive(Clone, Debug)]
 pub struct IndexHandle {
     tx: mpsc::UnboundedSender<Command>,
     status: Arc<RwLock<IndexStatus>>,
     usage: Arc<RwLock<HashMap<String, UsageStats>>>,
+    search: Arc<Mutex<SearchState>>,
 }
 
 impl IndexHandle {
     /// Searches the in-memory snapshot on a blocking worker.
+    ///
+    /// A newer search cancels the previous one, so stale keystrokes do not
+    /// keep scanning the whole snapshot.
     pub async fn search(&self, term: String, limit: usize) -> Vec<FileEntry> {
+        let cancel = {
+            let mut state = self
+                .search
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+            if let Some(previous) = state.active.take() {
+                previous.store(true, Ordering::Relaxed);
+            }
+
+            let cancel = Arc::new(AtomicBool::new(false));
+            state.active = Some(Arc::clone(&cancel));
+            cancel
+        };
         let (reply, receiver) = oneshot::channel();
 
         if self
             .tx
-            .send(Command::Search { term, limit, reply })
+            .send(Command::Search {
+                term,
+                limit,
+                cancel,
+                reply,
+            })
             .is_err()
         {
             return Vec::new();
@@ -193,11 +222,13 @@ pub fn start(db_path: PathBuf, config: IndexConfig) -> IndexHandle {
         .and_then(|db| schema::load_usage(&db).ok())
         .unwrap_or_default();
     let usage = Arc::new(RwLock::new(initial_usage));
+    let search = Arc::new(Mutex::new(SearchState::default()));
     let (tx, rx) = mpsc::unbounded_channel();
     let handle = IndexHandle {
         tx: tx.clone(),
         status: status.clone(),
         usage: usage.clone(),
+        search: search.clone(),
     };
 
     let worker_status = status.clone();
@@ -325,11 +356,21 @@ async fn run(
 
     while let Some(command) = rx.recv().await {
         match command {
-            Command::Search { term, limit, reply } => {
+            Command::Search {
+                term,
+                limit,
+                cancel,
+                reply,
+            } => {
                 let snapshot = snapshot.clone();
                 let usage = usage.clone();
                 let frecency = config.frecency;
                 let now = schema::now_secs();
+
+                if cancel.load(Ordering::Relaxed) {
+                    let _ = reply.send(Vec::new());
+                    continue;
+                }
 
                 tokio::spawn(async move {
                     let hits = tokio::task::spawn_blocking(move || {
@@ -339,7 +380,9 @@ async fn run(
                         let usage = usage
                             .read()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        snapshot.search(&term, limit, &usage, &frecency, now)
+                        snapshot
+                            .search_with_cancel(&term, limit, &usage, &frecency, now, Some(&cancel))
+                            .unwrap_or_default()
                     })
                     .await
                     .unwrap_or_default();
@@ -476,7 +519,6 @@ fn spawn_scan(
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.entries = count;
             state.building = false;
-            state.ready = count > 0;
         }
 
         let pending_paths = std::mem::take(
@@ -497,6 +539,16 @@ fn scan(
     usage: &RwLock<HashMap<String, UsageStats>>,
     status: &RwLock<IndexStatus>,
 ) -> Result<()> {
+    let previous = *status
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    if !config.roots.iter().any(|root| root.is_dir()) {
+        // A disconnected drive must not wipe a usable index.
+        restore_status(snapshot, status, previous.ready);
+        return Ok(());
+    }
+
     {
         let mut state = status
             .write()
@@ -506,8 +558,15 @@ fn scan(
         state.entries = 0;
     }
 
-    if !config.roots.iter().any(|root| root.is_dir()) {
-        // A disconnected drive must not wipe a usable index.
+    let result = scan_entries(config, db, snapshot, status);
+
+    if result.is_err() {
+        restore_status(snapshot, status, previous.ready);
+    }
+
+    if result.is_ok() {
+        prune_usage(db, snapshot, usage);
+
         let count = snapshot
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -517,41 +576,52 @@ fn scan(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.entries = count;
         state.building = false;
-        state.ready = count > 0;
-        return Ok(());
+        state.ready = true;
+
+        pirsa_core::util::log(format!("file index ready: {count} entries"));
     }
 
-    // Mark the index incomplete before touching entries. A crash halfway
-    // through must force a rescan on the next start instead of loading a
-    // partial table as ready.
-    schema::set_meta(db, "index_complete", "0")?;
-    schema::clear_entries(db)?;
-    snapshot
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clear();
+    result
+}
 
-    let mut batch = Vec::with_capacity(4_096);
+fn scan_entries(
+    config: &IndexConfig,
+    db: &Database,
+    snapshot: &RwLock<Snapshot>,
+    status: &RwLock<IndexStatus>,
+) -> Result<()> {
+    let mut entries = Vec::new();
     let mut total = 0_u64;
 
     walker::walk(&config.roots, &config.scope, |entry| {
-        batch.push(entry);
+        entries.push(entry);
         total += 1;
 
-        if batch.len() >= 4_096 {
-            flush_batch(db, snapshot, status, &mut batch, total);
+        if total.is_multiple_of(4_096) {
+            let mut state = status
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.entries = total;
         }
     });
 
-    flush_batch(db, snapshot, status, &mut batch, total);
+    schema::replace_entries(
+        db,
+        &entries,
+        &config.roots,
+        &config.fingerprint.to_string(),
+        schema::now_secs(),
+    )?;
 
-    schema::set_meta(db, "index_complete", "1")?;
-    schema::set_meta(db, "fingerprint", &config.fingerprint.to_string())?;
-    schema::set_meta(db, "last_full_scan", &schema::now_secs().to_string())?;
-    schema::store_roots(db, &config.roots)?;
+    let next = Snapshot::new(entries);
+    *snapshot
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = next;
 
-    prune_usage(db, snapshot, usage);
+    Ok(())
+}
 
+fn restore_status(snapshot: &RwLock<Snapshot>, status: &RwLock<IndexStatus>, ready: bool) {
     let count = snapshot
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -561,42 +631,7 @@ fn scan(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     state.entries = count;
     state.building = false;
-    state.ready = true;
-
-    pirsa_core::util::log(format!("file index ready: {count} entries"));
-    Ok(())
-}
-
-fn flush_batch(
-    db: &Database,
-    snapshot: &RwLock<Snapshot>,
-    status: &RwLock<IndexStatus>,
-    batch: &mut Vec<EntryMeta>,
-    total: u64,
-) {
-    if batch.is_empty() {
-        return;
-    }
-
-    if let Err(error) = schema::insert_entries(db, batch) {
-        pirsa_core::util::log(format!("file index batch failed: {error:#}"));
-        batch.clear();
-        return;
-    }
-
-    {
-        let mut snapshot = snapshot
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for entry in batch.drain(..) {
-            snapshot.insert(entry);
-        }
-    }
-
-    let mut state = status
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    state.entries = total;
+    state.ready = ready;
 }
 
 fn spawn_apply(

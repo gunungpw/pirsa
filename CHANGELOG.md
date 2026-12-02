@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Window placement now lives in `[window]` in `settings.toml`; legacy
+  `window.txt` is migrated once and removed.
+- Index searches are coalesced: a newer query cancels the previous one.
+- Full rebuilds are transactional, so a failed scan keeps the existing index.
+- Configuration save errors are returned and shown in Settings or the CLI.
+- All twelve visible result rows are keyboard-selectable: Ctrl+1..9, Ctrl+0,
+  Ctrl+-, and Ctrl+=. The unused `max-results` scope field was removed from
+  `settings.toml` and the index fingerprint.
+
 ## [0.17.0] - 2026-12-02
 
 ## [0.16.0] - 2026-12-02

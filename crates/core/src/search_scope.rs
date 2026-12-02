@@ -6,14 +6,12 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::config::ConfigError;
 use toml::{Table, Value};
 
 pub const MIN_DEPTH: usize = 1;
 pub const MAX_DEPTH: usize = 12;
 pub const DEFAULT_DEPTH: usize = 6;
-pub const MIN_RESULTS: usize = 1;
-pub const MAX_RESULTS: usize = 16;
-pub const DEFAULT_RESULTS: usize = 8;
 /// The default prefix that switches a query into file search.
 pub const DEFAULT_TRIGGER: &str = ":";
 /// Longest accepted trigger, in characters.
@@ -174,7 +172,6 @@ pub struct SearchScope {
     /// Name globs (`node_modules`, `temp*`) and path suffixes (`*\bin`).
     pub exclude: Vec<String>,
     pub depth: usize,
-    pub max_results: usize,
     pub include_hidden: bool,
     /// Frecency half-life in days. Ranking-only; changing it does not rebuild.
     pub frecency_half_life_days: f64,
@@ -192,7 +189,6 @@ impl Default for SearchScope {
             include: Vec::new(),
             exclude: default_excludes(),
             depth: DEFAULT_DEPTH,
-            max_results: DEFAULT_RESULTS,
             include_hidden: false,
             frecency_half_life_days: 30.0,
             frecency_boost: 0.5,
@@ -224,10 +220,6 @@ impl SearchScope {
 
         self.trigger = trigger;
         true
-    }
-
-    pub fn set_max_results(&mut self, results: usize) {
-        self.max_results = results.clamp(MIN_RESULTS, MAX_RESULTS);
     }
 
     pub fn add_include(&mut self, path: PathBuf) {
@@ -339,7 +331,6 @@ impl SearchScope {
 
         feed(&self.drives.key());
         feed(&self.depth.to_string());
-        feed(&self.max_results.to_string());
         feed(if self.include_hidden {
             "hidden"
         } else {
@@ -421,12 +412,6 @@ impl SearchScope {
                 scope.set_depth(depth);
             }
 
-            if let Some(Value::Integer(results)) = search.get("max-results")
-                && let Ok(results) = usize::try_from(*results)
-            {
-                scope.set_max_results(results);
-            }
-
             if let Some(Value::Boolean(hidden)) = search.get("include-hidden") {
                 scope.include_hidden = *hidden;
             }
@@ -493,10 +478,6 @@ impl SearchScope {
             ),
         );
         let _ = search.insert("depth".to_owned(), Value::Integer(self.depth as i64));
-        let _ = search.insert(
-            "max-results".to_owned(),
-            Value::Integer(self.max_results as i64),
-        );
         let _ = search.insert(
             "include-hidden".to_owned(),
             Value::Boolean(self.include_hidden),
@@ -570,11 +551,6 @@ impl SearchScope {
                         scope.set_depth(depth);
                     }
                 }
-                "max-results" => {
-                    if let Ok(results) = value.parse::<usize>() {
-                        scope.set_max_results(results);
-                    }
-                }
                 "include-hidden" => scope.include_hidden = value.eq_ignore_ascii_case("true"),
                 "frecency-half-life-days" => {
                     if let Ok(days) = value.parse::<f64>()
@@ -612,19 +588,19 @@ impl SearchScope {
     }
 
     /// Persists to the shared TOML configuration file.
-    pub fn save(&self) {
+    pub fn save(&self) -> Result<(), ConfigError> {
         // Unit tests share the real user data directory; never overwrite the
         // installed launcher's scope from a test run.
         if cfg!(test) {
-            return;
+            return Ok(());
         }
 
-        crate::config::save_scope(self);
+        crate::config::save_scope(self)
     }
 
     /// Persists to an explicit TOML path, merging other sections.
-    pub fn save_to(&self, path: &Path) {
-        crate::config::save_scope_to(path, self);
+    pub fn save_to(&self, path: &Path) -> Result<(), ConfigError> {
+        crate::config::save_scope_to(path, self)
     }
 }
 
@@ -900,14 +876,13 @@ mod tests {
         scope.include.push(PathBuf::from("D:\\Work"));
         scope.add_exclude("*.bak");
         scope.set_depth(9);
-        scope.set_max_results(12);
         scope.include_hidden = true;
         scope.frecency_half_life_days = 45.0;
         scope.frecency_boost = 0.75;
         scope.empty_query_top_n = 30;
 
         let path = temp_path();
-        scope.save_to(&path);
+        scope.save_to(&path).unwrap();
         let parsed = SearchScope::load_from(&path);
 
         assert_eq!(parsed, scope);
@@ -923,7 +898,6 @@ mod tests {
         assert_eq!(scope.trigger, DEFAULT_TRIGGER);
         assert_eq!(scope.drives, DriveMode::Fixed);
         assert_eq!(scope.depth, DEFAULT_DEPTH);
-        assert_eq!(scope.max_results, MAX_RESULTS);
         assert_eq!(scope.frecency_half_life_days, 30.0);
         assert_eq!(scope.frecency_boost, 0.5);
         assert_eq!(scope.empty_query_top_n, 20);
@@ -953,17 +927,13 @@ mod tests {
     }
 
     #[test]
-    fn depth_and_results_are_clamped() {
+    fn depth_is_clamped() {
         let mut scope = SearchScope::default();
         scope.set_depth(0);
-        scope.set_max_results(0);
         assert_eq!(scope.depth, MIN_DEPTH);
-        assert_eq!(scope.max_results, MIN_RESULTS);
 
         scope.set_depth(999);
-        scope.set_max_results(999);
         assert_eq!(scope.depth, MAX_DEPTH);
-        assert_eq!(scope.max_results, MAX_RESULTS);
     }
 
     #[test]

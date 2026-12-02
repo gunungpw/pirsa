@@ -4,6 +4,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config as MatcherConfig, Matcher, Utf32String};
@@ -103,13 +104,9 @@ impl Snapshot {
         Some(removed)
     }
 
-    /// Drops every entry and releases the allocations for the old index.
-    pub fn clear(&mut self) {
-        *self = Self::default();
-    }
-
     /// Searches files and folders. Paths are ranked by a nucleo name match
     /// plus a tier bonus and a bounded, additive frecency boost.
+    #[allow(dead_code)] // cancellable variant is used by the worker
     #[must_use]
     pub fn search<S: std::hash::BuildHasher>(
         &self,
@@ -119,11 +116,29 @@ impl Snapshot {
         config: &FrecencyConfig,
         now: i64,
     ) -> Vec<FileEntry> {
+        self.search_with_cancel(term, limit, usage, config, now, None)
+            .unwrap_or_default()
+    }
+
+    /// Search variant that aborts early when the cancellation flag is set.
+    pub fn search_with_cancel<S: std::hash::BuildHasher>(
+        &self,
+        term: &str,
+        limit: usize,
+        usage: &HashMap<String, UsageStats, S>,
+        config: &FrecencyConfig,
+        now: i64,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Vec<FileEntry>> {
         let term = term.trim();
         let limit = limit.clamp(1, 5_000);
 
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return None;
+        }
+
         if term.is_empty() {
-            return self.empty_query(limit, usage, config, now);
+            return Some(self.empty_query(limit, usage, config, now));
         }
 
         let needle = term.to_lowercase();
@@ -132,6 +147,10 @@ impl Snapshot {
         let mut heap: BinaryHeap<Reverse<Ranked>> = BinaryHeap::with_capacity(limit + 1);
 
         for (position, entry) in self.entries.iter().enumerate() {
+            if position % 1_024 == 0 && cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return None;
+            }
+
             let name_score = pattern.score(self.names[position].slice(..), &mut matcher);
             let tier = if name_score.is_some() {
                 match_tier(&entry.name, &needle)
@@ -163,9 +182,11 @@ impl Snapshot {
             .collect();
         hits.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
 
-        hits.into_iter()
-            .filter_map(|(_, _, position)| self.entries.get(position).map(file_entry))
-            .collect()
+        Some(
+            hits.into_iter()
+                .filter_map(|(_, _, position)| self.entries.get(position).map(file_entry))
+                .collect(),
+        )
     }
 
     fn empty_query<S: std::hash::BuildHasher>(
@@ -350,6 +371,23 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_search_returns_none() {
+        let snapshot = Snapshot::new(vec![entry("notes.txt", "C:\\work\\notes.txt", 0)]);
+        let cancel = AtomicBool::new(true);
+
+        let hits = snapshot.search_with_cancel(
+            "notes",
+            10,
+            &HashMap::new(),
+            &FrecencyConfig::default(),
+            0,
+            Some(&cancel),
+        );
+
+        assert!(hits.is_none());
+    }
+
+    #[test]
     fn removing_an_entry_updates_the_index() {
         let mut snapshot = Snapshot::new(vec![entry("notes.txt", "C:\\work\\notes.txt", 0)]);
         let id = crate::schema::item_id("c:\\work\\notes.txt");
@@ -376,11 +414,8 @@ mod tests {
     }
 
     #[test]
-    fn clear_releases_entries_and_allows_reuse() {
-        let mut snapshot = Snapshot::new(vec![entry("notes.txt", "C:\\work\\notes.txt", 0)]);
-
-        snapshot.clear();
-        assert!(snapshot.is_empty());
+    fn an_empty_snapshot_accepts_inserts() {
+        let mut snapshot = Snapshot::default();
 
         snapshot.insert(entry("other.txt", "C:\\work\\other.txt", 0));
         assert_eq!(snapshot.len(), 1);

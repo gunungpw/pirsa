@@ -96,7 +96,8 @@ target, and precomputed normalized search text.
 
 App ranking uses `nucleo-matcher` with smart case and smart normalization.
 `pirsa-core` combines the match score with frecency and returns the best rows.
-The launcher shows at most twelve results.
+The launcher shows at most twelve results. Ctrl+1..9, Ctrl+0, Ctrl+-, and
+Ctrl+= select rows 1..12 directly.
 
 ### File search
 
@@ -281,7 +282,8 @@ Calculator mode is separate from app/file search. App names such as
   Icons are extracted through `IShellItemImageFactory` and cached on disk under
   `%LOCALAPPDATA%\Pirsa\icons`.
 - **Focus and placement** — the launcher returns focus to the previous window
-  when hidden, and remembers per-monitor placement in `window.txt`.
+  when hidden, and remembers per-monitor placement in `[window]` inside
+  `settings.toml`.
 - **Fonts** — local fonts are discovered without keeping their bytes. Startup
   loads only configured custom families; other families are loaded when chosen.
 - **Drives and folder picker** — drive enumeration and the native Windows folder
@@ -297,10 +299,9 @@ Pirsa stores its state under `%LOCALAPPDATA%\Pirsa`:
 
 | File | Contents |
 | --- | --- |
-| `settings.toml` | All user-editable settings: fonts, theme, hotkeys, file-search scope, and frecency tunables |
+| `settings.toml` | All user-editable settings: fonts, theme, hotkeys, file-search scope, frecency tunables, and window placement |
 | `index.redb` | Durable file entries, usage rows, and index metadata |
 | `icons` | Cached application icons |
-| `window.txt` | Runtime placement state, not a user setting |
 | `launcher.log` | Startup, index, and error diagnostics |
 
 Settings changes apply immediately. Scope changes that alter the index are
@@ -312,8 +313,8 @@ not close the launcher, and delayed launcher focus checks are skipped while
 Settings is open.
 
 On the first start after upgrading, the config module reads the legacy
-`settings.txt` and `search.txt`, writes `settings.toml`, and removes the old
-files only after the TOML write succeeds.
+`settings.txt`, `search.txt`, and `window.txt`, writes `settings.toml`, and
+removes the old files only after the TOML write succeeds.
 
 Test isolation matters here: the root test binary links `pirsa-core` without
 `cfg(test)`, so the launcher routes settings and scope saves through guards that
@@ -387,7 +388,7 @@ crates/
       model.rs         AppEntry, FileEntry, LaunchTarget, ScanResult, Icon, HotkeyStatus
       folders.rs       file-search trigger parsing and path labels
       results.rs       result row model
-      config.rs        one settings.toml reader/writer and legacy migration
+      config.rs        one settings.toml reader/writer, window state, legacy migration
       search_scope.rs  drives/includes/excludes/depth/frecency, [file-search]
       search.rs        nucleo app search with frecency
       frecency.rs      usage stats, decay, normalization, boost

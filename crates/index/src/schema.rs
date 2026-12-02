@@ -135,6 +135,7 @@ pub fn get_meta(db: &Database, key: &str) -> Result<Option<String>> {
     Ok(value)
 }
 
+#[allow(dead_code)] // migrations and tests can set metadata directly
 pub fn set_meta(db: &Database, key: &str, value: &str) -> Result<()> {
     let write = db.begin_write()?;
     {
@@ -217,15 +218,6 @@ pub fn remove_usage(db: &Database, item_ids: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Deletes every file entry. Usage is left in place so launches survive a
-/// rebuild for paths that still exist.
-pub fn clear_entries(db: &Database) -> Result<()> {
-    let write = db.begin_write()?;
-    let _ = write.delete_table(ENTRIES);
-    write.commit()?;
-    Ok(())
-}
-
 /// Removes a path and all descendants in one transaction.
 pub fn remove_path(db: &Database, root: &str) -> Result<Vec<String>> {
     let prefix = format!("{root}\\");
@@ -250,6 +242,42 @@ pub fn remove_path(db: &Database, root: &str) -> Result<Vec<String>> {
     }
     write.commit()?;
     Ok(removed)
+}
+
+/// Atomically replaces the whole index and its metadata.
+///
+/// Usage rows are untouched so launches survive a rebuild for paths that still
+/// exist. Nothing is visible to readers until the write transaction commits.
+pub fn replace_entries(
+    db: &Database,
+    entries: &[EntryMeta],
+    roots: &[PathBuf],
+    fingerprint: &str,
+    now: i64,
+) -> Result<()> {
+    let write = db.begin_write()?;
+    {
+        let _ = write.delete_table(ENTRIES);
+        let mut table = write.open_table(ENTRIES)?;
+
+        for entry in entries {
+            let bytes = bincode::serialize(entry)?;
+            table.insert(&*entry.item_id, bytes.as_slice())?;
+        }
+
+        let mut meta = write.open_table(META)?;
+        meta.insert("index_complete", b"1".as_slice())?;
+        meta.insert("fingerprint", fingerprint.as_bytes())?;
+        meta.insert("last_full_scan", now.to_string().as_bytes())?;
+
+        let mut stored_roots = String::new();
+        for root in roots {
+            stored_roots.push_str(&root.to_string_lossy());
+            stored_roots.push('\n');
+        }
+        meta.insert("roots", stored_roots.as_bytes())?;
+    }
+    Ok(write.commit()?)
 }
 
 /// Inserts entries in one transaction.
@@ -282,6 +310,7 @@ pub fn load_roots(db: &Database) -> Result<Vec<PathBuf>> {
     Ok(bytes.lines().map(PathBuf::from).collect())
 }
 
+#[allow(dead_code)] // replace_entries stores roots in its transaction
 pub fn store_roots(db: &Database, roots: &[PathBuf]) -> Result<()> {
     let mut value = String::new();
     for root in roots {
@@ -320,6 +349,31 @@ mod tests {
             size: 2,
             indexed_at: 3,
         }
+    }
+
+    #[test]
+    fn replace_entries_updates_index_and_metadata_together() {
+        let (_directory, db) = temp_db();
+        insert_entries(&db, &[entry("old.txt")]).unwrap();
+
+        let root = PathBuf::from("C:\\root");
+        replace_entries(
+            &db,
+            &[entry("new.txt")],
+            std::slice::from_ref(&root),
+            "fingerprint-2",
+            123,
+        )
+        .unwrap();
+
+        let entries = load_entries(&db).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "new.txt");
+        assert_eq!(
+            get_meta(&db, "fingerprint").unwrap().as_deref(),
+            Some("fingerprint-2")
+        );
+        assert_eq!(load_roots(&db).unwrap(), vec![root]);
     }
 
     #[test]

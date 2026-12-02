@@ -3,6 +3,7 @@
 use std::fmt;
 use std::path::Path;
 
+use crate::config::ConfigError;
 use toml::{Table, Value};
 
 /// A font offered by the settings window.
@@ -404,19 +405,19 @@ impl Settings {
     }
 
     /// Persists settings to the shared TOML configuration file.
-    pub fn save(&self) {
+    pub fn save(&self) -> Result<(), ConfigError> {
         // Unit tests share the real user data directory; never overwrite the
         // installed launcher's settings from a test run.
         if cfg!(test) {
-            return;
+            return Ok(());
         }
 
-        crate::config::save_settings(self);
+        crate::config::save_settings(self)
     }
 
     /// Persists settings to an explicit TOML path, merging other sections.
-    pub fn save_to(&self, path: &Path) {
-        crate::config::save_settings_to(path, self);
+    pub fn save_to(&self, path: &Path) -> Result<(), ConfigError> {
+        crate::config::save_settings_to(path, self)
     }
 
     pub(crate) fn from_table(table: &Table) -> Self {
@@ -638,7 +639,7 @@ mod tests {
             calc_hotkey: CalculatorHotkey::CtrlAltK,
         };
 
-        settings.save_to(&path);
+        settings.save_to(&path).unwrap();
         let loaded = Settings::load_from(&path);
 
         assert_eq!(loaded, settings);
@@ -653,7 +654,7 @@ mod tests {
             ..Settings::default()
         };
 
-        settings.save_to(&path);
+        settings.save_to(&path).unwrap();
         let loaded = Settings::load_from(&path);
 
         assert_eq!(loaded.app_name_font, settings.app_name_font);

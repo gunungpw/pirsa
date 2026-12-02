@@ -65,6 +65,16 @@ fn navigation_stays_within_visible_rows() {
 }
 
 #[test]
+fn quick_select_maps_all_visible_rows() {
+    assert_eq!(Launcher::quick_select_number("1"), Some(1));
+    assert_eq!(Launcher::quick_select_number("9"), Some(9));
+    assert_eq!(Launcher::quick_select_number("0"), Some(10));
+    assert_eq!(Launcher::quick_select_number("-"), Some(11));
+    assert_eq!(Launcher::quick_select_number("="), Some(12));
+    assert_eq!(Launcher::quick_select_number("a"), None);
+}
+
+#[test]
 fn stale_scan_results_are_ignored() {
     let mut launcher = launcher_with_results(0);
     launcher.scan_generation = 2;

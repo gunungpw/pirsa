@@ -123,7 +123,8 @@ key**, including turning it off.
 | `:` at the start of a query | Search files and folders |
 | `↑` / `↓` | Move the selection |
 | `Enter` | Open the selected app, file, or folder; copy a calculator result |
-| `Ctrl+1` … `Ctrl+8` | Open the nth result directly |
+| `Ctrl+1` … `Ctrl+9` | Open result 1–9 directly |
+| `Ctrl+0`, `Ctrl+-`, `Ctrl+=` | Open result 10, 11, or 12 |
 | `Tab` or `Ctrl+,` | Open Settings |
 | `Esc` | Hide Pirsa or close Settings |
 | `Ctrl+Q` | Quit Pirsa |
@@ -162,8 +163,9 @@ Left-click the tray icon to open it again. Right-click for **Open**,
 
 Pirsa keeps its settings, launch history, and file index in your own user
 profile under `%LOCALAPPDATA%\Pirsa`. All user-editable settings live in one
-`settings.toml`. On the first run after upgrading, older `settings.txt` and
-`search.txt` files are imported automatically and removed. Nothing is uploaded.
+`settings.toml`. On the first run after upgrading, older `settings.txt`,
+`search.txt`, and `window.txt` files are imported automatically and removed.
+Nothing is uploaded.
 The installer does not touch this folder, so upgrading keeps your settings and
 history.
 
