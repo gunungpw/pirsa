@@ -498,95 +498,6 @@ impl SearchScope {
         let _ = table.insert("file-search".to_owned(), Value::Table(search));
     }
 
-    /// Parses the old line-based search.txt format during migration.
-    #[must_use]
-    #[allow(clippy::match_same_arms)] // unknown and ignored keys both fall through by design
-    pub(crate) fn parse_legacy(contents: &str) -> Self {
-        let mut scope = Self {
-            // Start with an empty exclusion list so the file's rules replace the
-            // defaults instead of being merged with them.
-            exclude: Vec::new(),
-            ..Self::default()
-        };
-        let mut saw_exclude = false;
-
-        for line in contents.lines() {
-            let line = line.trim();
-
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-
-            let key = key.trim();
-            let value = value.trim();
-
-            match key {
-                "version" => {}
-                "drives" => {
-                    if let Some(mode) = DriveMode::from_key(value) {
-                        scope.drives = mode;
-                    }
-                }
-                "include" if !value.is_empty() => scope.include.push(PathBuf::from(value)),
-                "exclude" if !value.is_empty() => {
-                    let rule = value.to_lowercase();
-
-                    if !scope.exclude.contains(&rule) {
-                        scope.exclude.push(rule);
-                    }
-
-                    saw_exclude = true;
-                }
-                "trigger" => {
-                    if let Some(trigger) = normalize_trigger(value) {
-                        scope.trigger = trigger;
-                    }
-                }
-                "depth" => {
-                    if let Ok(depth) = value.parse::<usize>() {
-                        scope.set_depth(depth);
-                    }
-                }
-                "include-hidden" => scope.include_hidden = value.eq_ignore_ascii_case("true"),
-                "frecency-half-life-days" => {
-                    if let Ok(days) = value.parse::<f64>()
-                        && days > 0.0
-                    {
-                        scope.frecency_half_life_days = days.clamp(0.01, 3_650.0);
-                    }
-                }
-                "frecency-boost" => {
-                    if let Ok(boost) = value.parse::<f64>()
-                        && boost >= 0.0
-                    {
-                        scope.frecency_boost = boost.clamp(0.0, 10.0);
-                    }
-                }
-                "empty-query-top-n" => {
-                    if let Ok(count) = value.parse::<usize>() {
-                        scope.empty_query_top_n = count.clamp(1, 500);
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        // A future format may rename fields; an older launcher still reads the
-        // parts it understands.
-        if !saw_exclude {
-            scope.exclude = default_excludes();
-        }
-
-        scope.include.sort_by_key(|path| path_key(path));
-        scope.exclude.sort();
-
-        scope
-    }
-
     /// Persists to the shared TOML configuration file.
     pub fn save(&self) -> Result<(), ConfigError> {
         // Unit tests share the real user data directory; never overwrite the
@@ -887,23 +798,6 @@ mod tests {
 
         assert_eq!(parsed, scope);
         let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
-    fn damaged_lines_fall_back_per_field() {
-        let scope = SearchScope::parse_legacy(
-            "version=1\ntrigger=bad value\ndrives=selected:\ndepth=oops\nmax-results=999\ninclude=\nexclude=\n",
-        );
-
-        assert_eq!(scope.trigger, DEFAULT_TRIGGER);
-        assert_eq!(scope.drives, DriveMode::Fixed);
-        assert_eq!(scope.depth, DEFAULT_DEPTH);
-        assert_eq!(scope.frecency_half_life_days, 30.0);
-        assert_eq!(scope.frecency_boost, 0.5);
-        assert_eq!(scope.empty_query_top_n, 20);
-        assert!(scope.include.is_empty());
-        // No exclusion line survived, so the defaults come back.
-        assert_eq!(scope.exclude, default_excludes());
     }
 
     #[test]

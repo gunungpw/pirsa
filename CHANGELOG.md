@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Window placement now lives in `[window]` in `settings.toml`; legacy
-  `window.txt` is migrated once and removed.
+- Legacy configuration and usage migrations were removed; `settings.toml` is
+  the only settings file.
 - Index searches are coalesced: a newer query cancels the previous one.
 - Full rebuilds are transactional, so a failed scan keeps the existing index.
 - Configuration save errors are returned and shown in Settings or the CLI.

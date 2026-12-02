@@ -163,11 +163,8 @@ Left-click the tray icon to open it again. Right-click for **Open**,
 
 Pirsa keeps its settings, launch history, and file index in your own user
 profile under `%LOCALAPPDATA%\Pirsa`. All user-editable settings live in one
-`settings.toml`. On the first run after upgrading, older `settings.txt`,
-`search.txt`, and `window.txt` files are imported automatically and removed.
-Nothing is uploaded.
-The installer does not touch this folder, so upgrading keeps your settings and
-history.
+`settings.toml`. Nothing is uploaded. The installer does not touch this folder,
+so upgrading keeps your settings and history.
 
 ## Why Alt+Space?
 

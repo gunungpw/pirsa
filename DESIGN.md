@@ -68,8 +68,7 @@ pull Numbat into `pirsa-core`.
    settings are read and loaded into iced.
 4. The iced daemon opens the launcher window and calls `Launcher::boot`.
 5. `Launcher::boot` loads the search scope and drives, starts the file-index
-   worker, imports legacy usage if needed, and opens the window before the
-   Start Menu scan finishes.
+   worker, and opens the window before the Start Menu scan finishes.
 6. Background work proceeds independently:
    - the shell worker scans both Start Menu roots;
    - the index worker loads the redb snapshot or starts a full scan;
@@ -243,10 +242,6 @@ Apps and files share the same usage table and formula. The tunables live in
 
 Changing these values affects ranking only; it does not rebuild the index.
 
-Older versions used `usage.txt` and a Turso `index.db`. On first start after
-upgrading, app usage is imported into redb; the old file is removed and the old
-database is no longer read.
-
 ## Calculator architecture
 
 The calculator lives in `crates/calc` and depends on Numbat 1.24 with default
@@ -311,10 +306,6 @@ The settings window opens without hiding the launcher. An open request is
 tracked before the window id arrives so focus events from the new window do
 not close the launcher, and delayed launcher focus checks are skipped while
 Settings is open.
-
-On the first start after upgrading, the config module reads the legacy
-`settings.txt`, `search.txt`, and `window.txt`, writes `settings.toml`, and
-removes the old files only after the TOML write succeeds.
 
 Test isolation matters here: the root test binary links `pirsa-core` without
 `cfg(test)`, so the launcher routes settings and scope saves through guards that
@@ -388,7 +379,7 @@ crates/
       model.rs         AppEntry, FileEntry, LaunchTarget, ScanResult, Icon, HotkeyStatus
       folders.rs       file-search trigger parsing and path labels
       results.rs       result row model
-      config.rs        one settings.toml reader/writer, window state, legacy migration
+      config.rs        one settings.toml reader/writer and window state
       search_scope.rs  drives/includes/excludes/depth/frecency, [file-search]
       search.rs        nucleo app search with frecency
       frecency.rs      usage stats, decay, normalization, boost

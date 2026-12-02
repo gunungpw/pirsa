@@ -502,70 +502,8 @@ impl Settings {
         let _ = table.insert("behavior".to_owned(), Value::Table(behavior));
     }
 
-    /// Parses the old line-based settings.txt format during migration.
-    pub(crate) fn parse_legacy(contents: &str) -> Self {
-        let mut settings = Self::default();
-        let mut app_name_font = None;
-        let mut category_font = None;
-
-        for line in contents.lines() {
-            let line = line.trim();
-
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-
-            match key.trim() {
-                "font" => {
-                    if let Some(font) = FontChoice::from_key(value) {
-                        settings.font = font;
-                    }
-                }
-                "app-name-font" => {
-                    if let Some(font) = FontChoice::from_key(value) {
-                        app_name_font = Some(font);
-                    }
-                }
-                "category-font" => {
-                    if let Some(font) = FontChoice::from_key(value) {
-                        category_font = Some(font);
-                    }
-                }
-                "theme" => {
-                    if let Some(theme) = ThemeChoice::from_key(value) {
-                        settings.theme = theme;
-                    }
-                }
-                "hotkey" => {
-                    if let Some(hotkey) = HotkeyChoice::from_key(value) {
-                        settings.hotkey = hotkey;
-                    }
-                }
-                "calc-hotkey" => {
-                    if let Some(hotkey) = CalculatorHotkey::from_key(value) {
-                        settings.calc_hotkey = hotkey;
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        settings.app_name_font = app_name_font.unwrap_or(settings.font);
-        settings.category_font = category_font.unwrap_or(settings.font);
-
-        settings
-    }
-
-    /// Replaces font choices that are not in `available` with the first
-    /// available choice. Returns `true` when a value changed.
-    ///
-    /// Settings can outlive an uninstalled font. Applying such a family
-    /// silently falls back to Segoe UI, which makes the font picker look
-    /// broken, so the launcher normalizes the stored choices first.
+    /// Replaces font choices that are not in available with the first
+    /// available choice. Returns true when a value changed.
     pub fn use_available_fonts(&mut self, available: &[FontChoice]) -> bool {
         let Some(fallback) = available.first().copied() else {
             return false;
@@ -582,9 +520,6 @@ impl Settings {
                 continue;
             }
 
-            // A built-in choice can point at the same family as a font loaded
-            // from the local directory (or vice versa). Keep the family when
-            // it is available under another choice.
             if let Some(replacement) = available
                 .iter()
                 .find(|choice| choice.name().eq_ignore_ascii_case(font.name()))
@@ -661,36 +596,6 @@ mod tests {
         assert_eq!(loaded.app_name_font.name(), "JetBrains Mono");
         assert_eq!(loaded.app_name_font.key(), "custom:JetBrains Mono");
         let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
-    fn legacy_single_font_applies_to_app_and_category() {
-        let settings = Settings::parse_legacy("font=consolas\ntheme=dark\n");
-
-        assert_eq!(settings.font, FontChoice::Consolas);
-        assert_eq!(settings.app_name_font, FontChoice::Consolas);
-        assert_eq!(settings.category_font, FontChoice::Consolas);
-        assert_eq!(settings.theme, ThemeChoice::Dark);
-        assert_eq!(settings.hotkey, HotkeyChoice::AltSpace);
-    }
-
-    #[test]
-    fn hotkey_accepts_legacy_spellings() {
-        let settings = Settings::parse_legacy("hotkey=Alt+`\n");
-
-        assert_eq!(settings.hotkey, HotkeyChoice::AltBacktick);
-    }
-
-    #[test]
-    fn invalid_values_fall_back() {
-        let settings =
-            Settings::parse_legacy("font=missing\ntheme=system\nhotkey=none\nunknown=value\n");
-
-        assert_eq!(settings.font, FontChoice::SegoeUi);
-        assert_eq!(settings.app_name_font, FontChoice::SegoeUi);
-        assert_eq!(settings.category_font, FontChoice::SegoeUi);
-        assert_eq!(settings.theme, ThemeChoice::Dark);
-        assert_eq!(settings.hotkey, HotkeyChoice::AltSpace);
     }
 
     #[test]

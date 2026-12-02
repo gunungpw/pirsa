@@ -52,7 +52,6 @@ enum Command {
         reply: oneshot::Sender<Vec<FileEntry>>,
     },
     Usage(Vec<(String, UsageStats)>),
-    ImportUsage(Vec<(String, UsageStats)>),
     ResolveLabels {
         item_ids: Vec<String>,
         reply: oneshot::Sender<HashMap<String, String>>,
@@ -132,25 +131,6 @@ impl IndexHandle {
         };
 
         let _ = self.tx.send(Command::Usage(vec![(item_id, stats)]));
-    }
-
-    /// Imports usage rows from the old usage.txt file.
-    pub fn import_usage(&self, rows: Vec<(String, UsageStats)>) {
-        if rows.is_empty() {
-            return;
-        }
-
-        {
-            let mut usage = self
-                .usage
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for (item_id, stats) in &rows {
-                usage.insert(item_id.clone(), *stats);
-            }
-        }
-
-        let _ = self.tx.send(Command::ImportUsage(rows));
     }
 
     /// Resolves indexed file ids to their original display paths.
@@ -393,11 +373,6 @@ async fn run(
             Command::Usage(rows) => {
                 if let Err(error) = schema::store_usage(&db, &rows) {
                     pirsa_core::util::log(format!("could not save launch usage: {error:#}"));
-                }
-            }
-            Command::ImportUsage(rows) => {
-                if let Err(error) = schema::store_usage(&db, &rows) {
-                    pirsa_core::util::log(format!("could not import usage: {error:#}"));
                 }
             }
             Command::ResolveLabels { item_ids, reply } => {

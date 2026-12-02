@@ -10,9 +10,6 @@ use crate::settings::Settings;
 use crate::util;
 
 const FILE_NAME: &str = "settings.toml";
-const LEGACY_SETTINGS: &str = "settings.txt";
-const LEGACY_SCOPE: &str = "search.txt";
-const LEGACY_WINDOW: &str = "window.txt";
 const VERSION: i64 = 1;
 
 /// A failure to read or write the shared configuration file.
@@ -78,30 +75,14 @@ pub(crate) fn save_scope_to(path: &Path, scope: &SearchScope) -> Result<(), Conf
 pub fn load_window() -> WindowMemory {
     let path = config_path();
 
-    if path.is_file() {
-        match read_table(&path) {
-            Ok(table) if table.contains_key("window") => {
-                return WindowMemory::from_table(&table);
-            }
-            Ok(_) => {}
-            Err(error) => util::log(format!("{error}")),
+    match read_table(&path) {
+        Ok(table) if table.contains_key("window") => WindowMemory::from_table(&table),
+        Ok(_) => WindowMemory::default(),
+        Err(error) => {
+            util::log(format!("{error}"));
+            WindowMemory::default()
         }
     }
-
-    let legacy = legacy_path(LEGACY_WINDOW);
-    let Some(path) = legacy.filter(|path| path.is_file()) else {
-        return WindowMemory::default();
-    };
-
-    let memory = std::fs::read_to_string(&path)
-        .map(|text| WindowMemory::parse_legacy(&text))
-        .unwrap_or_default();
-
-    if save_window(&memory).is_ok() {
-        remove_legacy(Some(&path));
-    }
-
-    memory
 }
 
 pub fn save_window(memory: &WindowMemory) -> Result<(), ConfigError> {
@@ -109,19 +90,7 @@ pub fn save_window(memory: &WindowMemory) -> Result<(), ConfigError> {
 }
 
 fn load_table() -> Table {
-    let path = config_path();
-
-    if path.is_file() {
-        return read_table_or_default(&path);
-    }
-
-    match migrate_legacy() {
-        Ok(table) => table,
-        Err(error) => {
-            util::log(format!("{error}"));
-            Table::new()
-        }
-    }
+    read_table_or_default(&config_path())
 }
 
 fn read_table_or_default(path: &Path) -> Table {
@@ -134,80 +103,11 @@ fn read_table_or_default(path: &Path) -> Table {
     }
 }
 
-fn existing_table(path: &Path) -> Result<Table, ConfigError> {
-    if path.is_file() {
-        return read_table(path);
-    }
-
-    migrate_legacy()
-}
-
 fn update_table(path: &Path, update: impl FnOnce(&mut Table)) -> Result<(), ConfigError> {
-    let mut table = existing_table(path)?;
+    let mut table = read_table(path)?;
     update(&mut table);
     table.insert("version".to_owned(), Value::Integer(VERSION));
     write_table(path, &table)
-}
-
-fn migrate_legacy() -> Result<Table, ConfigError> {
-    let settings_path = legacy_path(LEGACY_SETTINGS);
-    let scope_path = legacy_path(LEGACY_SCOPE);
-    let window_path = legacy_path(LEGACY_WINDOW);
-    migrate_legacy_from(
-        settings_path.as_deref(),
-        scope_path.as_deref(),
-        window_path.as_deref(),
-    )
-}
-
-fn migrate_legacy_from(
-    settings_path: Option<&Path>,
-    scope_path: Option<&Path>,
-    window_path: Option<&Path>,
-) -> Result<Table, ConfigError> {
-    let mut table = Table::new();
-    let mut migrated = false;
-
-    if let Some(path) = settings_path.filter(|path| path.is_file()) {
-        let text = std::fs::read_to_string(path)
-            .map_err(|error| ConfigError::Read(format!("{}: {error}", path.display())))?;
-
-        Settings::parse_legacy(&text).write_table(&mut table);
-        migrated = true;
-    }
-
-    if let Some(path) = scope_path.filter(|path| path.is_file()) {
-        let text = std::fs::read_to_string(path)
-            .map_err(|error| ConfigError::Read(format!("{}: {error}", path.display())))?;
-
-        SearchScope::parse_legacy(&text).write_table(&mut table);
-        migrated = true;
-    }
-
-    if let Some(path) = window_path.filter(|path| path.is_file()) {
-        let text = std::fs::read_to_string(path)
-            .map_err(|error| ConfigError::Read(format!("{}: {error}", path.display())))?;
-
-        WindowMemory::parse_legacy(&text).write_table(&mut table);
-        migrated = true;
-    }
-
-    table.insert("version".to_owned(), Value::Integer(VERSION));
-
-    if !migrated {
-        return Ok(Table::new());
-    }
-
-    let path = config_path();
-
-    if write_table(&path, &table).is_ok() {
-        remove_legacy(settings_path);
-        remove_legacy(scope_path);
-        remove_legacy(window_path);
-        util::log("migrated legacy configuration files into settings.toml");
-    }
-
-    Ok(table)
 }
 
 fn read_table(path: &Path) -> Result<Table, ConfigError> {
@@ -237,23 +137,11 @@ fn write_table(path: &Path, table: &Table) -> Result<(), ConfigError> {
         .map_err(|error| ConfigError::Write(format!("{}: {error}", path.display())))
 }
 
-fn remove_legacy(path: Option<&Path>) {
-    if let Some(path) = path
-        && let Err(error) = std::fs::remove_file(path)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        util::log(format!(
-            "could not remove legacy {}: {error}",
-            path.display()
-        ));
-    }
-}
-
 fn config_path() -> PathBuf {
-    legacy_path(FILE_NAME).unwrap_or_else(|| PathBuf::from(FILE_NAME))
+    data_path(FILE_NAME).unwrap_or_else(|| PathBuf::from(FILE_NAME))
 }
 
-fn legacy_path(name: &str) -> Option<PathBuf> {
+fn data_path(name: &str) -> Option<PathBuf> {
     util::data_directory().map(|directory| directory.join(name))
 }
 
@@ -306,56 +194,12 @@ impl WindowMemory {
         let _ = window.insert("offsets".to_owned(), Value::Table(offsets));
         let _ = table.insert("window".to_owned(), Value::Table(window));
     }
-
-    fn parse_legacy(contents: &str) -> Self {
-        let mut memory = Self::default();
-
-        for line in contents.lines() {
-            let line = line.trim();
-
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-
-            let key = key.trim();
-
-            if key == "version" {
-                continue;
-            }
-
-            if key == "last" {
-                let value = value.trim();
-
-                if !value.is_empty() {
-                    memory.last = Some(value.to_owned());
-                }
-
-                continue;
-            }
-
-            let Some((x, y)) = value.trim().split_once(',') else {
-                continue;
-            };
-
-            let (Ok(x), Ok(y)) = (x.trim().parse::<i32>(), y.trim().parse::<i32>()) else {
-                continue;
-            };
-
-            memory.offsets.push((key.to_owned(), x, y));
-        }
-
-        memory.offsets.sort_by(|left, right| left.0.cmp(&right.0));
-        memory
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn temp_dir() -> PathBuf {
         static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -423,68 +267,18 @@ mod tests {
     }
 
     #[test]
-    fn damaged_window_lines_are_ignored() {
-        let memory = WindowMemory::parse_legacy(
-            "garbage\nlast=\n\\\\.\\DISPLAY1=oops\n\\\\.\\DISPLAY2=-4,9\n",
+    fn damaged_window_values_fall_back() {
+        let mut table = Table::new();
+        let mut window = Table::new();
+        let _ = window.insert("last".to_owned(), Value::Integer(5));
+        let mut offsets = Table::new();
+        let _ = offsets.insert(
+            r"\\.\DISPLAY1".to_owned(),
+            Value::Array(vec![Value::Integer(1)]),
         );
+        let _ = window.insert("offsets".to_owned(), Value::Table(offsets));
+        let _ = table.insert("window".to_owned(), Value::Table(window));
 
-        assert!(memory.last.is_none());
-        assert_eq!(memory.offsets, vec![(r"\\.\DISPLAY2".to_owned(), -4, 9)]);
-    }
-
-    #[test]
-    fn legacy_files_migrate_into_one_table() {
-        let directory = temp_dir();
-        let settings_path = directory.join(LEGACY_SETTINGS);
-        let scope_path = directory.join(LEGACY_SCOPE);
-        let window_path = directory.join(LEGACY_WINDOW);
-        std::fs::write(
-            &settings_path,
-            "font=consolas
-theme=nord
-hotkey=ctrl-space
-",
-        )
-        .unwrap();
-        std::fs::write(
-            &scope_path,
-            "version=1
-trigger=>
-drives=selected:C,D
-depth=9
-include-hidden=true
-",
-        )
-        .unwrap();
-        std::fs::write(
-            &window_path,
-            "version=1
-last=\\\\.\\DISPLAY1
-\\\\.\\DISPLAY1=120,80
-",
-        )
-        .unwrap();
-
-        let table =
-            migrate_legacy_from(Some(&settings_path), Some(&scope_path), Some(&window_path))
-                .unwrap();
-        let settings = Settings::from_table(&table);
-        let scope = SearchScope::from_table(&table);
-        let window = WindowMemory::from_table(&table);
-
-        assert_eq!(settings.font, crate::settings::FontChoice::Consolas);
-        assert_eq!(settings.theme, crate::settings::ThemeChoice::Nord);
-        assert_eq!(settings.hotkey, crate::settings::HotkeyChoice::CtrlSpace);
-        assert_eq!(scope.trigger, ">");
-        assert_eq!(
-            scope.drives,
-            crate::search_scope::DriveMode::Selected(vec!['C', 'D'])
-        );
-        assert_eq!(scope.depth, 9);
-        assert!(scope.include_hidden);
-        assert_eq!(window.last.as_deref(), Some(r"\\.\DISPLAY1"));
-        assert_eq!(window.offsets, vec![(r"\\.\DISPLAY1".to_owned(), 120, 80)]);
-
-        let _ = std::fs::remove_dir_all(directory);
+        assert_eq!(WindowMemory::from_table(&table), WindowMemory::default());
     }
 }

@@ -549,21 +549,6 @@ fn maintenance_usage_rows_resolve_apps_and_files_then_reset() {
 }
 
 #[test]
-fn legacy_usage_is_migrated_to_app_item_ids() {
-    let rows = parse_usage(
-        "version=1\n# Pirsa usage history\n3\t100\tnotepad\n8\t200\tvisual studio code\nbroken\n",
-    );
-
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].0, "app:notepad");
-    assert_eq!(rows[0].1.launch_count, 3);
-    assert_eq!(rows[0].1.first_seen, 100);
-    assert_eq!(rows[0].1.last_used, 100);
-    assert_eq!(rows[1].0, "app:visual studio code");
-    assert_eq!(rows[1].1.launch_count, 8);
-}
-
-#[test]
 fn opening_settings_keeps_launcher_visible() {
     let mut launcher = launcher_with_results(0);
     launcher.focused = true;

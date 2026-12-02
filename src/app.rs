@@ -153,9 +153,6 @@ impl Launcher {
         // LOCALAPPDATA there is no durable per-user location to write to.
         let file_index = util::data_directory()
             .map(|directory| pirsa_index::start(directory.join("index.redb"), index_config));
-        if let Some(index) = &file_index {
-            migrate_usage(index);
-        }
         let usage = file_index.as_ref().map_or_else(
             || Arc::new(RwLock::new(HashMap::new())),
             IndexHandle::usage_map,
@@ -1491,73 +1488,6 @@ fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs() as i64)
-}
-
-fn parse_usage(contents: &str) -> Vec<(String, UsageStats)> {
-    let mut rows = Vec::new();
-
-    for line in contents.lines() {
-        let line = line.trim();
-
-        if line.is_empty() || line.starts_with('#') || line.starts_with("version=") {
-            continue;
-        }
-
-        let mut fields = line.splitn(3, '\t');
-        let (Some(launches), Some(last_used), Some(key)) =
-            (fields.next(), fields.next(), fields.next())
-        else {
-            continue;
-        };
-
-        let (Ok(launches), Ok(last_used)) = (
-            launches.trim().parse::<u32>(),
-            last_used.trim().parse::<u64>(),
-        ) else {
-            continue;
-        };
-
-        let key = key.trim();
-        if key.is_empty() {
-            continue;
-        }
-
-        rows.push((
-            pirsa_index::app_item_id(key),
-            UsageStats {
-                launch_count: launches,
-                first_seen: last_used as i64,
-                last_used: last_used as i64,
-            },
-        ));
-    }
-
-    rows
-}
-
-fn migrate_usage(index: &IndexHandle) {
-    let Some(directory) = util::data_directory() else {
-        return;
-    };
-    let path = directory.join("usage.txt");
-    let Ok(contents) = std::fs::read_to_string(&path) else {
-        return;
-    };
-
-    let rows = parse_usage(&contents);
-
-    if !rows.is_empty() {
-        util::log(format!(
-            "imported {} app usage rows from usage.txt",
-            rows.len()
-        ));
-        index.import_usage(rows);
-    }
-
-    match std::fs::remove_file(&path) {
-        Ok(()) => util::log("removed the old usage.txt after import"),
-        Err(error) => util::log(format!("could not remove usage.txt: {error}")),
-    }
 }
 
 mod view;
