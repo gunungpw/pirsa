@@ -159,7 +159,7 @@ pub fn settings_view<'a>(view: SettingsView<'a>) -> Element<'a, SettingsMessage>
             ),
             settings_field(
                 "Category font",
-                "Applied to the category hint beside each name.",
+                "Applied to the sample row above.",
                 category_font_picker.into(),
                 colors,
                 font,
@@ -168,6 +168,13 @@ pub fn settings_view<'a>(view: SettingsView<'a>) -> Element<'a, SettingsMessage>
                 "Theme",
                 "Colors for the launcher and this window.",
                 theme_picker.into(),
+                colors,
+                font,
+            ),
+            settings_field(
+                "Preview",
+                "A sample result row using the current fonts and theme.",
+                preview.into(),
                 colors,
                 font,
             ),
@@ -215,13 +222,6 @@ pub fn settings_view<'a>(view: SettingsView<'a>) -> Element<'a, SettingsMessage>
         font,
     );
 
-    let preview_pane = settings_pane(
-        "A sample row using the current fonts and theme.",
-        vec![preview.into()],
-        colors,
-        font,
-    );
-
     // First column: the categories. Second column: the settings of the selected
     // category, scrolled because the window has a fixed size.
     let mut nav_items: Vec<Element<'a, SettingsMessage>> = Vec::new();
@@ -260,7 +260,6 @@ pub fn settings_view<'a>(view: SettingsView<'a>) -> Element<'a, SettingsMessage>
         SettingsCategory::Behavior => behavior,
         SettingsCategory::FileSearch => file_search,
         SettingsCategory::Maintenance => maintenance,
-        SettingsCategory::Preview => preview_pane,
     };
 
     let body = row![

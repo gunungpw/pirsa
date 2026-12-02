@@ -85,7 +85,6 @@ pub enum SettingsCategory {
     Behavior,
     FileSearch,
     Maintenance,
-    Preview,
 }
 
 impl SettingsCategory {
@@ -94,7 +93,6 @@ impl SettingsCategory {
         Self::Behavior,
         Self::FileSearch,
         Self::Maintenance,
-        Self::Preview,
     ];
 
     #[must_use]
@@ -104,7 +102,6 @@ impl SettingsCategory {
             Self::Behavior => "Behavior",
             Self::FileSearch => "File search",
             Self::Maintenance => "Maintenance",
-            Self::Preview => "Preview",
         }
     }
 }
@@ -194,8 +191,8 @@ pub const INPUT_ID: &str = "pirsa-search-input";
 /// Width of the settings window's category column.
 const SETTINGS_NAV_WIDTH: f32 = 168.0;
 
-pub const MAX_RESULTS: usize = 8;
-const ROW_HEIGHT: f32 = 46.0;
+pub const MAX_RESULTS: usize = 12;
+const ROW_HEIGHT: f32 = 30.0;
 const ROW_GAP: f32 = 2.0;
 
 const ICON_COLORS: [Color; 8] = [

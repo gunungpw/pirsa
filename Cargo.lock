@@ -2798,7 +2798,7 @@ dependencies = [
 
 [[package]]
 name = "pirsa"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "anyhow",
  "iced",
@@ -2813,14 +2813,14 @@ dependencies = [
 
 [[package]]
 name = "pirsa-calc"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "numbat",
 ]
 
 [[package]]
 name = "pirsa-core"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "nucleo-matcher",
  "serde",
@@ -2829,7 +2829,7 @@ dependencies = [
 
 [[package]]
 name = "pirsa-index"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "anyhow",
  "bincode",
@@ -2846,7 +2846,7 @@ dependencies = [
 
 [[package]]
 name = "pirsa-platform"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "fontdb",
  "pirsa-core",
@@ -2856,7 +2856,7 @@ dependencies = [
 
 [[package]]
 name = "pirsa-ui"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "iced",
  "iced_tester",

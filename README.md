@@ -139,13 +139,12 @@ Open Settings with **Ctrl+,**, the **Settings** button, or the tray menu.
 The Settings window opens immediately over the launcher, which stays visible.
 Changes apply immediately.
 
-- **Appearance** — fonts, custom local fonts, and themes.
+- **Appearance** — fonts, custom local fonts, themes, and a live preview row.
 - **Behavior** — the global hotkey and calculator shortcut.
 - **File search** — trigger, drives, extra folders, exclusions, search depth,
   hidden files, and index rebuild.
 - **Maintenance** — index status, the most-used apps and files, and resetting
   launch history.
-- **Preview** — a sample of the current fonts and colors.
 
 Themes include Light, Dark, Nord, Dracula, Gruvbox, Catppuccin, Tokyo Night,
 and Solarized. The selected theme is saved automatically and applies to both
@@ -177,7 +176,7 @@ system menu.
 
 ## Limitations
 
-- Up to eight results are shown at once; refine the query to narrow further.
+- Up to twelve results are shown at once; refine the query to narrow further.
 - Calculator mode does not fetch exchange rates or draw plots.
 - Installation is per user; there is no MSI installer or auto-updater.
 

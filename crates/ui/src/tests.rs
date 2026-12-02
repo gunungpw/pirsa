@@ -55,6 +55,22 @@ fn app_state<'a>(
 }
 
 #[test]
+fn launcher_rows_hide_the_app_location() {
+    let apps = [notepad()];
+    let rows = [ResultRow::App(0)];
+    let icons = HashMap::new();
+    let theme = Theme::Dark;
+    let mut ui = iced_tester::test::simulator(view(app_state(&apps, &rows, &icons, &theme)));
+
+    assert!(ui.find("Notepad").is_ok());
+    assert!(
+        ui.find("Start Menu").is_err(),
+        "the location hint should not crowd the result row"
+    );
+    assert!(ui.find("Windows app").is_ok());
+}
+
+#[test]
 fn launcher_rows_can_be_activated_headlessly() {
     let apps = [notepad()];
     let rows = [ResultRow::App(0)];
@@ -403,6 +419,7 @@ fn settings_view_builds_and_closes_headlessly() {
     assert!(ui.find("App name font").is_ok());
     assert!(ui.find("Category font").is_ok());
     assert!(ui.find("Theme").is_ok());
+    assert!(ui.find("Preview").is_ok());
     assert!(ui.find("Global hotkey").is_err());
     assert!(ui.find("Scope").is_err());
 
@@ -458,6 +475,7 @@ fn settings_category_column_switches_the_detail_column() {
     assert!(ui.find("Scope").is_ok());
     assert!(ui.find("Search depth").is_ok());
     assert!(ui.find("UI font").is_err());
+    assert!(ui.find("Preview").is_err());
 }
 
 #[test]

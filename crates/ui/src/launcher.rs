@@ -302,7 +302,6 @@ fn file_row<'a>(
     font: Font,
 ) -> Element<'a, Message> {
     let selected = position == app.selected;
-    let parent = folders::parent_label(file.path());
 
     let content = row![
         if file.is_dir() {
@@ -310,24 +309,15 @@ fn file_row<'a>(
         } else {
             icon_tile(file.name(), colors, font)
         },
-        row![
-            text(file.name())
-                .size(15)
-                .font(semibold_font(app.app_name_font))
-                .color(colors.text)
-                .wrapping(Wrapping::None),
-            text(parent)
-                .size(11)
-                .font(app.category_font)
-                .color(colors.dim)
-                .wrapping(Wrapping::None),
-        ]
-        .spacing(9)
-        .align_y(Alignment::End)
-        .width(Length::Fill),
+        text(file.name())
+            .size(13)
+            .font(semibold_font(app.app_name_font))
+            .color(colors.text)
+            .wrapping(Wrapping::None)
+            .width(Length::Fill),
         container(
             text(if file.is_dir() { "Folder" } else { "File" })
-                .size(11)
+                .size(10)
                 .font(font)
                 .color(if selected { colors.muted } else { colors.dim })
         )
@@ -337,7 +327,7 @@ fn file_row<'a>(
     .width(Length::Fill)
     .height(Length::Fill)
     .align_y(Alignment::Center)
-    .spacing(12);
+    .spacing(10);
 
     button(content)
         .on_press(Message::ActivateFile(file.path().to_path_buf()))
@@ -366,24 +356,15 @@ fn result_row(
     // highlight extends well below the icon and label.
     let content = row![
         icon_element(entry, app.icons.get(entry.search_key()), colors, font),
-        row![
-            text(entry.name())
-                .size(15)
-                .font(semibold_font(app.app_name_font))
-                .color(colors.text)
-                .wrapping(Wrapping::None),
-            text(inline_detail(entry))
-                .size(11)
-                .font(app.category_font)
-                .color(colors.dim)
-                .wrapping(Wrapping::None),
-        ]
-        .spacing(9)
-        .align_y(Alignment::End)
-        .width(Length::Fill),
+        text(entry.name())
+            .size(13)
+            .font(semibold_font(app.app_name_font))
+            .color(colors.text)
+            .wrapping(Wrapping::None)
+            .width(Length::Fill),
         container(
             text(entry_kind(entry))
-                .size(11)
+                .size(10)
                 .font(font)
                 .color(if selected { colors.muted } else { colors.dim })
         )
@@ -393,7 +374,7 @@ fn result_row(
     .width(Length::Fill)
     .height(Length::Fill)
     .align_y(Alignment::Center)
-    .spacing(12);
+    .spacing(10);
 
     button(content)
         .on_press(Message::Activate(entry.search_key().to_owned()))
@@ -592,9 +573,9 @@ fn icon_element<'a>(
 ) -> Element<'a, Message> {
     match icon {
         Some(handle) => Image::new(handle.clone())
-            .width(30)
-            .height(30)
-            .border_radius(7)
+            .width(24)
+            .height(24)
+            .border_radius(6)
             .into(),
         None => icon_tile(entry.name(), colors, font),
     }
@@ -605,11 +586,11 @@ fn icon_element<'a>(
 fn folder_icon(colors: Colors) -> Element<'static, Message> {
     container(
         Image::new(folder_icon_handle(colors.accent))
-            .width(22)
-            .height(22),
+            .width(18)
+            .height(18),
     )
-    .width(30)
-    .height(30)
+    .width(24)
+    .height(24)
     .align_x(Alignment::Center)
     .align_y(Alignment::Center)
     .style(folder_tile_style)
@@ -650,12 +631,12 @@ fn icon_tile(name: &str, colors: Colors, font: Font) -> Element<'_, Message> {
 
     container(
         text(initial)
-            .size(12.5)
+            .size(11)
             .font(bold_font(font))
             .color(Color::WHITE),
     )
-    .width(30)
-    .height(30)
+    .width(24)
+    .height(24)
     .align_x(Alignment::Center)
     .align_y(Alignment::Center)
     .style(move |_theme| container::Style {
@@ -684,12 +665,6 @@ fn initial(name: &str) -> String {
             || "?".to_owned(),
             |character| character.to_uppercase().to_string(),
         )
-}
-
-fn inline_detail(entry: &AppEntry) -> &str {
-    let detail = entry.detail();
-
-    detail.strip_prefix("Start Menu · ").unwrap_or(detail)
 }
 
 fn entry_kind(entry: &AppEntry) -> &'static str {

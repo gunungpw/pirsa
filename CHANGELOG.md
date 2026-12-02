@@ -7,10 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-02
+
 ## [0.16.0] - 2026-12-02
 
 ### Changed
 
+- Launcher rows now show only the icon, name, and type label; the location
+  hint is gone. Rows are compact enough to show twelve results at once.
+- The settings preview now appears under **Appearance** instead of having its
+  own category.
 - Opening Settings no longer hides the launcher. The settings window opens
   immediately and keeps focus, while delayed launcher focus checks no longer
   steal it back.

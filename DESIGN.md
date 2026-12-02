@@ -96,7 +96,7 @@ target, and precomputed normalized search text.
 
 App ranking uses `nucleo-matcher` with smart case and smart normalization.
 `pirsa-core` combines the match score with frecency and returns the best rows.
-The launcher shows at most eight results.
+The launcher shows at most twelve results.
 
 ### File search
 
@@ -463,7 +463,7 @@ build.rs                    embeds icon and version metadata
   share the same header, content height, padding, and footer. Window backgrounds
   use solid theme colors rather than gradients, and the theme choice is stored as
   `[appearance].theme` in `settings.toml`.
-- **Eight visible results.** The launcher is designed for fast keyboard
+- **Twelve visible results.** The launcher is designed for fast keyboard
   selection, not browsing; refining the query is cheaper than scrolling.
 
 ## Known limitations
