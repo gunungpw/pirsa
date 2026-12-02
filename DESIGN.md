@@ -306,6 +306,11 @@ Pirsa stores its state under `%LOCALAPPDATA%\Pirsa`:
 Settings changes apply immediately. Scope changes that alter the index are
 saved immediately but require a restart, and the settings window says so.
 
+The settings window opens without hiding the launcher. An open request is
+tracked before the window id arrives so focus events from the new window do
+not close the launcher, and delayed launcher focus checks are skipped while
+Settings is open.
+
 On the first start after upgrading, the config module reads the legacy
 `settings.txt` and `search.txt`, writes `settings.toml`, and removes the old
 files only after the TOML write succeeds.

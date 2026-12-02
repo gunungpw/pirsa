@@ -70,6 +70,9 @@ pub struct Launcher {
     pub(crate) focused: bool,
     pub(crate) window_id: Option<window::Id>,
     pub(crate) settings_window: Option<window::Id>,
+    /// Set as soon as an open is requested, before the window id arrives.
+    /// Keeps the launcher visible while the settings window takes focus.
+    pub(crate) settings_opening: bool,
     pub(crate) hwnd: Option<isize>,
     pub(crate) hotkey: HotkeyStatus,
     /// Hotkey change currently round-tripping through the platform thread.
@@ -188,6 +191,7 @@ impl Launcher {
             focused: false,
             window_id: None,
             settings_window: None,
+            settings_opening: false,
             hwnd: None,
             hotkey: platform::hotkey_status(),
             hotkey_pending: None,
@@ -227,6 +231,7 @@ impl Launcher {
             Message::Settings(message) => self.update_settings(message),
             Message::SettingsOpened(id) => {
                 self.settings_window = Some(id);
+                self.settings_opening = false;
                 Task::none()
             }
             Message::Platform => self.tick(),
@@ -818,6 +823,7 @@ impl Launcher {
     }
 
     fn close_settings(&mut self) -> Task<Message> {
+        self.settings_opening = false;
         self.settings_window
             .take()
             .map_or_else(Task::none, window::close::<Message>)
@@ -839,6 +845,9 @@ impl Launcher {
         let task = if let Some(id) = self.settings_window {
             window::gain_focus::<Message>(id)
         } else {
+            // The launcher stays visible, so remember the pending open before
+            // the new window takes focus and emits an Unfocused event.
+            self.settings_opening = true;
             // The window id is recorded when the open task reports back, so a
             // failed open never leaves a dead id behind.
             let (_, open) = window::open(settings_window_settings());
@@ -850,7 +859,9 @@ impl Launcher {
 
         let usage = self.refresh_usage();
 
-        Task::batch([task, self.hide(), usage])
+        // The open task runs first, so the settings window appears right away;
+        // usage labels resolve in the background. The launcher is not hidden.
+        Task::batch([task, usage])
     }
 
     // Signature is fixed by `iced::daemon`, which passes the state.
@@ -945,7 +956,9 @@ impl Launcher {
     }
 
     fn ensure_focus(&mut self) -> Task<Message> {
-        if !self.visible {
+        // A delayed focus check from `show()` must not steal focus back from
+        // a settings window opened right after the launcher.
+        if !self.visible || self.settings_window.is_some() || self.settings_opening {
             return Task::none();
         }
 
@@ -1246,6 +1259,7 @@ impl Launcher {
             return match event {
                 Event::Window(window::Event::Closed) => {
                     self.settings_window = None;
+                    self.settings_opening = false;
                     util::log("settings window closed");
                     Task::none()
                 }
@@ -1274,7 +1288,14 @@ impl Launcher {
                 }
             }
             Event::Window(window::Event::Unfocused) => {
-                if self.visible && self.focused {
+                // Settings shares focus with the launcher. Losing focus to it
+                // (or while it is opening) must not close the launcher;
+                // clicking away with no settings open still hides it.
+                if self.visible
+                    && self.focused
+                    && self.settings_window.is_none()
+                    && !self.settings_opening
+                {
                     self.hide()
                 } else {
                     self.focused = false;

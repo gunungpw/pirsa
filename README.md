@@ -136,6 +136,7 @@ key**, including turning it off.
 ## Settings
 
 Open Settings with **Ctrl+,**, the **Settings** button, or the tray menu.
+The Settings window opens immediately over the launcher, which stays visible.
 Changes apply immediately.
 
 - **Appearance** — fonts, custom local fonts, and themes.

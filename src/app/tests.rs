@@ -34,6 +34,7 @@ fn launcher_with_results(count: usize) -> Launcher {
         focused: false,
         window_id: None,
         settings_window: None,
+        settings_opening: false,
         hwnd: None,
         hotkey: HotkeyStatus::Pending,
         hotkey_pending: None,
@@ -550,4 +551,62 @@ fn legacy_usage_is_migrated_to_app_item_ids() {
     assert_eq!(rows[0].1.last_used, 100);
     assert_eq!(rows[1].0, "app:visual studio code");
     assert_eq!(rows[1].1.launch_count, 8);
+}
+
+#[test]
+fn opening_settings_keeps_launcher_visible() {
+    let mut launcher = launcher_with_results(0);
+    launcher.focused = true;
+
+    let _ = launcher.update(Message::Ui(ui::Message::OpenSettings));
+
+    assert!(
+        launcher.visible,
+        "settings must open over the launcher, not instead of it"
+    );
+    assert!(
+        launcher.settings_opening,
+        "the pending open must be tracked before the window id arrives"
+    );
+}
+
+#[test]
+fn settings_window_unfocus_does_not_hide_launcher() {
+    let mut launcher = launcher_with_results(0);
+    launcher.focused = true;
+    let launcher_window = window::Id::unique();
+    launcher.window_id = Some(launcher_window);
+    launcher.settings_window = Some(window::Id::unique());
+
+    let _ = launcher.handle_event(launcher_window, Event::Window(window::Event::Unfocused));
+
+    assert!(launcher.visible);
+    assert!(!launcher.focused);
+}
+
+#[test]
+fn pending_settings_window_unfocus_does_not_hide_launcher() {
+    let mut launcher = launcher_with_results(0);
+    launcher.focused = true;
+    launcher.settings_opening = true;
+
+    let _ = launcher.handle_event(
+        window::Id::unique(),
+        Event::Window(window::Event::Unfocused),
+    );
+
+    assert!(launcher.visible);
+}
+
+#[test]
+fn unfocus_without_settings_still_hides_launcher() {
+    let mut launcher = launcher_with_results(0);
+    launcher.focused = true;
+
+    let _ = launcher.handle_event(
+        window::Id::unique(),
+        Event::Window(window::Event::Unfocused),
+    );
+
+    assert!(!launcher.visible);
 }

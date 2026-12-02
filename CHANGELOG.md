@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-02
+
 ### Changed
 
+- Opening Settings no longer hides the launcher. The settings window opens
+  immediately and keeps focus, while delayed launcher focus checks no longer
+  steal it back.
 - All user-editable settings now live in one
   `%LOCALAPPDATA%\Pirsa\settings.toml`. Existing `settings.txt` and
   `search.txt` are migrated once and removed.
