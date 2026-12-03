@@ -21,7 +21,7 @@ Repository: [github.com/gunungpw/pirsa](https://github.com/gunungpw/pirsa)
   doing.
 - **Keep it out of the way** — no taskbar button while hidden; use the tray icon
   when you need it.
-- **Make it yours** — choose fonts, themes, the global hotkey, and the
+- **Make it yours** — choose fonts, themes, keybindings, and the
   calculator shortcut.
 - **Stay local** — no account, no telemetry, and no network connection.
 
@@ -111,24 +111,26 @@ The calculator uses Numbat's native syntax. `log(100)` is the natural logarithm;
 use `log10(100)` for base 10. Currency conversion and plotting are turned off,
 so the calculator never uses the network.
 
-The calculator shortcut can be changed in **Settings → Behavior → Calculator
-key**, including turning it off.
+The calculator shortcut is recorded in **Settings → Keybindings →
+Calculator**. Click the command, press a combination, and it is stored under
+`[bindings]` in `settings.toml`. Escape cancels recording and Backspace clears
+a binding.
 
 ## Keyboard shortcuts
 
 | Key / action | What it does |
 | --- | --- |
-| `Alt+Space` (default) | Open or hide Pirsa |
-| `Alt+C` after opening (default) | Switch to calculator mode |
+| `Alt+Space` (default) | Open or hide Pirsa; keybindable |
+| `Alt+C` after opening (default) | Switch to calculator mode; keybindable |
 | `:` at the start of a query | Search files and folders |
 | `↑` / `↓` | Move the selection |
 | `Enter` | Open the selected app, file, or folder; copy a calculator result |
 | `Ctrl+1` … `Ctrl+9` | Open result 1–9 directly |
 | `Ctrl+0`, `Ctrl+-`, `Ctrl+=` | Open result 10, 11, or 12 |
-| `Tab` or `Ctrl+,` | Open Settings |
+| `Ctrl+,` (default) | Open Settings; keybindable |
 | `Esc` | Hide Pirsa or close Settings |
-| `Ctrl+Q` | Quit Pirsa |
-| `F5` | Refresh the Start Menu and rebuild the file index |
+| `Ctrl+Q` (default) | Quit Pirsa; keybindable |
+| `F5` (default) | Refresh the Start Menu and rebuild the file index; keybindable |
 | Click a result | Open it |
 | Click the calculator result | Copy it |
 | Tray icon left-click | Open Pirsa |
@@ -141,7 +143,8 @@ The Settings window opens immediately over the launcher, which stays visible.
 Changes apply immediately.
 
 - **Appearance** — fonts, custom local fonts, themes, and a live preview row.
-- **Behavior** — the global hotkey and calculator shortcut.
+- **Keybindings** — record a key combination for Toggle launcher, Calculator,
+  Settings, Quit, and Refresh index. Escape cancels, Backspace clears.
 - **File search** — trigger, drives, extra folders, exclusions, search depth,
   hidden files, and index rebuild.
 - **Maintenance** — index status, the most-used apps and files, and resetting

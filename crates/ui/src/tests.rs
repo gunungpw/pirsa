@@ -41,8 +41,8 @@ fn app_state<'a>(
         query: "",
         selected: 0,
         hotkey: HotkeyStatus::Ready,
-        hotkey_choice: HotkeyChoice::AltSpace,
-        calc_hotkey: CalculatorHotkey::AltC,
+        hotkey_label: "Alt+Space",
+        calc_label: "Alt+C",
         error: None,
         warning: None,
         indexing: false,
@@ -342,6 +342,7 @@ fn settings_state<'a>(
         notice,
         usage_rows: &[],
         confirm_reset_usage: false,
+        recording: None,
         category,
     }
 }
@@ -561,6 +562,7 @@ fn settings_view_lists_maintenance_actions_and_usage_headlessly() {
         notice: None,
         usage_rows: &usage,
         confirm_reset_usage: false,
+        recording: None,
         category: SettingsCategory::Maintenance,
     }));
 
@@ -601,6 +603,7 @@ fn settings_maintenance_confirmation_emits_reset_or_cancel() {
         notice: None,
         usage_rows: &[],
         confirm_reset_usage: true,
+        recording: None,
         category: SettingsCategory::Maintenance,
     }));
 
@@ -628,6 +631,7 @@ fn settings_maintenance_confirmation_emits_reset_or_cancel() {
         notice: None,
         usage_rows: &[],
         confirm_reset_usage: true,
+        recording: None,
         category: SettingsCategory::Maintenance,
     }));
 
@@ -656,12 +660,12 @@ fn settings_view_shows_hotkey_notice_headlessly() {
         IndexStatus::default(),
         &theme,
         Some(notice),
-        SettingsCategory::Behavior,
+        SettingsCategory::Keybindings,
     )));
 
     assert!(ui.find(notice).is_ok());
-    assert!(ui.find("Global hotkey").is_ok());
-    assert!(ui.find("Calculator key").is_ok());
+    assert!(ui.find("Toggle launcher").is_ok());
+    assert!(ui.find("Calculator").is_ok());
 }
 
 #[test]

@@ -18,9 +18,9 @@ use pirsa_core::frecency::{self, FrecencyConfig, UsageStats};
 use pirsa_core::results::ResultRow;
 use pirsa_core::search;
 use pirsa_core::search_scope::{DriveDetails, DriveInfo, DriveMode, IndexStatus, SearchScope};
-use pirsa_core::settings::{CalculatorHotkey, FontChoice, HotkeyChoice, Settings, ThemeChoice};
+use pirsa_core::settings::{FontChoice, Settings, ThemeChoice};
 use pirsa_core::util;
-use pirsa_core::{AppEntry, FileEntry, HotkeyStatus, Icon, ScanResult};
+use pirsa_core::{AppEntry, BindingAction, FileEntry, HotkeyStatus, Icon, KeyChord, ScanResult};
 use pirsa_index::IndexHandle;
 use pirsa_platform as platform;
 use pirsa_ui as ui;
@@ -75,8 +75,12 @@ pub struct Launcher {
     pub(crate) settings_opening: bool,
     pub(crate) hwnd: Option<isize>,
     pub(crate) hotkey: HotkeyStatus,
+    pub(crate) hotkey_label: String,
+    pub(crate) calc_label: String,
     /// Hotkey change currently round-tripping through the platform thread.
-    pub(crate) hotkey_pending: Option<HotkeyChoice>,
+    pub(crate) hotkey_pending: Option<KeyChord>,
+    /// Command currently capturing a recorded key sequence.
+    pub(crate) recording: Option<BindingAction>,
     /// Feedback shown inside the settings window, such as a rejected hotkey.
     pub(crate) settings_notice: Option<String>,
     /// Category shown in the settings window's right column.
@@ -118,7 +122,8 @@ pub enum Message {
     },
     /// Result of a hotkey change that ran off the UI thread.
     HotkeyChangeFinished {
-        choice: HotkeyChoice,
+        action: BindingAction,
+        chord: KeyChord,
         status: HotkeyStatus,
     },
     /// Result of a redb file-index search for the current query.
@@ -191,7 +196,10 @@ impl Launcher {
             settings_opening: false,
             hwnd: None,
             hotkey: platform::hotkey_status(),
+            hotkey_label: "Alt+Space".to_owned(),
+            calc_label: "Alt+C".to_owned(),
             hotkey_pending: None,
+            recording: None,
             settings_notice: None,
             settings_category: ui::SettingsCategory::default(),
             usage_rows: Vec::new(),
@@ -246,20 +254,22 @@ impl Launcher {
 
                 Task::none()
             }
-            Message::HotkeyChangeFinished { choice, status } => {
+            Message::HotkeyChangeFinished {
+                action,
+                chord,
+                status,
+            } => {
                 self.hotkey_pending = None;
 
                 if status.available() {
-                    self.settings.hotkey = choice;
+                    self.settings.set_binding(action, chord);
                     self.hotkey = status;
                     self.settings_notice = None;
                     self.persist_settings();
                 } else {
-                    // The platform restored the previous binding, so the stored
-                    // choice and status stay as they were.
                     self.settings_notice = Some(format!(
-                        "{} is already in use; select another hotkey.",
-                        choice.label()
+                        "{} is already in use; press another combination.",
+                        chord.label()
                     ));
                 }
 
@@ -644,6 +654,15 @@ impl Launcher {
     /// test would overwrite the installed launcher's settings.
     #[allow(clippy::unused_self)]
     fn persist_settings(&mut self) {
+        self.hotkey_label = self
+            .settings
+            .binding(BindingAction::ToggleLauncher)
+            .map_or_else(|| "Unassigned".to_owned(), KeyChord::label);
+        self.calc_label = self
+            .settings
+            .binding(BindingAction::Calculator)
+            .map_or_else(|| "Off".to_owned(), KeyChord::label);
+
         #[cfg(not(test))]
         if let Err(error) = self.settings.save() {
             self.settings_notice = Some(format!("Could not save settings: {error}"));
@@ -685,25 +704,18 @@ impl Launcher {
                 self.persist_settings();
                 Task::none()
             }
-            ui::SettingsMessage::HotkeyChanged(hotkey) => {
-                if self.hotkey_pending.is_some() || hotkey == self.settings.hotkey {
-                    return Task::none();
-                }
-
-                // Registering a hotkey round-trips through the platform's
-                // message loop; run it as a task so the window keeps painting.
-                self.hotkey_pending = Some(hotkey);
+            ui::SettingsMessage::BindingRecordRequested(action) => {
+                self.recording = Some(action);
                 self.settings_notice = None;
-
-                Task::perform(platform::set_hotkey(hotkey), move |status| {
-                    Message::HotkeyChangeFinished {
-                        choice: hotkey,
-                        status,
-                    }
-                })
+                Task::none()
             }
-            ui::SettingsMessage::CalcHotkeyChanged(hotkey) => {
-                self.settings.calc_hotkey = hotkey;
+            ui::SettingsMessage::BindingRecordCancelled => {
+                self.recording = None;
+                Task::none()
+            }
+            ui::SettingsMessage::BindingCleared(action) => {
+                self.recording = None;
+                self.settings.clear_binding(action);
                 self.persist_settings();
                 self.settings_notice = None;
                 Task::none()
@@ -1318,35 +1330,72 @@ impl Launcher {
         }
     }
 
-    fn calc_hotkey_matches<S: AsRef<str>>(&self, key: &Key<S>, modifiers: Modifiers) -> bool {
-        let character = match key {
-            Key::Character(character) => character.as_ref(),
-            _ => "",
+    fn chord_from_event<S: AsRef<str>>(key: &Key<S>, modifiers: Modifiers) -> Option<KeyChord> {
+        let name = match key {
+            Key::Character(character) => character.as_ref().to_owned(),
+            Key::Named(named) => match named {
+                Named::Space => "Space".to_owned(),
+                Named::Enter => "Enter".to_owned(),
+                Named::Escape => "Esc".to_owned(),
+                Named::Tab => "Tab".to_owned(),
+                Named::Backspace => "Backspace".to_owned(),
+                Named::ArrowUp => "Up".to_owned(),
+                Named::ArrowDown => "Down".to_owned(),
+                Named::ArrowLeft => "Left".to_owned(),
+                Named::ArrowRight => "Right".to_owned(),
+                Named::Home => "Home".to_owned(),
+                Named::End => "End".to_owned(),
+                Named::PageUp => "PageUp".to_owned(),
+                Named::PageDown => "PageDown".to_owned(),
+                Named::Insert => "Insert".to_owned(),
+                Named::Delete => "Delete".to_owned(),
+                _ => format!("{named:?}"),
+            },
+            Key::Unidentified => return None,
         };
-        let no_extra = !modifiers.control() && !modifiers.shift() && !modifiers.logo();
 
-        match self.settings.calc_hotkey {
-            CalculatorHotkey::AltC => {
-                modifiers.alt() && no_extra && character.eq_ignore_ascii_case("c")
-            }
-            CalculatorHotkey::CtrlAltC => {
-                modifiers.control()
-                    && modifiers.alt()
-                    && !modifiers.shift()
-                    && !modifiers.logo()
-                    && character.eq_ignore_ascii_case("c")
-            }
-            CalculatorHotkey::AltK => {
-                modifiers.alt() && no_extra && character.eq_ignore_ascii_case("k")
-            }
-            CalculatorHotkey::CtrlAltK => {
-                modifiers.control()
-                    && modifiers.alt()
-                    && !modifiers.shift()
-                    && !modifiers.logo()
-                    && character.eq_ignore_ascii_case("k")
-            }
-            CalculatorHotkey::Disabled => false,
+        Some(KeyChord::new(
+            name,
+            modifiers.control(),
+            modifiers.alt(),
+            modifiers.shift(),
+            modifiers.logo(),
+        ))
+    }
+
+    fn binding_matches<S: AsRef<str>>(
+        &self,
+        action: BindingAction,
+        key: &Key<S>,
+        modifiers: Modifiers,
+    ) -> bool {
+        self.settings.binding(action).is_some_and(|bound| {
+            Self::chord_from_event(key, modifiers).is_some_and(|chord| chord == *bound)
+        })
+    }
+
+    fn apply_recorded_binding(&mut self, action: BindingAction, chord: KeyChord) -> Task<Message> {
+        self.recording = None;
+
+        if !self.settings.set_binding(action, chord.clone()) {
+            self.settings_notice = Some("That combination is already assigned.".to_owned());
+            return Task::none();
+        }
+
+        self.settings_notice = None;
+
+        if action.is_global() {
+            self.hotkey_pending = Some(chord.clone());
+            Task::perform(platform::set_hotkey(chord.clone()), move |status| {
+                Message::HotkeyChangeFinished {
+                    action,
+                    chord: chord.clone(),
+                    status,
+                }
+            })
+        } else {
+            self.persist_settings();
+            Task::none()
         }
     }
 
@@ -1386,16 +1435,44 @@ impl Launcher {
             };
         }
 
-        if self.calc_hotkey_matches(&key, modifiers) {
+        if let Some(action) = self.recording {
+            let plain =
+                !modifiers.control() && !modifiers.alt() && !modifiers.shift() && !modifiers.logo();
+
+            if plain && matches!(key, Key::Named(Named::Escape)) {
+                self.recording = None;
+                return Task::none();
+            }
+
+            if plain && matches!(key, Key::Named(Named::Backspace)) {
+                return self.update(Message::Settings(ui::SettingsMessage::BindingCleared(
+                    action,
+                )));
+            }
+
+            let Some(chord) = Self::chord_from_event(&key, modifiers) else {
+                return Task::none();
+            };
+
+            return self.apply_recorded_binding(action, chord);
+        }
+
+        if self.binding_matches(BindingAction::Calculator, &key, modifiers) {
             return self.toggle_calculator();
         }
 
-        if modifiers.control() && matches!(key, Key::Character("q" | "Q")) {
+        if self.binding_matches(BindingAction::Settings, &key, modifiers) {
+            return self.open_settings();
+        }
+
+        if self.binding_matches(BindingAction::Quit, &key, modifiers) {
             return iced::exit();
         }
 
-        if modifiers.control() && matches!(key, Key::Character(",")) {
-            return self.open_settings();
+        if self.binding_matches(BindingAction::Refresh, &key, modifiers) {
+            let scan = self.rescan();
+            let index = self.rebuild_index();
+            return Task::batch([scan, index]);
         }
 
         // Ctrl+1..9, Ctrl+0, Ctrl+-, and Ctrl+= launch the visible rows.
@@ -1412,12 +1489,6 @@ impl Launcher {
             Key::Named(Named::ArrowUp) => self.update(Message::Ui(ui::Message::Navigate(-1))),
             Key::Named(Named::ArrowDown) => self.update(Message::Ui(ui::Message::Navigate(1))),
             Key::Named(Named::Enter) => self.activate_selected(),
-            Key::Named(Named::F5) => {
-                let scan = self.rescan();
-                let index = self.rebuild_index();
-
-                Task::batch([scan, index])
-            }
             _ => Task::none(),
         }
     }

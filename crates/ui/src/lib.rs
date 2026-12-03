@@ -12,8 +12,9 @@ use iced::widget::image::Handle;
 use iced::{Color, Font, Theme};
 
 use pirsa_calc::CalcResult;
+use pirsa_core::BindingAction;
 use pirsa_core::search_scope::{DriveDetails, DriveMode, IndexStatus, SearchScope};
-use pirsa_core::settings::{CalculatorHotkey, FontChoice, HotkeyChoice, Settings, ThemeChoice};
+use pirsa_core::settings::{FontChoice, Settings, ThemeChoice};
 use pirsa_core::{AppEntry, FileEntry, HotkeyStatus, ResultRow};
 
 /// Which mode the launcher window is showing.
@@ -47,8 +48,9 @@ pub enum SettingsMessage {
     AppNameFontChanged(FontChoice),
     CategoryFontChanged(FontChoice),
     ThemeChanged(ThemeChoice),
-    HotkeyChanged(HotkeyChoice),
-    CalcHotkeyChanged(CalculatorHotkey),
+    BindingRecordRequested(BindingAction),
+    BindingRecordCancelled,
+    BindingCleared(BindingAction),
     Close,
     ScopePresetChanged(ScopePreset),
     DriveToggled(char, bool),
@@ -82,7 +84,7 @@ pub enum SettingsMessage {
 pub enum SettingsCategory {
     #[default]
     Appearance,
-    Behavior,
+    Keybindings,
     FileSearch,
     Maintenance,
 }
@@ -90,7 +92,7 @@ pub enum SettingsCategory {
 impl SettingsCategory {
     pub const ALL: &'static [Self] = &[
         Self::Appearance,
-        Self::Behavior,
+        Self::Keybindings,
         Self::FileSearch,
         Self::Maintenance,
     ];
@@ -99,7 +101,7 @@ impl SettingsCategory {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Appearance => "Appearance",
-            Self::Behavior => "Behavior",
+            Self::Keybindings => "Keybindings",
             Self::FileSearch => "File search",
             Self::Maintenance => "Maintenance",
         }
@@ -170,8 +172,8 @@ pub struct ViewState<'a> {
     pub query: &'a str,
     pub selected: usize,
     pub hotkey: HotkeyStatus,
-    pub hotkey_choice: HotkeyChoice,
-    pub calc_hotkey: CalculatorHotkey,
+    pub hotkey_label: &'a str,
+    pub calc_label: &'a str,
     pub error: Option<&'a str>,
     pub warning: Option<&'a str>,
     pub indexing: bool,
@@ -381,6 +383,7 @@ pub struct SettingsView<'a> {
     /// Whether the reset-history confirmation is showing.
     pub confirm_reset_usage: bool,
     /// Category selected in the first column.
+    pub recording: Option<BindingAction>,
     pub category: SettingsCategory,
 }
 

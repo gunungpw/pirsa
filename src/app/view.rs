@@ -21,6 +21,7 @@ impl Launcher {
                 notice: self.settings_notice.as_deref(),
                 usage_rows: &self.usage_rows,
                 confirm_reset_usage: self.confirm_reset_usage,
+                recording: self.recording,
                 category: self.settings_category,
             })
             .map(Message::Settings)
@@ -46,8 +47,8 @@ impl Launcher {
             query: &self.query,
             selected: self.selected,
             hotkey: self.hotkey,
-            hotkey_choice: self.settings.hotkey,
-            calc_hotkey: self.settings.calc_hotkey,
+            hotkey_label: &self.hotkey_label,
+            calc_label: &self.calc_label,
             error: self.error.as_deref(),
             warning: self.warning.as_deref(),
             indexing: self.indexing,

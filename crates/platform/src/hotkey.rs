@@ -1,12 +1,12 @@
 //! Global hotkey handling.
 //!
-//! The chosen hotkey is registered system-wide on a dedicated thread with its
+//! The chosen chord is registered system-wide on a dedicated thread with its
 //! own message loop. This is the same mechanism Windows exposes through
-//! `RegisterHotKey`, so it is reliable and needs no keyboard hook.
+//! RegisterHotKey, so it is reliable and needs no keyboard hook.
 //!
-//! The settings window can change the hotkey at runtime. The thread that owns
+//! The settings window can change the chord at runtime. The thread that owns
 //! the registration receives a posted message, unregisters the old binding,
-//! and registers the new one. If the new binding is already taken, the old one
+//! and registers the new one. If the new chord is already taken, the old one
 //! is restored so the launcher stays reachable.
 
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
@@ -18,8 +18,8 @@ use std::time::Duration;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
-    UnregisterHotKey, VK_OEM_3, VK_P, VK_Q, VK_SPACE,
+    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
+    UnregisterHotKey,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW,
@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use tokio::sync::oneshot;
 
 use pirsa_core::HotkeyStatus;
-use pirsa_core::settings::HotkeyChoice;
+use pirsa_core::keybind::KeyChord;
 use pirsa_core::util::log;
 
 use crate::request_toggle;
@@ -40,7 +40,7 @@ const CHANGE_TIMEOUT: Duration = Duration::from_millis(1_500);
 
 static STATUS: AtomicU8 = AtomicU8::new(HotkeyStatus::Pending as u8);
 static THREAD_ID: AtomicU32 = AtomicU32::new(0);
-static PENDING: Mutex<Option<(HotkeyChoice, oneshot::Sender<HotkeyStatus>)>> = Mutex::new(None);
+static PENDING: Mutex<Option<(KeyChord, oneshot::Sender<HotkeyStatus>)>> = Mutex::new(None);
 
 pub fn status() -> HotkeyStatus {
     match STATUS.load(Ordering::Relaxed) {
@@ -50,9 +50,8 @@ pub fn status() -> HotkeyStatus {
     }
 }
 
-/// Starts the hotkey thread with `initial` and waits briefly for it to report
-/// readiness.
-pub fn start(initial: HotkeyChoice) -> HotkeyStatus {
+/// Starts the hotkey thread with `initial` and waits briefly for readiness.
+pub fn start(initial: KeyChord) -> HotkeyStatus {
     let (sender, receiver) = mpsc::channel();
 
     let spawn = thread::Builder::new()
@@ -73,15 +72,8 @@ pub fn start(initial: HotkeyChoice) -> HotkeyStatus {
     }
 }
 
-/// Changes the global hotkey while the launcher is running.
-///
-/// Returns `Ready` when the new binding was registered. If Windows rejects it
-/// (usually because another app owns the same combination), the previous
-/// binding is restored and `Unavailable` is returned.
-///
-/// This is asynchronous on purpose: the caller runs on the UI thread, and the
-/// change round-trips through the hotkey thread's message loop.
-pub async fn set(choice: HotkeyChoice) -> HotkeyStatus {
+/// Changes the global chord while the launcher is running.
+pub async fn set(chord: KeyChord) -> HotkeyStatus {
     let thread_id = THREAD_ID.load(Ordering::Relaxed);
 
     if thread_id == 0 {
@@ -90,7 +82,7 @@ pub async fn set(choice: HotkeyChoice) -> HotkeyStatus {
     }
 
     let (sender, receiver) = oneshot::channel();
-    *pending() = Some((choice, sender));
+    *pending() = Some((chord, sender));
 
     let posted =
         unsafe { PostThreadMessageW(thread_id, CHANGE_HOTKEY_MESSAGE, WPARAM(0), LPARAM(0)) };
@@ -116,23 +108,21 @@ pub async fn set(choice: HotkeyChoice) -> HotkeyStatus {
     }
 }
 
-fn pending() -> MutexGuard<'static, Option<(HotkeyChoice, oneshot::Sender<HotkeyStatus>)>> {
+fn pending() -> MutexGuard<'static, Option<(KeyChord, oneshot::Sender<HotkeyStatus>)>> {
     PENDING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn hotkey_thread(initial: HotkeyChoice, sender: mpsc::Sender<HotkeyStatus>) {
-    // Force this thread's message queue to exist before publishing its id so
-    // a later `PostThreadMessageW` cannot race the first `GetMessageW`.
+fn hotkey_thread(initial: KeyChord, sender: mpsc::Sender<HotkeyStatus>) {
     let mut queue_message = MSG::default();
     unsafe {
         let _ = PeekMessageW(&raw mut queue_message, None, 0, 0, PM_NOREMOVE);
     }
     THREAD_ID.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
 
-    let mut current = initial;
-    let mut registered = register(initial);
+    let mut current = initial.clone();
+    let mut registered = register(&initial);
     let status = if registered {
         HotkeyStatus::Ready
     } else {
@@ -157,16 +147,14 @@ fn hotkey_thread(initial: HotkeyChoice, sender: mpsc::Sender<HotkeyStatus>) {
             break;
         }
 
-        // A panic in one dispatch must not stop the hotkey thread; log it and
-        // keep pumping messages so the launcher stays reachable.
         let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             if message.message == WM_HOTKEY && message.wParam.0 as i32 == HOTKEY_ID {
                 request_toggle();
             } else if message.message == CHANGE_HOTKEY_MESSAGE {
                 let request = pending().take();
 
-                if let Some((choice, reply)) = request {
-                    let status = change(&mut current, &mut registered, choice);
+                if let Some((chord, reply)) = request {
+                    let status = change(&mut current, &mut registered, chord);
                     STATUS.store(status as u8, Ordering::Relaxed);
                     let _ = reply.send(status);
                 }
@@ -192,8 +180,7 @@ fn hotkey_thread(initial: HotkeyChoice, sender: mpsc::Sender<HotkeyStatus>) {
     THREAD_ID.store(0, Ordering::Relaxed);
 }
 
-/// Applies a requested hotkey change on the thread that owns the registration.
-fn change(current: &mut HotkeyChoice, registered: &mut bool, next: HotkeyChoice) -> HotkeyStatus {
+fn change(current: &mut KeyChord, registered: &mut bool, next: KeyChord) -> HotkeyStatus {
     if *registered && next == *current {
         return HotkeyStatus::Ready;
     }
@@ -205,10 +192,10 @@ fn change(current: &mut HotkeyChoice, registered: &mut bool, next: HotkeyChoice)
         *registered = false;
     }
 
-    if register(next) {
+    if register(&next) {
         *current = next;
         *registered = true;
-        log(format!("hotkey changed to {}", next.label()));
+        log(format!("hotkey changed to {}", current.label()));
         HotkeyStatus::Ready
     } else {
         log(format!(
@@ -217,8 +204,7 @@ fn change(current: &mut HotkeyChoice, registered: &mut bool, next: HotkeyChoice)
             std::io::Error::last_os_error()
         ));
 
-        // Keep the launcher reachable with its previous hotkey.
-        *registered = register(*current);
+        *registered = register(current);
 
         if *registered {
             log(format!("kept {}", current.label()));
@@ -230,29 +216,81 @@ fn change(current: &mut HotkeyChoice, registered: &mut bool, next: HotkeyChoice)
     }
 }
 
-fn register(choice: HotkeyChoice) -> bool {
-    let (modifiers, key) = binding(choice);
+fn register(chord: &KeyChord) -> bool {
+    let Some((modifiers, key)) = binding(chord) else {
+        log(format!(
+            "{} has no Windows virtual-key mapping",
+            chord.label()
+        ));
+        return false;
+    };
 
     unsafe { RegisterHotKey(None, HOTKEY_ID, modifiers | MOD_NOREPEAT, key).is_ok() }
 }
 
-fn binding(choice: HotkeyChoice) -> (HOT_KEY_MODIFIERS, u32) {
-    use HotkeyChoice::{
-        AltBacktick, AltQ, AltShiftSpace, AltSpace, CtrlAltP, CtrlAltQ, CtrlAltSpace, CtrlBacktick,
-        CtrlShiftSpace, CtrlSpace,
-    };
+fn binding(chord: &KeyChord) -> Option<(HOT_KEY_MODIFIERS, u32)> {
+    let mut modifiers = HOT_KEY_MODIFIERS::default();
 
-    match choice {
-        AltSpace => (MOD_ALT, VK_SPACE.0 as u32),
-        CtrlSpace => (MOD_CONTROL, VK_SPACE.0 as u32),
-        CtrlAltSpace => (MOD_CONTROL | MOD_ALT, VK_SPACE.0 as u32),
-        AltShiftSpace => (MOD_ALT | MOD_SHIFT, VK_SPACE.0 as u32),
-        CtrlShiftSpace => (MOD_CONTROL | MOD_SHIFT, VK_SPACE.0 as u32),
-        AltBacktick => (MOD_ALT, VK_OEM_3.0 as u32),
-        CtrlBacktick => (MOD_CONTROL, VK_OEM_3.0 as u32),
-        AltQ => (MOD_ALT, VK_Q.0 as u32),
-        CtrlAltQ => (MOD_CONTROL | MOD_ALT, VK_Q.0 as u32),
-        CtrlAltP => (MOD_CONTROL | MOD_ALT, VK_P.0 as u32),
+    if chord.ctrl {
+        modifiers |= MOD_CONTROL;
+    }
+    if chord.alt {
+        modifiers |= MOD_ALT;
+    }
+    if chord.shift {
+        modifiers |= MOD_SHIFT;
+    }
+    if chord.logo {
+        modifiers |= MOD_WIN;
+    }
+
+    Some((modifiers, virtual_key(&chord.key)?))
+}
+
+fn virtual_key(key: &str) -> Option<u32> {
+    match key.trim().to_ascii_lowercase().as_str() {
+        "backspace" => Some(0x08),
+        "tab" => Some(0x09),
+        "enter" => Some(0x0D),
+        "esc" | "escape" => Some(0x1B),
+        "space" => Some(0x20),
+        "pageup" => Some(0x21),
+        "pagedown" => Some(0x22),
+        "end" => Some(0x23),
+        "home" => Some(0x24),
+        "left" | "arrowleft" => Some(0x25),
+        "up" | "arrowup" => Some(0x26),
+        "right" | "arrowright" => Some(0x27),
+        "down" | "arrowdown" => Some(0x28),
+        "insert" => Some(0x2D),
+        "delete" => Some(0x2E),
+        "`" | "backtick" => Some(0xC0),
+        "," | "comma" => Some(0xBC),
+        "." | "period" => Some(0xBE),
+        "/" | "slash" => Some(0xBF),
+        ";" | "semicolon" => Some(0xBA),
+        "[" | "bracketleft" => Some(0xDB),
+        "]" | "bracketright" => Some(0xDD),
+        "\\" | "backslash" => Some(0xDC),
+        "'" | "quote" => Some(0xDE),
+        "-" | "minus" => Some(0xBD),
+        "=" | "equal" => Some(0xBB),
+        value if value.len() == 1 && value.as_bytes()[0].is_ascii_digit() => {
+            Some(0x30 + u32::from(value.as_bytes()[0] - b'0'))
+        }
+        value if value.len() == 1 && value.as_bytes()[0].is_ascii_lowercase() => {
+            Some(0x41 + u32::from(value.as_bytes()[0] - b'a'))
+        }
+        value
+            if value.starts_with('f')
+                && value[1..].chars().all(|c| c.is_ascii_digit())
+                && value[1..]
+                    .parse::<u32>()
+                    .is_ok_and(|n| (1..=24).contains(&n)) =>
+        {
+            Some(0x70 + value[1..].parse::<u32>().unwrap() - 1)
+        }
+        _ => None,
     }
 }
 
@@ -261,28 +299,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_choice_has_a_distinct_binding() {
-        let mut bindings = Vec::new();
-
-        for choice in HotkeyChoice::ALL {
-            let binding = binding(*choice);
-            assert_ne!(binding.1, 0, "{} has no virtual key", choice.label());
-            assert!(
-                !bindings.contains(&binding),
-                "{} reuses another binding",
-                choice.label()
-            );
-            bindings.push(binding);
-        }
-
-        assert_eq!(bindings.len(), HotkeyChoice::ALL.len());
+    fn alt_space_maps_to_windows_binding() {
+        let chord: KeyChord = "alt+space".parse().unwrap();
+        let (modifiers, key) = binding(&chord).unwrap();
+        assert_eq!(modifiers, MOD_ALT);
+        assert_eq!(key, 0x20);
     }
 
     #[test]
-    fn alt_space_is_the_default_binding() {
-        assert_eq!(
-            binding(HotkeyChoice::AltSpace),
-            (MOD_ALT, VK_SPACE.0 as u32)
-        );
+    fn arbitrary_keys_have_virtual_key_mappings() {
+        for (text, expected) in [("ctrl+alt+c", 0x43), ("f5", 0x74), ("ctrl+comma", 0xBC)] {
+            let chord: KeyChord = text.parse().unwrap();
+            assert_eq!(binding(&chord).unwrap().1, expected);
+        }
     }
 }

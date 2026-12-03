@@ -479,13 +479,10 @@ fn footer(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message
     }
 
     let (color, label) = match app.hotkey {
-        HotkeyStatus::Ready => (
-            colors.success,
-            std::borrow::Cow::Borrowed(app.hotkey_choice.label()),
-        ),
+        HotkeyStatus::Ready => (colors.success, std::borrow::Cow::Borrowed(app.hotkey_label)),
         HotkeyStatus::Unavailable => (
             colors.danger,
-            std::borrow::Cow::Owned(format!("{} unavailable", app.hotkey_choice.label())),
+            std::borrow::Cow::Owned(format!("{} unavailable", app.hotkey_label)),
         ),
         HotkeyStatus::Pending => (colors.dim, std::borrow::Cow::Borrowed("Starting…")),
     };
@@ -510,13 +507,13 @@ fn footer(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message
         text(label).size(10).font(font).color(colors.muted),
         Space::new().width(Length::Fill),
         text(primary_action).size(10.5).font(font).color(colors.dim),
-        keycap("↵", colors, font),
+        keycap("↵".to_owned(), colors, font),
         Space::new().width(10),
         text("Hide").size(10.5).font(font).color(colors.dim),
-        keycap("Esc", colors, font),
+        keycap("Esc".to_owned(), colors, font),
         Space::new().width(10),
         text(calc_action).size(10.5).font(font).color(colors.dim),
-        keycap(app.calc_hotkey.key_label(), colors, font),
+        keycap(app.calc_label.to_owned(), colors, font),
         Space::new().width(10),
         settings,
         Space::new().width(8),
@@ -528,7 +525,7 @@ fn footer(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message
     .into()
 }
 
-fn keycap(label: &'static str, colors: Colors, font: Font) -> Element<'static, Message> {
+fn keycap(label: String, colors: Colors, font: Font) -> Element<'static, Message> {
     container(text(label).size(9).font(font).color(colors.muted))
         .height(20)
         .padding([2, 6])

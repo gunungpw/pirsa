@@ -294,7 +294,7 @@ Pirsa stores its state under `%LOCALAPPDATA%\Pirsa`:
 
 | File | Contents |
 | --- | --- |
-| `settings.toml` | All user-editable settings: fonts, theme, hotkeys, file-search scope, frecency tunables, and window placement |
+| `settings.toml` | All user-editable settings: fonts, theme, keybindings, file-search scope, frecency tunables, and window placement |
 | `index.redb` | Durable file entries, usage rows, and index metadata |
 | `icons` | Cached application icons |
 | `launcher.log` | Startup, index, and error diagnostics |
@@ -383,7 +383,8 @@ crates/
       search_scope.rs  drives/includes/excludes/depth/frecency, [file-search]
       search.rs        nucleo app search with frecency
       frecency.rs      usage stats, decay, normalization, boost
-      settings.rs      font/theme/hotkey choices, [appearance] and [behavior]
+      keybind.rs       recordable key chords and bindable commands
+      settings.rs      font/theme choices and [bindings] in settings.toml
       util.rs          normalization, SearchText, noise filter, logging
   calc/                Numbat-backed calculator, isolated for compile speed
     src/lib.rs         Calculator, CalcResult, CalcKind, native Numbat output

@@ -37,7 +37,10 @@ fn launcher_with_results(count: usize) -> Launcher {
         settings_opening: false,
         hwnd: None,
         hotkey: HotkeyStatus::Pending,
+        hotkey_label: "Alt+Space".to_owned(),
+        calc_label: "Alt+C".to_owned(),
         hotkey_pending: None,
+        recording: None,
         settings_notice: None,
         settings_category: ui::SettingsCategory::default(),
         usage_rows: Vec::new(),
@@ -126,14 +129,19 @@ fn show_request_reveals_a_hidden_launcher() {
 #[test]
 fn rejected_hotkey_keeps_the_previous_choice() {
     let mut launcher = launcher_with_results(0);
-    launcher.settings.hotkey = HotkeyChoice::AltSpace;
-
     let _ = launcher.update(Message::HotkeyChangeFinished {
-        choice: HotkeyChoice::CtrlSpace,
+        action: BindingAction::ToggleLauncher,
+        chord: KeyChord::new("Space", false, true, false, false),
         status: HotkeyStatus::Unavailable,
     });
 
-    assert_eq!(launcher.settings.hotkey, HotkeyChoice::AltSpace);
+    assert_eq!(
+        launcher
+            .settings
+            .binding(BindingAction::ToggleLauncher)
+            .map(KeyChord::label),
+        Some("Alt+Space".to_owned())
+    );
     assert!(launcher.settings_notice.is_some());
     assert_eq!(launcher.hotkey_pending, None);
 }
@@ -141,14 +149,19 @@ fn rejected_hotkey_keeps_the_previous_choice() {
 #[test]
 fn accepted_hotkey_updates_the_choice() {
     let mut launcher = launcher_with_results(0);
-    launcher.settings.hotkey = HotkeyChoice::AltSpace;
-
     let _ = launcher.update(Message::HotkeyChangeFinished {
-        choice: HotkeyChoice::CtrlSpace,
+        action: BindingAction::ToggleLauncher,
+        chord: KeyChord::new("Space", true, false, false, false),
         status: HotkeyStatus::Ready,
     });
 
-    assert_eq!(launcher.settings.hotkey, HotkeyChoice::CtrlSpace);
+    assert_eq!(
+        launcher
+            .settings
+            .binding(BindingAction::ToggleLauncher)
+            .map(KeyChord::label),
+        Some("Ctrl+Space".to_owned())
+    );
     assert!(launcher.settings_notice.is_none());
 }
 
@@ -189,7 +202,6 @@ fn search_mode_does_not_evaluate_math() {
 #[test]
 fn the_calculator_hotkey_toggles_modes() {
     let mut launcher = launcher_with_results(0);
-    launcher.settings.calc_hotkey = CalculatorHotkey::AltC;
 
     let _ = launcher.handle_key(Key::Character("c".into()), Modifiers::ALT, false);
 
@@ -222,9 +234,12 @@ fn calculator_mode_uses_native_numbat_results() {
 }
 
 #[test]
-fn calc_hotkey_setting_controls_the_shortcut() {
+fn calculator_binding_controls_the_shortcut() {
     let mut launcher = launcher_with_results(0);
-    launcher.settings.calc_hotkey = CalculatorHotkey::CtrlAltC;
+    launcher.settings.set_binding(
+        BindingAction::Calculator,
+        KeyChord::new("C", true, true, false, false),
+    );
 
     let _ = launcher.handle_key(Key::Character("c".into()), Modifiers::ALT, false);
     assert_eq!(launcher.mode, ui::Mode::Search);
@@ -238,14 +253,20 @@ fn calc_hotkey_setting_controls_the_shortcut() {
 }
 
 #[test]
-fn changing_calc_hotkey_updates_settings() {
+fn recording_a_binding_updates_settings() {
     let mut launcher = launcher_with_results(0);
+    launcher.recording = Some(BindingAction::Calculator);
 
-    let _ = launcher.update(Message::Settings(ui::SettingsMessage::CalcHotkeyChanged(
-        CalculatorHotkey::AltK,
-    )));
+    let _ = launcher.handle_key(Key::Character("k".into()), Modifiers::ALT, false);
 
-    assert_eq!(launcher.settings.calc_hotkey, CalculatorHotkey::AltK);
+    assert_eq!(
+        launcher
+            .settings
+            .binding(BindingAction::Calculator)
+            .map(KeyChord::label),
+        Some("Alt+K".to_owned())
+    );
+    assert!(launcher.recording.is_none());
 }
 
 #[test]

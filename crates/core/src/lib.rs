@@ -8,6 +8,7 @@
 pub mod config;
 pub mod folders;
 pub mod frecency;
+pub mod keybind;
 pub mod model;
 pub mod results;
 pub mod search;
@@ -17,8 +18,9 @@ pub mod util;
 
 pub use config::{ConfigError, WindowMemory};
 pub use frecency::{FrecencyConfig, UsageStats};
+pub use keybind::{BindingAction, KeyChord};
 pub use model::{AppEntry, FileEntry, HotkeyStatus, Icon, LaunchTarget, ScanResult};
 pub use results::ResultRow;
 pub use search::AppHit;
 pub use search_scope::{DriveInfo, DriveKind, DriveMode, SearchScope};
-pub use settings::{CalculatorHotkey, FontChoice, HotkeyChoice, Settings, ThemeChoice};
+pub use settings::{FontChoice, Settings, ThemeChoice};

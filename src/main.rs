@@ -44,7 +44,12 @@ fn main() -> iced::Result {
     }
 
     let settings = Settings::load();
-    let hotkey = platform::init(settings.hotkey);
+    let hotkey = platform::init(
+        settings
+            .binding(pirsa_core::BindingAction::ToggleLauncher)
+            .cloned()
+            .expect("default launcher binding is always present"),
+    );
     let show_on_start =
         std::env::args().any(|argument| argument == "--show") || !hotkey.available();
     platform::set_start_visible(show_on_start);

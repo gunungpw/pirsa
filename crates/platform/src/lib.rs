@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use pirsa_core::HotkeyStatus;
-use pirsa_core::settings::HotkeyChoice;
+use pirsa_core::keybind::KeyChord;
 use tokio::sync::Notify;
 
 mod apps;
@@ -53,7 +53,7 @@ pub struct Requests {
 /// Must be called once, before the iced application is created.
 ///
 /// If another launcher is already running, this notifies it and exits.
-pub fn init(choice: HotkeyChoice) -> HotkeyStatus {
+pub fn init(choice: KeyChord) -> HotkeyStatus {
     if !instance::claim() {
         instance::signal_existing();
         std::process::exit(0);
@@ -66,7 +66,7 @@ pub fn init(choice: HotkeyChoice) -> HotkeyStatus {
     instance::watch(show, "show", request_show);
     instance::watch(quit, "quit", request_quit);
 
-    let status = hotkey::start(choice);
+    let status = hotkey::start(choice.clone());
     tray::set_tooltip(&format!("Pirsa — {}", choice.label()));
 
     pirsa_core::util::log(format!("started (hotkey: {status:?}, {})", choice.label()));
@@ -78,8 +78,8 @@ pub fn init(choice: HotkeyChoice) -> HotkeyStatus {
 ///
 /// The change round-trips through the hotkey thread, so this is a future the
 /// caller should run as a task instead of blocking the UI thread.
-pub async fn set_hotkey(choice: HotkeyChoice) -> HotkeyStatus {
-    let status = hotkey::set(choice).await;
+pub async fn set_hotkey(choice: KeyChord) -> HotkeyStatus {
+    let status = hotkey::set(choice.clone()).await;
 
     if status.available() {
         tray::set_tooltip(&format!("Pirsa — {}", choice.label()));

@@ -1,9 +1,11 @@
 //! Persistent appearance settings.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
 use crate::config::ConfigError;
+use crate::keybind::{BindingAction, KeyChord};
 use toml::{Table, Value};
 
 /// A font offered by the settings window.
@@ -206,160 +208,33 @@ impl fmt::Display for ThemeChoice {
     }
 }
 
-/// A system-wide hotkey offered by the settings window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HotkeyChoice {
-    AltSpace,
-    CtrlSpace,
-    CtrlAltSpace,
-    AltShiftSpace,
-    CtrlShiftSpace,
-    AltBacktick,
-    CtrlBacktick,
-    AltQ,
-    CtrlAltQ,
-    CtrlAltP,
-}
+pub type Bindings = HashMap<BindingAction, KeyChord>;
 
-impl HotkeyChoice {
-    pub const ALL: &'static [Self] = &[
-        Self::AltSpace,
-        Self::CtrlSpace,
-        Self::CtrlAltSpace,
-        Self::AltShiftSpace,
-        Self::CtrlShiftSpace,
-        Self::AltBacktick,
-        Self::CtrlBacktick,
-        Self::AltQ,
-        Self::CtrlAltQ,
-        Self::CtrlAltP,
-    ];
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::AltSpace => "Alt+Space",
-            Self::CtrlSpace => "Ctrl+Space",
-            Self::CtrlAltSpace => "Ctrl+Alt+Space",
-            Self::AltShiftSpace => "Alt+Shift+Space",
-            Self::CtrlShiftSpace => "Ctrl+Shift+Space",
-            Self::AltBacktick => "Alt+`",
-            Self::CtrlBacktick => "Ctrl+`",
-            Self::AltQ => "Alt+Q",
-            Self::CtrlAltQ => "Ctrl+Alt+Q",
-            Self::CtrlAltP => "Ctrl+Alt+P",
-        }
-    }
-
-    #[must_use]
-    pub const fn key(self) -> &'static str {
-        match self {
-            Self::AltSpace => "alt-space",
-            Self::CtrlSpace => "ctrl-space",
-            Self::CtrlAltSpace => "ctrl-alt-space",
-            Self::AltShiftSpace => "alt-shift-space",
-            Self::CtrlShiftSpace => "ctrl-shift-space",
-            Self::AltBacktick => "alt-backtick",
-            Self::CtrlBacktick => "ctrl-backtick",
-            Self::AltQ => "alt-q",
-            Self::CtrlAltQ => "ctrl-alt-q",
-            Self::CtrlAltP => "ctrl-alt-p",
-        }
-    }
-
-    fn from_key(value: &str) -> Option<Self> {
-        let normalized = value
-            .trim()
-            .to_ascii_lowercase()
-            .replace('`', "backtick")
-            .replace([' ', '+', '-'], "");
-
-        Self::ALL
-            .iter()
-            .copied()
-            .find(|choice| choice.key().replace([' ', '+', '-'], "") == normalized)
-    }
-}
-
-impl fmt::Display for HotkeyChoice {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.label())
-    }
-}
-
-/// The local chord that switches the launcher into calculator mode.
-///
-/// The default is Alt+C: open Pirsa with its global hotkey (Alt+Space), then
-/// hold Alt and press C. The settings label spells the sequence out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CalculatorHotkey {
-    AltC,
-    CtrlAltC,
-    AltK,
-    CtrlAltK,
-    Disabled,
-}
-
-impl CalculatorHotkey {
-    pub const ALL: &'static [Self] = &[
-        Self::AltC,
-        Self::CtrlAltC,
-        Self::AltK,
-        Self::CtrlAltK,
-        Self::Disabled,
-    ];
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::AltC => "Alt+C (after opening)",
-            Self::CtrlAltC => "Ctrl+Alt+C",
-            Self::AltK => "Alt+K (after opening)",
-            Self::CtrlAltK => "Ctrl+Alt+K",
-            Self::Disabled => "Disabled",
-        }
-    }
-
-    /// Compact label used in the launcher footer.
-    #[must_use]
-    pub const fn key_label(self) -> &'static str {
-        match self {
-            Self::AltC => "Alt+C",
-            Self::CtrlAltC => "Ctrl+Alt+C",
-            Self::AltK => "Alt+K",
-            Self::CtrlAltK => "Ctrl+Alt+K",
-            Self::Disabled => "Off",
-        }
-    }
-
-    #[must_use]
-    pub const fn key(self) -> &'static str {
-        match self {
-            Self::AltC => "alt-c",
-            Self::CtrlAltC => "ctrl-alt-c",
-            Self::AltK => "alt-k",
-            Self::CtrlAltK => "ctrl-alt-k",
-            Self::Disabled => "disabled",
-        }
-    }
-
-    fn from_key(value: &str) -> Option<Self> {
-        let normalized = value
-            .trim()
-            .to_ascii_lowercase()
-            .replace([' ', '+', '-'], "");
-
-        Self::ALL
-            .iter()
-            .copied()
-            .find(|choice| choice.key().replace([' ', '+', '-'], "") == normalized)
-    }
-}
-
-impl fmt::Display for CalculatorHotkey {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.label())
-    }
+fn default_bindings() -> Bindings {
+    [
+        (
+            BindingAction::ToggleLauncher,
+            KeyChord::new("Space", false, true, false, false),
+        ),
+        (
+            BindingAction::Calculator,
+            KeyChord::new("C", false, true, false, false),
+        ),
+        (
+            BindingAction::Settings,
+            KeyChord::new(",", true, false, false, false),
+        ),
+        (
+            BindingAction::Quit,
+            KeyChord::new("Q", true, false, false, false),
+        ),
+        (
+            BindingAction::Refresh,
+            KeyChord::new("F5", false, false, false, false),
+        ),
+    ]
+    .into_iter()
+    .collect()
 }
 
 /// User appearance settings.
@@ -372,10 +247,8 @@ pub struct Settings {
     /// Font used for the app category/detail text.
     pub category_font: FontChoice,
     pub theme: ThemeChoice,
-    /// The system-wide hotkey that opens the launcher.
-    pub hotkey: HotkeyChoice,
-    /// The local chord that switches to calculator mode.
-    pub calc_hotkey: CalculatorHotkey,
+    /// Recordable key chords for launcher commands.
+    pub bindings: Bindings,
 }
 
 impl Default for Settings {
@@ -385,8 +258,7 @@ impl Default for Settings {
             app_name_font: FontChoice::SegoeUi,
             category_font: FontChoice::SegoeUi,
             theme: ThemeChoice::Dark,
-            hotkey: HotkeyChoice::AltSpace,
-            calc_hotkey: CalculatorHotkey::AltC,
+            bindings: default_bindings(),
         }
     }
 }
@@ -451,17 +323,13 @@ impl Settings {
             }
         }
 
-        if let Some(Value::Table(behavior)) = table.get("behavior") {
-            if let Some(Value::String(value)) = behavior.get("hotkey")
-                && let Some(hotkey) = HotkeyChoice::from_key(value)
-            {
-                settings.hotkey = hotkey;
-            }
-
-            if let Some(Value::String(value)) = behavior.get("calculator-hotkey")
-                && let Some(hotkey) = CalculatorHotkey::from_key(value)
-            {
-                settings.calc_hotkey = hotkey;
+        if let Some(Value::Table(bindings_table)) = table.get("bindings") {
+            for action in BindingAction::ALL {
+                if let Some(Value::String(value)) = bindings_table.get(action.key())
+                    && let Ok(chord) = value.parse::<KeyChord>()
+                {
+                    settings.bindings.insert(*action, chord);
+                }
             }
         }
 
@@ -488,18 +356,39 @@ impl Settings {
             Value::String(self.theme.key().to_owned()),
         );
 
-        let mut behavior = Table::new();
-        let _ = behavior.insert(
-            "hotkey".to_owned(),
-            Value::String(self.hotkey.key().to_owned()),
-        );
-        let _ = behavior.insert(
-            "calculator-hotkey".to_owned(),
-            Value::String(self.calc_hotkey.key().to_owned()),
-        );
+        let mut bindings_table = Table::new();
+        for action in BindingAction::ALL {
+            if let Some(chord) = self.bindings.get(action) {
+                let _ =
+                    bindings_table.insert(action.key().to_owned(), Value::String(chord.storage()));
+            }
+        }
+        let _ = table.insert("bindings".to_owned(), Value::Table(bindings_table));
 
         let _ = table.insert("appearance".to_owned(), Value::Table(appearance));
-        let _ = table.insert("behavior".to_owned(), Value::Table(behavior));
+    }
+
+    #[must_use]
+    pub fn binding(&self, action: BindingAction) -> Option<&KeyChord> {
+        self.bindings.get(&action)
+    }
+
+    /// Assigns a chord, rejecting duplicates used by another action.
+    pub fn set_binding(&mut self, action: BindingAction, chord: KeyChord) -> bool {
+        if self
+            .bindings
+            .iter()
+            .any(|(other, existing)| *other != action && *existing == chord)
+        {
+            return false;
+        }
+
+        self.bindings.insert(action, chord);
+        true
+    }
+
+    pub fn clear_binding(&mut self, action: BindingAction) {
+        self.bindings.remove(&action);
     }
 
     /// Replaces font choices that are not in available with the first
@@ -558,8 +447,12 @@ mod tests {
 
         assert_eq!(settings.font, FontChoice::SegoeUi);
         assert_eq!(settings.theme, ThemeChoice::Dark);
-        assert_eq!(settings.hotkey, HotkeyChoice::AltSpace);
-        assert_eq!(settings.calc_hotkey, CalculatorHotkey::AltC);
+        assert_eq!(
+            settings
+                .binding(BindingAction::ToggleLauncher)
+                .map(KeyChord::label),
+            Some("Alt+Space".to_owned())
+        );
     }
 
     #[test]
@@ -570,8 +463,7 @@ mod tests {
             app_name_font: FontChoice::Georgia,
             category_font: FontChoice::CascadiaMono,
             theme: ThemeChoice::CatppuccinMocha,
-            hotkey: HotkeyChoice::CtrlAltP,
-            calc_hotkey: CalculatorHotkey::CtrlAltK,
+            bindings: default_bindings(),
         };
 
         settings.save_to(&path).unwrap();
@@ -613,37 +505,17 @@ mod tests {
     }
 
     #[test]
-    fn calculator_hotkey_labels_and_keys_are_distinct() {
-        let mut labels: Vec<&str> = CalculatorHotkey::ALL
-            .iter()
-            .map(|hotkey| hotkey.label())
-            .collect();
-        labels.sort_unstable();
-        labels.dedup();
+    fn duplicate_bindings_are_rejected() {
+        let mut settings = Settings::default();
+        let chord = settings.binding(BindingAction::Calculator).unwrap().clone();
 
-        let mut keys: Vec<&str> = CalculatorHotkey::ALL
-            .iter()
-            .map(|hotkey| hotkey.key())
-            .collect();
-        keys.sort_unstable();
-        keys.dedup();
-
-        assert_eq!(labels.len(), CalculatorHotkey::ALL.len());
-        assert_eq!(keys.len(), CalculatorHotkey::ALL.len());
-    }
-
-    #[test]
-    fn hotkey_labels_and_keys_are_distinct() {
-        let mut labels: Vec<&str> = HotkeyChoice::ALL.iter().map(|h| h.label()).collect();
-        labels.sort_unstable();
-        labels.dedup();
-
-        let mut keys: Vec<&str> = HotkeyChoice::ALL.iter().map(|h| h.key()).collect();
-        keys.sort_unstable();
-        keys.dedup();
-
-        assert_eq!(labels.len(), HotkeyChoice::ALL.len());
-        assert_eq!(keys.len(), HotkeyChoice::ALL.len());
+        assert!(!settings.set_binding(BindingAction::Settings, chord));
+        assert!(settings.set_binding(
+            BindingAction::Refresh,
+            KeyChord::new("K", true, false, false, false)
+        ));
+        settings.clear_binding(BindingAction::Refresh);
+        assert!(settings.binding(BindingAction::Refresh).is_none());
     }
 
     #[test]

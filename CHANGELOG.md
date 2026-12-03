@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Settings → Behavior is now **Settings → Keybindings**. Key sequences are
+  recorded by pressing keys, and Toggle launcher, Calculator, Settings, Quit,
+  and Refresh index are all configurable.
 - Legacy configuration and usage migrations were removed; `settings.toml` is
   the only settings file.
 - Index searches are coalesced: a newer query cancels the previous one.

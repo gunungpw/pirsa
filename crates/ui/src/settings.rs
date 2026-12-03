@@ -7,7 +7,8 @@ use iced::widget::{
 use iced::{Alignment, Element, Font, Length};
 
 use pirsa_core::search_scope::{DriveDetails, DriveKind, DriveMode};
-use pirsa_core::settings::{CalculatorHotkey, HotkeyChoice, ThemeChoice};
+use pirsa_core::settings::ThemeChoice;
+use pirsa_core::{BindingAction, KeyChord};
 
 use super::style::*;
 use super::*;
@@ -25,6 +26,7 @@ pub fn settings_view<'a>(view: SettingsView<'a>) -> Element<'a, SettingsMessage>
         notice,
         usage_rows,
         confirm_reset_usage,
+        recording,
         category,
     } = view;
 
@@ -66,28 +68,6 @@ pub fn settings_view<'a>(view: SettingsView<'a>) -> Element<'a, SettingsMessage>
         ThemeChoice::ALL,
         Some(settings.theme),
         SettingsMessage::ThemeChanged,
-    )
-    .text_size(14)
-    .padding([8, 10])
-    .font(font)
-    .width(Length::Fill)
-    .style(pick_list_style);
-
-    let hotkey_picker = pick_list(
-        HotkeyChoice::ALL,
-        Some(settings.hotkey),
-        SettingsMessage::HotkeyChanged,
-    )
-    .text_size(14)
-    .padding([8, 10])
-    .font(font)
-    .width(Length::Fill)
-    .style(pick_list_style);
-
-    let calc_hotkey_picker = pick_list(
-        CalculatorHotkey::ALL,
-        Some(settings.calc_hotkey),
-        SettingsMessage::CalcHotkeyChanged,
     )
     .text_size(14)
     .padding([8, 10])
@@ -183,30 +163,6 @@ pub fn settings_view<'a>(view: SettingsView<'a>) -> Element<'a, SettingsMessage>
         font,
     );
 
-    let behavior_items = vec![
-        settings_field(
-            "Global hotkey",
-            "Summons the launcher from anywhere.",
-            hotkey_picker.into(),
-            colors,
-            font,
-        ),
-        settings_field(
-            "Calculator key",
-            "After opening Pirsa, press this chord. The default is hold Alt and press C. Changes apply immediately.",
-            calc_hotkey_picker.into(),
-            colors,
-            font,
-        ),
-    ];
-
-    let behavior = settings_pane(
-        "How the launcher responds to input.",
-        behavior_items,
-        colors,
-        font,
-    );
-
     let file_search = settings_pane(
         "How file search is triggered and which folders it covers.",
         search_section_items(
@@ -218,6 +174,59 @@ pub fn settings_view<'a>(view: SettingsView<'a>) -> Element<'a, SettingsMessage>
             colors,
             font,
         ),
+        colors,
+        font,
+    );
+
+    let mut binding_rows: Vec<Element<'a, SettingsMessage>> = Vec::new();
+
+    for action in BindingAction::ALL {
+        let active = recording == Some(*action);
+        let label = if active {
+            "Press a combination…".to_owned()
+        } else {
+            settings
+                .binding(*action)
+                .map_or_else(|| "Unassigned".to_owned(), KeyChord::label)
+        };
+
+        let record = button(text(label).size(11).font(font).color(colors.text))
+            .on_press(SettingsMessage::BindingRecordRequested(*action))
+            .padding([5, 10])
+            .style(ghost_button_style);
+
+        let side: Element<'a, SettingsMessage> = if active {
+            button(text("Cancel").size(11).font(font).color(colors.muted))
+                .on_press(SettingsMessage::BindingRecordCancelled)
+                .padding([5, 10])
+                .style(ghost_button_style)
+                .into()
+        } else if settings.binding(*action).is_some() {
+            remove_button(font, colors, SettingsMessage::BindingCleared(*action))
+        } else {
+            Space::new().into()
+        };
+
+        binding_rows.push(
+            row![
+                text(action.label())
+                    .size(11)
+                    .font(font)
+                    .color(colors.dim)
+                    .width(Length::Fill),
+                record,
+                side,
+            ]
+            .width(Length::Fill)
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .into(),
+        );
+    }
+
+    let keybindings = settings_pane(
+        "Click a command, then press a key combination. Escape cancels; Backspace clears.",
+        vec![column(binding_rows).spacing(6).into()],
         colors,
         font,
     );
@@ -257,7 +266,7 @@ pub fn settings_view<'a>(view: SettingsView<'a>) -> Element<'a, SettingsMessage>
 
     let detail: Element<'a, SettingsMessage> = match category {
         SettingsCategory::Appearance => appearance,
-        SettingsCategory::Behavior => behavior,
+        SettingsCategory::Keybindings => keybindings,
         SettingsCategory::FileSearch => file_search,
         SettingsCategory::Maintenance => maintenance,
     };
