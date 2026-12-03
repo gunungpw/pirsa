@@ -373,13 +373,17 @@ impl Settings {
         self.bindings.get(&action)
     }
 
+    /// Whether a chord is already assigned to a different action.
+    #[must_use]
+    pub fn binding_conflicts(&self, action: BindingAction, chord: &KeyChord) -> bool {
+        self.bindings
+            .iter()
+            .any(|(other, existing)| *other != action && existing == chord)
+    }
+
     /// Assigns a chord, rejecting duplicates used by another action.
     pub fn set_binding(&mut self, action: BindingAction, chord: KeyChord) -> bool {
-        if self
-            .bindings
-            .iter()
-            .any(|(other, existing)| *other != action && *existing == chord)
-        {
+        if self.binding_conflicts(action, &chord) {
             return false;
         }
 

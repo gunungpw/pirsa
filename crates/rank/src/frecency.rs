@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::search_scope::SearchScope;
+use pirsa_config::search_scope::SearchScope;
 
 /// The maximum number of ranking points a fully saturated item can earn.
 ///

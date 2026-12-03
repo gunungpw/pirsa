@@ -2798,47 +2798,91 @@ dependencies = [
 
 [[package]]
 name = "pirsa"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "anyhow",
  "iced",
+ "pirsa-activation",
  "pirsa-calc",
+ "pirsa-config",
  "pirsa-core",
+ "pirsa-icon",
  "pirsa-index",
  "pirsa-platform",
+ "pirsa-rank",
+ "pirsa-store",
  "pirsa-ui",
  "tokio",
  "winresource",
 ]
 
 [[package]]
+name = "pirsa-activation"
+version = "0.18.0"
+dependencies = [
+ "pirsa-config",
+ "pirsa-core",
+ "tokio",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "pirsa-calc"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "numbat",
 ]
 
 [[package]]
-name = "pirsa-core"
-version = "0.17.0"
+name = "pirsa-config"
+version = "0.18.0"
 dependencies = [
- "nucleo-matcher",
- "serde",
  "toml",
 ]
 
 [[package]]
-name = "pirsa-index"
-version = "0.17.0"
+name = "pirsa-core"
+version = "0.18.0"
 dependencies = [
- "anyhow",
- "bincode",
+ "nucleo-matcher",
+ "pirsa-config",
+ "pirsa-rank",
+]
+
+[[package]]
+name = "pirsa-fs"
+version = "0.18.0"
+dependencies = [
  "ignore",
  "notify",
- "nucleo-matcher",
+ "pirsa-config",
+ "pirsa-store",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "pirsa-icon"
+version = "0.18.0"
+dependencies = [
+ "pirsa-config",
  "pirsa-core",
+ "tokio",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "pirsa-index"
+version = "0.18.0"
+dependencies = [
+ "anyhow",
+ "nucleo-matcher",
+ "pirsa-config",
+ "pirsa-core",
+ "pirsa-fs",
+ "pirsa-rank",
+ "pirsa-store",
  "redb",
- "serde",
  "tempfile",
  "tokio",
  "windows 0.62.2",
@@ -2846,22 +2890,46 @@ dependencies = [
 
 [[package]]
 name = "pirsa-platform"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "fontdb",
+ "pirsa-activation",
+ "pirsa-config",
  "pirsa-core",
+ "pirsa-icon",
  "tokio",
  "windows 0.62.2",
 ]
 
 [[package]]
+name = "pirsa-rank"
+version = "0.18.0"
+dependencies = [
+ "pirsa-config",
+ "serde",
+]
+
+[[package]]
+name = "pirsa-store"
+version = "0.18.0"
+dependencies = [
+ "anyhow",
+ "bincode",
+ "pirsa-rank",
+ "redb",
+ "serde",
+ "tempfile",
+]
+
+[[package]]
 name = "pirsa-ui"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "iced",
  "iced_tester",
  "naga",
  "pirsa-calc",
+ "pirsa-config",
  "pirsa-core",
 ]
 

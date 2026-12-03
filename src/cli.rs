@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use pirsa_core::frecency::{self, FrecencyConfig};
-use pirsa_core::search_scope::SearchScope;
-use pirsa_core::util;
+use pirsa_config::search_scope::SearchScope;
+use pirsa_config::util;
+use pirsa_rank::frecency::{self, FrecencyConfig};
 
 /// Runs a maintenance command when the process was started with one.
 ///
@@ -111,7 +111,7 @@ fn database_path() -> Result<PathBuf> {
 fn scope_and_roots() -> (SearchScope, Vec<PathBuf>) {
     let scope = SearchScope::load();
     let profile = std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("."), PathBuf::from);
-    let drives: Vec<pirsa_core::DriveInfo> = pirsa_platform::drives::list()
+    let drives: Vec<pirsa_config::DriveInfo> = pirsa_platform::drives::list()
         .iter()
         .map(|drive| drive.info.clone())
         .collect();
@@ -122,7 +122,7 @@ fn scope_and_roots() -> (SearchScope, Vec<PathBuf>) {
 fn reindex() -> Result<()> {
     let (scope, _) = scope_and_roots();
     let profile = std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("."), PathBuf::from);
-    let drives: Vec<pirsa_core::DriveInfo> = pirsa_platform::drives::list()
+    let drives: Vec<pirsa_config::DriveInfo> = pirsa_platform::drives::list()
         .iter()
         .map(|drive| drive.info.clone())
         .collect();

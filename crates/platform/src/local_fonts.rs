@@ -9,8 +9,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use pirsa_core::settings::FontChoice;
-use pirsa_core::util::log;
+use pirsa_config::settings::FontChoice;
+use pirsa_config::util::log;
 
 const MAX_DEPTH: u8 = 3;
 

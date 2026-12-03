@@ -1,0 +1,17 @@
+[package]
+name = "pirsa-config"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "User settings, bindings, file-search scope, and TOML persistence for Pirsa"
+
+[lib]
+name = "pirsa_config"
+path = "src/lib.rs"
+
+[dependencies]
+toml.workspace = true
+
+[lints]
+workspace = true

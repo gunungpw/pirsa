@@ -1,0 +1,18 @@
+[package]
+name = "pirsa-rank"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Shared ranking, frecency, match tiers, and stable item ids for Pirsa"
+
+[lib]
+name = "pirsa_rank"
+path = "src/lib.rs"
+
+[dependencies]
+pirsa-config.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

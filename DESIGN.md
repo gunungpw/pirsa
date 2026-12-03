@@ -48,15 +48,25 @@ changes stay fast to compile.
 | Crate | Responsibility |
 | --- | --- |
 | `pirsa` (binary) | Startup, iced daemon, launcher state and messages, settings wiring, maintenance commands. |
-| `pirsa-core` | Platform-independent models, search ranking, frecency, scope parsing, settings types, and utilities. |
-| `pirsa-index` | Durable redb index, in-memory nucleo snapshot, filesystem walker, watcher, usage persistence, and async index handle. |
-| `pirsa-platform` | Windows integration: hotkey, single instance, tray, shell workers, icons, drives, folder picker, fonts, focus, and window placement. |
+| `pirsa-activation` | Global hotkeys, single instance, tray icon, and the process-wide request queue. |
+| `pirsa-config` | Single `settings.toml` reader/writer, settings and key-binding types, file-search scope, window placement, and shared utilities. No Windows or iced deps. |
+| `pirsa-rank` | Frecency scoring, match-strength tiers, and stable app/file usage ids. Depends on `pirsa-config`. |
+| `pirsa-core` | Platform-independent app models and nucleo app ranking. Depends on `pirsa-config` and `pirsa-rank`. |
+| `pirsa-store` | redb tables, entry/usage records, schema migrations, and batch writes. Depends on `pirsa-rank`. |
+| `pirsa-fs` | Filesystem scan policy, exclusion rules, and watcher setup. Depends on `pirsa-config` and `pirsa-store`. |
+| `pirsa-index` | In-memory nucleo snapshot and async index handle over `pirsa-store` and `pirsa-fs`. |
+| `pirsa-icon` | Windows shell icon extraction, cache, and its background worker. |
+| `pirsa-platform` | Windows integration: Start Menu apps, drives, folder picker, fonts, scan worker, focus, and window placement. |
 | `pirsa-ui` | iced views, settings layout, result rows, theme colors, and widget styles. |
 | `pirsa-calc` | Numbat-backed calculator isolated in its own crate for compile speed. |
 
-Dependency direction is intentionally one-way: `pirsa-core` has no Windows or
-iced dependency, `pirsa-ui` has no direct Windows FFI, and `pirsa-calc` does not
-pull Numbat into `pirsa-core`.
+Dependency direction is intentionally one-way: `pirsa-config` is the bottom
+layer, `pirsa-rank` and `pirsa-core` build on it, `pirsa-store` builds on
+`pirsa-rank`, `pirsa-fs` builds on `pirsa-config` and `pirsa-store`, and
+`pirsa-index` builds on both. `pirsa-activation` and `pirsa-icon` build on
+`pirsa-config` and `pirsa-core`; `pirsa-platform` builds on both. `pirsa-core`
+has no Windows or iced dependency, `pirsa-ui` has no direct Windows FFI, and
+`pirsa-calc` does not pull Numbat into `pirsa-core`.
 
 ## Startup sequence
 
@@ -269,7 +279,8 @@ Calculator mode is separate from app/file search. App names such as
 
 `pirsa-platform` owns Windows-specific behavior:
 
-- **Global hotkey** — registered with `RegisterHotKey` and changeable at runtime.
+- **Global hotkeys** — launcher and calculator chords are registered with
+  `RegisterHotKey` on one thread with separate ids and are changeable at runtime.
 - **Single instance** — named mutex plus named show/settings/quit events.
 - **Tray icon** — notification-area icon with Open, Settings, and Quit; it is
   restored after Explorer restarts.
@@ -307,10 +318,10 @@ tracked before the window id arrives so focus events from the new window do
 not close the launcher, and delayed launcher focus checks are skipped while
 Settings is open.
 
-Test isolation matters here: the root test binary links `pirsa-core` without
-`cfg(test)`, so the launcher routes settings and scope saves through guards that
-are disabled in test builds. Tests must never overwrite the installed app's
-real `settings.toml`.
+Test isolation matters here: `pirsa-config` disables `Settings::save` and
+`SearchScope::save` when its own tests run, and the launcher additionally routes
+settings and scope saves through `#[cfg(not(test))]` guards. Tests must never
+overwrite the installed app's real `settings.toml`.
 
 ## Maintenance interface
 
@@ -373,43 +384,63 @@ the existing installation intact.
 
 ```text
 crates/
+  config/              settings.toml, types, and shared utilities
+    src/
+      lib.rs           public config models and re-exports
+      config.rs        one settings.toml reader/writer and window state
+      search_scope.rs  drives/includes/excludes/depth/frecency, [file-search]
+      keybind.rs       recordable key chords and bindable commands
+      settings.rs      font/theme choices and [bindings] in settings.toml
+      util.rs          normalization, SearchText, noise filter, logging
+  rank/                frecency, match tiers, and stable usage ids
+    src/
+      lib.rs           public ranking re-exports
+      frecency.rs      usage stats, decay, normalization, boost
+      matching.rs      shared match-strength tiers
+      ids.rs           app/file item ids and normalized path keys
   core/                platform-independent logic (no iced or Windows deps)
     src/
       lib.rs           public models and module re-exports
       model.rs         AppEntry, FileEntry, LaunchTarget, ScanResult, Icon, HotkeyStatus
       folders.rs       file-search trigger parsing and path labels
       results.rs       result row model
-      config.rs        one settings.toml reader/writer and window state
-      search_scope.rs  drives/includes/excludes/depth/frecency, [file-search]
-      search.rs        nucleo app search with frecency
-      frecency.rs      usage stats, decay, normalization, boost
-      keybind.rs       recordable key chords and bindable commands
-      settings.rs      font/theme choices and [bindings] in settings.toml
-      util.rs          normalization, SearchText, noise filter, logging
+      search.rs        nucleo app search with the shared rank crate
   calc/                Numbat-backed calculator, isolated for compile speed
     src/lib.rs         Calculator, CalcResult, CalcKind, native Numbat output
-  index/               redb + nucleo file index
+  store/               durable redb entry and usage storage
     src/
-      schema.rs        redb tables, EntryMeta/UsageStats, migrations
-      search.rs        in-memory nucleo snapshot, tiers, empty-query list
+      lib.rs           redb tables, EntryMeta/UsageStats, migrations
+  fs/                  filesystem scan policy and watching
+    src/
+      lib.rs           public scan and watch re-exports
       walker.rs        ignore-based scan, system/exclusion filters
       watcher.rs       notify setup and event filtering
+  index/               nucleo file index over pirsa-store and pirsa-fs
+    src/
+      search.rs        in-memory nucleo snapshot, tiers, empty-query list
       service.rs       writer thread, debounce, usage, async handle
+  activation/          global activation and request queue
+    src/
+      lib.rs           startup, hotkey changes, public re-exports
+      hotkey.rs        RegisterHotKey thread and chord changes
+      instance.rs      named mutex and show/quit events
+      requests.rs      process-wide request flags and notifier
+      tray.rs          notification-area icon and menu
+  icon/                Windows shell icon extraction
+    src/
+      lib.rs           extraction and public re-exports
+      com.rs           RAII STA COM apartment guard
+      worker.rs        background icon worker
   platform/            Windows integration (no iced)
     src/
-      lib.rs           startup, shared request flags, platform re-exports
+      lib.rs           startup and platform re-exports
       apps.rs          Start Menu scanning, ShellExecute
-      com.rs           RAII STA COM apartment guard
       console.rs       console attachment for maintenance commands
       drives.rs        drive enumeration
       folder_picker.rs native folder picker for the file-search scope
       folders.rs       ShellExecute open for files and folders
-      hotkey.rs        global hotkey via RegisterHotKey
-      icons.rs         shell icon extraction and cache
-      instance.rs      named mutex and show/quit events
       local_fonts.rs   discovers custom fonts without retaining every file
-      shell.rs         dedicated shell workers for scans and icons
-      tray.rs          notification-area icon and menu
+      shell.rs         dedicated Start Menu scan worker
       window.rs        show/hide, focus, monitor enumeration
       window_memory.rs per-monitor placement memory
   ui/                  iced view layer

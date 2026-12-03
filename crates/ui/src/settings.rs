@@ -6,9 +6,9 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Font, Length};
 
-use pirsa_core::search_scope::{DriveDetails, DriveKind, DriveMode};
-use pirsa_core::settings::ThemeChoice;
-use pirsa_core::{BindingAction, KeyChord};
+use pirsa_config::search_scope::{DriveDetails, DriveKind, DriveMode};
+use pirsa_config::settings::ThemeChoice;
+use pirsa_config::{BindingAction, KeyChord};
 
 use super::style::*;
 use super::*;
@@ -201,7 +201,7 @@ pub fn settings_view<'a>(view: SettingsView<'a>) -> Element<'a, SettingsMessage>
                 .padding([5, 10])
                 .style(ghost_button_style)
                 .into()
-        } else if settings.binding(*action).is_some() {
+        } else if settings.binding(*action).is_some() && !action.is_global() {
             remove_button(font, colors, SettingsMessage::BindingCleared(*action))
         } else {
             Space::new().into()
@@ -225,7 +225,7 @@ pub fn settings_view<'a>(view: SettingsView<'a>) -> Element<'a, SettingsMessage>
     }
 
     let keybindings = settings_pane(
-        "Click a command, then press a key combination. Escape cancels; Backspace clears.",
+        "Click a command, then press a key combination. Escape cancels; Backspace clears local bindings.",
         vec![column(binding_rows).spacing(6).into()],
         colors,
         font,

@@ -10,9 +10,10 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config as MatcherConfig, Matcher, Utf32String};
 
 use pirsa_core::FileEntry;
-use pirsa_core::frecency::{self, FrecencyConfig, UsageStats};
+use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
+use pirsa_rank::matching::match_tier;
 
-use crate::schema::EntryMeta;
+use pirsa_store::EntryMeta;
 
 type Ranked = (u32, Reverse<Arc<str>>, usize);
 type Hit = (u32, Arc<str>, usize);
@@ -260,36 +261,18 @@ fn file_entry(meta: &EntryMeta) -> FileEntry {
     )
 }
 
-fn match_tier(name: &str, needle: &str) -> u32 {
-    let name = name.to_lowercase();
-
-    if name == needle {
-        5
-    } else if name.starts_with(needle) {
-        4
-    } else if name
-        .split(|character: char| !character.is_alphanumeric())
-        .any(|part| part.starts_with(needle))
-    {
-        3
-    } else if name.contains(needle) {
-        2
-    } else {
-        1
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pirsa_rank::ids::{file_item_id as item_id, path_key};
 
     fn entry(name: &str, path: &str, mtime: i64) -> EntryMeta {
         let path = PathBuf::from(path);
         EntryMeta {
-            item_id: crate::schema::item_id(&crate::schema::path_key(&path)).into(),
+            item_id: item_id(&path_key(&path)).into(),
             display: path.to_string_lossy().into_owned(),
             name: name.to_owned(),
-            path_key: crate::schema::path_key(&path),
+            path_key: path_key(&path),
             is_dir: false,
             mtime,
             size: 0,
@@ -314,11 +297,8 @@ mod tests {
         ]);
         let now = 10_000_000;
         let mut usage_map = HashMap::new();
-        usage_map.insert(crate::schema::item_id("c:\\work\\alpha.txt"), usage(3, now));
-        usage_map.insert(
-            crate::schema::item_id("c:\\work\\charlie.txt"),
-            usage(30, now),
-        );
+        usage_map.insert(item_id("c:\\work\\alpha.txt"), usage(3, now));
+        usage_map.insert(item_id("c:\\work\\charlie.txt"), usage(30, now));
 
         let hits = snapshot.search("", 10, &usage_map, &FrecencyConfig::default(), now);
         assert_eq!(hits[0].name(), "charlie.txt");
@@ -334,10 +314,7 @@ mod tests {
         ]);
         let now = 10_000_000;
         let mut usage_map = HashMap::new();
-        usage_map.insert(
-            crate::schema::item_id("c:\\work\\reports-2025"),
-            usage(1_000_000, now),
-        );
+        usage_map.insert(item_id("c:\\work\\reports-2025"), usage(1_000_000, now));
 
         let hits = snapshot.search("reports", 10, &usage_map, &FrecencyConfig::default(), now);
         assert_eq!(hits[0].name(), "reports");
@@ -390,7 +367,7 @@ mod tests {
     #[test]
     fn removing_an_entry_updates_the_index() {
         let mut snapshot = Snapshot::new(vec![entry("notes.txt", "C:\\work\\notes.txt", 0)]);
-        let id = crate::schema::item_id("c:\\work\\notes.txt");
+        let id = item_id("c:\\work\\notes.txt");
 
         assert!(snapshot.contains(&id));
         assert!(snapshot.remove(&id).is_some());
@@ -404,7 +381,7 @@ mod tests {
             entry("alpha.txt", "C:\\work\\alpha.txt", 0),
             entry("bravo.txt", "C:\\work\\bravo.txt", 0),
         ]);
-        let id = crate::schema::item_id("c:\\work\\alpha.txt");
+        let id = item_id("c:\\work\\alpha.txt");
 
         assert!(snapshot.remove(&id).is_some());
 

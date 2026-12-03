@@ -9,14 +9,16 @@ use anyhow::{Context, Result};
 use redb::Database;
 use tokio::sync::{mpsc, oneshot};
 
+use pirsa_config::search_scope::{IndexStatus, SearchScope};
 use pirsa_core::FileEntry;
-use pirsa_core::frecency::{self, FrecencyConfig, UsageStats};
-use pirsa_core::search_scope::{IndexStatus, SearchScope};
+use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
+use pirsa_rank::ids::{file_item_id as item_id, path_key};
 
-use crate::schema::{self, EntryMeta};
+use pirsa_fs::{walker, watcher};
+
 use crate::search::Snapshot;
-use crate::walker;
-use crate::watcher;
+use pirsa_store as schema;
+use pirsa_store::EntryMeta;
 
 /// Everything the indexer needs for one scope.
 #[derive(Debug, Clone)]
@@ -33,7 +35,7 @@ impl IndexConfig {
     pub fn from_scope(
         scope: &SearchScope,
         profile: &std::path::Path,
-        drives: &[pirsa_core::DriveInfo],
+        drives: &[pirsa_config::DriveInfo],
     ) -> Self {
         Self {
             roots: scope.roots(profile, drives),
@@ -224,7 +226,7 @@ pub fn start(db_path: PathBuf, config: IndexConfig) -> IndexHandle {
             {
                 Ok(runtime) => runtime,
                 Err(error) => {
-                    pirsa_core::util::log(format!("could not start the index runtime: {error}"));
+                    pirsa_config::util::log(format!("could not start the index runtime: {error}"));
                     mark_idle(&worker_status);
                     return;
                 }
@@ -234,7 +236,7 @@ pub fn start(db_path: PathBuf, config: IndexConfig) -> IndexHandle {
         });
 
     if let Err(error) = spawn {
-        pirsa_core::util::log(format!("could not start the index thread: {error}"));
+        pirsa_config::util::log(format!("could not start the index thread: {error}"));
         mark_idle(&status);
     }
 
@@ -252,14 +254,14 @@ async fn run(
     let db = match schema::open(&db_path) {
         Ok(db) => Arc::new(db),
         Err(error) => {
-            pirsa_core::util::log(format!("could not open the file index: {error:#}"));
+            pirsa_config::util::log(format!("could not open the file index: {error:#}"));
             mark_idle(&status);
             return;
         }
     };
 
     if let Err(error) = schema::ensure_schema(&db) {
-        pirsa_core::util::log(format!("could not migrate the file index: {error:#}"));
+        pirsa_config::util::log(format!("could not migrate the file index: {error:#}"));
         mark_idle(&status);
         return;
     }
@@ -267,7 +269,7 @@ async fn run(
     let loaded_usage = match schema::load_usage(&db) {
         Ok(usage) => usage,
         Err(error) => {
-            pirsa_core::util::log(format!("could not load file usage: {error:#}"));
+            pirsa_config::util::log(format!("could not load file usage: {error:#}"));
             HashMap::new()
         }
     };
@@ -284,7 +286,7 @@ async fn run(
     let (entries, entries_loaded) = match schema::load_entries(&db) {
         Ok(entries) => (entries, true),
         Err(error) => {
-            pirsa_core::util::log(format!("could not load the file index: {error:#}"));
+            pirsa_config::util::log(format!("could not load the file index: {error:#}"));
             (Vec::new(), false)
         }
     };
@@ -328,7 +330,7 @@ async fn run(
     let watcher = match watcher::start(&config.roots, config.scope.clone(), watch_tx) {
         Ok(watcher) => Some(watcher),
         Err(error) => {
-            pirsa_core::util::log(format!("could not start the file watcher: {error}"));
+            pirsa_config::util::log(format!("could not start the file watcher: {error}"));
             None
         }
     };
@@ -372,7 +374,7 @@ async fn run(
             }
             Command::Usage(rows) => {
                 if let Err(error) = schema::store_usage(&db, &rows) {
-                    pirsa_core::util::log(format!("could not save launch usage: {error:#}"));
+                    pirsa_config::util::log(format!("could not save launch usage: {error:#}"));
                 }
             }
             Command::ResolveLabels { item_ids, reply } => {
@@ -401,7 +403,7 @@ async fn run(
             }
             Command::ResetUsage => {
                 if let Err(error) = clear_usage(&db) {
-                    pirsa_core::util::log(format!("could not clear launch history: {error:#}"));
+                    pirsa_config::util::log(format!("could not clear launch history: {error:#}"));
                 }
             }
             Command::Rebuild => {
@@ -475,11 +477,11 @@ fn spawn_scan(
         let failed = match &result {
             Ok(Ok(())) => false,
             Ok(Err(error)) => {
-                pirsa_core::util::log(format!("file index scan failed: {error:#}"));
+                pirsa_config::util::log(format!("file index scan failed: {error:#}"));
                 true
             }
             Err(error) => {
-                pirsa_core::util::log(format!("file index scan task failed: {error}"));
+                pirsa_config::util::log(format!("file index scan task failed: {error}"));
                 true
             }
         };
@@ -553,7 +555,7 @@ fn scan(
         state.building = false;
         state.ready = true;
 
-        pirsa_core::util::log(format!("file index ready: {count} entries"));
+        pirsa_config::util::log(format!("file index ready: {count} entries"));
     }
 
     result
@@ -643,7 +645,7 @@ fn apply_paths(
 
         match std::fs::metadata(path) {
             Ok(metadata) if metadata.is_dir() => {
-                let item = schema::item_id(&schema::path_key(path));
+                let item = item_id(&path_key(path));
                 let known = snapshot
                     .read()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -657,7 +659,7 @@ fn apply_paths(
             }
             Ok(metadata) => inserts.push(EntryMeta::from_path(path, &metadata, schema::now_secs())),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                removes.push(schema::item_id(&schema::path_key(path)));
+                removes.push(item_id(&path_key(path)));
             }
             Err(_) => {}
         }
@@ -665,7 +667,7 @@ fn apply_paths(
 
     for batch in inserts.chunks(4_096) {
         if let Err(error) = schema::insert_entries(db, batch) {
-            pirsa_core::util::log(format!("could not update the file index: {error:#}"));
+            pirsa_config::util::log(format!("could not update the file index: {error:#}"));
             continue;
         }
 
@@ -682,7 +684,7 @@ fn apply_paths(
         match schema::remove_path(db, &item) {
             Ok(ids) => removed_items.extend(ids),
             Err(error) => {
-                pirsa_core::util::log(format!("could not remove a path: {error:#}"));
+                pirsa_config::util::log(format!("could not remove a path: {error:#}"));
             }
         }
     }
@@ -739,7 +741,7 @@ fn prune_usage(
     drop(usage);
 
     if let Err(error) = schema::remove_usage(db, &orphaned) {
-        pirsa_core::util::log(format!("could not prune old usage: {error:#}"));
+        pirsa_config::util::log(format!("could not prune old usage: {error:#}"));
     }
 }
 
@@ -825,7 +827,7 @@ pub fn clear_usage(db: &Database) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pirsa_core::search_scope::SearchScope;
+    use pirsa_config::search_scope::SearchScope;
 
     #[tokio::test]
     async fn service_scans_searches_and_ranks_launches() {

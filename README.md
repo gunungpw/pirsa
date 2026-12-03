@@ -87,8 +87,9 @@ The index builds in the background. Press **F5** to refresh it.
 
 ## Calculator
 
-Open Pirsa, then hold **Alt** and press **C**. The launcher switches to a
-calculator. Type an expression and press **Enter** to copy the result.
+Press **Alt+C** anywhere to open Pirsa directly in calculator mode, or open
+Pirsa first and press **Alt+C** to switch modes. Type an expression and press
+**Enter** to copy the result.
 
 ```text
 2 + 2
@@ -113,15 +114,15 @@ so the calculator never uses the network.
 
 The calculator shortcut is recorded in **Settings → Keybindings →
 Calculator**. Click the command, press a combination, and it is stored under
-`[bindings]` in `settings.toml`. Escape cancels recording and Backspace clears
-a binding.
+`[bindings]` in `settings.toml`. It is registered system-wide, so Escape
+cancels recording and a new combination replaces the old one.
 
 ## Keyboard shortcuts
 
 | Key / action | What it does |
 | --- | --- |
 | `Alt+Space` (default) | Open or hide Pirsa; keybindable |
-| `Alt+C` after opening (default) | Switch to calculator mode; keybindable |
+| `Alt+C` (default) | Open Pirsa in calculator mode, or switch to it when open; keybindable |
 | `:` at the start of a query | Search files and folders |
 | `↑` / `↓` | Move the selection |
 | `Enter` | Open the selected app, file, or folder; copy a calculator result |
@@ -144,7 +145,9 @@ Changes apply immediately.
 
 - **Appearance** — fonts, custom local fonts, themes, and a live preview row.
 - **Keybindings** — record a key combination for Toggle launcher, Calculator,
-  Settings, Quit, and Refresh index. Escape cancels, Backspace clears.
+  Settings, Quit, and Refresh index. Toggle launcher and Calculator work
+  globally; the rest apply while Pirsa is open. Escape cancels, Backspace
+  clears local bindings.
 - **File search** — trigger, drives, extra folders, exclusions, search depth,
   hidden files, and index rebuild.
 - **Maintenance** — index status, the most-used apps and files, and resetting

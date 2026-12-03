@@ -7,8 +7,8 @@
 
 use std::collections::HashMap;
 
-use pirsa_core::WindowMemory;
-use pirsa_core::util::log;
+use pirsa_config::WindowMemory;
+use pirsa_config::util::log;
 
 /// A monitor's usable area in physical pixels.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,11 +110,11 @@ fn clamp(value: i32, min: i32, max: i32) -> i32 {
 }
 
 pub(crate) fn load() -> Memory {
-    Memory::from_config(pirsa_core::config::load_window())
+    Memory::from_config(pirsa_config::config::load_window())
 }
 
 pub(crate) fn save(memory: &Memory) {
-    if let Err(error) = pirsa_core::config::save_window(&memory.to_config()) {
+    if let Err(error) = pirsa_config::config::save_window(&memory.to_config()) {
         log(format!("could not save the window position: {error}"));
     }
 }

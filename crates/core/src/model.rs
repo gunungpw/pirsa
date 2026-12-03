@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use crate::util::SearchText;
+use pirsa_config::util::SearchText;
 
 /// Where an application should be launched from.
 #[derive(Debug, Clone, PartialEq, Eq)]

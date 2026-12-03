@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::PCWSTR;
 
-use pirsa_core::util::{is_noise_name, log, normalize_name};
+use pirsa_config::util::{is_noise_name, log, normalize_name};
 use pirsa_core::{AppEntry, LaunchTarget, ScanResult};
 
 /// Discovers applications from the per-user and all-user Start Menu shortcut

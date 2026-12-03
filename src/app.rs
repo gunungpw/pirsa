@@ -13,16 +13,17 @@ use iced::widget::operation;
 use iced::{Event, Subscription, Task, Theme, window};
 
 use pirsa_calc::{CalcOutcome, CalcResult, Calculator};
+use pirsa_config::search_scope::{DriveDetails, DriveInfo, DriveMode, IndexStatus, SearchScope};
+use pirsa_config::settings::{FontChoice, Settings, ThemeChoice};
+use pirsa_config::util;
+use pirsa_config::{BindingAction, KeyChord};
 use pirsa_core::folders;
-use pirsa_core::frecency::{self, FrecencyConfig, UsageStats};
 use pirsa_core::results::ResultRow;
 use pirsa_core::search;
-use pirsa_core::search_scope::{DriveDetails, DriveInfo, DriveMode, IndexStatus, SearchScope};
-use pirsa_core::settings::{FontChoice, Settings, ThemeChoice};
-use pirsa_core::util;
-use pirsa_core::{AppEntry, BindingAction, FileEntry, HotkeyStatus, Icon, KeyChord, ScanResult};
+use pirsa_core::{AppEntry, FileEntry, HotkeyStatus, Icon, ScanResult};
 use pirsa_index::IndexHandle;
 use pirsa_platform as platform;
+use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
 use pirsa_ui as ui;
 
 const SCOPE_RESTART_NOTICE: &str = "Restart Pirsa to apply file-index scope changes.";
@@ -195,7 +196,7 @@ impl Launcher {
             settings_window: None,
             settings_opening: false,
             hwnd: None,
-            hotkey: platform::hotkey_status(),
+            hotkey: pirsa_activation::hotkey_status(),
             hotkey_label: "Alt+Space".to_owned(),
             calc_label: "Alt+C".to_owned(),
             hotkey_pending: None,
@@ -263,7 +264,9 @@ impl Launcher {
 
                 if status.available() {
                     self.settings.set_binding(action, chord);
-                    self.hotkey = status;
+                    if action == BindingAction::ToggleLauncher {
+                        self.hotkey = status;
+                    }
                     self.settings_notice = None;
                     self.persist_settings();
                 } else {
@@ -836,6 +839,7 @@ impl Launcher {
     }
 
     fn close_settings(&mut self) -> Task<Message> {
+        self.recording = None;
         self.settings_opening = false;
         self.settings_window
             .take()
@@ -884,7 +888,7 @@ impl Launcher {
             // Deliver a first message so requests that arrived before the UI
             // was ready are handled, then wait for the next notification.
             stream::once(async { Message::Platform }).chain(stream::unfold(
-                platform::subscribe(),
+                pirsa_activation::subscribe(),
                 |notifier| async move {
                     notifier.notified().await;
                     Some((Message::Platform, notifier))
@@ -902,7 +906,7 @@ impl Launcher {
     }
 
     fn tick(&mut self) -> Task<Message> {
-        let requests = platform::take_requests();
+        let requests = pirsa_activation::take_requests();
         self.apply_requests(requests)
     }
 
@@ -911,7 +915,7 @@ impl Launcher {
     /// Reading the flags clears them, so dropping one here loses it. Visibility
     /// requests are merged (a toggle already decides show or hide), while a
     /// settings request is independent of them.
-    fn apply_requests(&mut self, requests: platform::Requests) -> Task<Message> {
+    fn apply_requests(&mut self, requests: pirsa_activation::Requests) -> Task<Message> {
         if requests.quit {
             return iced::exit();
         }
@@ -926,6 +930,10 @@ impl Launcher {
             tasks.push(self.toggle());
         } else if requests.show {
             tasks.push(self.show());
+        }
+
+        if requests.calculator {
+            tasks.push(self.open_calculator());
         }
 
         Task::batch(tasks)
@@ -1013,7 +1021,7 @@ impl Launcher {
                 // shows this app near the top of the list. The index updates
                 // the shared map immediately and persists the row in redb.
                 if let Some(index) = &self.file_index {
-                    index.record_launch(pirsa_index::app_item_id(key));
+                    index.record_launch(pirsa_rank::ids::app_item_id(key));
                 }
                 self.hide()
             }
@@ -1208,7 +1216,7 @@ impl Launcher {
             return Task::none();
         }
 
-        Task::perform(platform::extract_icons(missing), move |icons| {
+        Task::perform(pirsa_icon::extract_icons(missing), move |icons| {
             Message::IconsLoaded { generation, icons }
         })
     }
@@ -1283,9 +1291,19 @@ impl Launcher {
                 Event::Window(window::Event::Closed) => {
                     self.settings_window = None;
                     self.settings_opening = false;
+                    self.recording = None;
                     util::log("settings window closed");
                     Task::none()
                 }
+                // Recording captures keys in whatever window has focus, so
+                // Settings key presses must reach the same handler as those
+                // from the launcher. Otherwise the combination never registers.
+                Event::Keyboard(KeyboardEvent::KeyPressed {
+                    key,
+                    modifiers,
+                    repeat,
+                    ..
+                }) if self.recording.is_some() => self.handle_key(key, modifiers, repeat),
                 Event::Keyboard(KeyboardEvent::KeyPressed {
                     key: Key::Named(Named::Escape),
                     ..
@@ -1333,6 +1351,12 @@ impl Launcher {
     fn chord_from_event<S: AsRef<str>>(key: &Key<S>, modifiers: Modifiers) -> Option<KeyChord> {
         let name = match key {
             Key::Character(character) => character.as_ref().to_owned(),
+            // Winit reports a modifier key press on its own before the key
+            // that follows it. Recording that would yield Alt+Alt or
+            // Ctrl+Control instead of the completed combination.
+            Key::Named(Named::Alt | Named::Control | Named::Shift | Named::Super) => {
+                return None;
+            }
             Key::Named(named) => match named {
                 Named::Space => "Space".to_owned(),
                 Named::Enter => "Enter".to_owned(),
@@ -1377,7 +1401,9 @@ impl Launcher {
     fn apply_recorded_binding(&mut self, action: BindingAction, chord: KeyChord) -> Task<Message> {
         self.recording = None;
 
-        if !self.settings.set_binding(action, chord.clone()) {
+        if self.settings.binding(action) == Some(&chord)
+            || self.settings.binding_conflicts(action, &chord)
+        {
             self.settings_notice = Some("That combination is already assigned.".to_owned());
             return Task::none();
         }
@@ -1385,41 +1411,68 @@ impl Launcher {
         self.settings_notice = None;
 
         if action.is_global() {
+            // Keep the old binding until Windows confirms the new one. If
+            // registration fails, the platform restores the previous chord
+            // and the stored setting must stay in sync with it.
             self.hotkey_pending = Some(chord.clone());
-            Task::perform(platform::set_hotkey(chord.clone()), move |status| {
-                Message::HotkeyChangeFinished {
+            Task::perform(
+                pirsa_activation::set_hotkey(action, chord.clone()),
+                move |status| Message::HotkeyChangeFinished {
                     action,
                     chord: chord.clone(),
                     status,
-                }
-            })
+                },
+            )
         } else {
+            self.settings.set_binding(action, chord);
             self.persist_settings();
             Task::none()
         }
     }
 
+    fn enter_calculator(&mut self) {
+        self.mode = ui::Mode::Calculator;
+        self.query.clear();
+        self.calc = None;
+        self.calc_error = None;
+        self.cancel_file_search();
+        self.rows.clear();
+        self.selected = 0;
+        let _ = self.ensure_calculator();
+    }
+
+    fn leave_calculator(&mut self) {
+        self.mode = ui::Mode::Search;
+        self.query.clear();
+        self.calc = None;
+        self.calc_error = None;
+        self.cancel_file_search();
+        self.recompute();
+        self.selected = 0;
+    }
+
     fn toggle_calculator(&mut self) -> Task<Message> {
         if self.mode == ui::Mode::Calculator {
-            self.mode = ui::Mode::Search;
-            self.query.clear();
-            self.calc = None;
-            self.calc_error = None;
-            self.cancel_file_search();
-            self.recompute();
-            self.selected = 0;
+            self.leave_calculator();
         } else {
-            self.mode = ui::Mode::Calculator;
-            self.query.clear();
-            self.calc = None;
-            self.calc_error = None;
-            self.cancel_file_search();
-            self.rows.clear();
-            self.selected = 0;
-            let _ = self.ensure_calculator();
+            self.enter_calculator();
         }
 
         focus_input()
+    }
+
+    /// Handles the global calculator chord: reveal the launcher when hidden,
+    /// then enter calculator mode instead of toggling out of it.
+    fn open_calculator(&mut self) -> Task<Message> {
+        let show = if self.visible {
+            Task::none()
+        } else {
+            self.show()
+        };
+
+        self.enter_calculator();
+
+        Task::batch([show, focus_input()])
     }
 
     fn handle_key(&mut self, key: Key, modifiers: Modifiers, repeat: bool) -> Task<Message> {
@@ -1445,6 +1498,15 @@ impl Launcher {
             }
 
             if plain && matches!(key, Key::Named(Named::Backspace)) {
+                // A cleared global binding would stay registered in Windows.
+                if action.is_global() {
+                    self.recording = None;
+                    self.settings_notice = Some(
+                        "Global bindings cannot be cleared; record another combination.".to_owned(),
+                    );
+                    return Task::none();
+                }
+
                 return self.update(Message::Settings(ui::SettingsMessage::BindingCleared(
                     action,
                 )));

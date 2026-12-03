@@ -2,13 +2,13 @@
 
 use std::path::PathBuf;
 
-use pirsa_core::util::log;
+use pirsa_config::util::log;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::{
     FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
 };
 
-use super::com::ComApartment;
+use pirsa_icon::com::ComApartment;
 
 /// Shows the Windows folder picker and returns the chosen folder.
 ///

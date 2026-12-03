@@ -12,9 +12,9 @@ use iced::widget::image::Handle;
 use iced::{Color, Font, Theme};
 
 use pirsa_calc::CalcResult;
-use pirsa_core::BindingAction;
-use pirsa_core::search_scope::{DriveDetails, DriveMode, IndexStatus, SearchScope};
-use pirsa_core::settings::{FontChoice, Settings, ThemeChoice};
+use pirsa_config::BindingAction;
+use pirsa_config::search_scope::{DriveDetails, DriveMode, IndexStatus, SearchScope};
+use pirsa_config::settings::{FontChoice, Settings, ThemeChoice};
 use pirsa_core::{AppEntry, FileEntry, HotkeyStatus, ResultRow};
 
 /// Which mode the launcher window is showing.

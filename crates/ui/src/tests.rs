@@ -2,9 +2,9 @@
 
 use super::*;
 use pirsa_calc::{CalcKind, CalcResult};
+use pirsa_config::search_scope::DriveKind;
+use pirsa_config::settings::Settings;
 use pirsa_core::LaunchTarget;
-use pirsa_core::search_scope::DriveKind;
-use pirsa_core::settings::Settings;
 
 fn empty_scope() -> &'static SearchScope {
     static SCOPE: OnceLock<SearchScope> = OnceLock::new();
@@ -488,7 +488,7 @@ fn settings_view_lists_drives_and_index_state() {
     };
     let drives = [
         DriveDetails {
-            info: pirsa_core::search_scope::DriveInfo {
+            info: pirsa_config::search_scope::DriveInfo {
                 letter: 'C',
                 kind: DriveKind::Fixed,
             },
@@ -497,7 +497,7 @@ fn settings_view_lists_drives_and_index_state() {
             total_bytes: 100 * 1024 * 1024 * 1024,
         },
         DriveDetails {
-            info: pirsa_core::search_scope::DriveInfo {
+            info: pirsa_config::search_scope::DriveInfo {
                 letter: 'D',
                 kind: DriveKind::Fixed,
             },

@@ -4,16 +4,16 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Platform-independent logic and models for Pirsa"
+description = "Platform-independent search, ranking, and models for Pirsa"
 
 [lib]
 name = "pirsa_core"
 path = "src/lib.rs"
 
 [dependencies]
+pirsa-config.workspace = true
+pirsa-rank.workspace = true
 nucleo-matcher.workspace = true
-serde.workspace = true
-toml.workspace = true
 
 [lints]
 workspace = true

@@ -25,7 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, HSTRING};
 
-use pirsa_core::util::log;
+use pirsa_config::util::log;
 
 use super::window_memory::{self, WorkArea};
 

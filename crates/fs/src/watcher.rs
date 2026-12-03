@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use notify::{RecursiveMode, Watcher};
 use tokio::sync::mpsc::UnboundedSender;
 
-use pirsa_core::search_scope::SearchScope;
+use pirsa_config::search_scope::SearchScope;
 
 use crate::walker::is_excluded_tree;
 
@@ -16,7 +16,7 @@ use crate::walker::is_excluded_tree;
 /// The watcher itself is returned so the caller keeps it alive. Events wholly
 /// inside excluded or system directories are dropped before they reach the
 /// writer.
-pub(crate) fn start(
+pub fn start(
     roots: &[PathBuf],
     scope: SearchScope,
     sender: UnboundedSender<Vec<PathBuf>>,
@@ -35,7 +35,7 @@ pub(crate) fn start(
                 }
             }
             Err(error) => {
-                pirsa_core::util::log(format!("file watcher error: {error}"));
+                pirsa_config::util::log(format!("file watcher error: {error}"));
             }
         })?;
 
@@ -43,7 +43,7 @@ pub(crate) fn start(
     for root in roots {
         if root.is_dir() {
             if let Err(error) = watcher.watch(root, RecursiveMode::Recursive) {
-                pirsa_core::util::log(format!("could not watch {}: {error}", root.display()));
+                pirsa_config::util::log(format!("could not watch {}: {error}", root.display()));
             } else {
                 watch_count += 1;
             }
@@ -57,8 +57,8 @@ pub(crate) fn start(
     Ok(watcher)
 }
 
-/// Creates a notifier for tests and callers that only need the path filter.
-#[allow(dead_code)]
-pub(crate) fn path_is_ignored(path: &Path, scope: &SearchScope) -> bool {
+/// Whether a path is filtered by the scope, for callers that only need the rule.
+#[must_use]
+pub fn path_is_ignored(path: &Path, scope: &SearchScope) -> bool {
     is_excluded_tree(path, scope)
 }

@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-use pirsa_core::util::log;
+use pirsa_config::util::log;
 
 use crate::{request_quit, request_settings, request_show};
 

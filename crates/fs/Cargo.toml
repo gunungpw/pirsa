@@ -1,0 +1,24 @@
+[package]
+name = "pirsa-fs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Filesystem scanning, exclusion rules, and watcher setup for Pirsa"
+
+[lib]
+name = "pirsa_fs"
+path = "src/lib.rs"
+
+[dependencies]
+pirsa-config.workspace = true
+pirsa-store.workspace = true
+ignore.workspace = true
+notify = "8"
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

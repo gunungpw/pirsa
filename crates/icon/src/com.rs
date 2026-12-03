@@ -7,6 +7,7 @@
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 
 /// Keeps COM initialized for as long as the guard lives.
+#[derive(Debug)]
 #[must_use = "COM is uninitialized when the guard is dropped"]
 pub struct ComApartment {
     status: i32,
@@ -19,13 +20,21 @@ impl ComApartment {
     }
 
     /// Whether this call initialized (or joined) a COM apartment successfully.
+    #[must_use]
     pub fn is_initialized(&self) -> bool {
         self.status >= 0
     }
 
     /// The raw `HRESULT` from `CoInitializeEx`.
+    #[must_use]
     pub fn status(&self) -> i32 {
         self.status
+    }
+}
+
+impl Default for ComApartment {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

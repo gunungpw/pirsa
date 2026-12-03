@@ -1,4 +1,4 @@
-//! Application icon extraction.
+//! Windows shell icon extraction and its background worker.
 //!
 //! Icons are requested from the shell through `IShellItemImageFactory`, which
 //! resolves both Start Menu shortcuts and packaged AppUserModelIDs to their
@@ -18,10 +18,15 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::PCWSTR;
 
-use pirsa_core::util::log;
+use pirsa_config::util::log;
 use pirsa_core::{AppEntry, Icon, LaunchTarget};
 
-use super::com::ComApartment;
+pub mod com;
+mod worker;
+
+pub use worker::extract_icons;
+
+use crate::com::ComApartment;
 
 /// Size requested from the shell. Larger than the 30 px row tile so the icon
 /// stays crisp on scaled displays.
@@ -34,7 +39,8 @@ const MAX_ICON_SIDE: i32 = 512;
 /// Normally called by the icon worker; the COM guard also supports direct
 /// callers such as tests. Icons come from the on-disk cache when possible so a
 /// launch does not re-ask the shell for every app.
-pub(crate) fn extract(apps: &[AppEntry]) -> Vec<(String, Icon)> {
+#[must_use]
+pub fn extract(apps: &[AppEntry]) -> Vec<(String, Icon)> {
     let _com = ComApartment::new();
     // Tests must not read or write the installed launcher's cache directory.
     let use_cache = !cfg!(test);
@@ -230,7 +236,7 @@ mod cache {
     use std::sync::OnceLock;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    use pirsa_core::util::{data_directory, log};
+    use pirsa_config::util::{data_directory, log};
     use pirsa_core::{Icon, LaunchTarget};
 
     const MAGIC: &[u8; 8] = b"PIRSAIC1";

@@ -9,7 +9,8 @@ use anyhow::{Context, Result};
 use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition};
 use serde::{Deserialize, Serialize};
 
-use pirsa_core::frecency::UsageStats;
+use pirsa_rank::frecency::UsageStats;
+use pirsa_rank::ids::{file_item_id as item_id, path_key};
 
 pub const ENTRIES: TableDefinition<'static, &'static str, &'static [u8]> =
     TableDefinition::new("entries");
@@ -64,27 +65,6 @@ impl EntryMeta {
             indexed_at: now,
         }
     }
-}
-
-/// Stable file id used by redb and the usage table.
-#[must_use]
-pub fn item_id(path_key: &str) -> String {
-    format!("file:{path_key}")
-}
-
-/// Normalized path key: lower case, backslash separators, no trailing slash.
-#[must_use]
-pub fn path_key(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace('/', "\\")
-        .trim_end_matches('\\')
-        .to_lowercase()
-}
-
-/// Stable app id used by the usage table.
-#[must_use]
-pub fn app_item_id(key: &str) -> String {
-    format!("app:{key}")
 }
 
 /// Opens or creates the redb database.
@@ -320,6 +300,7 @@ pub fn store_roots(db: &Database, roots: &[PathBuf]) -> Result<()> {
     set_meta(db, "roots", &value)
 }
 
+#[must_use]
 pub fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -329,6 +310,7 @@ pub fn now_secs() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pirsa_rank::ids::app_item_id;
 
     fn temp_db() -> (tempfile::TempDir, Database) {
         let directory = tempfile::tempdir().unwrap();

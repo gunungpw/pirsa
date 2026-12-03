@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-03
+
+### Added
+
+- A separate `pirsa-config` crate owns `settings.toml`, settings and key-binding
+  types, file-search scope, window placement, and shared utilities.
+- Separate `pirsa-rank` and `pirsa-store` crates own frecency scoring, match
+  tiers, stable usage ids, and the redb entry/usage tables. App and file search
+  now share one ranking implementation.
+- A separate `pirsa-fs` crate owns filesystem scan policy, exclusion rules,
+  and watcher setup, so they can be tested without the durable index.
+- Separate `pirsa-activation` and `pirsa-icon` crates own global hotkeys,
+  single instance, tray, the request queue, and shell icon extraction.
+- The Calculator binding is global: its chord opens Pirsa directly in
+  calculator mode, and toggles the mode when the launcher is already open.
+- Global bindings cannot be cleared in Settings; record a different
+  combination instead, so Windows never keeps a stale registration.
+
 ### Changed
 
 - Settings → Behavior is now **Settings → Keybindings**. Key sequences are
@@ -20,6 +38,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - All twelve visible result rows are keyboard-selectable: Ctrl+1..9, Ctrl+0,
   Ctrl+-, and Ctrl+=. The unused `max-results` scope field was removed from
   `settings.toml` and the index fingerprint.
+
+### Fixed
+
+- Recorded keybindings now capture combinations pressed while the Settings
+  window has focus; Escape cancels recording instead of closing Settings.
+- Recording ignores modifier key presses themselves, so Alt+K is stored as
+  Alt+K instead of Alt+Alt, and Ctrl+K as Ctrl+K instead of Ctrl+Control.
+- A rejected global hotkey no longer leaves the new combination saved while
+  Windows keeps the old one registered.
 
 ## [0.17.0] - 2026-12-02
 

@@ -1,90 +1,41 @@
-//! Windows integration: global hotkeys, single instance, Start Menu apps, and
-//! native window control.
+//! Windows integration: Start Menu apps, drives, fonts, folders, and windows.
+//!
+//! Global activation (hotkeys, single instance, tray, and request flags) lives
+//! in pirsa-activation; shell icon extraction lives in pirsa-icon.
 
 pub mod window;
 
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use pirsa_config::keybind::KeyChord;
 use pirsa_core::HotkeyStatus;
-use pirsa_core::keybind::KeyChord;
-use tokio::sync::Notify;
 
 mod apps;
-mod com;
 mod console;
 pub mod drives;
 mod folder_picker;
 mod folders;
-mod hotkey;
-mod icons;
-mod instance;
 mod local_fonts;
 mod shell;
-mod tray;
 mod window_memory;
 
 pub use apps::launch;
 pub use console::attach_console;
 pub use folder_picker::pick_async as pick_folder;
 pub use folders::open_path;
-pub use hotkey::status as hotkey_status;
 pub use local_fonts::{LocalFonts, local_fonts};
-pub use shell::{extract_icons, scan};
+pub use shell::scan;
 pub use window::show_fatal_error;
 
-static TOGGLE_REQUESTED: AtomicBool = AtomicBool::new(false);
-static SHOW_REQUESTED: AtomicBool = AtomicBool::new(false);
-static SETTINGS_REQUESTED: AtomicBool = AtomicBool::new(false);
-static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 static START_VISIBLE: AtomicBool = AtomicBool::new(false);
-static SIGNAL: OnceLock<Notify> = OnceLock::new();
-
-/// Requests collected from the hotkey thread, a second launcher process, or the
-/// installer. Reading them clears each flag, so a request is handled once.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Requests {
-    pub show: bool,
-    pub toggle: bool,
-    pub settings: bool,
-    pub quit: bool,
-}
 
 /// Must be called once, before the iced application is created.
 ///
 /// If another launcher is already running, this notifies it and exits.
-pub fn init(choice: KeyChord) -> HotkeyStatus {
-    if !instance::claim() {
-        instance::signal_existing();
-        std::process::exit(0);
-    }
-
+#[must_use]
+pub fn init(toggle: KeyChord, calculator: Option<KeyChord>) -> HotkeyStatus {
+    let status = pirsa_activation::start(toggle, calculator);
     shell::start();
-    tray::start();
-
-    let (show, quit) = instance::create_events();
-    instance::watch(show, "show", request_show);
-    instance::watch(quit, "quit", request_quit);
-
-    let status = hotkey::start(choice.clone());
-    tray::set_tooltip(&format!("Pirsa — {}", choice.label()));
-
-    pirsa_core::util::log(format!("started (hotkey: {status:?}, {})", choice.label()));
-
-    status
-}
-
-/// Changes the system-wide hotkey and keeps the tray tooltip in sync.
-///
-/// The change round-trips through the hotkey thread, so this is a future the
-/// caller should run as a task instead of blocking the UI thread.
-pub async fn set_hotkey(choice: KeyChord) -> HotkeyStatus {
-    let status = hotkey::set(choice.clone()).await;
-
-    if status.available() {
-        tray::set_tooltip(&format!("Pirsa — {}", choice.label()));
-    }
-
     status
 }
 
@@ -94,48 +45,4 @@ pub fn set_start_visible(visible: bool) {
 
 pub fn start_visible() -> bool {
     START_VISIBLE.load(Ordering::Relaxed)
-}
-
-pub fn request_show() {
-    SHOW_REQUESTED.store(true, Ordering::SeqCst);
-    signal();
-}
-
-pub fn request_toggle() {
-    TOGGLE_REQUESTED.store(true, Ordering::SeqCst);
-    signal();
-}
-
-pub fn request_settings() {
-    SETTINGS_REQUESTED.store(true, Ordering::SeqCst);
-    signal();
-}
-
-pub fn request_quit() {
-    QUIT_REQUESTED.store(true, Ordering::SeqCst);
-    signal();
-}
-
-/// Returns the notifier that wakes up the iced subscription.
-#[must_use]
-pub fn subscribe() -> &'static Notify {
-    signal_notifier()
-}
-
-/// Returns every pending request and clears the flags.
-pub fn take_requests() -> Requests {
-    Requests {
-        show: SHOW_REQUESTED.swap(false, Ordering::SeqCst),
-        toggle: TOGGLE_REQUESTED.swap(false, Ordering::SeqCst),
-        settings: SETTINGS_REQUESTED.swap(false, Ordering::SeqCst),
-        quit: QUIT_REQUESTED.swap(false, Ordering::SeqCst),
-    }
-}
-
-fn signal_notifier() -> &'static Notify {
-    SIGNAL.get_or_init(Notify::new)
-}
-
-fn signal() {
-    signal_notifier().notify_one();
 }

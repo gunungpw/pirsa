@@ -7,8 +7,8 @@ mod app;
 mod cli;
 
 use iced::{Font, window};
-use pirsa_core::settings::{FontChoice, Settings};
-use pirsa_core::util;
+use pirsa_config::settings::{FontChoice, Settings};
+use pirsa_config::util;
 use pirsa_platform as platform;
 
 use crate::app::Launcher;
@@ -46,9 +46,12 @@ fn main() -> iced::Result {
     let settings = Settings::load();
     let hotkey = platform::init(
         settings
-            .binding(pirsa_core::BindingAction::ToggleLauncher)
+            .binding(pirsa_config::BindingAction::ToggleLauncher)
             .cloned()
             .expect("default launcher binding is always present"),
+        settings
+            .binding(pirsa_config::BindingAction::Calculator)
+            .cloned(),
     );
     let show_on_start =
         std::env::args().any(|argument| argument == "--show") || !hotkey.available();

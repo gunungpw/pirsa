@@ -1,15 +1,21 @@
 [workspace]
 members = [
+    "crates/activation",
     "crates/calc",
+    "crates/config",
     "crates/core",
+    "crates/fs",
+    "crates/icon",
     "crates/index",
     "crates/platform",
+    "crates/rank",
+    "crates/store",
     "crates/ui",
 ]
 resolver = "3"
 
 [workspace.package]
-version = "0.17.0"
+version = "0.18.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -40,10 +46,16 @@ format_push_string = "allow"
 assert_is_empty = "allow"
 
 [workspace.dependencies]
+pirsa-activation = { path = "crates/activation" }
 pirsa-calc = { path = "crates/calc" }
+pirsa-config = { path = "crates/config" }
 pirsa-core = { path = "crates/core" }
+pirsa-fs = { path = "crates/fs" }
+pirsa-icon = { path = "crates/icon" }
 pirsa-index = { path = "crates/index" }
 pirsa-platform = { path = "crates/platform" }
+pirsa-rank = { path = "crates/rank" }
+pirsa-store = { path = "crates/store" }
 pirsa-ui = { path = "crates/ui" }
 anyhow = "1"
 bincode = "1.3"
@@ -96,10 +108,15 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+pirsa-activation.workspace = true
 pirsa-calc.workspace = true
+pirsa-config.workspace = true
 pirsa-core.workspace = true
+pirsa-icon.workspace = true
 pirsa-index.workspace = true
 pirsa-platform.workspace = true
+pirsa-rank.workspace = true
+pirsa-store.workspace = true
 pirsa-ui.workspace = true
 iced.workspace = true
 tokio.workspace = true

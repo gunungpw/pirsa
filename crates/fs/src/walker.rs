@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 
 use ignore::WalkBuilder;
 
-use pirsa_core::search_scope::SearchScope;
+use pirsa_config::search_scope::SearchScope;
 
-use crate::schema::EntryMeta;
+use pirsa_store::EntryMeta;
 
-pub(crate) const SYSTEM_DIRECTORIES: &[&str] = &[
+const SYSTEM_DIRECTORIES: &[&str] = &[
     "windows",
     "program files",
     "program files (x86)",
@@ -20,7 +20,8 @@ pub(crate) const SYSTEM_DIRECTORIES: &[&str] = &[
 ];
 
 /// Whether a path or any ancestor is hidden, excluded, or a system directory.
-pub(crate) fn is_excluded_tree(path: &Path, scope: &SearchScope) -> bool {
+#[must_use]
+pub fn is_excluded_tree(path: &Path, scope: &SearchScope) -> bool {
     path.ancestors().any(|ancestor| {
         let name = ancestor
             .file_name()
@@ -39,7 +40,7 @@ pub(crate) fn is_excluded_tree(path: &Path, scope: &SearchScope) -> bool {
 /// The ignore crate supplies .gitignore handling and hidden-file filtering.
 /// Explicit exclusions and Windows system directories are applied through
 /// filter_entry, and symlinks/junctions are not followed.
-pub(crate) fn walk(roots: &[PathBuf], scope: &SearchScope, mut sink: impl FnMut(EntryMeta)) {
+pub fn walk(roots: &[PathBuf], scope: &SearchScope, mut sink: impl FnMut(EntryMeta)) {
     for root in roots {
         if !root.exists() {
             continue;
@@ -51,7 +52,7 @@ pub(crate) fn walk(roots: &[PathBuf], scope: &SearchScope, mut sink: impl FnMut(
 
 /// Walks one directory tree. Used by watcher reconciliation for a new or
 /// renamed directory.
-pub(crate) fn walk_one(root: &Path, scope: &SearchScope, sink: &mut impl FnMut(EntryMeta)) {
+pub fn walk_one(root: &Path, scope: &SearchScope, sink: &mut impl FnMut(EntryMeta)) {
     let mut builder = WalkBuilder::new(root);
     builder.hidden(!scope.include_hidden);
     builder.git_ignore(true);
@@ -96,7 +97,7 @@ pub(crate) fn walk_one(root: &Path, scope: &SearchScope, sink: &mut impl FnMut(E
         sink(EntryMeta::from_path(
             path,
             &metadata,
-            crate::schema::now_secs(),
+            pirsa_store::now_secs(),
         ));
     }
 }

@@ -4,7 +4,7 @@ use super::*;
 use std::sync::{Arc, RwLock};
 
 use pirsa_core::LaunchTarget;
-use pirsa_core::frecency::FrecencyConfig;
+use pirsa_rank::frecency::FrecencyConfig;
 
 fn launcher_with_results(count: usize) -> Launcher {
     Launcher {
@@ -54,6 +54,29 @@ fn launcher_with_results(count: usize) -> Launcher {
         scan_generation: 0,
         icon_generation: 0,
     }
+}
+
+fn key_pressed(key: Key, modifiers: Modifiers) -> Event {
+    use iced::keyboard::Location;
+    use iced::keyboard::key::{NativeCode, Physical};
+
+    Event::Keyboard(KeyboardEvent::KeyPressed {
+        key,
+        modified_key: Key::Unidentified,
+        physical_key: Physical::Unidentified(NativeCode::Unidentified),
+        location: Location::Standard,
+        modifiers,
+        text: None,
+        repeat: false,
+    })
+}
+
+fn confirm_hotkey(launcher: &mut Launcher, action: BindingAction, chord: KeyChord) {
+    let _ = launcher.update(Message::HotkeyChangeFinished {
+        action,
+        chord,
+        status: HotkeyStatus::Ready,
+    });
 }
 
 #[test]
@@ -118,9 +141,9 @@ fn show_request_reveals_a_hidden_launcher() {
     let mut launcher = launcher_with_results(0);
     launcher.visible = false;
 
-    let _ = launcher.apply_requests(platform::Requests {
+    let _ = launcher.apply_requests(pirsa_activation::Requests {
         show: true,
-        ..platform::Requests::default()
+        ..pirsa_activation::Requests::default()
     });
 
     assert!(launcher.visible);
@@ -258,6 +281,11 @@ fn recording_a_binding_updates_settings() {
     launcher.recording = Some(BindingAction::Calculator);
 
     let _ = launcher.handle_key(Key::Character("k".into()), Modifiers::ALT, false);
+    confirm_hotkey(
+        &mut launcher,
+        BindingAction::Calculator,
+        KeyChord::new("K", false, true, false, false),
+    );
 
     assert_eq!(
         launcher
@@ -625,4 +653,174 @@ fn unfocus_without_settings_still_hides_launcher() {
     );
 
     assert!(!launcher.visible);
+}
+
+#[test]
+fn global_calculator_request_opens_calculator_mode() {
+    let mut launcher = launcher_with_results(0);
+    launcher.visible = false;
+
+    let _ = launcher.apply_requests(pirsa_activation::Requests {
+        calculator: true,
+        ..pirsa_activation::Requests::default()
+    });
+
+    assert!(launcher.visible);
+    assert_eq!(launcher.mode, ui::Mode::Calculator);
+}
+
+#[test]
+fn global_calculator_request_does_not_toggle_out_of_the_mode() {
+    let mut launcher = launcher_with_results(0);
+    launcher.mode = ui::Mode::Calculator;
+
+    let _ = launcher.apply_requests(pirsa_activation::Requests {
+        calculator: true,
+        ..pirsa_activation::Requests::default()
+    });
+
+    assert_eq!(launcher.mode, ui::Mode::Calculator);
+}
+
+#[test]
+fn calculator_binding_change_keeps_the_launcher_hotkey_status() {
+    let mut launcher = launcher_with_results(0);
+    launcher.hotkey = HotkeyStatus::Unavailable;
+
+    let _ = launcher.update(Message::HotkeyChangeFinished {
+        action: BindingAction::Calculator,
+        chord: KeyChord::new("C", false, true, false, false),
+        status: HotkeyStatus::Ready,
+    });
+
+    assert_eq!(launcher.hotkey, HotkeyStatus::Unavailable);
+    assert_eq!(
+        launcher
+            .settings
+            .binding(BindingAction::Calculator)
+            .map(KeyChord::label),
+        Some("Alt+C".to_owned())
+    );
+}
+
+#[test]
+fn recording_a_binding_in_settings_captures_the_combination() {
+    let mut launcher = launcher_with_results(0);
+    let settings_id = window::Id::unique();
+    launcher.settings_window = Some(settings_id);
+    launcher.recording = Some(BindingAction::Calculator);
+
+    let _ = launcher.handle_event(
+        settings_id,
+        key_pressed(Key::Character("k".into()), Modifiers::ALT),
+    );
+    confirm_hotkey(
+        &mut launcher,
+        BindingAction::Calculator,
+        KeyChord::new("K", false, true, false, false),
+    );
+
+    assert_eq!(
+        launcher
+            .settings
+            .binding(BindingAction::Calculator)
+            .map(KeyChord::label),
+        Some("Alt+K".to_owned())
+    );
+    assert!(launcher.recording.is_none());
+}
+
+#[test]
+fn modifier_press_does_not_finish_recording() {
+    let mut launcher = launcher_with_results(0);
+    let settings_id = window::Id::unique();
+    launcher.settings_window = Some(settings_id);
+    launcher.recording = Some(BindingAction::Calculator);
+
+    let _ = launcher.handle_event(
+        settings_id,
+        key_pressed(Key::Named(Named::Alt), Modifiers::ALT),
+    );
+
+    assert!(launcher.recording.is_some());
+    assert_eq!(
+        launcher
+            .settings
+            .binding(BindingAction::Calculator)
+            .map(KeyChord::label),
+        Some("Alt+C".to_owned())
+    );
+
+    let _ = launcher.handle_event(
+        settings_id,
+        key_pressed(Key::Character("k".into()), Modifiers::ALT),
+    );
+    confirm_hotkey(
+        &mut launcher,
+        BindingAction::Calculator,
+        KeyChord::new("K", false, true, false, false),
+    );
+
+    assert_eq!(
+        launcher
+            .settings
+            .binding(BindingAction::Calculator)
+            .map(KeyChord::label),
+        Some("Alt+K".to_owned())
+    );
+}
+
+#[test]
+fn backspace_does_not_clear_a_global_binding() {
+    let mut launcher = launcher_with_results(0);
+    launcher.recording = Some(BindingAction::Calculator);
+
+    let _ = launcher.handle_key(Key::Named(Named::Backspace), Modifiers::NONE, false);
+
+    assert!(
+        launcher
+            .settings
+            .binding(BindingAction::Calculator)
+            .is_some()
+    );
+    assert!(launcher.settings_notice.is_some());
+    assert!(launcher.recording.is_none());
+}
+
+#[test]
+fn escape_while_recording_cancels_without_closing_settings() {
+    let mut launcher = launcher_with_results(0);
+    let settings_id = window::Id::unique();
+    launcher.settings_window = Some(settings_id);
+    launcher.recording = Some(BindingAction::Calculator);
+
+    let _ = launcher.handle_event(
+        settings_id,
+        key_pressed(Key::Named(Named::Escape), Modifiers::NONE),
+    );
+
+    assert!(launcher.recording.is_none());
+    assert_eq!(launcher.settings_window, Some(settings_id));
+}
+
+#[test]
+fn rejected_global_binding_keeps_the_previous_choice() {
+    let mut launcher = launcher_with_results(0);
+    let next = KeyChord::new("Space", true, false, false, false);
+
+    let _ = launcher.apply_recorded_binding(BindingAction::ToggleLauncher, next.clone());
+    let _ = launcher.update(Message::HotkeyChangeFinished {
+        action: BindingAction::ToggleLauncher,
+        chord: next,
+        status: HotkeyStatus::Unavailable,
+    });
+
+    assert_eq!(
+        launcher
+            .settings
+            .binding(BindingAction::ToggleLauncher)
+            .map(KeyChord::label),
+        Some("Alt+Space".to_owned())
+    );
+    assert!(launcher.settings_notice.is_some());
 }

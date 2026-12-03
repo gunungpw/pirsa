@@ -6,7 +6,7 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{PCWSTR, w};
 
-use pirsa_core::util::log;
+use pirsa_config::util::log;
 
 /// Opens a file or folder with its default Windows handler.
 pub fn open_path(path: &Path) -> Result<(), String> {

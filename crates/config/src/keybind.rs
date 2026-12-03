@@ -201,7 +201,7 @@ impl BindingAction {
 
     #[must_use]
     pub const fn is_global(self) -> bool {
-        matches!(self, Self::ToggleLauncher)
+        matches!(self, Self::ToggleLauncher | Self::Calculator)
     }
 }
 
@@ -227,6 +227,15 @@ mod tests {
     fn labels_use_readable_names() {
         let chord: KeyChord = "alt+escape".parse().unwrap();
         assert_eq!(chord.label(), "Alt+Esc");
+    }
+
+    #[test]
+    fn launcher_and_calculator_are_global_actions() {
+        assert!(BindingAction::ToggleLauncher.is_global());
+        assert!(BindingAction::Calculator.is_global());
+        assert!(!BindingAction::Settings.is_global());
+        assert!(!BindingAction::Quit.is_global());
+        assert!(!BindingAction::Refresh.is_global());
     }
 
     #[test]

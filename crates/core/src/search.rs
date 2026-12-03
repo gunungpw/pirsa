@@ -6,7 +6,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config as MatcherConfig, Matcher, Utf32Str};
 
-use crate::frecency::{self, FrecencyConfig, UsageStats};
+use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
+use pirsa_rank::ids::app_item_id;
+use pirsa_rank::matching::match_tier;
+
 use crate::model::AppEntry;
 
 /// One ranked application.
@@ -45,7 +48,7 @@ pub fn rank_apps<S: std::hash::BuildHasher>(
             .enumerate()
             .map(|(position, app)| {
                 let stats = usage
-                    .get(&item_id(app.search_key()))
+                    .get(&app_item_id(app.search_key()))
                     .copied()
                     .unwrap_or_default();
                 let raw = frecency::raw(&stats, now, config);
@@ -86,7 +89,7 @@ pub fn rank_apps<S: std::hash::BuildHasher>(
         };
 
         let stats = usage
-            .get(&item_id(app.search_key()))
+            .get(&app_item_id(app.search_key()))
             .copied()
             .unwrap_or_default();
         let frecency_norm = frecency::normalized(&stats, now, config);
@@ -109,32 +112,6 @@ pub fn rank_apps<S: std::hash::BuildHasher>(
     });
     hits.truncate(limit);
     hits
-}
-
-/// Stable usage item id for an application.
-#[must_use]
-pub fn item_id(key: &str) -> String {
-    format!("app:{key}")
-}
-
-/// Match strength tier for a display name. Higher is better.
-fn match_tier(name: &str, needle: &str) -> u32 {
-    let name = name.to_lowercase();
-
-    if name == needle {
-        5
-    } else if name.starts_with(needle) {
-        4
-    } else if name
-        .split(|character: char| !character.is_alphanumeric())
-        .any(|part| part.starts_with(needle))
-    {
-        3
-    } else if name.contains(needle) {
-        2
-    } else {
-        1
-    }
 }
 
 fn now_secs() -> i64 {
@@ -169,8 +146,8 @@ mod tests {
         let apps = [app("Alpha"), app("Bravo"), app("Charlie")];
         let now = now_secs();
         let mut stats = HashMap::new();
-        stats.insert(item_id("alpha"), usage(3, now));
-        stats.insert(item_id("bravo"), usage(30, now));
+        stats.insert(app_item_id("alpha"), usage(3, now));
+        stats.insert(app_item_id("bravo"), usage(30, now));
 
         let hits = rank_apps(&apps, "", &stats, &FrecencyConfig::default(), usize::MAX);
 
@@ -185,7 +162,7 @@ mod tests {
         let apps = [app("Reports"), app("Reports 2025")];
         let now = now_secs();
         let mut stats = HashMap::new();
-        stats.insert(item_id("reports 2025"), usage(1_000_000, now));
+        stats.insert(app_item_id("reports 2025"), usage(1_000_000, now));
 
         let hits = rank_apps(&apps, "reports", &stats, &FrecencyConfig::default(), 10);
 
@@ -197,7 +174,7 @@ mod tests {
         let apps = [app("Alpha A"), app("Alpha B")];
         let now = now_secs();
         let mut stats = HashMap::new();
-        stats.insert(item_id("alpha b"), usage(50, now));
+        stats.insert(app_item_id("alpha b"), usage(50, now));
 
         let hits = rank_apps(&apps, "alpha", &stats, &FrecencyConfig::default(), 10);
 

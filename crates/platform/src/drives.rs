@@ -5,7 +5,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::core::PCWSTR;
 
-use pirsa_core::search_scope::{DriveDetails, DriveInfo, DriveKind};
+use pirsa_config::search_scope::{DriveDetails, DriveInfo, DriveKind};
 
 // The Win32 drive-type values returned by GetDriveTypeW.
 const DRIVE_REMOVABLE: u32 = 2;
