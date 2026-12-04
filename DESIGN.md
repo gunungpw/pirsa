@@ -21,22 +21,32 @@ uses the Windows GUI subsystem and statically links the MSVC C runtime.
 
 ## High-level architecture
 
-```text
- Global hotkey ─┐
- Tray menu ─────┼──► pirsa-platform ──► iced daemon ──► Launcher state
- Second launch ─┘         │                    │              │
-                          │                    │              ├──► pirsa-ui views
-                          │                    │              │
-                          ▼                    ▼              ▼
-                   Windows APIs        Start Menu shell     pirsa-index
-                   focus / COM /       scan + icon cache     worker thread
-                   single instance                              │
-                                                                ├── redb index
-                                                                ├── redb usage
-                                                                ├── nucleo snapshot
-                                                                └── filesystem watcher
+```mermaid
+flowchart LR
+    Hotkey["Global hotkey"] --> Activation
+    Tray["Tray menu"] --> Activation
+    Second["Second launch"] --> Activation
 
- Calculator mode ──► pirsa-calc (Numbat) ──► native value/error
+    subgraph Windows["Windows integration"]
+        Activation["pirsa-activation<br/>hotkeys / tray / requests"]
+        Platform["pirsa-platform<br/>apps / drives / fonts / window"]
+        Icons["pirsa-icon<br/>shell icons + cache"]
+    end
+
+    Activation --> Requests["Request queue"]
+    Requests --> Daemon["iced daemon"]
+    Daemon --> Launcher["Launcher state"]
+    Launcher --> Views["pirsa-ui views"]
+
+    Launcher --> Calc["pirsa-calc<br/>Numbat"]
+    Launcher --> Index["pirsa-index<br/>nucleo snapshot"]
+    Index --> Store["pirsa-store<br/>redb entries + usage"]
+    Index --> Fs["pirsa-fs<br/>walker + watcher"]
+
+    Launcher --> Platform
+    Platform --> Win32["Win32 APIs"]
+    Icons --> Win32
+    Activation --> Win32
 ```
 
 The binary crate owns application state. Platform-specific code, the index,
@@ -67,6 +77,44 @@ layer, `pirsa-rank` and `pirsa-core` build on it, `pirsa-store` builds on
 `pirsa-config` and `pirsa-core`; `pirsa-platform` builds on both. `pirsa-core`
 has no Windows or iced dependency, `pirsa-ui` has no direct Windows FFI, and
 `pirsa-calc` does not pull Numbat into `pirsa-core`.
+
+### Crate dependency graph
+
+Arrows point from a crate to the crates it depends on.
+
+```mermaid
+flowchart TD
+    Config["pirsa-config"]
+    Calc["pirsa-calc"]
+
+    Rank["pirsa-rank"] --> Config
+    Core["pirsa-core"] --> Config
+    Core --> Rank
+    Store["pirsa-store"] --> Rank
+    Fs["pirsa-fs"] --> Config
+    Fs --> Store
+    Index["pirsa-index"] --> Core
+    Index --> Store
+    Index --> Fs
+
+    Activation["pirsa-activation"] --> Config
+    Activation --> Core
+    Icon["pirsa-icon"] --> Config
+    Icon --> Core
+    Platform["pirsa-platform"] --> Activation
+    Platform --> Icon
+    Platform --> Core
+
+    UI["pirsa-ui"] --> Core
+    UI --> Calc
+
+    App["pirsa binary"] --> UI
+    App --> Index
+    App --> Platform
+    App --> Activation
+    App --> Icon
+    App --> Config
+```
 
 ## Startup sequence
 

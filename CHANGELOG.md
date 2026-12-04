@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-04
+
+### Changed
+
+- File search results now use Material Symbols glyphs from `assets/` by file
+  type (images, audio, video, code, fonts, archives, executables, documents);
+  directories keep the folder glyph. The shared tile tint follows the theme.
+- DESIGN.md architecture and crate dependency diagrams now use Mermaid.
+
 ## [0.18.0] - 2026-12-03
 
 ### Added

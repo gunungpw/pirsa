@@ -4,6 +4,7 @@ use iced::border;
 use iced::widget::image::Handle;
 use iced::widget::text::Wrapping;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use iced::widget::{Image, Space, button, column, container, mouse_area, row, text, text_input};
@@ -16,10 +17,20 @@ use pirsa_core::{AppEntry, FileEntry, LaunchTarget, ResultRow};
 use super::style::*;
 use super::*;
 
-/// Material Symbols folder glyph, pre-rendered as straight white RGBA with
-/// alpha coverage. It is tinted with the active accent at runtime.
+/// Material Symbols glyphs, pre-rendered as straight RGBA with alpha coverage.
+/// They are tinted with the active accent at runtime.
+const SYMBOL_SIZE: u32 = 24;
 const FOLDER_ICON: &[u8] = include_bytes!("../../../assets/material-symbols--folder.rgba");
-const FOLDER_ICON_SIZE: u32 = 24;
+const DOCUMENTS_ICON: &[u8] = include_bytes!("../../../assets/material-symbols--documents.rgba");
+const IMAGES_ICON: &[u8] = include_bytes!("../../../assets/material-symbols--images.rgba");
+const AUDIO_ICON: &[u8] = include_bytes!("../../../assets/material-symbols--audio_file.rgba");
+const MOVIE_ICON: &[u8] = include_bytes!("../../../assets/material-symbols--movie.rgba");
+const CODE_ICON: &[u8] = include_bytes!("../../../assets/material-symbols--code_blocks.rgba");
+const FONT_ICON: &[u8] = include_bytes!("../../../assets/material-symbols--font_download.rgba");
+const ARCHIVE_ICON: &[u8] = include_bytes!("../../../assets/material-symbols--folder_zip.rgba");
+const TERMINAL_ICON: &[u8] = include_bytes!("../../../assets/material-symbols--terminal.rgba");
+
+type SymbolCache = HashMap<(&'static [u8], [u8; 4]), Handle>;
 
 pub fn view(app: ViewState<'_>) -> Element<'_, Message> {
     let colors = Colors::from_theme(app.theme);
@@ -305,9 +316,9 @@ fn file_row<'a>(
 
     let content = row![
         if file.is_dir() {
-            folder_icon(colors)
+            symbol_icon(FOLDER_ICON, colors)
         } else {
-            icon_tile(file.name(), colors, font)
+            file_icon(file.name(), colors)
         },
         text(file.name())
             .size(13)
@@ -578,11 +589,37 @@ fn icon_element<'a>(
     }
 }
 
-/// A folder result uses the Material Symbols folder glyph rather than an
-/// initial tile.
-fn folder_icon(colors: Colors) -> Element<'static, Message> {
+/// A file result uses a Material Symbols glyph chosen from its extension.
+fn file_icon(name: &str, colors: Colors) -> Element<'static, Message> {
+    symbol_icon(symbol_for_file(name), colors)
+}
+
+fn symbol_for_file(name: &str) -> &'static [u8] {
+    let extension = Path::new(name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+
+    match extension.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" => IMAGES_ICON,
+        "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" | "wma" => AUDIO_ICON,
+        "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" => MOVIE_ICON,
+        "ttf" | "otf" | "woff" | "woff2" => FONT_ICON,
+        "zip" | "7z" | "rar" | "tar" | "gz" | "bz2" => ARCHIVE_ICON,
+        "exe" | "msi" | "bat" | "cmd" | "ps1" => TERMINAL_ICON,
+        "rs" | "py" | "js" | "ts" | "jsx" | "tsx" | "c" | "h" | "cpp" | "hpp" | "java" | "go"
+        | "rb" | "php" | "json" | "toml" | "yaml" | "yml" | "html" | "css" | "sql" | "sh" => {
+            CODE_ICON
+        }
+        _ => DOCUMENTS_ICON,
+    }
+}
+
+/// A glyph inside the shared tinted tile used by file and folder rows.
+fn symbol_icon(glyph: &'static [u8], colors: Colors) -> Element<'static, Message> {
     container(
-        Image::new(folder_icon_handle(colors.accent))
+        Image::new(symbol_handle(glyph, colors.accent))
             .width(18)
             .height(18),
     )
@@ -594,8 +631,8 @@ fn folder_icon(colors: Colors) -> Element<'static, Message> {
     .into()
 }
 
-fn folder_icon_handle(accent: Color) -> Handle {
-    static CACHE: OnceLock<Mutex<HashMap<[u8; 4], Handle>>> = OnceLock::new();
+fn symbol_handle(glyph: &'static [u8], accent: Color) -> Handle {
+    static CACHE: OnceLock<Mutex<SymbolCache>> = OnceLock::new();
 
     let accent = accent.into_rgba8();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -603,11 +640,11 @@ fn folder_icon_handle(accent: Color) -> Handle {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-    if let Some(handle) = cache.get(&accent) {
+    if let Some(handle) = cache.get(&(glyph, accent)) {
         return handle.clone();
     }
 
-    let mut pixels = FOLDER_ICON.to_vec();
+    let mut pixels = glyph.to_vec();
 
     for pixel in pixels.chunks_mut(4) {
         if pixel[3] > 0 {
@@ -617,8 +654,8 @@ fn folder_icon_handle(accent: Color) -> Handle {
         }
     }
 
-    let handle = Handle::from_rgba(FOLDER_ICON_SIZE, FOLDER_ICON_SIZE, pixels);
-    cache.insert(accent, handle.clone());
+    let handle = Handle::from_rgba(SYMBOL_SIZE, SYMBOL_SIZE, pixels);
+    cache.insert((glyph, accent), handle.clone());
     handle
 }
 
@@ -669,5 +706,23 @@ fn entry_kind(entry: &AppEntry) -> &'static str {
         LaunchTarget::Shortcut(_) => "Application",
         LaunchTarget::Executable(_) => "Desktop app",
         LaunchTarget::Shell(_) => "Windows app",
+    }
+}
+
+#[cfg(test)]
+mod symbol_tests {
+    use super::*;
+
+    #[test]
+    fn file_symbols_follow_the_extension() {
+        assert_eq!(symbol_for_file("photo.PNG"), IMAGES_ICON);
+        assert_eq!(symbol_for_file("song.mp3"), AUDIO_ICON);
+        assert_eq!(symbol_for_file("clip.mp4"), MOVIE_ICON);
+        assert_eq!(symbol_for_file("main.rs"), CODE_ICON);
+        assert_eq!(symbol_for_file("font.ttf"), FONT_ICON);
+        assert_eq!(symbol_for_file("bundle.zip"), ARCHIVE_ICON);
+        assert_eq!(symbol_for_file("setup.exe"), TERMINAL_ICON);
+        assert_eq!(symbol_for_file("notes.txt"), DOCUMENTS_ICON);
+        assert_eq!(symbol_for_file("README"), DOCUMENTS_ICON);
     }
 }
