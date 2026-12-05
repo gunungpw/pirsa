@@ -4,11 +4,10 @@
 //! [`launcher`], the settings window in [`settings`], and the widget styles in
 //! [`style`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use iced::widget::image::Handle;
 use iced::{Color, Font, Theme};
 
 use pirsa_calc::CalcResult;
@@ -36,6 +35,8 @@ pub enum Message {
     /// Open the file or folder at this path.
     ActivateFile(PathBuf),
     CopyCalc,
+    /// Copy a previous calculation from the history list.
+    CopyCalcHistory(usize),
     OpenSettings,
     Quit,
     DragWindow,
@@ -160,8 +161,8 @@ pub struct ViewState<'a> {
     pub rows: &'a [ResultRow],
     pub calc: Option<&'a CalcResult>,
     pub calc_error: Option<&'a str>,
-    /// Real icons keyed by [`AppEntry::search_key`].
-    pub icons: &'a HashMap<String, Handle>,
+    /// Previous calculations, newest first, shown below the result.
+    pub calc_history: &'a [CalcResult],
     /// File and folder matches, indexed by [`ResultRow::File`].
     pub files: &'a [FileEntry],
     /// File search configuration shown in the settings window.
@@ -172,8 +173,6 @@ pub struct ViewState<'a> {
     pub query: &'a str,
     pub selected: usize,
     pub hotkey: HotkeyStatus,
-    pub hotkey_label: &'a str,
-    pub calc_label: &'a str,
     pub error: Option<&'a str>,
     pub warning: Option<&'a str>,
     pub indexing: bool,
@@ -196,17 +195,6 @@ const SETTINGS_NAV_WIDTH: f32 = 168.0;
 pub const MAX_RESULTS: usize = 12;
 const ROW_HEIGHT: f32 = 30.0;
 const ROW_GAP: f32 = 2.0;
-
-const ICON_COLORS: [Color; 8] = [
-    Color::from_rgb8(0x4c, 0x7d, 0xf2),
-    Color::from_rgb8(0x9a, 0x6a, 0xe8),
-    Color::from_rgb8(0x2f, 0x9e, 0x8f),
-    Color::from_rgb8(0xd1, 0x7a, 0x3d),
-    Color::from_rgb8(0xc4, 0x5d, 0x86),
-    Color::from_rgb8(0x3d, 0x8e, 0xc9),
-    Color::from_rgb8(0x8a, 0x9b, 0x3e),
-    Color::from_rgb8(0xbf, 0x6b, 0x5b),
-];
 
 /// Colours derived from the active iced theme.
 #[derive(Debug, Clone, Copy)]

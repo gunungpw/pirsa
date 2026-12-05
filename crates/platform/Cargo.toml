@@ -14,7 +14,6 @@ path = "src/lib.rs"
 pirsa-activation.workspace = true
 pirsa-config.workspace = true
 pirsa-core.workspace = true
-pirsa-icon.workspace = true
 tokio.workspace = true
 fontdb.workspace = true
 

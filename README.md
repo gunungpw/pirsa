@@ -12,7 +12,8 @@ Repository: [github.com/gunungpw/pirsa](https://github.com/gunungpw/pirsa)
 
 ## What you can do
 
-- **Open apps instantly** — search your Start Menu without touching the mouse.
+- **Open apps instantly** — search Start Menu and packaged apps without
+  touching the mouse.
 - **Find files and folders** — type `:` first, then part of a name or path.
 - **Do quick calculations** — including units such as inches, kilometres,
   gigabytes, and temperatures.
@@ -62,8 +63,11 @@ changed in Settings.
 Start typing. Pirsa matches app names by prefix, word start, acronym, or letters
 in order. For example, `vsc` can find Visual Studio Code.
 
-Apps you launch often appear first when two results are close. Uninstallers,
-readmes, licence files, and website shortcuts are left out of the app list.
+Pirsa scans both Start Menu folders and the Windows `shell:AppsFolder`, so
+packaged apps such as Calculator, Settings, Terminal, and Store apps appear
+even when they have no Start Menu shortcut. Apps you launch often appear first
+when two results are close. Uninstallers, readmes, licence files, and website
+shortcuts are left out of the app list.
 
 ## Finding files and folders
 
@@ -89,7 +93,13 @@ The index builds in the background. Press **F5** to refresh it.
 
 Press **Alt+C** anywhere to open Pirsa directly in calculator mode, or open
 Pirsa first and press **Alt+C** to switch modes. Type an expression and press
-**Enter** to copy the result.
+**Enter** to copy the result. The live result is shown in a split card with the
+expression on the left and the result on the right; before you type, both halves
+show a `...` placeholder. The expression is shown in Numbat's pretty-printed
+form with number, unit, and operator colors, so `2in + 3ft` appears as
+`2 inch + 3 foot`. Copied calculations appear in a history list below it,
+newest first, with the formatted expression on the left and its result on the
+right. Click a history row to copy that result again.
 
 ```text
 2 + 2
@@ -134,6 +144,7 @@ cancels recording and a new combination replaces the old one.
 | `F5` (default) | Refresh the Start Menu and rebuild the file index; keybindable |
 | Click a result | Open it |
 | Click the calculator result | Copy it |
+| Click a calculator history row | Copy that past result |
 | Tray icon left-click | Open Pirsa |
 | Tray icon right-click | Open, Settings, or Quit |
 

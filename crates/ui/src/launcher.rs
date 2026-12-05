@@ -7,10 +7,13 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
-use iced::widget::{Image, Space, button, column, container, mouse_area, row, text, text_input};
+use iced::widget::{
+    Image, Space, button, column, container, mouse_area, rich_text, row, span, stack, text,
+    text_input,
+};
 use iced::{Alignment, Color, Element, Font, Length};
 
-use pirsa_calc::CalcKind;
+use pirsa_calc::CalcSpanKind;
 use pirsa_core::folders;
 use pirsa_core::{AppEntry, FileEntry, LaunchTarget, ResultRow};
 
@@ -100,67 +103,34 @@ fn search_row(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Mes
         .into()
 }
 
-fn calculator_panel(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message> {
-    if let Some(calc) = app.calc {
-        let glyph = match calc.kind {
-            CalcKind::Math => "=",
-            CalcKind::Unit => "↔",
-        };
-        let badge = container(
-            text(glyph)
-                .size(18)
-                .font(bold_font(font))
-                .color(colors.on_accent),
-        )
-        .width(34)
-        .height(34)
-        .align_x(Alignment::Center)
-        .align_y(Alignment::Center)
-        .style(calc_badge_style);
+/// Height of the live result card. The history list fills the rest of the
+/// calculator body below it.
+const CALC_RESULT_HEIGHT: f32 = 124.0;
+const CALC_HISTORY_ROW_HEIGHT: f32 = 38.0;
+const CALC_HISTORY_LIMIT: usize = 5;
 
-        let detail = if calc.detail.is_empty() {
-            "Enter copies the result".to_owned()
-        } else {
-            calc.detail.clone()
-        };
-        let content = row![
-            badge,
-            column![
-                text(calc.expression.as_str())
-                    .size(13)
-                    .font(medium_font(font))
-                    .color(colors.dim)
-                    .wrapping(Wrapping::Word),
-                text(calc.primary.as_str())
-                    .size(34)
-                    .font(medium_font(font))
-                    .color(colors.accent)
-                    .wrapping(Wrapping::Word),
-                text(detail)
-                    .size(11)
-                    .font(font)
-                    .color(colors.dim)
-                    .wrapping(Wrapping::Word),
-            ]
-            .spacing(6)
-            .width(Length::Fill),
-        ]
-        .spacing(16)
-        .align_y(Alignment::Center)
+fn calculator_panel(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message> {
+    let mut content = column![calculator_result(app, colors, font)]
+        .spacing(10)
         .width(Length::Fill);
 
-        return mouse_area(
-            container(content)
-                .width(Length::Fill)
-                .height(result_area_height(app))
-                .padding([16, 12])
-                .align_y(Alignment::Center)
-                .style(calculator_panel_style),
-        )
-        .on_press(Message::CopyCalc)
-        .into();
+    if !app.calc_history.is_empty() {
+        content = content.push(calculator_history(app, colors, font));
     }
 
+    container(content)
+        .width(Length::Fill)
+        .height(result_area_height(app))
+        .align_y(Alignment::Start)
+        .into()
+}
+
+/// The prominent live result at the top of calculator mode.
+///
+/// The card is split in half: the expression on the left, an arrow in the
+/// middle, and the result on the right, with a hairline divider behind the
+/// arrow. Before anything is typed both halves show a dot placeholder.
+fn calculator_result(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message> {
     if let Some(error) = app.calc_error {
         return container(
             column![
@@ -177,32 +147,193 @@ fn calculator_panel(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'
             .spacing(8),
         )
         .width(Length::Fill)
-        .height(result_area_height(app))
-        .padding([16, 12])
+        .height(CALC_RESULT_HEIGHT)
+        .padding([14, 12])
         .align_y(Alignment::Center)
         .style(calculator_panel_style)
         .into();
     }
 
-    container(
-        column![
-            text("Calculator")
+    let active = app.calc.is_some();
+    let (expression, result) = if let Some(calc) = app.calc {
+        (
+            calc_expression_value(calc, colors, font),
+            calc_value_text(calc.primary.as_str(), colors.text, font),
+        )
+    } else {
+        (
+            calc_value_text("...", colors.dim, font),
+            calc_value_text("...", colors.dim, font),
+        )
+    };
+
+    let sides = row![
+        calc_side("Expression", expression, colors, font),
+        container(
+            text("→")
                 .size(20)
                 .font(medium_font(font))
                 .color(colors.text),
-            text("Numbat is ready. Try 2 + 2, 1 inch to cm, or 100 km/h to mph.")
-                .size(12)
-                .font(font)
-                .color(colors.dim)
-                .wrapping(Wrapping::Word),
-        ]
-        .spacing(8),
-    )
+        )
+        .padding([0, 20]),
+        calc_side("Result", result, colors, font),
+    ]
     .width(Length::Fill)
-    .height(result_area_height(app))
-    .padding([16, 12])
+    .height(Length::Fill)
     .align_y(Alignment::Center)
-    .style(calculator_panel_style)
+    .padding([24, 20]);
+
+    let divider = container(container(Space::new()).width(1).height(Length::Fill).style(
+        move |_| container::Style {
+            background: Some(colors.row_border.into()),
+            ..container::Style::default()
+        },
+    ))
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .align_x(Alignment::Center);
+
+    let card = stack(vec![divider.into(), sides.into()])
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+    let card = container(card)
+        .width(Length::Fill)
+        .height(CALC_RESULT_HEIGHT)
+        .style(calc_box_style);
+
+    if active {
+        mouse_area(card).on_press(Message::CopyCalc).into()
+    } else {
+        card.into()
+    }
+}
+
+/// One side of the result card: a centered value with a small tag below it.
+fn calc_side<'a>(
+    label: &'static str,
+    value: Element<'a, Message>,
+    colors: Colors,
+    font: Font,
+) -> Element<'a, Message> {
+    column![
+        value,
+        container(text(label).size(11).font(font).color(colors.muted))
+            .padding([4, 8])
+            .style(calc_tag_style),
+    ]
+    .spacing(12)
+    .width(Length::Fill)
+    .align_x(Alignment::Center)
+    .into()
+}
+
+/// The pretty-printed expression, colored like the Numbat terminal.
+fn calc_expression_value<'a>(
+    calc: &'a CalcResult,
+    colors: Colors,
+    font: Font,
+) -> Element<'a, Message> {
+    if calc.expression_spans.is_empty() {
+        return calc_value_text(calc.expression.as_str(), colors.text, font);
+    }
+
+    let spans: Vec<text::Span<'a, (), Font>> = calc
+        .expression_spans
+        .iter()
+        .map(|piece| span(piece.text.as_str()).color(calc_span_color(piece.kind, colors)))
+        .collect();
+
+    rich_text(spans)
+        .size(24)
+        .font(medium_font(font))
+        .center()
+        .wrapping(Wrapping::Word)
+        .width(Length::Fill)
+        .into()
+}
+
+fn calc_value_text(value: &str, color: Color, font: Font) -> Element<'_, Message> {
+    text(value)
+        .size(24)
+        .font(medium_font(font))
+        .color(color)
+        .center()
+        .wrapping(Wrapping::Word)
+        .width(Length::Fill)
+        .into()
+}
+
+fn calc_span_color(kind: CalcSpanKind, colors: Colors) -> Color {
+    match kind {
+        CalcSpanKind::Value => colors.warning,
+        CalcSpanKind::Unit | CalcSpanKind::Identifier | CalcSpanKind::Keyword => colors.accent,
+        CalcSpanKind::Operator | CalcSpanKind::Text => colors.text,
+    }
+}
+
+/// Previous calculations, newest first. Each row shows the expression and the
+/// result it produced; clicking a row copies that result.
+fn calculator_history(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message> {
+    let rows: Vec<Element<'_, Message>> = app
+        .calc_history
+        .iter()
+        .take(CALC_HISTORY_LIMIT)
+        .enumerate()
+        .map(|(index, entry)| calc_history_row(index, entry, colors, font))
+        .collect();
+    let shown = app.calc_history.len().min(CALC_HISTORY_LIMIT);
+
+    column![
+        row![
+            text("History")
+                .size(13)
+                .font(medium_font(font))
+                .color(colors.muted),
+            Space::new().width(Length::Fill),
+            text(format!("{shown} RECENT"))
+                .size(9)
+                .font(font)
+                .color(colors.dim),
+        ]
+        .height(18)
+        .align_y(Alignment::Center),
+        column(rows).spacing(ROW_GAP),
+    ]
+    .spacing(6)
+    .width(Length::Fill)
+    .into()
+}
+
+fn calc_history_row(
+    index: usize,
+    entry: &CalcResult,
+    colors: Colors,
+    font: Font,
+) -> Element<'_, Message> {
+    button(
+        row![
+            text(entry.expression.as_str())
+                .size(14)
+                .font(font)
+                .color(colors.text)
+                .wrapping(Wrapping::None)
+                .width(Length::Fill),
+            text(entry.primary.as_str())
+                .size(14)
+                .font(Font::MONOSPACE)
+                .color(colors.muted)
+                .wrapping(Wrapping::None),
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_y(Alignment::Center),
+    )
+    .on_press(Message::CopyCalcHistory(index))
+    .width(Length::Fill)
+    .height(CALC_HISTORY_ROW_HEIGHT)
+    .padding([0, 12])
+    .style(|theme, status| result_button_style(theme, status, false))
     .into()
 }
 
@@ -366,7 +497,6 @@ fn result_row(
     // full height and center its items itself. Otherwise the selected
     // highlight extends well below the icon and label.
     let content = row![
-        icon_element(entry, app.icons.get(entry.search_key()), colors, font),
         text(entry.name())
             .size(13)
             .font(semibold_font(app.app_name_font))
@@ -489,18 +619,15 @@ fn footer(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message
         .into();
     }
 
-    let (color, label) = match app.hotkey {
-        HotkeyStatus::Ready => (colors.success, std::borrow::Cow::Borrowed(app.hotkey_label)),
-        HotkeyStatus::Unavailable => (
-            colors.danger,
-            std::borrow::Cow::Owned(format!("{} unavailable", app.hotkey_label)),
-        ),
-        HotkeyStatus::Pending => (colors.dim, std::borrow::Cow::Borrowed("Starting…")),
+    let hotkey_color = match app.hotkey {
+        HotkeyStatus::Ready => colors.success,
+        HotkeyStatus::Unavailable => colors.danger,
+        HotkeyStatus::Pending => colors.dim,
     };
 
     let primary_action = if app.mode == Mode::Calculator {
         if app.calc.is_some() {
-            "Copy"
+            "Copy Answer"
         } else {
             "Calculate"
         }
@@ -514,17 +641,13 @@ fn footer(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message
     };
 
     row![
-        status_dot(color),
-        text(label).size(10).font(font).color(colors.muted),
+        status_dot(hotkey_color),
         Space::new().width(Length::Fill),
         text(primary_action).size(10.5).font(font).color(colors.dim),
-        keycap("↵".to_owned(), colors, font),
-        Space::new().width(10),
+        Space::new().width(14),
         text("Hide").size(10.5).font(font).color(colors.dim),
-        keycap("Esc".to_owned(), colors, font),
-        Space::new().width(10),
+        Space::new().width(14),
         text(calc_action).size(10.5).font(font).color(colors.dim),
-        keycap(app.calc_label.to_owned(), colors, font),
         Space::new().width(10),
         settings,
         Space::new().width(8),
@@ -534,16 +657,6 @@ fn footer(app: ViewState<'_>, colors: Colors, font: Font) -> Element<'_, Message
     .align_y(Alignment::Center)
     .height(24)
     .into()
-}
-
-fn keycap(label: String, colors: Colors, font: Font) -> Element<'static, Message> {
-    container(text(label).size(9).font(font).color(colors.muted))
-        .height(20)
-        .padding([2, 6])
-        .align_x(Alignment::Center)
-        .align_y(Alignment::Center)
-        .style(keycap_style)
-        .into()
 }
 
 /// Shortens a one-line status message so it cannot collide with the footer
@@ -569,24 +682,6 @@ fn status_dot(color: Color) -> Element<'static, Message> {
             ..container::Style::default()
         })
         .into()
-}
-
-/// The real application icon, falling back to the colored initial tile while
-/// icons are still loading (or when the shell cannot provide one).
-fn icon_element<'a>(
-    entry: &'a AppEntry,
-    icon: Option<&Handle>,
-    colors: Colors,
-    font: Font,
-) -> Element<'a, Message> {
-    match icon {
-        Some(handle) => Image::new(handle.clone())
-            .width(24)
-            .height(24)
-            .border_radius(6)
-            .into(),
-        None => icon_tile(entry.name(), colors, font),
-    }
 }
 
 /// A file result uses a Material Symbols glyph chosen from its extension.
@@ -657,48 +752,6 @@ fn symbol_handle(glyph: &'static [u8], accent: Color) -> Handle {
     let handle = Handle::from_rgba(SYMBOL_SIZE, SYMBOL_SIZE, pixels);
     cache.insert((glyph, accent), handle.clone());
     handle
-}
-
-fn icon_tile(name: &str, colors: Colors, font: Font) -> Element<'_, Message> {
-    let color = icon_color(name);
-    let initial = initial(name);
-
-    container(
-        text(initial)
-            .size(11)
-            .font(bold_font(font))
-            .color(Color::WHITE),
-    )
-    .width(24)
-    .height(24)
-    .align_x(Alignment::Center)
-    .align_y(Alignment::Center)
-    .style(move |_theme| container::Style {
-        background: Some(color.into()),
-        border: border::rounded(7).width(1).color(colors.hairline),
-        ..container::Style::default()
-    })
-    .into()
-}
-
-fn icon_color(name: &str) -> Color {
-    let mut hash = 2_166_136_261_u32;
-
-    for byte in name.bytes() {
-        hash ^= byte as u32;
-        hash = hash.wrapping_mul(16_777_619);
-    }
-
-    ICON_COLORS[(hash as usize) % ICON_COLORS.len()]
-}
-
-fn initial(name: &str) -> String {
-    name.chars()
-        .find(|character| character.is_alphanumeric())
-        .map_or_else(
-            || "?".to_owned(),
-            |character| character.to_uppercase().to_string(),
-        )
 }
 
 fn entry_kind(entry: &AppEntry) -> &'static str {

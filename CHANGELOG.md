@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-05
+
+### Added
+
+- App search now also enumerates Windows `shell:AppsFolder`, adding packaged
+  and shell-registered apps such as Calculator, Settings, Terminal, and Store
+  apps that have no Start Menu shortcut.
+- Calculator mode now uses a split result card: the expression on the left,
+  an arrow in the middle, and the result on the right, each with a small
+  `Expression` / `Result` tag. Before anything is typed both halves show a
+  dot placeholder. A history list sits underneath, and clicking a row copies
+  that result.
+
+### Removed
+
+- Keybinding combinations are no longer shown in the launcher footer in app,
+  file, or calculator mode. The hotkey health dot remains, and Settings still
+  lists and records the bindings.
+
+- The unused `pirsa-icon` crate; its COM apartment guard moved into
+  `pirsa-platform`. The decoded `Icon` model was removed too.
+
+### Changed
+
+- App search rows are text-only; shell icons and monogram tiles were removed.
+  File rows keep their file-type glyphs.
+- Calculator history rows now center their text vertically inside the row.
+- Calculator expressions are shown in Numbat's pretty-printed form with
+  number, unit, and operator colors. History stores that formatted expression
+  instead of the raw input.
+
 ## [0.19.0] - 2026-12-04
 
 ### Changed

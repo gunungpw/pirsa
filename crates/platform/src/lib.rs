@@ -1,7 +1,7 @@
 //! Windows integration: Start Menu apps, drives, fonts, folders, and windows.
 //!
 //! Global activation (hotkeys, single instance, tray, and request flags) lives
-//! in pirsa-activation; shell icon extraction lives in pirsa-icon.
+//! in pirsa-activation.
 
 pub mod window;
 
@@ -11,6 +11,7 @@ use pirsa_config::keybind::KeyChord;
 use pirsa_core::HotkeyStatus;
 
 mod apps;
+mod com;
 mod console;
 pub mod drives;
 mod folder_picker;

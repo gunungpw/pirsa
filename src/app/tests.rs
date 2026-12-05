@@ -15,9 +15,9 @@ fn launcher_with_results(count: usize) -> Launcher {
         calc_error: None,
         calculator: None,
         calculator_failed: None,
+        calculator_history: Vec::new(),
         usage: Arc::new(RwLock::new(HashMap::new())),
         frecency: FrecencyConfig::default(),
-        icons: HashMap::new(),
         files: Vec::new(),
         file_index: None,
         index_fingerprint: SearchScope::default().fingerprint(),
@@ -37,8 +37,6 @@ fn launcher_with_results(count: usize) -> Launcher {
         settings_opening: false,
         hwnd: None,
         hotkey: HotkeyStatus::Pending,
-        hotkey_label: "Alt+Space".to_owned(),
-        calc_label: "Alt+C".to_owned(),
         hotkey_pending: None,
         recording: None,
         settings_notice: None,
@@ -52,7 +50,6 @@ fn launcher_with_results(count: usize) -> Launcher {
         rescan_queued: false,
         file_generation: 0,
         scan_generation: 0,
-        icon_generation: 0,
     }
 }
 
@@ -189,29 +186,6 @@ fn accepted_hotkey_updates_the_choice() {
 }
 
 #[test]
-fn icons_of_removed_apps_are_pruned() {
-    let mut launcher = launcher_with_results(0);
-    launcher.scan_generation = 1;
-    launcher
-        .icons
-        .insert("gone".to_owned(), Handle::from_rgba(1, 1, vec![0; 4]));
-
-    let _ = launcher.apply_scan(
-        1,
-        ScanResult {
-            apps: vec![AppEntry::new(
-                "Notepad".to_owned(),
-                "Start Menu".to_owned(),
-                LaunchTarget::Shell("test:notepad".to_owned()),
-            )],
-            warning: None,
-        },
-    );
-
-    assert!(!launcher.icons.contains_key("gone"));
-}
-
-#[test]
 fn search_mode_does_not_evaluate_math() {
     let mut launcher = launcher_with_results(0);
 
@@ -306,6 +280,112 @@ fn hiding_resets_calculator_mode() {
 
     assert_eq!(launcher.mode, ui::Mode::Search);
     assert!(launcher.calc.is_none());
+}
+
+#[test]
+fn typing_does_not_fill_calculator_history() {
+    let mut launcher = launcher_with_results(0);
+    launcher.mode = ui::Mode::Calculator;
+    launcher.calculator = Some(Calculator::new().unwrap());
+
+    let _ = launcher.change_query("2".to_owned());
+    let _ = launcher.change_query("2 +".to_owned());
+    let _ = launcher.change_query("2 + 2".to_owned());
+
+    assert!(
+        launcher.calculator_history.is_empty(),
+        "partial expressions must not appear in history"
+    );
+}
+
+#[test]
+fn calculator_uses_the_pretty_printed_expression() {
+    let mut launcher = launcher_with_results(0);
+    launcher.mode = ui::Mode::Calculator;
+    launcher.calculator = Some(Calculator::new().unwrap());
+
+    let _ = launcher.change_query("2in + 3ft".to_owned());
+
+    assert_eq!(
+        launcher.calc.as_ref().map(|calc| calc.expression.as_str()),
+        Some("2 inch + 3 foot")
+    );
+    assert_eq!(
+        launcher.calc.as_ref().map(|calc| calc.primary.as_str()),
+        Some("38 in")
+    );
+}
+
+#[test]
+fn history_stores_the_pretty_printed_expression() {
+    let mut launcher = launcher_with_results(0);
+    launcher.mode = ui::Mode::Calculator;
+    launcher.calculator = Some(Calculator::new().unwrap());
+
+    let _ = launcher.change_query("2in + 3ft".to_owned());
+    let _ = launcher.copy_calc();
+
+    assert_eq!(
+        launcher
+            .calculator_history
+            .first()
+            .map(|calc| calc.expression.as_str()),
+        Some("2 inch + 3 foot"),
+        "history should not keep the raw input"
+    );
+}
+
+#[test]
+fn copying_a_calculation_adds_it_to_history() {
+    let mut launcher = launcher_with_results(0);
+    launcher.mode = ui::Mode::Calculator;
+    launcher.calculator = Some(Calculator::new().unwrap());
+
+    let _ = launcher.change_query("2 + 2".to_owned());
+    let _ = launcher.copy_calc();
+
+    assert_eq!(
+        launcher
+            .calculator_history
+            .first()
+            .map(|calc| (calc.expression.as_str(), calc.primary.as_str())),
+        Some(("2 + 2", "4"))
+    );
+    assert_eq!(launcher.mode, ui::Mode::Search);
+}
+
+#[test]
+fn closing_calculator_mode_remembers_the_last_result() {
+    let mut launcher = launcher_with_results(0);
+    launcher.mode = ui::Mode::Calculator;
+    launcher.calculator = Some(Calculator::new().unwrap());
+
+    let _ = launcher.change_query("1 inch to cm".to_owned());
+    let _ = launcher.handle_key(Key::Named(Named::Escape), Modifiers::empty(), false);
+
+    assert_eq!(
+        launcher
+            .calculator_history
+            .first()
+            .map(|calc| (calc.expression.as_str(), calc.primary.as_str())),
+        Some(("1 inch ➞ centimetre", "2.54 cm"))
+    );
+}
+
+#[test]
+fn the_same_calculation_is_not_duplicated() {
+    let mut launcher = launcher_with_results(0);
+    launcher.mode = ui::Mode::Calculator;
+    launcher.calculator = Some(Calculator::new().unwrap());
+
+    let _ = launcher.change_query("2 + 2".to_owned());
+    let _ = launcher.copy_calc();
+
+    launcher.mode = ui::Mode::Calculator;
+    let _ = launcher.change_query("2 + 2".to_owned());
+    let _ = launcher.copy_calc();
+
+    assert_eq!(launcher.calculator_history.len(), 1);
 }
 
 #[test]

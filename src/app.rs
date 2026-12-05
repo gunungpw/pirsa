@@ -1,6 +1,6 @@
 //! Launcher state and iced update logic.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
@@ -8,7 +8,6 @@ use std::time::Duration;
 use iced::futures::{StreamExt, stream};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Event as KeyboardEvent, Key, Modifiers};
-use iced::widget::image::Handle;
 use iced::widget::operation;
 use iced::{Event, Subscription, Task, Theme, window};
 
@@ -20,7 +19,7 @@ use pirsa_config::{BindingAction, KeyChord};
 use pirsa_core::folders;
 use pirsa_core::results::ResultRow;
 use pirsa_core::search;
-use pirsa_core::{AppEntry, FileEntry, HotkeyStatus, Icon, ScanResult};
+use pirsa_core::{AppEntry, FileEntry, HotkeyStatus, ScanResult};
 use pirsa_index::IndexHandle;
 use pirsa_platform as platform;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
@@ -29,6 +28,8 @@ use pirsa_ui as ui;
 const SCOPE_RESTART_NOTICE: &str = "Restart Pirsa to apply file-index scope changes.";
 /// Number of rows in the Settings → Maintenance most-used list.
 const SETTINGS_USAGE_LIMIT: usize = 10;
+/// How many calculations are remembered for the history list.
+const CALC_HISTORY_LIMIT: usize = 16;
 
 /// The application's complete state.
 pub struct Launcher {
@@ -45,12 +46,12 @@ pub struct Launcher {
     pub(crate) calculator: Option<Calculator>,
     /// Store a calculator startup failure instead of retrying every keystroke.
     pub(crate) calculator_failed: Option<String>,
+    /// Completed calculations, newest first, shown under the live result.
+    pub(crate) calculator_history: Vec<CalcResult>,
     /// Shared launch history for apps and files. The index persists it in redb.
     pub(crate) usage: Arc<RwLock<HashMap<String, UsageStats>>>,
     /// Frecency tunables for app and file ranking.
     pub(crate) frecency: FrecencyConfig,
-    /// Real application icons, keyed by display name.
-    pub(crate) icons: HashMap<String, Handle>,
     /// File and folder entries from the index, indexed by [`ResultRow::File`].
     pub(crate) files: Vec<FileEntry>,
     /// Durable redb file index, if it started.
@@ -76,8 +77,6 @@ pub struct Launcher {
     pub(crate) settings_opening: bool,
     pub(crate) hwnd: Option<isize>,
     pub(crate) hotkey: HotkeyStatus,
-    pub(crate) hotkey_label: String,
-    pub(crate) calc_label: String,
     /// Hotkey change currently round-tripping through the platform thread.
     pub(crate) hotkey_pending: Option<KeyChord>,
     /// Command currently capturing a recorded key sequence.
@@ -101,8 +100,6 @@ pub struct Launcher {
     pub(crate) file_generation: u64,
     /// Monotonic token for the newest scan; older results are discarded.
     pub(crate) scan_generation: u64,
-    /// Monotonic token for the newest icon batch; older results are discarded.
-    pub(crate) icon_generation: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -116,10 +113,6 @@ pub enum Message {
     ScanComplete {
         generation: u64,
         scan: ScanResult,
-    },
-    IconsLoaded {
-        generation: u64,
-        icons: Vec<(String, Icon)>,
     },
     /// Result of a hotkey change that ran off the UI thread.
     HotkeyChangeFinished {
@@ -175,9 +168,9 @@ impl Launcher {
             calc_error: None,
             calculator: None,
             calculator_failed: None,
+            calculator_history: Vec::new(),
             usage,
             frecency,
-            icons: HashMap::new(),
             files: Vec::new(),
             file_index,
             index_fingerprint,
@@ -197,8 +190,6 @@ impl Launcher {
             settings_opening: false,
             hwnd: None,
             hotkey: pirsa_activation::hotkey_status(),
-            hotkey_label: "Alt+Space".to_owned(),
-            calc_label: "Alt+C".to_owned(),
             hotkey_pending: None,
             recording: None,
             settings_notice: None,
@@ -212,7 +203,6 @@ impl Launcher {
             rescan_queued: false,
             file_generation: 0,
             scan_generation: 0,
-            icon_generation: 0,
         };
 
         let (window_id, open) = window::open(launcher_window_settings(launcher.visible));
@@ -243,18 +233,6 @@ impl Launcher {
             Message::Platform => self.tick(),
             Message::EnsureFocus => self.ensure_focus(),
             Message::ScanComplete { generation, scan } => self.apply_scan(generation, scan),
-            Message::IconsLoaded { generation, icons } => {
-                if generation != self.icon_generation {
-                    return Task::none();
-                }
-
-                for (key, icon) in icons {
-                    self.icons
-                        .insert(key, Handle::from_rgba(icon.width, icon.height, icon.rgba));
-                }
-
-                Task::none()
-            }
             Message::HotkeyChangeFinished {
                 action,
                 chord,
@@ -361,6 +339,7 @@ impl Launcher {
             ui::Message::Activate(key) => self.activate(&key),
             ui::Message::ActivateFile(path) => self.open_file_path(&path),
             ui::Message::CopyCalc => self.copy_calc(),
+            ui::Message::CopyCalcHistory(index) => self.copy_calc_history(index),
             ui::Message::OpenSettings => self.open_settings(),
             ui::Message::Quit => iced::exit(),
             ui::Message::DragWindow => self
@@ -657,15 +636,6 @@ impl Launcher {
     /// test would overwrite the installed launcher's settings.
     #[allow(clippy::unused_self)]
     fn persist_settings(&mut self) {
-        self.hotkey_label = self
-            .settings
-            .binding(BindingAction::ToggleLauncher)
-            .map_or_else(|| "Unassigned".to_owned(), KeyChord::label);
-        self.calc_label = self
-            .settings
-            .binding(BindingAction::Calculator)
-            .map_or_else(|| "Off".to_owned(), KeyChord::label);
-
         #[cfg(not(test))]
         if let Err(error) = self.settings.save() {
             self.settings_notice = Some(format!("Could not save settings: {error}"));
@@ -997,6 +967,7 @@ impl Launcher {
 
         self.visible = false;
         self.focused = false;
+        self.remember_calc();
         self.reset_search();
 
         self.window_id.map_or_else(Task::none, |id| {
@@ -1111,9 +1082,42 @@ impl Launcher {
         };
 
         let text = calc.copy_text.clone();
+        self.remember_calc();
         util::log("copied calculation result");
 
         Task::batch([iced::clipboard::write::<Message>(text), self.hide()])
+    }
+
+    /// Copies a result selected from the calculator history.
+    fn copy_calc_history(&mut self, index: usize) -> Task<Message> {
+        let Some(calc) = self.calculator_history.get(index) else {
+            return Task::none();
+        };
+
+        let text = calc.copy_text.clone();
+        util::log("copied calculation from history");
+
+        Task::batch([iced::clipboard::write::<Message>(text), self.hide()])
+    }
+
+    /// Moves the live result into the history list. Called when a calculation
+    /// is copied or when calculator mode closes, so typing partial expressions
+    /// never fills the list with noise.
+    fn remember_calc(&mut self) {
+        let Some(calc) = self.calc.as_ref() else {
+            return;
+        };
+
+        if self
+            .calculator_history
+            .first()
+            .is_some_and(|last| last.expression == calc.expression && last.primary == calc.primary)
+        {
+            return;
+        }
+
+        self.calculator_history.insert(0, calc.clone());
+        self.calculator_history.truncate(CALC_HISTORY_LIMIT);
     }
 
     /// Starts an asynchronous scan and tags it with a new generation.
@@ -1167,23 +1171,14 @@ impl Launcher {
         self.recompute();
         self.selected = 0;
 
-        // Icons of apps that dropped out of the index must not linger, and the
-        // batch below only covers the apps that still lack one.
-        {
-            let current: HashSet<&str> = self.apps.iter().map(AppEntry::search_key).collect();
-            self.icons.retain(|key, _| current.contains(key.as_str()));
-        }
-
         util::log(format!("indexed {count} apps"));
-
-        let icons = self.load_icons();
 
         if self.rescan_queued {
             self.rescan_queued = false;
-            return Task::batch([icons, self.begin_scan()]);
+            return self.begin_scan();
         }
 
-        icons
+        Task::none()
     }
 
     /// Clears the query and any error, then rebuilds the result list.
@@ -1196,29 +1191,6 @@ impl Launcher {
         self.error = None;
         self.recompute();
         self.selected = 0;
-    }
-
-    /// Loads icons for the apps that do not have one yet.
-    fn load_icons(&mut self) -> Task<Message> {
-        // Bumped even when nothing is missing so a late batch from a previous
-        // scan cannot insert icons for apps that just disappeared.
-        self.icon_generation = self.icon_generation.wrapping_add(1);
-        let generation = self.icon_generation;
-
-        let missing: Vec<AppEntry> = self
-            .apps
-            .iter()
-            .filter(|app| !self.icons.contains_key(app.search_key()))
-            .cloned()
-            .collect();
-
-        if missing.is_empty() {
-            return Task::none();
-        }
-
-        Task::perform(pirsa_icon::extract_icons(missing), move |icons| {
-            Message::IconsLoaded { generation, icons }
-        })
     }
 
     fn recompute(&mut self) {
@@ -1442,6 +1414,7 @@ impl Launcher {
     }
 
     fn leave_calculator(&mut self) {
+        self.remember_calc();
         self.mode = ui::Mode::Search;
         self.query.clear();
         self.calc = None;

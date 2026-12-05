@@ -138,22 +138,11 @@ impl FileEntry {
     }
 }
 
-/// Result of a Start Menu scan.
+/// Result of an application scan (Start Menu plus `shell:AppsFolder`).
 #[derive(Debug, Default, Clone)]
 pub struct ScanResult {
     pub apps: Vec<AppEntry>,
     pub warning: Option<String>,
-}
-
-/// A decoded RGBA icon bitmap.
-#[derive(Debug, Clone)]
-pub struct Icon {
-    /// Pixel width.
-    pub width: u32,
-    /// Pixel height.
-    pub height: u32,
-    /// Straight (non-premultiplied) RGBA pixels, rows from the top.
-    pub rgba: Vec<u8>,
 }
 
 /// Whether the global hotkey could be installed.

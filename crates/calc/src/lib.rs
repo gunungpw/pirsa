@@ -4,10 +4,12 @@
 //! only used by the dedicated calculator mode, so Numbat's native syntax and
 //! semantics are preserved exactly.
 
+use numbat::markup::FormatType;
 use numbat::module_importer::BuiltinModuleImporter;
+use numbat::pretty_print::PrettyPrint;
 use numbat::resolver::CodeSource;
 use numbat::value::Value;
-use numbat::{Context, InterpreterResult, InterpreterSettings};
+use numbat::{Context, InterpreterResult, InterpreterSettings, Statement};
 
 /// What kind of result the calculator produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,11 +18,32 @@ pub enum CalcKind {
     Unit,
 }
 
+/// How one piece of the pretty-printed expression should be styled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalcSpanKind {
+    Value,
+    Unit,
+    Identifier,
+    Operator,
+    Keyword,
+    Text,
+}
+
+/// One styled run of the pretty-printed expression.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalcSpan {
+    pub kind: CalcSpanKind,
+    pub text: String,
+}
+
 /// One successful calculator result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalcResult {
     pub kind: CalcKind,
+    /// Numbat's pretty-printed form of the input, such as `2 inch + 3 foot`.
     pub expression: String,
+    /// The same expression split into syntax-highlighted runs.
+    pub expression_spans: Vec<CalcSpan>,
     pub primary: String,
     pub detail: String,
     pub copy_text: String,
@@ -82,7 +105,7 @@ impl Calculator {
             .context
             .interpret_with_settings(&mut settings, input, CodeSource::Text)
         {
-            Ok((_statements, result)) => {
+            Ok((statements, result)) => {
                 let Some(primary) = result.value_as_string() else {
                     return CalcOutcome::Empty;
                 };
@@ -101,9 +124,21 @@ impl Calculator {
                     _ => CalcKind::Math,
                 };
 
+                let pretty = statements
+                    .iter()
+                    .rev()
+                    .find(|statement| matches!(statement, Statement::Expression(_)))
+                    .map(|statement| {
+                        let markup = statement.pretty_print();
+                        (markup.to_string(), spans_from_markup(&markup))
+                    });
+                let (expression, expression_spans) =
+                    pretty.unwrap_or_else(|| (input.to_owned(), Vec::new()));
+
                 CalcOutcome::Result(CalcResult {
                     kind,
-                    expression: input.to_owned(),
+                    expression,
+                    expression_spans,
                     primary: primary.clone(),
                     detail: String::new(),
                     copy_text: primary,
@@ -112,6 +147,24 @@ impl Calculator {
             Err(error) => CalcOutcome::Error(error.to_string()),
         }
     }
+}
+
+fn spans_from_markup(markup: &numbat::markup::Markup) -> Vec<CalcSpan> {
+    markup
+        .0
+        .iter()
+        .map(|segment| CalcSpan {
+            kind: match segment.1 {
+                FormatType::Value => CalcSpanKind::Value,
+                FormatType::Unit => CalcSpanKind::Unit,
+                FormatType::Identifier | FormatType::TypeIdentifier => CalcSpanKind::Identifier,
+                FormatType::Operator => CalcSpanKind::Operator,
+                FormatType::Keyword => CalcSpanKind::Keyword,
+                _ => CalcSpanKind::Text,
+            },
+            text: segment.2.to_string(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -145,6 +198,36 @@ mod tests {
         assert_eq!(value(&mut calculator, "log10(100)"), "2");
         assert_eq!(value(&mut calculator, "sin(pi)"), "1.22465e-16");
         assert_eq!(value(&mut calculator, "sqrt(-1)"), "NaN");
+    }
+
+    fn result(calculator: &mut Calculator, input: &str) -> CalcResult {
+        match calculator.evaluate(input) {
+            CalcOutcome::Result(result) => result,
+            other => panic!("expected a result for {input:?}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pretty_prints_expressions_like_numbat() {
+        let mut calculator = Calculator::new().unwrap();
+
+        let shorthand = result(&mut calculator, "2in + 3ft");
+        assert_eq!(shorthand.expression, "2 inch + 3 foot");
+        assert_eq!(shorthand.primary, "38 in");
+        assert!(
+            shorthand
+                .expression_spans
+                .iter()
+                .any(|span| span.kind == CalcSpanKind::Unit),
+            "units should be highlighted as units"
+        );
+
+        assert_eq!(result(&mut calculator, "2*3").expression, "2 × 3");
+        assert_eq!(result(&mut calculator, "2^3").expression, "2³");
+        assert_eq!(
+            result(&mut calculator, "2km+2cm -> in").expression,
+            "2 kilometre + 2 centimetre ➞ inch"
+        );
     }
 
     #[test]

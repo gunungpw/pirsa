@@ -1,16 +1,25 @@
-//! Start Menu application discovery and launching.
+//! Application discovery (Start Menu shortcuts and `shell:AppsFolder`) and
+//! launching.
 
 use std::collections::HashSet;
+use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Shell::{
+    BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT,
+    SHGetKnownFolderItem, SIGDN, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY,
+};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::PCWSTR;
 
 use pirsa_config::util::{is_noise_name, log, normalize_name};
 use pirsa_core::{AppEntry, LaunchTarget, ScanResult};
 
+use crate::com::ComApartment;
+
 /// Discovers applications from the per-user and all-user Start Menu shortcut
-/// folders.
+/// folders, then adds packaged apps from `shell:AppsFolder`.
 ///
 /// Normally called by the scan worker; it is also safe to call directly from
 /// tests.
@@ -30,6 +39,13 @@ pub(crate) fn scan() -> ScanResult {
             root.display()
         ));
     }
+
+    let before = apps.len();
+    collect_apps_folder(&mut apps, &mut seen, &mut warnings);
+    log(format!(
+        "shell:AppsFolder added {} apps",
+        apps.len() - before
+    ));
 
     apps.sort_by(|left, right| {
         left.search_key()
@@ -190,6 +206,196 @@ fn collect_shortcuts(
     }
 }
 
+/// Adds applications from the shell's virtual `shell:AppsFolder`.
+///
+/// The folder includes packaged (UWP/MSIX) apps and Win32 apps registered with
+/// the shell, many of which have no Start Menu shortcut. Items that are really
+/// website links, documentation, or duplicates of an already-scanned shortcut
+/// are skipped.
+fn collect_apps_folder(
+    apps: &mut Vec<AppEntry>,
+    seen: &mut HashSet<String>,
+    warnings: &mut Vec<String>,
+) {
+    let _com = ComApartment::new();
+
+    let folder: IShellItem =
+        match unsafe { SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None) } {
+            Ok(folder) => folder,
+            Err(error) => {
+                warnings.push(format!("Could not open shell:AppsFolder: {error}"));
+                return;
+            }
+        };
+
+    let enumerator: IEnumShellItems = match unsafe { folder.BindToHandler(None, &BHID_EnumItems) } {
+        Ok(enumerator) => enumerator,
+        Err(error) => {
+            warnings.push(format!("Could not list shell:AppsFolder: {error}"));
+            return;
+        }
+    };
+
+    let mut buffer = [None];
+
+    loop {
+        let mut fetched = 0u32;
+        let step = unsafe { enumerator.Next(&mut buffer, Some(&raw mut fetched)) };
+
+        if step.is_err() || fetched == 0 {
+            break;
+        }
+
+        let Some(item) = buffer[0].take() else {
+            break;
+        };
+
+        let Some(name) = shell_item_name(&item, SIGDN_NORMALDISPLAY) else {
+            continue;
+        };
+        let Some(parsing) = shell_item_name(&item, SIGDN_DESKTOPABSOLUTEPARSING) else {
+            continue;
+        };
+
+        let key = normalize_name(&name);
+        if key.is_empty() || is_noise_name(&key) || seen.contains(&key) {
+            continue;
+        }
+
+        let Some(target) = apps_folder_target(&parsing) else {
+            continue;
+        };
+
+        seen.insert(key);
+        apps.push(AppEntry::new(name, "Apps folder".to_owned(), target));
+    }
+}
+
+fn shell_item_name(item: &IShellItem, kind: SIGDN) -> Option<String> {
+    let name = unsafe { item.GetDisplayName(kind) }.ok()?;
+    let text = unsafe { name.to_string() }.ok();
+    unsafe { CoTaskMemFree(Some(name.0 as *const c_void)) };
+    text
+}
+
+/// Turns an AppsFolder parsing name into a launch target.
+///
+/// Filesystem entries launch directly. AppUserModelIDs and other shell ids
+/// launch through the AppsFolder namespace, which is the same path Explorer
+/// uses. Web links and documentation shortcuts are ignored.
+fn apps_folder_target(parsing: &str) -> Option<LaunchTarget> {
+    let parsing = parsing.trim();
+
+    if parsing.is_empty() {
+        return None;
+    }
+
+    let lower = parsing.to_ascii_lowercase();
+
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:")
+        || Path::new(&lower)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("url"))
+    {
+        return None;
+    }
+
+    if parsing.starts_with("::{") {
+        return Some(LaunchTarget::Shell(parsing.to_owned()));
+    }
+
+    // Leave URI-style targets such as `shell:` and `ms-settings:` alone.
+    // A single-letter scheme is a drive letter, not a protocol.
+    if let Some((scheme, _)) = parsing.split_once(':')
+        && is_uri_scheme(scheme)
+    {
+        return Some(LaunchTarget::Shell(parsing.to_owned()));
+    }
+
+    if Path::new(parsing).is_absolute() {
+        return Some(LaunchTarget::Executable(PathBuf::from(parsing)));
+    }
+
+    Some(LaunchTarget::Shell(format!("shell:AppsFolder\\{parsing}")))
+}
+
+/// RFC 3986-ish scheme check. A single letter is a Windows drive, not a
+/// protocol, so it is deliberately rejected here.
+fn is_uri_scheme(scheme: &str) -> bool {
+    let mut characters = scheme.chars();
+    let Some(first) = characters.next() else {
+        return false;
+    };
+
+    first.is_ascii_alphabetic()
+        && scheme.len() > 1
+        && characters.all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '+' | '-' | '.')
+        })
+}
+
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apps_folder_targets_files_and_app_ids() {
+        assert_eq!(
+            apps_folder_target(r"C:\Program Files\App\app.exe"),
+            Some(LaunchTarget::Executable(PathBuf::from(
+                r"C:\Program Files\App\app.exe"
+            )))
+        );
+        assert_eq!(
+            apps_folder_target("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),
+            Some(LaunchTarget::Shell(
+                r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".to_owned()
+            ))
+        );
+        assert_eq!(
+            apps_folder_target(r"shell:AppsFolder\some-app"),
+            Some(LaunchTarget::Shell(r"shell:AppsFolder\some-app".to_owned()))
+        );
+        assert_eq!(
+            apps_folder_target(r"::{031E4825-7B94-4DC3-B131-E946B44C8DD5}"),
+            Some(LaunchTarget::Shell(
+                r"::{031E4825-7B94-4DC3-B131-E946B44C8DD5}".to_owned()
+            ))
+        );
+        assert_eq!(
+            apps_folder_target("ms-settings:privacy"),
+            Some(LaunchTarget::Shell("ms-settings:privacy".to_owned()))
+        );
+        assert_eq!(apps_folder_target("https://example.com"), None);
+        assert_eq!(apps_folder_target(r"C:\Docs\manual.url"), None);
+        assert_eq!(apps_folder_target("   "), None);
+    }
+
+    #[test]
+    fn apps_folder_is_enumerated_at_runtime() {
+        let result = scan();
+        let from_folder = result
+            .apps
+            .iter()
+            .filter(|app| app.detail() == "Apps folder")
+            .count();
+
+        println!(
+            "apps={} from_apps_folder={} warning={:?}",
+            result.apps.len(),
+            from_folder,
+            result.warning
+        );
+
+        assert!(
+            from_folder > 0,
+            "expected shell:AppsFolder to contribute at least one app"
+        );
+    }
 }

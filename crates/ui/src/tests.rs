@@ -1,7 +1,7 @@
 //! Headless view tests for the launcher and settings windows.
 
 use super::*;
-use pirsa_calc::{CalcKind, CalcResult};
+use pirsa_calc::{CalcKind, CalcResult, CalcSpan, CalcSpanKind};
 use pirsa_config::search_scope::DriveKind;
 use pirsa_config::settings::Settings;
 use pirsa_core::LaunchTarget;
@@ -20,19 +20,14 @@ fn notepad() -> AppEntry {
     )
 }
 
-fn app_state<'a>(
-    apps: &'a [AppEntry],
-    rows: &'a [ResultRow],
-    icons: &'a HashMap<String, Handle>,
-    theme: &'a Theme,
-) -> ViewState<'a> {
+fn app_state<'a>(apps: &'a [AppEntry], rows: &'a [ResultRow], theme: &'a Theme) -> ViewState<'a> {
     ViewState {
         mode: Mode::Search,
         apps,
         rows,
         calc: None,
         calc_error: None,
-        icons,
+        calc_history: &[],
         files: &[],
         scope: empty_scope(),
         drives: &[],
@@ -41,8 +36,6 @@ fn app_state<'a>(
         query: "",
         selected: 0,
         hotkey: HotkeyStatus::Ready,
-        hotkey_label: "Alt+Space",
-        calc_label: "Alt+C",
         error: None,
         warning: None,
         indexing: false,
@@ -58,9 +51,8 @@ fn app_state<'a>(
 fn launcher_rows_hide_the_app_location() {
     let apps = [notepad()];
     let rows = [ResultRow::App(0)];
-    let icons = HashMap::new();
     let theme = Theme::Dark;
-    let mut ui = iced_tester::test::simulator(view(app_state(&apps, &rows, &icons, &theme)));
+    let mut ui = iced_tester::test::simulator(view(app_state(&apps, &rows, &theme)));
 
     assert!(ui.find("Notepad").is_ok());
     assert!(
@@ -74,9 +66,8 @@ fn launcher_rows_hide_the_app_location() {
 fn launcher_rows_can_be_activated_headlessly() {
     let apps = [notepad()];
     let rows = [ResultRow::App(0)];
-    let icons = HashMap::new();
     let theme = Theme::Dark;
-    let mut ui = iced_tester::test::simulator(view(app_state(&apps, &rows, &icons, &theme)));
+    let mut ui = iced_tester::test::simulator(view(app_state(&apps, &rows, &theme)));
 
     assert!(ui.find("Notepad").is_ok());
     ui.click("Notepad")
@@ -95,9 +86,8 @@ fn launcher_rows_can_be_activated_headlessly() {
 fn settings_button_opens_settings_headlessly() {
     let apps = [notepad()];
     let rows = [ResultRow::App(0)];
-    let icons = HashMap::new();
     let theme = Theme::Dark;
-    let mut ui = iced_tester::test::simulator(view(app_state(&apps, &rows, &icons, &theme)));
+    let mut ui = iced_tester::test::simulator(view(app_state(&apps, &rows, &theme)));
 
     ui.click("Settings")
         .expect("Settings button should be clickable");
@@ -115,9 +105,8 @@ fn settings_button_opens_settings_headlessly() {
 fn index_warning_is_shown_in_the_footer() {
     let apps = [notepad()];
     let rows = [ResultRow::App(0)];
-    let icons = HashMap::new();
     let theme = Theme::Dark;
-    let mut state = app_state(&apps, &rows, &icons, &theme);
+    let mut state = app_state(&apps, &rows, &theme);
     state.warning = Some("Windows apps could not be indexed.");
 
     let mut ui = iced_tester::test::simulator(view(state));
@@ -129,7 +118,6 @@ fn index_warning_is_shown_in_the_footer() {
 fn directory_rows_are_clickable_headlessly() {
     let apps = [];
     let rows = [ResultRow::File(0)];
-    let icons = HashMap::new();
     let theme = Theme::Dark;
     let files = [FileEntry::new(
         PathBuf::from("C:\\Users\\me\\Documents\\reports"),
@@ -140,7 +128,7 @@ fn directory_rows_are_clickable_headlessly() {
         "path:c:\\users\\me\\documents\\reports".to_owned(),
     )];
 
-    let mut state = app_state(&apps, &rows, &icons, &theme);
+    let mut state = app_state(&apps, &rows, &theme);
     state.files = &files;
     state.query = ":report";
 
@@ -166,7 +154,6 @@ fn directory_rows_are_clickable_headlessly() {
 fn file_rows_are_clickable_headlessly() {
     let apps = [];
     let rows = [ResultRow::File(0)];
-    let icons = HashMap::new();
     let theme = Theme::Dark;
     let files = [FileEntry::new(
         PathBuf::from("C:\\Users\\me\\Documents\\annual-report.txt"),
@@ -177,7 +164,7 @@ fn file_rows_are_clickable_headlessly() {
         "path:c:\\users\\me\\documents\\annual-report.txt".to_owned(),
     )];
 
-    let mut state = app_state(&apps, &rows, &icons, &theme);
+    let mut state = app_state(&apps, &rows, &theme);
     state.files = &files;
     state.query = ":report";
 
@@ -202,7 +189,6 @@ fn file_rows_are_clickable_headlessly() {
 fn file_mode_uses_the_files_label() {
     let apps = [notepad()];
     let rows = [ResultRow::File(0)];
-    let icons = HashMap::new();
     let theme = Theme::Dark;
     let files = [FileEntry::new(
         PathBuf::from("C:\\Users\\me\\Documents\\notes"),
@@ -213,7 +199,7 @@ fn file_mode_uses_the_files_label() {
         "path:c:\\users\\me\\documents\\notes".to_owned(),
     )];
 
-    let mut state = app_state(&apps, &rows, &icons, &theme);
+    let mut state = app_state(&apps, &rows, &theme);
     state.files = &files;
     state.query = ":note";
 
@@ -230,7 +216,6 @@ fn file_mode_uses_the_files_label() {
 fn a_bare_trigger_labels_the_recent_list() {
     let apps = [];
     let rows = [ResultRow::File(0)];
-    let icons = HashMap::new();
     let theme = Theme::Dark;
     let files = [FileEntry::new(
         PathBuf::from("C:\\Users\\me\\Documents\\annual-report.txt"),
@@ -241,7 +226,7 @@ fn a_bare_trigger_labels_the_recent_list() {
         "file:c:\\users\\me\\documents\\annual-report.txt".to_owned(),
     )];
 
-    let mut state = app_state(&apps, &rows, &icons, &theme);
+    let mut state = app_state(&apps, &rows, &theme);
     state.files = &files;
     state.query = ":";
 
@@ -255,17 +240,17 @@ fn a_bare_trigger_labels_the_recent_list() {
 fn calculator_mode_renders_numbat_result_and_copies() {
     let apps = [];
     let rows = [];
-    let icons = HashMap::new();
     let theme = Theme::Dark;
     let calc = CalcResult {
         kind: CalcKind::Math,
         expression: "2 + 2".to_owned(),
+        expression_spans: Vec::new(),
         primary: "4".to_owned(),
         detail: String::new(),
         copy_text: "4".to_owned(),
     };
 
-    let mut state = app_state(&apps, &rows, &icons, &theme);
+    let mut state = app_state(&apps, &rows, &theme);
     state.mode = Mode::Calculator;
     state.query = "2 + 2";
     state.calc = Some(&calc);
@@ -276,6 +261,8 @@ fn calculator_mode_renders_numbat_result_and_copies() {
     assert!(ui.find("ENTER TO COPY").is_ok());
     assert!(ui.find("2 + 2").is_ok());
     assert!(ui.find("4").is_ok());
+    assert!(ui.find("Expression").is_ok());
+    assert!(ui.find("Result").is_ok());
     ui.click("4")
         .expect("the calculator result should be clickable");
 
@@ -288,13 +275,132 @@ fn calculator_mode_renders_numbat_result_and_copies() {
 }
 
 #[test]
+fn calculator_mode_without_input_shows_placeholder_halves() {
+    let apps = [];
+    let rows = [];
+    let theme = Theme::Dark;
+
+    let mut state = app_state(&apps, &rows, &theme);
+    state.mode = Mode::Calculator;
+
+    let mut ui = iced_tester::test::simulator(view(state));
+
+    assert!(ui.find("Expression").is_ok());
+    assert!(ui.find("Result").is_ok());
+    assert!(ui.find("...").is_ok());
+    assert!(
+        ui.find("Numbat is ready").is_err(),
+        "the old empty-state hint should be replaced by the split card"
+    );
+}
+
+#[test]
+fn calculator_renders_the_pretty_printed_expression_spans() {
+    let apps = [];
+    let rows = [];
+    let theme = Theme::Dark;
+    let calc = CalcResult {
+        kind: CalcKind::Unit,
+        expression: "2 inch + 3 foot".to_owned(),
+        expression_spans: vec![
+            CalcSpan {
+                kind: CalcSpanKind::Value,
+                text: "2".to_owned(),
+            },
+            CalcSpan {
+                kind: CalcSpanKind::Text,
+                text: " ".to_owned(),
+            },
+            CalcSpan {
+                kind: CalcSpanKind::Unit,
+                text: "inch".to_owned(),
+            },
+            CalcSpan {
+                kind: CalcSpanKind::Operator,
+                text: " + ".to_owned(),
+            },
+            CalcSpan {
+                kind: CalcSpanKind::Value,
+                text: "3".to_owned(),
+            },
+            CalcSpan {
+                kind: CalcSpanKind::Text,
+                text: " ".to_owned(),
+            },
+            CalcSpan {
+                kind: CalcSpanKind::Unit,
+                text: "foot".to_owned(),
+            },
+        ],
+        primary: "38 in".to_owned(),
+        detail: String::new(),
+        copy_text: "38 in".to_owned(),
+    };
+
+    let mut state = app_state(&apps, &rows, &theme);
+    state.mode = Mode::Calculator;
+    state.calc = Some(&calc);
+
+    let mut ui = iced_tester::test::simulator(view(state));
+
+    assert!(ui.find("Expression").is_ok());
+    assert!(ui.find("38 in").is_ok());
+    assert!(ui.find("Result").is_ok());
+}
+
+#[test]
+fn calculator_history_shows_expression_and_result_rows() {
+    let apps = [];
+    let rows = [];
+    let theme = Theme::Dark;
+    let history = [
+        CalcResult {
+            kind: CalcKind::Math,
+            expression: "2 + 2".to_owned(),
+            expression_spans: Vec::new(),
+            primary: "4".to_owned(),
+            detail: String::new(),
+            copy_text: "4".to_owned(),
+        },
+        CalcResult {
+            kind: CalcKind::Unit,
+            expression: "1 inch to cm".to_owned(),
+            expression_spans: Vec::new(),
+            primary: "2.54 cm".to_owned(),
+            detail: String::new(),
+            copy_text: "2.54 cm".to_owned(),
+        },
+    ];
+
+    let mut state = app_state(&apps, &rows, &theme);
+    state.mode = Mode::Calculator;
+    state.calc_history = &history;
+
+    let mut ui = iced_tester::test::simulator(view(state));
+
+    assert!(ui.find("History").is_ok());
+    assert!(ui.find("2 RECENT").is_ok());
+    assert!(ui.find("2 + 2").is_ok());
+    assert!(ui.find("1 inch to cm").is_ok());
+    ui.click("2.54 cm")
+        .expect("a history row should be clickable");
+
+    let messages: Vec<Message> = ui.into_messages().collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| matches!(message, Message::CopyCalcHistory(1))),
+        "clicking the second history row should copy that entry: {messages:?}"
+    );
+}
+
+#[test]
 fn calculator_mode_shows_errors() {
     let apps = [];
     let rows = [];
-    let icons = HashMap::new();
     let theme = Theme::Dark;
 
-    let mut state = app_state(&apps, &rows, &icons, &theme);
+    let mut state = app_state(&apps, &rows, &theme);
     state.mode = Mode::Calculator;
     state.query = "2 / 0";
     state.calc_error = Some("Division by zero");
@@ -311,9 +417,8 @@ fn calculator_mode_shows_errors() {
 fn a_bare_trigger_shows_the_file_hint() {
     let apps = [];
     let rows = [];
-    let icons = HashMap::new();
     let theme = Theme::Dark;
-    let mut state = app_state(&apps, &rows, &icons, &theme);
+    let mut state = app_state(&apps, &rows, &theme);
     state.query = ":";
 
     let mut ui = iced_tester::test::simulator(view(state));

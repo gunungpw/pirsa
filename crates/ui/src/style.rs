@@ -101,12 +101,26 @@ pub(super) fn preview_style(theme: &Theme) -> container::Style {
     }
 }
 
-pub(super) fn calc_badge_style(theme: &Theme) -> container::Style {
+/// Elevated panel behind the calculator's expression/result split.
+pub(super) fn calc_box_style(theme: &Theme) -> container::Style {
     let colors = Colors::from_theme(theme);
 
     container::Style {
-        background: Some(Background::Color(colors.accent)),
-        border: border::rounded(7).width(1).color(colors.hairline),
+        background: Some(Background::Color(colors.pressed)),
+        text_color: Some(colors.text),
+        border: border::rounded(8),
+        ..container::Style::default()
+    }
+}
+
+/// Small pill under a calculator value, such as `Expression` or `Result`.
+pub(super) fn calc_tag_style(theme: &Theme) -> container::Style {
+    let colors = Colors::from_theme(theme);
+
+    container::Style {
+        background: Some(Background::Color(colors.selected)),
+        text_color: Some(colors.muted),
+        border: border::rounded(4),
         ..container::Style::default()
     }
 }
@@ -131,16 +145,6 @@ pub(super) fn search_input_style(theme: &Theme, _status: text_input::Status) -> 
         placeholder: colors.dim,
         value: colors.text,
         selection: colors.accent_soft,
-    }
-}
-
-pub(super) fn keycap_style(theme: &Theme) -> container::Style {
-    let colors = Colors::from_theme(theme);
-
-    container::Style {
-        background: Some(Background::Color(colors.hovered)),
-        border: border::rounded(5).width(1).color(colors.hairline),
-        ..container::Style::default()
     }
 }
 
@@ -242,6 +246,14 @@ mod tests {
         assert_eq!(launcher.border.radius, settings.border.radius);
         assert!(matches!(
             calculator_panel_style(&theme).background,
+            Some(Background::Color(_))
+        ));
+        assert!(matches!(
+            calc_box_style(&theme).background,
+            Some(Background::Color(_))
+        ));
+        assert!(matches!(
+            calc_tag_style(&theme).background,
             Some(Background::Color(_))
         ));
     }

@@ -11,6 +11,7 @@ name = "pirsa_config"
 path = "src/lib.rs"
 
 [dependencies]
+fs2.workspace = true
 toml.workspace = true
 
 [lints]

@@ -30,7 +30,6 @@ flowchart LR
     subgraph Windows["Windows integration"]
         Activation["pirsa-activation<br/>hotkeys / tray / requests"]
         Platform["pirsa-platform<br/>apps / drives / fonts / window"]
-        Icons["pirsa-icon<br/>shell icons + cache"]
     end
 
     Activation --> Requests["Request queue"]
@@ -45,7 +44,6 @@ flowchart LR
 
     Launcher --> Platform
     Platform --> Win32["Win32 APIs"]
-    Icons --> Win32
     Activation --> Win32
 ```
 
@@ -65,16 +63,15 @@ changes stay fast to compile.
 | `pirsa-store` | redb tables, entry/usage records, schema migrations, and batch writes. Depends on `pirsa-rank`. |
 | `pirsa-fs` | Filesystem scan policy, exclusion rules, and watcher setup. Depends on `pirsa-config` and `pirsa-store`. |
 | `pirsa-index` | In-memory nucleo snapshot and async index handle over `pirsa-store` and `pirsa-fs`. |
-| `pirsa-icon` | Windows shell icon extraction, cache, and its background worker. |
-| `pirsa-platform` | Windows integration: Start Menu apps, drives, folder picker, fonts, scan worker, focus, and window placement. |
+| `pirsa-platform` | Windows integration: app discovery (Start Menu and `shell:AppsFolder`), drives, folder picker, fonts, scan worker, focus, and window placement. |
 | `pirsa-ui` | iced views, settings layout, result rows, theme colors, and widget styles. |
 | `pirsa-calc` | Numbat-backed calculator isolated in its own crate for compile speed. |
 
 Dependency direction is intentionally one-way: `pirsa-config` is the bottom
 layer, `pirsa-rank` and `pirsa-core` build on it, `pirsa-store` builds on
 `pirsa-rank`, `pirsa-fs` builds on `pirsa-config` and `pirsa-store`, and
-`pirsa-index` builds on both. `pirsa-activation` and `pirsa-icon` build on
-`pirsa-config` and `pirsa-core`; `pirsa-platform` builds on both. `pirsa-core`
+`pirsa-index` builds on both. `pirsa-activation` builds on `pirsa-config` and
+`pirsa-core`; `pirsa-platform` builds on both. `pirsa-core`
 has no Windows or iced dependency, `pirsa-ui` has no direct Windows FFI, and
 `pirsa-calc` does not pull Numbat into `pirsa-core`.
 
@@ -99,10 +96,7 @@ flowchart TD
 
     Activation["pirsa-activation"] --> Config
     Activation --> Core
-    Icon["pirsa-icon"] --> Config
-    Icon --> Core
     Platform["pirsa-platform"] --> Activation
-    Platform --> Icon
     Platform --> Core
 
     UI["pirsa-ui"] --> Core
@@ -112,7 +106,6 @@ flowchart TD
     App --> Index
     App --> Platform
     App --> Activation
-    App --> Icon
     App --> Config
 ```
 
@@ -128,7 +121,7 @@ flowchart TD
 5. `Launcher::boot` loads the search scope and drives, starts the file-index
    worker, and opens the window before the Start Menu scan finishes.
 6. Background work proceeds independently:
-   - the shell worker scans both Start Menu roots;
+   - the shell worker scans both Start Menu roots and `shell:AppsFolder`;
    - the index worker loads the redb snapshot or starts a full scan;
    - the icon worker extracts missing application icons;
    - the tray icon and global hotkey become available.
@@ -145,6 +138,11 @@ Start Menu shortcuts are collected from:
 
 1. `%APPDATA%\Microsoft\Windows\Start Menu\Programs`
 2. `%ProgramData%\Microsoft\Windows\Start Menu\Programs`
+
+Packaged and shell-registered apps are then added from the virtual
+`shell:AppsFolder` namespace through `IShellItem`/`IEnumShellItems`. Filesystem
+entries become executable targets; AppUserModelIDs launch through
+`shell:AppsFolder\<id>`. Web links and `.url` files are skipped.
 
 Entries are de-duplicated by display name. Uninstallers, readmes, licence files,
 help files, release notes, and website shortcuts are filtered out by whole-word
@@ -323,6 +321,19 @@ Numbat semantics are preserved:
 Calculator mode is separate from app/file search. App names such as
 `1Password`, `7-Zip`, `4K`, and `5G` are never parsed as expressions.
 
+The result card sits at the top of calculator mode, split into equal
+`Expression` and `Result` halves around a centered arrow and hairline divider.
+With no live result, both halves show a `...` placeholder instead of a separate
+empty-state card. The expression comes from Numbat's `PrettyPrint` trait, so it
+uses the same normalized form as the official terminal (`2in + 3ft` becomes
+`2 inch + 3 foot`). `CalcResult` keeps the plain pretty-printed string for
+history and copied text, plus `CalcSpan` runs for syntax coloring in the card.
+Completed calculations are kept in a session history below it, newest first;
+copying a result or leaving the mode records it, while partial expressions
+typed along the way are never stored. Each history row shows the formatted
+expression and result and can be clicked to copy that result. History is not
+written to `settings.toml`.
+
 ## Platform integration
 
 `pirsa-platform` owns Windows-specific behavior:
@@ -482,13 +493,13 @@ crates/
   platform/            Windows integration (no iced)
     src/
       lib.rs           startup and platform re-exports
-      apps.rs          Start Menu scanning, ShellExecute
+      apps.rs          Start Menu + shell:AppsFolder scanning, ShellExecute
       console.rs       console attachment for maintenance commands
       drives.rs        drive enumeration
       folder_picker.rs native folder picker for the file-search scope
       folders.rs       ShellExecute open for files and folders
       local_fonts.rs   discovers custom fonts without retaining every file
-      shell.rs         dedicated Start Menu scan worker
+      shell.rs         dedicated app scan worker
       window.rs        show/hide, focus, monitor enumeration
       window_memory.rs per-monitor placement memory
   ui/                  iced view layer

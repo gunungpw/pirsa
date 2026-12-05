@@ -1,8 +1,10 @@
 //! One TOML configuration file for every user-editable setting.
 
 use std::fmt;
+use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
+use fs2::FileExt;
 use toml::{Table, Value};
 
 use crate::search_scope::SearchScope;
@@ -103,7 +105,40 @@ fn read_table_or_default(path: &Path) -> Table {
     }
 }
 
+/// Cross-process lock around the shared TOML file.
+///
+/// The lock is advisory and released when the process exits, so a crash cannot
+/// leave a stale lock file behind. The lock file itself is only a rendezvous
+/// for `LockFileEx`; the configuration lives in `path`.
+#[allow(dead_code)] // the file handle holds the OS lock until drop
+struct ConfigLock(std::fs::File);
+
+impl ConfigLock {
+    fn acquire(path: &Path) -> Result<Self, ConfigError> {
+        let lock_path = path.with_extension("lock");
+
+        if let Some(parent) = lock_path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| ConfigError::Write(format!("{}: {error}", parent.display())))?;
+        }
+
+        let file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&lock_path)
+            .map_err(|error| ConfigError::Write(format!("{}: {error}", lock_path.display())))?;
+
+        file.lock_exclusive()
+            .map_err(|error| ConfigError::Write(format!("{}: {error}", lock_path.display())))?;
+
+        Ok(Self(file))
+    }
+}
+
 fn update_table(path: &Path, update: impl FnOnce(&mut Table)) -> Result<(), ConfigError> {
+    let _lock = ConfigLock::acquire(path)?;
+
     let mut table = read_table(path)?;
     update(&mut table);
     table.insert("version".to_owned(), Value::Integer(VERSION));
@@ -132,7 +167,7 @@ fn write_table(path: &Path, table: &Table) -> Result<(), ConfigError> {
             .map_err(|error| ConfigError::Write(format!("{}: {error}", parent.display())))?;
     }
 
-    let temporary = path.with_extension("tmp");
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
     util::write_atomic(&temporary, path, body.as_bytes())
         .map_err(|error| ConfigError::Write(format!("{}: {error}", path.display())))
 }
@@ -251,6 +286,24 @@ mod tests {
         assert!(text.contains("theme = \"nord\""));
 
         let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn lock_blocks_a_second_writer() {
+        let path = temp_dir().join(FILE_NAME);
+        let first = ConfigLock::acquire(&path).unwrap();
+        let lock_path = path.with_extension("lock");
+        let other = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+            .unwrap();
+
+        assert!(other.try_lock_exclusive().is_err());
+
+        drop(first);
+        assert!(other.try_lock_exclusive().is_ok());
     }
 
     #[test]

@@ -8,7 +8,7 @@ use windows::Win32::UI::Shell::{
     FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
 };
 
-use pirsa_icon::com::ComApartment;
+use crate::com::ComApartment;
 
 /// Shows the Windows folder picker and returns the chosen folder.
 ///
