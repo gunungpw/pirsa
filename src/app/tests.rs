@@ -71,7 +71,7 @@ fn confirm_hotkey(launcher: &mut Launcher, action: BindingAction, chord: KeyChor
 
 #[test]
 fn navigation_stays_within_visible_rows() {
-    let mut launcher = launcher_with_results(20);
+    let mut launcher = launcher_with_results(MAX_RESULTS + 8);
 
     let _ = launcher.update(Message::Ui(AppAction::Navigate(100)));
     assert_eq!(launcher.selected, MAX_RESULTS - 1);

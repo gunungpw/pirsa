@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.3] - 2026-12-06
+
+### Added
+
+- Settings → Keybindings now uses a card layout: each action row shows its
+  chord as individual keycap chips plus a Record button.
+- Launcher footer hints use GPUI Kit's `Kbd` component for Open Application
+  (`Enter`), Hide (`Esc`), and Calc/Search (the configured calculator chord).
+- Arrow-key navigation scrolls the result list to keep the selection visible.
+
+### Changed
+
+- App results are more compact and show up to 24 rows.
+- Theme and font dropdowns are right-aligned; the default font is Cascadia
+  Mono.
+- Windows are always centered, and the launcher hides when it loses focus.
+- The GPUI UI, Settings window, shell, and `pirsa` binary now live in the
+  `pirsa-gpui` crate (`crates/gpui`). The `pirsa` library is the
+  UI-agnostic state machine and CLI and no longer depends on GPUI.
+- Dev builds emit line tables only and skip dependency debug info; release
+  builds use 16 codegen units with thin LTO.
+
+### Fixed
+
+- Launching an app no longer panics with "RefCell already borrowed"; launches
+  run off the UI thread.
+- The footer no longer disappears when the result list is long.
+- The search Clear button is now an X icon.
+
 ## [0.19.2] - 2026-12-06
 
 ### Changed

@@ -1,17 +1,16 @@
 //! Native Win32 window positioning, focus, and visibility helpers.
 //!
 //! GPUI tracks its own visibility state, while these
-//! helpers handle the native side: remembering the launcher's spot on each
-//! monitor, reliable foreground activation, and returning focus to the
-//! previous window.
+//! helpers handle the native side: centering the window on the active monitor,
+//! reliable foreground activation, and returning focus to the previous
+//! window.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW,
-    MonitorFromWindow,
+    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromWindow,
 };
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -24,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, SwitchToThisWindow, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
-use windows::core::{BOOL, HSTRING};
+use windows::core::HSTRING;
 
 use pirsa_config::util::log;
 
@@ -171,8 +170,6 @@ pub fn hide(raw: isize) -> bool {
         let before = IsWindowVisible(hwnd).as_bool();
         let was_foreground = GetForegroundWindow() == hwnd;
 
-        remember(hwnd);
-
         // SetWindowPos is significantly more reliable than ShowWindow here:
         // winit owns the window and ShowWindow can be ignored while the
         // runtime is processing window state.
@@ -221,8 +218,7 @@ pub fn is_foreground(raw: isize) -> bool {
     !hwnd.0.is_null() && unsafe { GetForegroundWindow() == hwnd }
 }
 
-/// Restores the remembered spot, or centers on the monitor the user is
-/// currently working on.
+/// Centers the window on the monitor the user is currently working on.
 fn place(hwnd: HWND) {
     let Some(rect) = window_rect(hwnd) else {
         return;
@@ -234,37 +230,14 @@ fn place(hwnd: HWND) {
         return;
     }
 
-    let areas = work_areas();
-    let memory = window_memory::load();
-
-    if let Some((x, y)) = window_memory::resolve(&memory, &areas, size) {
-        move_to(hwnd, x, y);
-        return;
-    }
-
-    // No usable memory: prefer the monitor under the foreground window, which
-    // is where the hotkey was pressed, then the monitor the window sits on.
+    // Prefer the monitor under the foreground window, which is where the
+    // hotkey was pressed, then the monitor the window sits on.
     let area = foreground_area().or_else(|| window_area(hwnd));
 
     if let Some(area) = area {
         let (x, y) = window_memory::centered(&area, size);
         move_to(hwnd, x, y);
     }
-}
-
-/// Records the launcher's offset from the work area of the monitor it is on.
-fn remember(hwnd: HWND) {
-    let Some(rect) = window_rect(hwnd) else {
-        return;
-    };
-
-    let Some(area) = window_area(hwnd) else {
-        return;
-    };
-
-    let mut memory = window_memory::load();
-    memory.remember(&area.name, (rect.left - area.left, rect.top - area.top));
-    window_memory::save(&memory);
 }
 
 fn move_to(hwnd: HWND, x: i32, y: i32) {
@@ -315,51 +288,11 @@ fn monitor_area(monitor: HMONITOR) -> Option<WorkArea> {
     }
 
     Some(WorkArea {
-        name: device_name(&info.szDevice),
         left: info.monitorInfo.rcWork.left,
         top: info.monitorInfo.rcWork.top,
         right: info.monitorInfo.rcWork.right,
         bottom: info.monitorInfo.rcWork.bottom,
     })
-}
-
-fn work_areas() -> Vec<WorkArea> {
-    let mut areas = Vec::new();
-
-    unsafe {
-        let _ = EnumDisplayMonitors(
-            None,
-            None,
-            Some(collect_monitor),
-            LPARAM(&raw mut areas as isize),
-        );
-    }
-
-    areas
-}
-
-unsafe extern "system" fn collect_monitor(
-    monitor: HMONITOR,
-    _hdc: HDC,
-    _rect: *mut RECT,
-    data: LPARAM,
-) -> BOOL {
-    if let Some(area) = monitor_area(monitor) {
-        let areas = unsafe { &mut *(data.0 as *mut Vec<WorkArea>) };
-        areas.push(area);
-    }
-
-    // Keep enumerating every monitor.
-    BOOL(1)
-}
-
-fn device_name(raw: &[u16]) -> String {
-    let length = raw
-        .iter()
-        .position(|character| *character == 0)
-        .unwrap_or(raw.len());
-
-    String::from_utf16_lossy(&raw[..length])
 }
 
 fn force_foreground(hwnd: HWND) {

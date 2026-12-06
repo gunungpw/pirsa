@@ -34,13 +34,6 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
-/// Remembered window placement, stored in the shared configuration file.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct WindowMemory {
-    pub last: Option<String>,
-    pub offsets: Vec<(String, i32, i32)>,
-}
-
 pub(crate) fn load_settings() -> Settings {
     Settings::from_table(&load_table())
 }
@@ -71,24 +64,6 @@ pub(crate) fn save_settings_to(path: &Path, settings: &Settings) -> Result<(), C
 
 pub(crate) fn save_scope_to(path: &Path, scope: &SearchScope) -> Result<(), ConfigError> {
     update_table(path, |table| scope.write_table(table))
-}
-
-#[must_use]
-pub fn load_window() -> WindowMemory {
-    let path = config_path();
-
-    match read_table(&path) {
-        Ok(table) if table.contains_key("window") => WindowMemory::from_table(&table),
-        Ok(_) => WindowMemory::default(),
-        Err(error) => {
-            util::log(format!("{error}"));
-            WindowMemory::default()
-        }
-    }
-}
-
-pub fn save_window(memory: &WindowMemory) -> Result<(), ConfigError> {
-    update_table(&config_path(), |table| memory.write_table(table))
 }
 
 fn load_table() -> Table {
@@ -180,57 +155,6 @@ fn data_path(name: &str) -> Option<PathBuf> {
     util::data_directory().map(|directory| directory.join(name))
 }
 
-impl WindowMemory {
-    fn from_table(table: &Table) -> Self {
-        let Some(Value::Table(window)) = table.get("window") else {
-            return Self::default();
-        };
-
-        let last = match window.get("last") {
-            Some(Value::String(value)) if !value.is_empty() => Some(value.clone()),
-            _ => None,
-        };
-
-        let mut offsets = Vec::new();
-
-        if let Some(Value::Table(values)) = window.get("offsets") {
-            for (name, value) in values {
-                if let Value::Array(pair) = value
-                    && let [Value::Integer(x), Value::Integer(y)] = pair.as_slice()
-                {
-                    offsets.push((name.clone(), *x as i32, *y as i32));
-                }
-            }
-        }
-
-        offsets.sort_by(|left, right| left.0.cmp(&right.0));
-
-        Self { last, offsets }
-    }
-
-    fn write_table(&self, table: &mut Table) {
-        let mut window = Table::new();
-
-        if let Some(last) = &self.last {
-            let _ = window.insert("last".to_owned(), Value::String(last.clone()));
-        }
-
-        let mut offsets = Table::new();
-        let mut sorted = self.offsets.clone();
-        sorted.sort_by(|left, right| left.0.cmp(&right.0));
-
-        for (name, x, y) in sorted {
-            let _ = offsets.insert(
-                name,
-                Value::Array(vec![Value::Integer(x.into()), Value::Integer(y.into())]),
-            );
-        }
-
-        let _ = window.insert("offsets".to_owned(), Value::Table(offsets));
-        let _ = table.insert("window".to_owned(), Value::Table(window));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_scope_and_window_round_trip_in_one_file() {
+    fn settings_and_scope_round_trip_in_one_file() {
         let directory = temp_dir();
         let path = directory.join(FILE_NAME);
         let settings = Settings {
@@ -260,29 +184,16 @@ mod tests {
         scope.add_exclude("*.bak");
         scope.depth = 9;
         scope.frecency_boost = 0.75;
-        let window = WindowMemory {
-            last: Some(r"\\.\DISPLAY1".to_owned()),
-            offsets: vec![(r"\\.\DISPLAY1".to_owned(), 120, 80)],
-        };
 
         save_settings_to(&path, &settings).unwrap();
         save_scope_to(&path, &scope).unwrap();
 
-        let mut table = read_table(&path).unwrap();
-        window.write_table(&mut table);
-        write_table(&path, &table).unwrap();
-
         assert_eq!(load_settings_from(&path), settings);
         assert_eq!(load_scope_from(&path), scope);
-        assert_eq!(
-            WindowMemory::from_table(&read_table(&path).unwrap()),
-            window
-        );
 
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("[appearance]"));
         assert!(text.contains("[file-search]"));
-        assert!(text.contains("[window]"));
         assert!(text.contains("theme = \"nord\""));
 
         let _ = std::fs::remove_dir_all(directory);
@@ -317,21 +228,5 @@ mod tests {
         assert_eq!(load_scope_from(&path), SearchScope::default());
 
         let _ = std::fs::remove_dir_all(directory);
-    }
-
-    #[test]
-    fn damaged_window_values_fall_back() {
-        let mut table = Table::new();
-        let mut window = Table::new();
-        let _ = window.insert("last".to_owned(), Value::Integer(5));
-        let mut offsets = Table::new();
-        let _ = offsets.insert(
-            r"\\.\DISPLAY1".to_owned(),
-            Value::Array(vec![Value::Integer(1)]),
-        );
-        let _ = window.insert("offsets".to_owned(), Value::Table(offsets));
-        let _ = table.insert("window".to_owned(), Value::Table(window));
-
-        assert_eq!(WindowMemory::from_table(&table), WindowMemory::default());
     }
 }

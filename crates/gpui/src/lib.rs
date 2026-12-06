@@ -8,17 +8,25 @@ use std::sync::OnceLock;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::ThemeMode;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::app::{AppAction, Effect, Launcher, LauncherMode, Message, Task};
+use pirsa::app::{AppAction, Effect, Launcher, LauncherMode, Message, Task};
 use pirsa_calc::CalcSpanKind;
 use pirsa_config::settings::{FontChoice, Settings, ThemeChoice};
+use pirsa_config::{BindingAction, KeyChord};
 use pirsa_core::{AppEntry, LaunchTarget, ResultRow};
 
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+
+const ICON_SETTINGS: &[u8] = include_bytes!("../../../assets/material/settings.svg");
+const ICON_QUIT: &[u8] = include_bytes!("../../../assets/material/power_settings_new.svg");
+const ICON_CLOSE: &[u8] = include_bytes!("../../../assets/material/close.svg");
+
+const RESULT_ROW_HEIGHT: f32 = 32.0;
+const RESULT_ROW_GAP: f32 = 1.0;
 
 /// Runtime for the app's async tasks (debounce, scans, hotkeys).
 ///
@@ -272,6 +280,8 @@ pub struct LauncherView {
     _subscriptions: Vec<Subscription>,
     focus: FocusHandle,
     focus_input: bool,
+    scroll: ScrollHandle,
+    hiding: bool,
 }
 
 impl LauncherView {
@@ -308,20 +318,34 @@ impl LauncherView {
                 },
             );
 
+        let activation_subscription = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() || !this.launcher.visible || this.hiding {
+                return;
+            }
+
+            // Hiding the native window can itself report deactivation; guard
+            // against re-entering hide while the first one is in flight.
+            this.hiding = true;
+            this.apply_action(AppAction::Hide, window, cx);
+            this.hiding = false;
+        });
+
         let input_focus = input.read(cx).focus_handle(cx).clone();
         window.focus(&input_focus, cx);
 
         Self {
             launcher,
             input,
-            _subscriptions: vec![subscription],
+            _subscriptions: vec![subscription, activation_subscription],
             focus,
             focus_input: true,
+            scroll: ScrollHandle::new(),
+            hiding: false,
         }
     }
 
     pub(crate) fn start(&mut self, boot: Task, window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.run_task(boot, window, cx);
+        self.run_task(boot, cx);
         self.sync_input(window, cx);
         cx.notify();
     }
@@ -365,9 +389,40 @@ impl LauncherView {
         cx: &mut Context<'_, Self>,
     ) {
         let task = self.launcher.update(Message::Ui(action));
-        self.run_task(task, window, cx);
+        self.scroll_selected_into_view();
+        self.run_task(task, cx);
         self.sync_input(window, cx);
         cx.notify();
+    }
+
+    /// Keeps the keyboard-selected row inside the visible part of the list.
+    /// Rows have a fixed height, so the target offset can be computed without
+    /// reading child layout.
+    fn scroll_selected_into_view(&self) {
+        if self.launcher.mode != LauncherMode::Search {
+            return;
+        }
+
+        let viewport = self.scroll.bounds().size.height;
+        if viewport <= px(0.) {
+            return;
+        }
+
+        let stride = px(RESULT_ROW_HEIGHT + RESULT_ROW_GAP);
+        let row_top = stride * self.launcher.selected as f32;
+        let row_bottom = row_top + px(RESULT_ROW_HEIGHT);
+        let current = -self.scroll.offset().y;
+        let mut target = current;
+
+        if row_top < current {
+            target = row_top;
+        } else if row_bottom > current + viewport {
+            target = row_bottom - viewport;
+        }
+
+        if (target - current).abs() > px(0.5) {
+            self.scroll.set_offset(point(px(0.), -target));
+        }
     }
 
     fn sync_input(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -380,13 +435,13 @@ impl LauncherView {
         }
     }
 
-    fn run_task(&mut self, task: Task, window: &mut Window, cx: &mut Context<'_, Self>) {
+    fn run_task(&mut self, task: Task, cx: &mut Context<'_, Self>) {
         for effect in task.into_effects() {
-            self.run_effect(effect, window, cx);
+            self.run_effect(effect, cx);
         }
     }
 
-    fn run_effect(&mut self, effect: Effect, _window: &mut Window, cx: &mut Context<'_, Self>) {
+    fn run_effect(&mut self, effect: Effect, cx: &mut Context<'_, Self>) {
         match effect {
             Effect::Exit => cx.quit(),
             Effect::Clipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
@@ -401,7 +456,12 @@ impl LauncherView {
                 })
                 .detach();
             }
-            Effect::OpenLauncherWindow { .. } | Effect::FocusWindow(_) => {
+            Effect::OpenLauncherWindow { visible, .. } => {
+                if visible {
+                    shell::request(shell::ShellCommand::FocusLauncher);
+                }
+            }
+            Effect::FocusWindow(_) => {
                 shell::request(shell::ShellCommand::FocusLauncher);
             }
             Effect::OpenSettingsWindow { .. } => {
@@ -423,34 +483,10 @@ impl LauncherView {
 
     fn apply_message(&mut self, message: Message, cx: &mut Context<'_, Self>) {
         let task = self.launcher.update(message);
+        self.scroll_selected_into_view();
 
         for effect in task.into_effects() {
-            match effect {
-                Effect::Exit => cx.quit(),
-                Effect::Clipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-                Effect::FocusInput | Effect::EnsureFocusLater => self.focus_input = true,
-                Effect::LoadFont(choice) => load_font(choice, cx),
-                Effect::Perform(future) => {
-                    cx.spawn(async move |this, cx| {
-                        let message = future.await;
-                        this.update(cx, |this, cx| this.apply_message(message, cx))
-                            .ok();
-                    })
-                    .detach();
-                }
-                Effect::OpenLauncherWindow { .. }
-                | Effect::FocusWindow(_)
-                | Effect::SetWindowMode(_, true) => {
-                    shell::request(shell::ShellCommand::FocusLauncher);
-                }
-                Effect::OpenSettingsWindow { .. } => {
-                    shell::request(shell::ShellCommand::OpenSettings);
-                }
-                Effect::CloseWindow(_) | Effect::SetWindowMode(_, false) => {
-                    shell::request(shell::ShellCommand::HideLauncher);
-                }
-                Effect::DragWindow(_) => {}
-            }
+            self.run_effect(effect, cx);
         }
 
         cx.notify();
@@ -461,12 +497,19 @@ impl LauncherView {
     }
 
     fn search_row(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let palette = Self::palette(cx);
         let clear = (!self.launcher.query.is_empty()).then(|| {
-            Button::new("clear")
-                .label("Clear")
+            div()
+                .id("clear")
+                .test_support()
+                .p_1()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|style| style.bg(palette.secondary))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.apply_action(AppAction::ClearQuery, window, cx);
                 }))
+                .child(settings::material_icon(ICON_CLOSE, palette.muted, 16.))
         });
 
         let row = div()
@@ -546,7 +589,7 @@ impl LauncherView {
 
     fn result_list(&self, cx: &mut Context<'_, Self>) -> AnyElement {
         let palette = Self::palette(cx);
-        let mut list = div().flex().flex_col().gap(px(2.));
+        let mut list = div().flex().flex_col().gap(px(RESULT_ROW_GAP));
 
         for (position, row) in self
             .launcher
@@ -729,7 +772,7 @@ impl LauncherView {
         body.into_any_element()
     }
 
-    fn footer(mode: LauncherMode, cx: &mut Context<'_, Self>) -> AnyElement {
+    fn footer(&self, mode: LauncherMode, cx: &mut Context<'_, Self>) -> AnyElement {
         let palette = Self::palette(cx);
         let primary = if mode == LauncherMode::Calculator {
             "Copy Answer"
@@ -742,53 +785,112 @@ impl LauncherView {
             "Calc"
         };
 
+        let primary_action = if mode == LauncherMode::Calculator {
+            AppAction::CopyCalc
+        } else {
+            AppAction::ActivateSelected
+        };
+        let settings = &self.launcher.settings;
+        let calc_shortcut = settings
+            .binding(BindingAction::Calculator)
+            .map(KeyChord::label);
         div()
             .flex()
             .items_center()
-            .justify_between()
+            .justify_end()
+            .gap_3()
             .px_5()
             .py_2()
             .text_xs()
             .text_color(palette.muted)
+            .child(footer_hint(
+                "footer-primary",
+                primary,
+                palette.foreground,
+                Some("Enter".to_owned()),
+                palette,
+                primary_action,
+                cx,
+            ))
+            .child(footer_hint(
+                "footer-hide",
+                "Hide",
+                palette.muted,
+                Some("Esc".to_owned()),
+                palette,
+                AppAction::Hide,
+                cx,
+            ))
+            .child(footer_hint(
+                "footer-calc",
+                calc,
+                palette.muted,
+                calc_shortcut,
+                palette,
+                AppAction::ToggleCalculator,
+                cx,
+            ))
             .child(
                 div()
+                    .id("footer-settings")
+                    .test_support()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(palette.success))
-                    .child("Pirsa"),
+                    .gap_1()
+                    .p_1()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(palette.secondary))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.apply_action(AppAction::OpenSettings, window, cx);
+                    }))
+                    .child(settings::material_icon(ICON_SETTINGS, palette.muted, 14.)),
             )
             .child(
                 div()
+                    .id("footer-quit")
+                    .test_support()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .child(div().text_color(palette.foreground).child(primary))
-                    .child(div().child("|"))
-                    .child(div().child("Hide"))
-                    .child(div().child("|"))
-                    .child(div().child(calc))
-                    .child(div().child("|"))
-                    .child(
-                        div()
-                            .id("footer-settings")
-                            .child("Settings")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.apply_action(AppAction::OpenSettings, window, cx);
-                            })),
-                    )
-                    .child(div().child("|"))
-                    .child(
-                        div()
-                            .id("footer-quit")
-                            .child("Quit")
-                            .on_click(cx.listener(|_, _, _, cx| cx.quit())),
-                    ),
+                    .gap_1()
+                    .p_1()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(palette.secondary))
+                    .on_click(cx.listener(|_, _, _, cx| cx.quit()))
+                    .child(settings::material_icon(ICON_QUIT, palette.muted, 14.)),
             )
             .into_any_element()
     }
 }
 
+fn footer_hint(
+    id: &'static str,
+    label: &'static str,
+    color: Hsla,
+    shortcut: Option<String>,
+    palette: Palette,
+    action: AppAction,
+    cx: &mut Context<'_, LauncherView>,
+) -> AnyElement {
+    div()
+        .id(id)
+        .test_support()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_1()
+        .py_1()
+        .rounded_sm()
+        .cursor_pointer()
+        .hover(|style| style.bg(palette.secondary))
+        .when_some(shortcut, |row, key| row.child(Kbd::label(key)))
+        .child(div().text_color(color).child(label))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.apply_action(action.clone(), window, cx);
+        }))
+        .into_any_element()
+}
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         if self.focus_input {
@@ -834,6 +936,7 @@ impl Render for LauncherView {
                     .flex()
                     .flex_col()
                     .flex_1()
+                    .min_h_0()
                     .gap_2()
                     .px_4()
                     .py_3()
@@ -842,13 +945,14 @@ impl Render for LauncherView {
                         div()
                             .id("results-scroll")
                             .flex_1()
-                            .max_h(px(310.))
+                            .min_h_0()
                             .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
                             .child(self.body(window, cx)),
                     ),
             )
             .child(div().h(px(1.)).w_full().bg(palette.border))
-            .child(Self::footer(self.launcher.mode, cx))
+            .child(self.footer(self.launcher.mode, cx))
     }
 }
 
@@ -869,8 +973,8 @@ fn app_row(
         .flex()
         .items_center()
         .justify_between()
-        .h(px(44.))
-        .px_3()
+        .h(px(RESULT_ROW_HEIGHT))
+        .px_2()
         .rounded_md()
         .text_color(palette.foreground)
         .when(selected, |row| row.bg(palette.border))
@@ -910,8 +1014,8 @@ fn file_row(
         .flex()
         .items_center()
         .justify_between()
-        .h(px(44.))
-        .px_3()
+        .h(px(RESULT_ROW_HEIGHT))
+        .px_2()
         .rounded_md()
         .text_color(palette.foreground)
         .when(selected, |row| row.bg(palette.border))
@@ -1052,7 +1156,6 @@ pub(crate) struct Palette {
     secondary: Hsla,
     danger: Hsla,
     warning: Hsla,
-    success: Hsla,
 }
 
 impl Palette {
@@ -1067,7 +1170,6 @@ impl Palette {
             secondary: theme.secondary,
             danger: theme.danger,
             warning: theme.warning,
-            success: theme.success,
         }
     }
 }

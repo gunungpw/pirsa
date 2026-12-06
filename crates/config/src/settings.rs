@@ -254,9 +254,9 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            font: FontChoice::SegoeUi,
-            app_name_font: FontChoice::SegoeUi,
-            category_font: FontChoice::SegoeUi,
+            font: FontChoice::CascadiaMono,
+            app_name_font: FontChoice::CascadiaMono,
+            category_font: FontChoice::CascadiaMono,
             theme: ThemeChoice::Dark,
             bindings: default_bindings(),
         }
@@ -449,7 +449,7 @@ mod tests {
     fn missing_file_uses_defaults() {
         let settings = Settings::load_from(&temp_path());
 
-        assert_eq!(settings.font, FontChoice::SegoeUi);
+        assert_eq!(settings.font, FontChoice::CascadiaMono);
         assert_eq!(settings.theme, ThemeChoice::Dark);
         assert_eq!(
             settings
@@ -544,7 +544,11 @@ mod tests {
         let mut settings = Settings::default();
         let original = settings.clone();
 
-        assert!(!settings.use_available_fonts(&[FontChoice::SegoeUi, FontChoice::Georgia]));
+        assert!(!settings.use_available_fonts(&[
+            FontChoice::CascadiaMono,
+            FontChoice::SegoeUi,
+            FontChoice::Georgia,
+        ]));
         assert_eq!(settings, original);
     }
 
@@ -556,7 +560,11 @@ mod tests {
             ..Settings::default()
         };
 
-        assert!(!settings.use_available_fonts(&[FontChoice::SegoeUi, custom]));
+        assert!(!settings.use_available_fonts(&[
+            FontChoice::CascadiaMono,
+            FontChoice::SegoeUi,
+            custom,
+        ]));
         assert_eq!(settings.app_name_font, custom);
     }
 

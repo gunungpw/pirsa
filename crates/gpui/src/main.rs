@@ -52,5 +52,5 @@ fn main() {
         std::env::args().any(|argument| argument == "--show") || !hotkey.available();
     platform::set_start_visible(show_on_start);
 
-    pirsa::gpui::run_app(settings, show_on_start);
+    pirsa_gpui::run_app(settings, show_on_start);
 }

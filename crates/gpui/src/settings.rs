@@ -4,26 +4,27 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::searchable_list::SearchableVec;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::app::{Effect, Launcher, Message, ScopePreset, SettingsAction, SettingsCategory, Task};
+use pirsa::app::{Effect, Launcher, Message, ScopePreset, SettingsAction, SettingsCategory, Task};
 use pirsa_config::keybind::{BindingAction, KeyChord};
 use pirsa_config::search_scope::DriveMode;
 use pirsa_config::settings::{FontChoice, Settings, ThemeChoice};
 
 use super::{LauncherView, Palette, runtime};
 
-const ICON_SEARCH: &[u8] = include_bytes!("../../assets/material/search.svg");
-const ICON_PALETTE: &[u8] = include_bytes!("../../assets/material/palette.svg");
-const ICON_KEYBOARD: &[u8] = include_bytes!("../../assets/material/keyboard.svg");
-const ICON_FOLDER: &[u8] = include_bytes!("../../assets/material/folder.svg");
-const ICON_BUILD: &[u8] = include_bytes!("../../assets/material/build.svg");
-const ICON_BACK: &[u8] = include_bytes!("../../assets/material/chevron_left.svg");
-const ICON_FORWARD: &[u8] = include_bytes!("../../assets/material/chevron_right.svg");
-const ICON_CLOSE: &[u8] = include_bytes!("../../assets/material/close.svg");
+const ICON_SEARCH: &[u8] = include_bytes!("../../../assets/material/search.svg");
+const ICON_PALETTE: &[u8] = include_bytes!("../../../assets/material/palette.svg");
+const ICON_KEYBOARD: &[u8] = include_bytes!("../../../assets/material/keyboard.svg");
+const ICON_FOLDER: &[u8] = include_bytes!("../../../assets/material/folder.svg");
+const ICON_BUILD: &[u8] = include_bytes!("../../../assets/material/build.svg");
+const ICON_BACK: &[u8] = include_bytes!("../../../assets/material/chevron_left.svg");
+const ICON_FORWARD: &[u8] = include_bytes!("../../../assets/material/chevron_right.svg");
+const ICON_CLOSE: &[u8] = include_bytes!("../../../assets/material/close.svg");
 
 #[allow(missing_debug_implementations)]
 pub struct SettingsView {
@@ -266,7 +267,7 @@ impl SettingsView {
             self.focus_capture = true;
         }
 
-        self.run_task(task, window, cx);
+        self.run_task(task, cx);
         self.sync_inputs(window, cx);
         self.sync_launcher(cx);
         cx.notify();
@@ -311,62 +312,44 @@ impl SettingsView {
         }
     }
 
-    fn run_task(&mut self, task: Task, window: &mut Window, cx: &mut Context<'_, Self>) {
+    fn run_task(&mut self, task: Task, cx: &mut Context<'_, Self>) {
         for effect in task.into_effects() {
-            match effect {
-                Effect::Exit => cx.quit(),
-                Effect::Clipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-                Effect::FocusInput | Effect::EnsureFocusLater => self.focus_capture = true,
-                Effect::LoadFont(choice) => super::register_font(choice, cx),
-                Effect::Perform(future) => {
-                    let handle = runtime().clone();
-                    cx.spawn(async move |this, cx| {
-                        let message = handle.spawn(future).await.expect("app task panicked");
-                        this.update(cx, |this, cx| this.apply_message(message, cx))
-                            .ok();
-                    })
-                    .detach();
-                }
-                Effect::OpenLauncherWindow { .. } | Effect::FocusWindow(_) => {
-                    super::shell::request(super::shell::ShellCommand::FocusLauncher);
-                }
-                Effect::OpenSettingsWindow { .. }
-                | Effect::SetWindowMode(_, true)
-                | Effect::DragWindow(_) => {}
-                Effect::CloseWindow(_) | Effect::SetWindowMode(_, false) => {
-                    super::shell::request(super::shell::ShellCommand::CloseSettings);
-                }
+            self.run_effect(effect, cx);
+        }
+    }
+
+    fn run_effect(&mut self, effect: Effect, cx: &mut Context<'_, Self>) {
+        match effect {
+            Effect::Exit => cx.quit(),
+            Effect::Clipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Effect::FocusInput | Effect::EnsureFocusLater => self.focus_capture = true,
+            Effect::LoadFont(choice) => super::register_font(choice, cx),
+            Effect::Perform(future) => {
+                let handle = runtime().clone();
+                cx.spawn(async move |this, cx| {
+                    let message = handle.spawn(future).await.expect("app task panicked");
+                    this.update(cx, |this, cx| this.apply_message(message, cx))
+                        .ok();
+                })
+                .detach();
+            }
+            Effect::OpenLauncherWindow { .. } | Effect::FocusWindow(_) => {
+                super::shell::request(super::shell::ShellCommand::FocusLauncher);
+            }
+            Effect::OpenSettingsWindow { .. }
+            | Effect::SetWindowMode(_, true)
+            | Effect::DragWindow(_) => {}
+            Effect::CloseWindow(_) | Effect::SetWindowMode(_, false) => {
+                super::shell::request(super::shell::ShellCommand::CloseSettings);
             }
         }
-        let _ = window;
     }
 
     fn apply_message(&mut self, message: Message, cx: &mut Context<'_, Self>) {
         let task = self.launcher.update(message);
 
         for effect in task.into_effects() {
-            match effect {
-                Effect::Exit => cx.quit(),
-                Effect::Clipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-                Effect::FocusInput | Effect::EnsureFocusLater => self.focus_capture = true,
-                Effect::LoadFont(choice) => super::register_font(choice, cx),
-                Effect::Perform(future) => {
-                    let handle = runtime().clone();
-                    cx.spawn(async move |this, cx| {
-                        let message = handle.spawn(future).await.expect("app task panicked");
-                        this.update(cx, |this, cx| this.apply_message(message, cx))
-                            .ok();
-                    })
-                    .detach();
-                }
-                Effect::CloseWindow(_) | Effect::SetWindowMode(_, false) => {
-                    super::shell::request(super::shell::ShellCommand::CloseSettings);
-                }
-                Effect::FocusWindow(_) => {
-                    super::shell::request(super::shell::ShellCommand::FocusLauncher);
-                }
-                _ => {}
-            }
+            self.run_effect(effect, cx);
         }
 
         self.sync_launcher(cx);
@@ -508,9 +491,7 @@ impl SettingsView {
                 .child(setting_row(
                     "Theme",
                     "Choose the launcher color theme.",
-                    Select::new(&self.theme_select)
-                        .w(px(240.))
-                        .into_any_element(),
+                    dropdown("theme-select", &self.theme_select),
                     palette,
                 )),
         );
@@ -527,27 +508,21 @@ impl SettingsView {
                 .child(setting_row(
                     "App font",
                     "Base font used for launcher text.",
-                    Select::new(&self.font_select)
-                        .w(px(240.))
-                        .into_any_element(),
+                    dropdown("font-select", &self.font_select),
                     palette,
                 ))
                 .child(divider(palette))
                 .child(setting_row(
                     "App name font",
                     "Font used for application names.",
-                    Select::new(&self.app_name_font_select)
-                        .w(px(240.))
-                        .into_any_element(),
+                    dropdown("app-name-font-select", &self.app_name_font_select),
                     palette,
                 ))
                 .child(divider(palette))
                 .child(setting_row(
                     "Category font",
                     "Font used for section labels and categories.",
-                    Select::new(&self.category_font_select)
-                        .w(px(240.))
-                        .into_any_element(),
+                    dropdown("category-font-select", &self.category_font_select),
                     palette,
                 )),
         );
@@ -556,57 +531,76 @@ impl SettingsView {
     }
 
     fn keybindings(&self, palette: Palette, cx: &mut Context<'_, Self>) -> AnyElement {
-        let mut pane = div().flex().flex_col().gap_2().flex_1();
+        // The render() wrapper is already a bordered card, so render the rows
+        // directly inside it instead of nesting a second card.
+        let mut rows = div().flex().flex_col();
 
         for action in BindingAction::ALL {
             let action = *action;
             let recording = self.launcher.recording == Some(action);
-            let chord = self
-                .launcher
-                .settings
-                .binding(action)
-                .map_or_else(|| "Unassigned".to_owned(), KeyChord::label);
 
-            pane =
-                pane.child(
-                    div()
-                        .id(format!("binding-{action:?}"))
-                        .test_support()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px_3()
-                        .py_2()
-                        .rounded_md()
-                        .bg(palette.secondary)
-                        .child(
+            let keys: AnyElement = if recording {
+                div()
+                    .text_sm()
+                    .text_color(palette.muted)
+                    .child("Press a combination…")
+                    .into_any_element()
+            } else if let Some(chord) = self.launcher.settings.binding(action) {
+                let mut keys = div().flex().items_center().gap_1();
+
+                for (index, part) in chord.label().split('+').enumerate() {
+                    if index > 0 {
+                        keys = keys.child(div().text_color(palette.muted).child("+"));
+                    }
+                    keys = keys.child(Kbd::label(part.to_owned()));
+                }
+
+                keys.into_any_element()
+            } else {
+                div()
+                    .text_sm()
+                    .text_color(palette.muted)
+                    .child("Unassigned")
+                    .into_any_element()
+            };
+
+            rows = rows.child(
+                div()
+                    .id(format!("binding-{action:?}"))
+                    .test_support()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_2()
+                    .py_2()
+                    .child(div().text_sm().child(action.label().to_owned()))
+                    .child(
+                        div().flex().items_center().gap_4().child(keys).child(
                             div()
-                                .flex()
-                                .flex_col()
-                                .child(action.label().to_owned())
-                                .child(div().text_sm().text_color(palette.muted).child(
-                                    if recording {
-                                        "Press a combination…".to_owned()
-                                    } else {
-                                        chord
-                                    },
-                                )),
-                        )
-                        .child(
-                            Button::new(format!("record-{action:?}"))
-                                .label(if recording { "Listening…" } else { "Record" })
+                                .id(format!("record-{action:?}"))
+                                .test_support()
+                                .px_4()
+                                .py(px(6.))
+                                .rounded_md()
+                                .bg(palette.background)
+                                .border_1()
+                                .border_color(palette.border)
+                                .cursor_pointer()
+                                .hover(|style| style.border_color(palette.accent))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.apply_action(
                                         SettingsAction::BindingRecordRequested(action),
                                         window,
                                         cx,
                                     );
-                                })),
+                                }))
+                                .child(if recording { "Listening…" } else { "Record" }),
                         ),
-                );
+                    ),
+            );
         }
 
-        pane.into_any_element()
+        rows.into_any_element()
     }
 
     fn file_search(&self, palette: Palette, cx: &mut Context<'_, Self>) -> AnyElement {
@@ -996,6 +990,13 @@ impl Render for SettingsView {
     }
 }
 
+fn dropdown(id: &'static str, state: &Entity<SelectState<SearchableVec<String>>>) -> AnyElement {
+    div()
+        .id(id)
+        .test_support()
+        .child(Select::new(state).w(px(240.)).text_right())
+        .into_any_element()
+}
 fn setting_row(
     title: &'static str,
     description: &'static str,
@@ -1013,6 +1014,7 @@ fn setting_row(
             div()
                 .flex()
                 .flex_col()
+                .flex_1()
                 .gap_1()
                 .child(div().text_sm().child(title))
                 .child(div().text_xs().text_color(palette.muted).child(description)),
@@ -1029,7 +1031,7 @@ fn divider(palette: Palette) -> AnyElement {
         .into_any_element()
 }
 
-fn material_icon(bytes: &[u8], color: Hsla, size: f32) -> AnyElement {
+pub(crate) fn material_icon(bytes: &[u8], color: Hsla, size: f32) -> AnyElement {
     Icon::empty()
         .data(bytes)
         .size(px(size))

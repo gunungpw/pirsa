@@ -11,7 +11,7 @@ pub mod search_scope;
 pub mod settings;
 pub mod util;
 
-pub use config::{ConfigError, WindowMemory};
+pub use config::ConfigError;
 pub use keybind::{BindingAction, KeyChord};
 pub use search_scope::{DriveDetails, DriveInfo, DriveKind, DriveMode, IndexStatus, SearchScope};
 pub use settings::{FontChoice, Settings, ThemeChoice};

@@ -5,10 +5,10 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, TestAppContext, px, size};
 
 use pirsa::app::{AppAction, Launcher, LauncherMode};
-use pirsa::gpui::{LauncherView, init};
 use pirsa_calc::{CalcKind, CalcResult};
 use pirsa_config::settings::Settings;
 use pirsa_core::{AppEntry, LaunchTarget, ResultRow};
+use pirsa_gpui::{LauncherView, init};
 
 fn launcher_with_apps() -> Launcher {
     let mut launcher = Launcher::empty(Settings::default());
@@ -28,6 +28,20 @@ fn launcher_with_apps() -> Launcher {
     launcher
 }
 
+fn launcher_with_many_apps(count: usize) -> Launcher {
+    let mut launcher = Launcher::empty(Settings::default());
+    launcher.apps = (0..count)
+        .map(|index| {
+            AppEntry::new(
+                format!("Application {index}"),
+                "Start Menu".to_owned(),
+                LaunchTarget::Shell(format!("test:app{index}")),
+            )
+        })
+        .collect();
+    launcher.rows = (0..count).map(ResultRow::App).collect();
+    launcher
+}
 fn calc_result() -> CalcResult {
     CalcResult {
         kind: CalcKind::Math,
@@ -272,6 +286,116 @@ fn highlighted_expression_spans_render(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.try_find("calc-result").is_some());
         assert!(window.try_find("calc-tag-Expression").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn footer_has_settings_and_quit_icons(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let (handle, _view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher_with_apps(), window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+
+        assert!(window.try_find("footer-primary").is_some());
+        assert!(window.try_find("footer-hide").is_some());
+        assert!(window.try_find("footer-calc").is_some());
+        assert!(window.try_find("footer-settings").is_some());
+        assert!(window.try_find("footer-quit").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn footer_settings_icon_requests_settings(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let (handle, view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher_with_apps(), window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("footer-settings", cx);
+        assert!(view.read(cx).launcher.settings_opening);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn footer_calc_button_toggles_calculator(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let (handle, view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher_with_apps(), window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("footer-calc", cx);
+        assert_eq!(view.read(cx).launcher.mode, LauncherMode::Calculator);
+
+        window.render_frame(cx);
+        window.click("footer-calc", cx);
+        assert_eq!(view.read(cx).launcher.mode, LauncherMode::Search);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn footer_stays_visible_with_a_long_result_list(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let (handle, _view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher_with_many_apps(24), window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+
+        let footer = window
+            .try_find("footer-primary")
+            .expect("footer is rendered");
+        let bounds = footer.bounds();
+        assert!(
+            bounds.bottom() <= px(480.),
+            "footer should stay inside the window, got {bounds:?}"
+        );
+        assert!(bounds.top() >= px(0.), "footer should be below the top");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn arrow_keys_scroll_the_selected_row_into_view(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let (handle, view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher_with_many_apps(24), window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let focus = view.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+
+        for _ in 0..20 {
+            window.press("down", cx);
+            window.render_frame(cx);
+        }
+
+        assert_eq!(view.read(cx).launcher.selected, 20);
+
+        let row = window.try_find("result-20").expect("selected row");
+        assert!(
+            row.visible(),
+            "selected row should be scrolled into view, bounds: {:?}",
+            row.bounds()
+        );
     })
     .unwrap();
 }

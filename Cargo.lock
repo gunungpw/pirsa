@@ -5599,10 +5599,9 @@ dependencies = [
 
 [[package]]
 name = "pirsa"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "anyhow",
- "gpui-kit",
  "pirsa-activation",
  "pirsa-calc",
  "pirsa-config",
@@ -5611,14 +5610,12 @@ dependencies = [
  "pirsa-platform",
  "pirsa-rank",
  "pirsa-store",
- "raw-window-handle",
  "tokio",
- "winresource",
 ]
 
 [[package]]
 name = "pirsa-activation"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "pirsa-config",
  "pirsa-core",
@@ -5628,14 +5625,14 @@ dependencies = [
 
 [[package]]
 name = "pirsa-calc"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "numbat",
 ]
 
 [[package]]
 name = "pirsa-config"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "fs2",
  "toml 1.2.3+spec-1.1.0",
@@ -5643,7 +5640,7 @@ dependencies = [
 
 [[package]]
 name = "pirsa-core"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "nucleo-matcher",
  "pirsa-config",
@@ -5652,7 +5649,7 @@ dependencies = [
 
 [[package]]
 name = "pirsa-fs"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "ignore",
  "notify 8.2.2",
@@ -5663,8 +5660,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "pirsa-gpui"
+version = "0.19.3"
+dependencies = [
+ "gpui-kit",
+ "pirsa",
+ "pirsa-activation",
+ "pirsa-calc",
+ "pirsa-config",
+ "pirsa-core",
+ "pirsa-platform",
+ "raw-window-handle",
+ "tokio",
+ "winresource",
+]
+
+[[package]]
 name = "pirsa-index"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "anyhow",
  "nucleo-matcher",
@@ -5681,7 +5694,7 @@ dependencies = [
 
 [[package]]
 name = "pirsa-platform"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "fontdb 0.23.0",
  "pirsa-activation",
@@ -5693,7 +5706,7 @@ dependencies = [
 
 [[package]]
 name = "pirsa-rank"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "pirsa-config",
  "serde",
@@ -5701,7 +5714,7 @@ dependencies = [
 
 [[package]]
 name = "pirsa-store"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "anyhow",
  "bincode",

@@ -325,15 +325,11 @@ fn virtual_key(key: &str) -> Option<u32> {
         value if value.len() == 1 && value.as_bytes()[0].is_ascii_lowercase() => {
             Some(0x41 + u32::from(value.as_bytes()[0] - b'a'))
         }
-        value
-            if value.starts_with('f')
-                && value[1..].chars().all(|c| c.is_ascii_digit())
-                && value[1..]
-                    .parse::<u32>()
-                    .is_ok_and(|n| (1..=24).contains(&n)) =>
-        {
-            Some(0x70 + value[1..].parse::<u32>().unwrap() - 1)
-        }
+        value if value.starts_with('f') => value[1..]
+            .parse::<u32>()
+            .ok()
+            .filter(|n| (1..=24).contains(n))
+            .map(|n| 0x70 + n - 1),
         _ => None,
     }
 }

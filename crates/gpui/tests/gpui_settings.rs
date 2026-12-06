@@ -5,9 +5,9 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, TestAppContext, px, size};
 
 use pirsa::app::{Launcher, SettingsAction, SettingsCategory};
-use pirsa::gpui::{SettingsView, init};
 use pirsa_config::keybind::{BindingAction, KeyChord};
 use pirsa_config::settings::{Settings, ThemeChoice};
+use pirsa_gpui::{SettingsView, init};
 
 fn settings_view(
     cx: &mut TestAppContext,
@@ -189,6 +189,56 @@ fn close_action_clears_recording(cx: &mut TestAppContext) {
             view.apply_action(SettingsAction::Close, window, cx);
             assert!(view.launcher.recording.is_none());
         });
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn appearance_dropdowns_align_right(cx: &mut TestAppContext) {
+    cx.update(init);
+    let (handle, _view) = settings_view(cx);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+
+        for id in [
+            "theme-select",
+            "font-select",
+            "app-name-font-select",
+            "category-font-select",
+        ] {
+            let select = window
+                .try_find(id)
+                .unwrap_or_else(|| panic!("{id} is rendered"));
+            let bounds = select.bounds();
+            assert!(
+                bounds.origin.x > px(390.),
+                "{id} should be on the right half, got {bounds:?}"
+            );
+            assert!(
+                bounds.right() >= px(700.),
+                "{id} should touch the right edge, got {bounds:?}"
+            );
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn keybinding_rows_put_controls_on_the_right(cx: &mut TestAppContext) {
+    cx.update(init);
+    let (handle, _view) = settings_view(cx);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("category-Keybindings", cx);
+        window.render_frame(cx);
+
+        let record = window.try_find("record-Settings").expect("record button");
+        assert!(
+            record.bounds().origin.x > px(390.),
+            "record button should be on the right half, got {:?}",
+            record.bounds()
+        );
     })
     .unwrap();
 }

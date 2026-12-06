@@ -5,15 +5,17 @@ members = [
     "crates/config",
     "crates/core",
     "crates/fs",
+    "crates/gpui",
     "crates/index",
     "crates/platform",
     "crates/rank",
     "crates/store",
 ]
+default-members = [".", "crates/gpui"]
 resolver = "3"
 
 [workspace.package]
-version = "0.19.2"
+version = "0.19.3"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -97,10 +99,6 @@ repository.workspace = true
 name = "pirsa"
 path = "src/lib.rs"
 
-[[bin]]
-name = "pirsa"
-path = "src/main.rs"
-
 [dependencies]
 anyhow.workspace = true
 pirsa-activation.workspace = true
@@ -111,19 +109,20 @@ pirsa-index.workspace = true
 pirsa-platform.workspace = true
 pirsa-rank.workspace = true
 pirsa-store.workspace = true
-gpui-kit.workspace = true
-raw-window-handle.workspace = true
 tokio.workspace = true
 
-[dev-dependencies]
-gpui-kit = { version = "=0.12.0", features = ["test-support"] }
+# Faster iteration: line tables only for workspace code, no debug info for
+# dependencies (symbols are still kept, so backtraces resolve function names).
+[profile.dev]
+debug = "line-tables-only"
+incremental = true
 
-[build-dependencies]
-winresource = "0.1"
+[profile.dev.package."*"]
+debug = false
 
 [profile.release]
 lto = "thin"
-codegen-units = 1
+codegen-units = 16
 panic = "abort"
 strip = true
 

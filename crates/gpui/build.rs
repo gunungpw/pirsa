@@ -1,10 +1,10 @@
 ﻿fn main() {
-    println!("cargo:rerun-if-changed=assets/icon.ico");
+    println!("cargo:rerun-if-changed=../../assets/icon.ico");
 
     #[cfg(windows)]
     {
         let mut resources = winresource::WindowsResource::new();
-        resources.set_icon("assets/icon.ico");
+        resources.set_icon("../../assets/icon.ico");
         resources.set("ProductName", "Pirsa");
         resources.set("FileDescription", "Pirsa");
         resources.set("CompanyName", "Pirsa contributors");

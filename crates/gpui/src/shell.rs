@@ -7,7 +7,7 @@ use gpui_kit::base::Root;
 use gpui_kit::*;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use crate::app::{Launcher, Task};
+use pirsa::app::{Launcher, Task};
 use pirsa_config::settings::Settings;
 
 use super::{LauncherView, SettingsView, init};
@@ -86,11 +86,16 @@ impl Shell {
             nudger::hide(hwnd);
         }
 
+        // Process hotkeys and queued window commands on the main thread. The
+        // launcher can be hidden and therefore render no frames, so this is a
+        // timer rather than a frame callback. App launches run on the Tokio
+        // runtime, so this never re-enters the App borrow during ShellExecuteW.
         cx.spawn(async move |shell, cx| {
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(40))
                     .await;
+
                 shell
                     .update(cx, |shell, cx| {
                         shell.drain_commands(cx);
@@ -142,6 +147,9 @@ impl Shell {
     fn toggle(&mut self, cx: &mut Context<'_, Self>) {
         let visible = self.launcher_hwnd != 0 && nudger::is_visible(self.launcher_hwnd);
         let foreground = self.launcher_hwnd != 0 && nudger::is_foreground(self.launcher_hwnd);
+        pirsa_config::util::log(format!(
+            "toggle: visible={visible}, foreground={foreground}"
+        ));
 
         if visible && foreground {
             self.hide(cx);
@@ -266,8 +274,12 @@ fn window_hwnd_raw(window: &Window) -> Option<isize> {
     }
 }
 
-fn launcher_options(visible: bool, cx: &App) -> WindowOptions {
-    window_options(780.0, 480.0, visible, false, cx)
+fn launcher_options(_visible: bool, cx: &App) -> WindowOptions {
+    // Always create the window as visible so GPUI applies `window_bounds`.
+    // With `show: false` the bounds are skipped and Win32 keeps GPUI's
+    // default size (1440x753 here); `Shell::attach` hides it via the native
+    // hwnd when the launcher should start in the background.
+    window_options(780.0, 480.0, true, false, cx)
 }
 
 fn settings_options(cx: &App) -> WindowOptions {

@@ -97,7 +97,7 @@ pub struct UsageRow {
     pub launches: u32,
 }
 
-pub const MAX_RESULTS: usize = 12;
+pub const MAX_RESULTS: usize = 24;
 const SCOPE_RESTART_NOTICE: &str = "Restart Pirsa to apply file-index scope changes.";
 /// Number of rows in the Settings → Maintenance most-used list.
 const SETTINGS_USAGE_LIMIT: usize = 10;
@@ -215,6 +215,7 @@ pub enum AppAction {
     Hide,
     ActivateSelected,
     OpenCalculator,
+    ToggleCalculator,
     Refresh,
     DragWindow,
 }
@@ -429,6 +430,17 @@ pub enum Message {
     },
     /// Result of the native folder picker.
     FolderPicked(Option<PathBuf>),
+    /// Result of launching an app off the UI thread.
+    LaunchComplete {
+        key: String,
+        name: String,
+        result: Result<(), String>,
+    },
+    /// Result of opening a file or folder off the UI thread.
+    OpenPathComplete {
+        path: PathBuf,
+        result: Result<(), String>,
+    },
     /// Periodic refresh while the file index is building.
     IndexTick,
     /// Indexed display paths for the usage list.
@@ -634,6 +646,35 @@ impl Launcher {
                 }
                 None => Task::none(),
             },
+            Message::LaunchComplete { key, name, result } => match result {
+                Ok(()) => {
+                    // Remember the launch before hiding so the next visit
+                    // already shows this app near the top of the list.
+                    if let Some(index) = &self.file_index {
+                        index.record_launch(pirsa_rank::ids::app_item_id(&key));
+                    }
+                    self.hide()
+                }
+                Err(error) => {
+                    self.error = Some(format!("Could not launch {name}: {error}"));
+                    util::log(format!("launch failed for {name}: {error}"));
+                    Task::none()
+                }
+            },
+            Message::OpenPathComplete { path, result } => match result {
+                Ok(()) => self.hide(),
+                Err(error) => {
+                    let name = path.file_name().map_or_else(
+                        || path.display().to_string(),
+                        |name| name.to_string_lossy().into_owned(),
+                    );
+
+                    self.error = Some(format!("Could not open {name}: {error}"));
+                    util::log(format!("open failed for {}: {error}", path.display()));
+
+                    Task::none()
+                }
+            },
             Message::IndexTick => {
                 self.index_status = self
                     .file_index
@@ -701,6 +742,7 @@ impl Launcher {
             AppAction::Hide => self.hide(),
             AppAction::ActivateSelected => self.activate_selected(),
             AppAction::OpenCalculator => self.open_calculator(),
+            AppAction::ToggleCalculator => self.toggle_calculator(),
             AppAction::Refresh => {
                 let scan = self.rescan();
                 let index = self.rebuild_index();
@@ -1335,24 +1377,16 @@ impl Launcher {
             return Task::none();
         };
 
+        // Launch off the UI thread. ShellExecuteW runs a nested Windows message
+        // loop; calling it inside a GPUI event handler lets GPUI's own tasks
+        // (such as the input cursor blink) re-borrow the App and panic.
+        let app = app.clone();
+        let key = key.to_owned();
         let name = app.name().to_owned();
 
-        match platform::launch(app) {
-            Ok(()) => {
-                // Remember the launch before hiding so the next visit already
-                // shows this app near the top of the list. The index updates
-                // the shared map immediately and persists the row in redb.
-                if let Some(index) = &self.file_index {
-                    index.record_launch(pirsa_rank::ids::app_item_id(key));
-                }
-                self.hide()
-            }
-            Err(error) => {
-                self.error = Some(format!("Could not launch {name}: {error}"));
-                util::log(format!("launch failed for {name}: {error}"));
-                Task::none()
-            }
-        }
+        Task::perform(async move { platform::launch(&app) }, move |result| {
+            Message::LaunchComplete { key, name, result }
+        })
     }
 
     fn activate_selected(&mut self) -> Task<Message> {
@@ -1408,23 +1442,18 @@ impl Launcher {
             index.record_launch(file.usage_key().to_owned());
         }
 
-        self.open_path(path)
+        Self::open_path(path)
     }
 
-    fn open_path(&mut self, path: &std::path::Path) -> Task<Message> {
-        if let Err(error) = platform::open_path(path) {
-            let name = path.file_name().map_or_else(
-                || path.display().to_string(),
-                |name| name.to_string_lossy().into_owned(),
-            );
+    fn open_path(path: &std::path::Path) -> Task<Message> {
+        // ShellExecuteW runs a nested Windows message loop, so run it off the
+        // UI thread just like app launches.
+        let path = path.to_path_buf();
+        let open = path.clone();
 
-            self.error = Some(format!("Could not open {name}: {error}"));
-            util::log(format!("open failed for {}: {error}", path.display()));
-
-            return Task::none();
-        }
-
-        self.hide()
+        Task::perform(async move { platform::open_path(&open) }, move |result| {
+            Message::OpenPathComplete { path, result }
+        })
     }
 
     fn copy_calc(&mut self) -> Task<Message> {
