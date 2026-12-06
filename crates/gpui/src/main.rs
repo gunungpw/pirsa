@@ -47,6 +47,9 @@ fn main() {
         settings
             .binding(pirsa_config::BindingAction::Calculator)
             .cloned(),
+        settings
+            .binding(pirsa_config::BindingAction::FileSearch)
+            .cloned(),
     );
     let show_on_start =
         std::env::args().any(|argument| argument == "--show") || !hotkey.available();

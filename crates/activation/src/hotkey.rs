@@ -33,10 +33,11 @@ use pirsa_config::keybind::KeyChord;
 use pirsa_config::util::log;
 use pirsa_core::HotkeyStatus;
 
-use crate::{request_calculator, request_toggle};
+use crate::{request_calculator, request_files, request_toggle};
 
 const TOGGLE_HOTKEY_ID: i32 = 0x4C55;
 const CALCULATOR_HOTKEY_ID: i32 = 0x4C56;
+const FILES_HOTKEY_ID: i32 = 0x4C57;
 const CHANGE_HOTKEY_MESSAGE: u32 = WM_APP + 1;
 const CHANGE_TIMEOUT: Duration = Duration::from_millis(1_500);
 
@@ -50,6 +51,7 @@ static PENDING: Mutex<Option<(BindingAction, KeyChord, oneshot::Sender<HotkeySta
 pub struct GlobalBindings {
     pub toggle: KeyChord,
     pub calculator: Option<KeyChord>,
+    pub files: Option<KeyChord>,
 }
 
 pub fn status() -> HotkeyStatus {
@@ -133,7 +135,7 @@ fn hotkey_thread(initial: GlobalBindings, sender: mpsc::Sender<HotkeyStatus>) {
     THREAD_ID.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
 
     let mut bindings = initial.clone();
-    let (toggle_ok, calculator_ok) = register_all(&bindings);
+    let (toggle_ok, calculator_ok, files_ok) = register_all(&bindings);
     let status = if toggle_ok {
         HotkeyStatus::Ready
     } else {
@@ -146,6 +148,9 @@ fn hotkey_thread(initial: GlobalBindings, sender: mpsc::Sender<HotkeyStatus>) {
     };
     if !calculator_ok {
         log("the calculator hotkey could not be registered");
+    }
+    if !files_ok {
+        log("the file-search hotkey could not be registered");
     }
 
     STATUS.store(status as u8, Ordering::Relaxed);
@@ -169,6 +174,7 @@ fn hotkey_thread(initial: GlobalBindings, sender: mpsc::Sender<HotkeyStatus>) {
                 match message.wParam.0 as i32 {
                     TOGGLE_HOTKEY_ID => request_toggle(),
                     CALCULATOR_HOTKEY_ID => request_calculator(),
+                    FILES_HOTKEY_ID => request_files(),
                     _ => {}
                 }
             } else if message.message == CHANGE_HOTKEY_MESSAGE {
@@ -196,20 +202,25 @@ fn hotkey_thread(initial: GlobalBindings, sender: mpsc::Sender<HotkeyStatus>) {
     THREAD_ID.store(0, Ordering::Relaxed);
 }
 
-fn register_all(bindings: &GlobalBindings) -> (bool, bool) {
+fn register_all(bindings: &GlobalBindings) -> (bool, bool, bool) {
     let toggle = register(&bindings.toggle, TOGGLE_HOTKEY_ID);
     let calculator = bindings
         .calculator
         .as_ref()
         .is_some_and(|chord| register(chord, CALCULATOR_HOTKEY_ID));
+    let files = bindings
+        .files
+        .as_ref()
+        .is_some_and(|chord| register(chord, FILES_HOTKEY_ID));
 
-    (toggle, calculator)
+    (toggle, calculator, files)
 }
 
 fn unregister_all() {
     unsafe {
         let _ = UnregisterHotKey(None, TOGGLE_HOTKEY_ID);
         let _ = UnregisterHotKey(None, CALCULATOR_HOTKEY_ID);
+        let _ = UnregisterHotKey(None, FILES_HOTKEY_ID);
     }
 }
 
@@ -217,6 +228,7 @@ fn change(bindings: &mut GlobalBindings, action: BindingAction, next: KeyChord) 
     let target = match action {
         BindingAction::ToggleLauncher => Some(&bindings.toggle),
         BindingAction::Calculator => bindings.calculator.as_ref(),
+        BindingAction::FileSearch => bindings.files.as_ref(),
         _ => None,
     };
 
@@ -230,16 +242,18 @@ fn change(bindings: &mut GlobalBindings, action: BindingAction, next: KeyChord) 
     match action {
         BindingAction::ToggleLauncher => bindings.toggle = next.clone(),
         BindingAction::Calculator => bindings.calculator = Some(next.clone()),
+        BindingAction::FileSearch => bindings.files = Some(next.clone()),
         _ => {
             let _ = register_all(bindings);
             return HotkeyStatus::Unavailable;
         }
     }
 
-    let (toggle_ok, calculator_ok) = register_all(bindings);
+    let (toggle_ok, calculator_ok, files_ok) = register_all(bindings);
     let ready = match action {
         BindingAction::ToggleLauncher => toggle_ok,
         BindingAction::Calculator => calculator_ok,
+        BindingAction::FileSearch => files_ok,
         _ => false,
     };
 

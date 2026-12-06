@@ -7,6 +7,7 @@ use tokio::sync::Notify;
 
 static TOGGLE_REQUESTED: AtomicBool = AtomicBool::new(false);
 static CALC_REQUESTED: AtomicBool = AtomicBool::new(false);
+static FILES_REQUESTED: AtomicBool = AtomicBool::new(false);
 static SHOW_REQUESTED: AtomicBool = AtomicBool::new(false);
 static SETTINGS_REQUESTED: AtomicBool = AtomicBool::new(false);
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -19,6 +20,7 @@ pub struct Requests {
     pub show: bool,
     pub toggle: bool,
     pub calculator: bool,
+    pub files: bool,
     pub settings: bool,
     pub quit: bool,
 }
@@ -35,6 +37,11 @@ pub fn request_toggle() {
 
 pub fn request_calculator() {
     CALC_REQUESTED.store(true, Ordering::SeqCst);
+    signal();
+}
+
+pub fn request_files() {
+    FILES_REQUESTED.store(true, Ordering::SeqCst);
     signal();
 }
 
@@ -60,6 +67,7 @@ pub fn take_requests() -> Requests {
         show: SHOW_REQUESTED.swap(false, Ordering::SeqCst),
         toggle: TOGGLE_REQUESTED.swap(false, Ordering::SeqCst),
         calculator: CALC_REQUESTED.swap(false, Ordering::SeqCst),
+        files: FILES_REQUESTED.swap(false, Ordering::SeqCst),
         settings: SETTINGS_REQUESTED.swap(false, Ordering::SeqCst),
         quit: QUIT_REQUESTED.swap(false, Ordering::SeqCst),
     }

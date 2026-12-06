@@ -138,6 +138,97 @@ impl FileEntry {
     }
 }
 
+/// The broad category used by the file-search filters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileCategory {
+    Folder,
+    Document,
+    Image,
+    Code,
+    Other,
+}
+
+impl FileEntry {
+    fn extension(&self) -> Option<String> {
+        self.path
+            .extension()
+            .and_then(std::ffi::OsStr::to_str)
+            .map(str::to_ascii_lowercase)
+    }
+
+    /// The filter bucket this entry belongs to.
+    #[must_use]
+    pub fn category(&self) -> FileCategory {
+        if self.is_dir {
+            return FileCategory::Folder;
+        }
+
+        let Some(extension) = self.extension() else {
+            return FileCategory::Other;
+        };
+
+        match extension.as_str() {
+            "pdf" | "doc" | "docx" | "odt" | "rtf" | "txt" | "md" | "markdown" | "log" | "csv"
+            | "xls" | "xlsx" | "ppt" | "pptx" => FileCategory::Document,
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "tif" | "tiff"
+            | "heic" | "avif" => FileCategory::Image,
+            "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "go" | "java" | "c" | "h" | "cpp"
+            | "hpp" | "cc" | "hh" | "cs" | "rb" | "php" | "sh" | "bash" | "ps1" | "bat" | "cmd"
+            | "json" | "jsonc" | "toml" | "yaml" | "yml" | "xml" | "html" | "htm" | "css"
+            | "scss" | "sass" | "less" | "sql" | "kt" | "kts" | "swift" | "lua" | "r" | "dart"
+            | "vue" | "svelte" => FileCategory::Code,
+            _ => FileCategory::Other,
+        }
+    }
+
+    /// A short human-readable type for the file list.
+    #[must_use]
+    pub fn kind_label(&self) -> &'static str {
+        if self.is_dir {
+            return "Folder";
+        }
+
+        let Some(extension) = self.extension() else {
+            return "File";
+        };
+
+        match extension.as_str() {
+            "pdf" => "PDF Document",
+            "doc" | "docx" => "Word Document",
+            "xls" | "xlsx" | "csv" => "Spreadsheet",
+            "ppt" | "pptx" => "Presentation",
+            "txt" | "log" => "Text File",
+            "md" | "markdown" => "Markdown",
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "tif" | "tiff"
+            | "heic" | "avif" => "Image",
+            "mp4" | "mkv" | "avi" | "mov" | "webm" => "Video",
+            "mp3" | "wav" | "flac" | "ogg" | "m4a" => "Audio",
+            "zip" | "7z" | "rar" | "tar" | "gz" | "bz2" | "xz" => "Archive",
+            "json" | "jsonc" => "JSON File",
+            "toml" => "TOML File",
+            "yaml" | "yml" => "YAML File",
+            "xml" => "XML File",
+            "html" | "htm" => "HTML File",
+            "css" | "scss" | "sass" | "less" => "Stylesheet",
+            "rs" => "Rust Source",
+            "ts" | "tsx" => "TypeScript",
+            "js" | "jsx" => "JavaScript",
+            "py" => "Python",
+            "go" => "Go Source",
+            "java" | "kt" | "kts" => "Java Source",
+            "c" | "h" => "C Source",
+            "cpp" | "hpp" | "cc" | "hh" => "C++ Source",
+            "cs" => "C# Source",
+            "rb" => "Ruby",
+            "php" => "PHP",
+            "sh" | "bash" => "Shell Script",
+            "ps1" => "PowerShell Script",
+            "bat" | "cmd" => "Batch File",
+            "exe" => "Application",
+            _ => "File",
+        }
+    }
+}
 /// Result of an application scan (Start Menu plus `shell:AppsFolder`).
 #[derive(Debug, Default, Clone)]
 pub struct ScanResult {
@@ -158,5 +249,34 @@ impl HotkeyStatus {
     #[must_use]
     pub fn available(self) -> bool {
         self == Self::Ready
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn file(name: &str, is_dir: bool) -> FileEntry {
+        FileEntry::new(
+            PathBuf::from(format!(r"C:\work\{name}")),
+            name.to_owned(),
+            is_dir,
+            0,
+            0,
+            name.to_owned(),
+        )
+    }
+
+    #[test]
+    fn file_categories_and_labels() {
+        assert_eq!(file("Projects", true).category(), FileCategory::Folder);
+        assert_eq!(file("report.pdf", false).category(), FileCategory::Document);
+        assert_eq!(file("shot.png", false).category(), FileCategory::Image);
+        assert_eq!(file("main.rs", false).category(), FileCategory::Code);
+        assert_eq!(file("data.bin", false).category(), FileCategory::Other);
+        assert_eq!(file("report.pdf", false).kind_label(), "PDF Document");
+        assert_eq!(file("main.rs", false).kind_label(), "Rust Source");
+        assert_eq!(file("Projects", true).kind_label(), "Folder");
     }
 }

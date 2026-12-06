@@ -14,12 +14,16 @@ use pirsa_core::HotkeyStatus;
 
 pub use hotkey::status as hotkey_status;
 pub use requests::{
-    Requests, request_calculator, request_quit, request_settings, request_show, request_toggle,
-    subscribe, take_requests,
+    Requests, request_calculator, request_files, request_quit, request_settings, request_show,
+    request_toggle, subscribe, take_requests,
 };
 
 /// Claims the single instance and starts the tray and global hotkeys.
-pub fn start(toggle: KeyChord, calculator: Option<KeyChord>) -> HotkeyStatus {
+pub fn start(
+    toggle: KeyChord,
+    calculator: Option<KeyChord>,
+    files: Option<KeyChord>,
+) -> HotkeyStatus {
     if !instance::claim() {
         instance::signal_existing();
         std::process::exit(0);
@@ -34,6 +38,7 @@ pub fn start(toggle: KeyChord, calculator: Option<KeyChord>) -> HotkeyStatus {
     let status = hotkey::start(hotkey::GlobalBindings {
         toggle: toggle.clone(),
         calculator,
+        files,
     });
     tray::set_tooltip(&format!("Pirsa — {}", toggle.label()));
 

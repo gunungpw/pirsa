@@ -13,7 +13,7 @@ use gpui_kit::component::kbd::Kbd;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use pirsa::app::{AppAction, Effect, Launcher, LauncherMode, Message, Task};
+use pirsa::app::{AppAction, Effect, FileFilter, Launcher, LauncherMode, Message, Task};
 use pirsa_calc::CalcSpanKind;
 use pirsa_config::settings::{FontChoice, Settings, ThemeChoice};
 use pirsa_config::{BindingAction, KeyChord};
@@ -27,6 +27,8 @@ const ICON_CLOSE: &[u8] = include_bytes!("../../../assets/material/close.svg");
 
 const RESULT_ROW_HEIGHT: f32 = 32.0;
 const RESULT_ROW_GAP: f32 = 1.0;
+const FILE_NAME_WIDTH: f32 = 260.0;
+const FILE_TYPE_WIDTH: f32 = 110.0;
 
 /// Runtime for the app's async tasks (debounce, scans, hotkeys).
 ///
@@ -249,7 +251,9 @@ actions!(
         Hide,
         OpenSettings,
         Quit,
-        Refresh
+        Refresh,
+        ToggleFiles,
+        RevealSelected
     ]
 );
 
@@ -270,7 +274,48 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-,", OpenSettings, None),
         KeyBinding::new("ctrl-q", Quit, None),
         KeyBinding::new("f5", Refresh, None),
+        KeyBinding::new("alt-l", ToggleFiles, None),
+        KeyBinding::new("ctrl-enter", RevealSelected, None),
     ]);
+}
+
+fn gpui_keystroke(chord: &KeyChord) -> String {
+    let mut parts = Vec::new();
+
+    if chord.ctrl {
+        parts.push("ctrl".to_owned());
+    }
+    if chord.alt {
+        parts.push("alt".to_owned());
+    }
+    if chord.shift {
+        parts.push("shift".to_owned());
+    }
+    if chord.logo {
+        parts.push("win".to_owned());
+    }
+
+    let key = chord.key.to_ascii_lowercase();
+    parts.push(if key == "esc" {
+        "escape".to_owned()
+    } else {
+        key
+    });
+    parts.join("-")
+}
+
+/// Binds the configured launcher-local keys on top of the defaults.
+pub(crate) fn bind_configured_keys(settings: &Settings, cx: &mut App) {
+    let Some(chord) = settings.binding(BindingAction::FileSearch) else {
+        return;
+    };
+
+    let keystroke = gpui_keystroke(chord);
+
+    match KeyBinding::load(&keystroke, Box::new(ToggleFiles), None, false, None, cx) {
+        Ok(binding) => cx.bind_keys([binding]),
+        Err(error) => pirsa_config::util::log(format!("could not bind {keystroke}: {error}")),
+    }
 }
 
 #[allow(missing_debug_implementations)]
@@ -350,6 +395,10 @@ impl LauncherView {
         cx.notify();
     }
 
+    pub fn open_files(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.apply_action(AppAction::OpenFiles, window, cx);
+    }
+
     pub fn open_calculator(&mut self, cx: &mut Context<'_, Self>) {
         let task = self.launcher.update(Message::Ui(AppAction::OpenCalculator));
 
@@ -399,7 +448,7 @@ impl LauncherView {
     /// Rows have a fixed height, so the target offset can be computed without
     /// reading child layout.
     fn scroll_selected_into_view(&self) {
-        if self.launcher.mode != LauncherMode::Search {
+        if self.launcher.mode == LauncherMode::Calculator {
             return;
         }
 
@@ -575,6 +624,59 @@ impl LauncherView {
         }
     }
 
+    fn file_filter_bar(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let palette = Self::palette(cx);
+        let mut bar = div().flex().items_center().gap_2();
+
+        for filter in FileFilter::ALL {
+            let filter = *filter;
+            let selected = self.launcher.file_filter == filter;
+
+            bar = bar.child(
+                div()
+                    .id(format!("file-filter-{}", filter.label()))
+                    .test_support()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(if selected {
+                        palette.border
+                    } else {
+                        palette.secondary
+                    })
+                    .text_color(if selected {
+                        palette.foreground
+                    } else {
+                        palette.muted
+                    })
+                    .cursor_pointer()
+                    .hover(|style| style.bg(palette.border))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.apply_action(AppAction::FileFilterChanged(filter), window, cx);
+                    }))
+                    .child(filter.label()),
+            );
+        }
+
+        bar.into_any_element()
+    }
+
+    fn file_columns(cx: &App) -> AnyElement {
+        let palette = Self::palette(cx);
+
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_2()
+            .py_1()
+            .text_xs()
+            .text_color(palette.muted)
+            .child(div().w(px(FILE_NAME_WIDTH)).flex_shrink_0().child("Name"))
+            .child(div().flex_1().child("Path"))
+            .child(div().w(px(FILE_TYPE_WIDTH)).flex_shrink_0().child("Type"))
+            .into_any_element()
+    }
     fn body(&self, window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
         if self.launcher.mode == LauncherMode::Calculator {
             return self.calculator_body(window, cx);
@@ -628,7 +730,24 @@ impl LauncherView {
 
     fn empty_state(&self, cx: &App) -> AnyElement {
         let palette = Self::palette(cx);
-        let (title, subtitle) = if self.launcher.indexing {
+        let (title, subtitle) = if self.launcher.mode == LauncherMode::Files {
+            if self.launcher.indexing && self.launcher.files.is_empty() {
+                (
+                    "Indexing files…".to_owned(),
+                    "Results will appear in a moment.".to_owned(),
+                )
+            } else if self.launcher.query.trim().is_empty() {
+                (
+                    "Search files and folders".to_owned(),
+                    "Type a name to search your indexed files.".to_owned(),
+                )
+            } else {
+                (
+                    format!("No files match “{}”", self.launcher.query.trim()),
+                    "Try a different name or filter.".to_owned(),
+                )
+            }
+        } else if self.launcher.indexing {
             (
                 "Indexing Start Menu…".to_owned(),
                 "Apps will appear in a moment.".to_owned(),
@@ -774,26 +893,118 @@ impl LauncherView {
 
     fn footer(&self, mode: LauncherMode, cx: &mut Context<'_, Self>) -> AnyElement {
         let palette = Self::palette(cx);
-        let primary = if mode == LauncherMode::Calculator {
-            "Copy Answer"
-        } else {
-            "Open Application"
-        };
-        let calc = if mode == LauncherMode::Calculator {
-            "Search"
-        } else {
-            "Calc"
-        };
-
-        let primary_action = if mode == LauncherMode::Calculator {
-            AppAction::CopyCalc
-        } else {
-            AppAction::ActivateSelected
-        };
         let settings = &self.launcher.settings;
         let calc_shortcut = settings
             .binding(BindingAction::Calculator)
             .map(KeyChord::label);
+        let file_shortcut = settings
+            .binding(BindingAction::FileSearch)
+            .map(KeyChord::label);
+
+        let mut actions = div().flex().items_center().gap_3();
+
+        match mode {
+            LauncherMode::Files => {
+                actions = actions
+                    .child(footer_hint(
+                        "footer-primary",
+                        "Open",
+                        palette.foreground,
+                        Some("Enter".to_owned()),
+                        palette,
+                        AppAction::ActivateSelected,
+                        cx,
+                    ))
+                    .child(footer_hint(
+                        "footer-reveal",
+                        "Reveal",
+                        palette.muted,
+                        Some("Ctrl+Enter".to_owned()),
+                        palette,
+                        AppAction::RevealSelected,
+                        cx,
+                    ))
+                    .child(footer_hint(
+                        "footer-files",
+                        "Apps",
+                        palette.muted,
+                        file_shortcut,
+                        palette,
+                        AppAction::ToggleFiles,
+                        cx,
+                    ));
+            }
+            LauncherMode::Calculator => {
+                actions = actions
+                    .child(footer_hint(
+                        "footer-primary",
+                        "Copy Answer",
+                        palette.foreground,
+                        Some("Enter".to_owned()),
+                        palette,
+                        AppAction::CopyCalc,
+                        cx,
+                    ))
+                    .child(footer_hint(
+                        "footer-hide",
+                        "Hide",
+                        palette.muted,
+                        Some("Esc".to_owned()),
+                        palette,
+                        AppAction::Hide,
+                        cx,
+                    ))
+                    .child(footer_hint(
+                        "footer-calc",
+                        "Search",
+                        palette.muted,
+                        calc_shortcut,
+                        palette,
+                        AppAction::ToggleCalculator,
+                        cx,
+                    ));
+            }
+            LauncherMode::Search => {
+                actions = actions
+                    .child(footer_hint(
+                        "footer-primary",
+                        "Open",
+                        palette.foreground,
+                        Some("Enter".to_owned()),
+                        palette,
+                        AppAction::ActivateSelected,
+                        cx,
+                    ))
+                    .child(footer_hint(
+                        "footer-hide",
+                        "Hide",
+                        palette.muted,
+                        Some("Esc".to_owned()),
+                        palette,
+                        AppAction::Hide,
+                        cx,
+                    ))
+                    .child(footer_hint(
+                        "footer-calc",
+                        "Calc",
+                        palette.muted,
+                        calc_shortcut,
+                        palette,
+                        AppAction::ToggleCalculator,
+                        cx,
+                    ))
+                    .child(footer_hint(
+                        "footer-files",
+                        "Files",
+                        palette.muted,
+                        file_shortcut,
+                        palette,
+                        AppAction::ToggleFiles,
+                        cx,
+                    ));
+            }
+        }
+
         div()
             .flex()
             .items_center()
@@ -803,33 +1014,7 @@ impl LauncherView {
             .py_2()
             .text_xs()
             .text_color(palette.muted)
-            .child(footer_hint(
-                "footer-primary",
-                primary,
-                palette.foreground,
-                Some("Enter".to_owned()),
-                palette,
-                primary_action,
-                cx,
-            ))
-            .child(footer_hint(
-                "footer-hide",
-                "Hide",
-                palette.muted,
-                Some("Esc".to_owned()),
-                palette,
-                AppAction::Hide,
-                cx,
-            ))
-            .child(footer_hint(
-                "footer-calc",
-                calc,
-                palette.muted,
-                calc_shortcut,
-                palette,
-                AppAction::ToggleCalculator,
-                cx,
-            ))
+            .child(actions)
             .child(
                 div()
                     .id("footer-settings")
@@ -923,6 +1108,12 @@ impl Render for LauncherView {
             .on_action(cx.listener(|this, _: &Refresh, window, cx| {
                 this.apply_action(AppAction::Refresh, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleFiles, window, cx| {
+                this.apply_action(AppAction::ToggleFiles, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RevealSelected, window, cx| {
+                this.apply_action(AppAction::RevealSelected, window, cx);
+            }))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
             .size_full()
             .flex()
@@ -940,7 +1131,13 @@ impl Render for LauncherView {
                     .gap_2()
                     .px_4()
                     .py_3()
-                    .child(self.section_label(cx))
+                    .when(self.launcher.mode == LauncherMode::Files, |body| {
+                        body.child(self.file_filter_bar(cx))
+                            .child(Self::file_columns(cx))
+                    })
+                    .when(self.launcher.mode != LauncherMode::Files, |body| {
+                        body.child(self.section_label(cx))
+                    })
                     .child(
                         div()
                             .id("results-scroll")
@@ -1005,7 +1202,8 @@ fn file_row(
     cx: &mut Context<'_, LauncherView>,
 ) -> AnyElement {
     let path = file.path().to_path_buf();
-    let kind = if file.is_dir() { "Folder" } else { "File" };
+    let parent = file_parent_label(file.path());
+    let kind = file.kind_label();
 
     div()
         .id(format!("file-{position}"))
@@ -1013,7 +1211,7 @@ fn file_row(
         .aria_label(file.name().to_owned())
         .flex()
         .items_center()
-        .justify_between()
+        .gap_3()
         .h(px(RESULT_ROW_HEIGHT))
         .px_2()
         .rounded_md()
@@ -1023,11 +1221,61 @@ fn file_row(
         .on_click(cx.listener(move |this, _, window, cx| {
             this.apply_action(AppAction::ActivateFile(path.clone()), window, cx);
         }))
-        .child(div().text_sm().child(file.name().to_owned()))
-        .child(div().text_sm().text_color(palette.muted).child(kind))
+        .child(
+            div()
+                .w(px(FILE_NAME_WIDTH))
+                .flex_shrink_0()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .child(file.name().to_owned()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(palette.muted)
+                .child(parent),
+        )
+        .child(
+            div()
+                .w(px(FILE_TYPE_WIDTH))
+                .flex_shrink_0()
+                .truncate()
+                .text_xs()
+                .text_color(palette.muted)
+                .child(kind),
+        )
         .into_any_element()
 }
 
+/// Shows the parent folder with the home directory shortened to `~`.
+fn file_parent_label(path: &std::path::Path) -> String {
+    let Some(parent) = path.parent() else {
+        return String::new();
+    };
+    let parent = parent.display().to_string();
+
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
+
+    if let Some(home) = home {
+        let home = home.to_string_lossy();
+
+        if let Some(rest) = parent.strip_prefix(home.as_ref()) {
+            let rest = rest.trim_start_matches(['\\', '/']);
+
+            return if rest.is_empty() {
+                "~".to_owned()
+            } else {
+                format!("~\\{rest}")
+            };
+        }
+    }
+
+    parent
+}
 fn expression_element(
     calc: &pirsa_calc::CalcResult,
     palette: Palette,

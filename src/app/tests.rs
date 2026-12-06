@@ -19,6 +19,7 @@ fn launcher_with_results(count: usize) -> Launcher {
         usage: Arc::new(RwLock::new(HashMap::new())),
         frecency: FrecencyConfig::default(),
         files: Vec::new(),
+        file_filter: FileFilter::All,
         file_index: None,
         index_fingerprint: SearchScope::default().fingerprint(),
         scope: SearchScope::default(),
@@ -929,4 +930,92 @@ fn available_fonts_include_builtins() {
     for builtin in FontChoice::ALL {
         assert!(fonts.contains(builtin), "missing builtin {builtin:?}");
     }
+}
+
+#[test]
+fn toggle_files_switches_modes() {
+    let mut launcher = launcher_with_results(0);
+
+    let _ = launcher.update(Message::Ui(AppAction::ToggleFiles));
+    assert_eq!(launcher.mode, Mode::Files);
+    assert_eq!(launcher.file_filter, FileFilter::All);
+
+    let _ = launcher.update(Message::Ui(AppAction::ToggleFiles));
+    assert_eq!(launcher.mode, Mode::Search);
+}
+
+#[test]
+fn the_file_trigger_enters_file_mode() {
+    let mut launcher = launcher_with_results(0);
+
+    let _ = launcher.update(Message::Ui(AppAction::QueryChanged(":project".to_owned())));
+
+    assert_eq!(launcher.mode, Mode::Files);
+    assert_eq!(launcher.query, "project");
+}
+
+#[test]
+fn file_filters_rebuild_rows() {
+    let mut launcher = launcher_with_results(0);
+    launcher.mode = Mode::Files;
+    launcher.files = vec![
+        FileEntry::new(
+            PathBuf::from(r"C:\work\Projects"),
+            "Projects".to_owned(),
+            true,
+            0,
+            0,
+            "dir".to_owned(),
+        ),
+        FileEntry::new(
+            PathBuf::from(r"C:\work\shot.png"),
+            "shot.png".to_owned(),
+            false,
+            0,
+            0,
+            "png".to_owned(),
+        ),
+        FileEntry::new(
+            PathBuf::from(r"C:\work\main.rs"),
+            "main.rs".to_owned(),
+            false,
+            0,
+            0,
+            "rs".to_owned(),
+        ),
+    ];
+
+    let _ = launcher.update(Message::Ui(AppAction::FileFilterChanged(
+        FileFilter::Images,
+    )));
+    assert_eq!(launcher.rows, vec![ResultRow::File(1)]);
+
+    let _ = launcher.update(Message::Ui(AppAction::FileFilterChanged(
+        FileFilter::Folders,
+    )));
+    assert_eq!(launcher.rows, vec![ResultRow::File(0)]);
+
+    let _ = launcher.update(Message::Ui(AppAction::FileFilterChanged(FileFilter::All)));
+    assert_eq!(launcher.rows.len(), 3);
+}
+
+#[test]
+fn global_file_request_opens_files_mode() {
+    let mut launcher = launcher_with_results(0);
+    launcher.visible = false;
+
+    let _ = launcher.apply_requests(pirsa_activation::Requests {
+        files: true,
+        ..pirsa_activation::Requests::default()
+    });
+
+    assert!(launcher.visible);
+    assert_eq!(launcher.mode, Mode::Files);
+
+    let _ = launcher.apply_requests(pirsa_activation::Requests {
+        files: true,
+        ..pirsa_activation::Requests::default()
+    });
+
+    assert_eq!(launcher.mode, Mode::Search);
 }

@@ -163,6 +163,7 @@ fn title_case(value: &str) -> String {
 pub enum BindingAction {
     ToggleLauncher,
     Calculator,
+    FileSearch,
     Settings,
     Quit,
     Refresh,
@@ -172,6 +173,7 @@ impl BindingAction {
     pub const ALL: &'static [Self] = &[
         Self::ToggleLauncher,
         Self::Calculator,
+        Self::FileSearch,
         Self::Settings,
         Self::Quit,
         Self::Refresh,
@@ -182,6 +184,7 @@ impl BindingAction {
         match self {
             Self::ToggleLauncher => "Toggle launcher",
             Self::Calculator => "Calculator",
+            Self::FileSearch => "File search",
             Self::Settings => "Settings",
             Self::Quit => "Quit",
             Self::Refresh => "Refresh index",
@@ -193,6 +196,7 @@ impl BindingAction {
         match self {
             Self::ToggleLauncher => "toggle-launcher",
             Self::Calculator => "calculator",
+            Self::FileSearch => "file-search",
             Self::Settings => "settings",
             Self::Quit => "quit",
             Self::Refresh => "refresh",
@@ -201,7 +205,10 @@ impl BindingAction {
 
     #[must_use]
     pub const fn is_global(self) -> bool {
-        matches!(self, Self::ToggleLauncher | Self::Calculator)
+        matches!(
+            self,
+            Self::ToggleLauncher | Self::Calculator | Self::FileSearch
+        )
     }
 }
 

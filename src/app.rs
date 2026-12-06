@@ -17,7 +17,7 @@ use pirsa_config::{BindingAction, KeyChord};
 use pirsa_core::folders;
 use pirsa_core::results::ResultRow;
 use pirsa_core::search;
-use pirsa_core::{AppEntry, FileEntry, HotkeyStatus, ScanResult};
+use pirsa_core::{AppEntry, FileCategory, FileEntry, HotkeyStatus, ScanResult};
 use pirsa_index::IndexHandle;
 use pirsa_platform as platform;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
@@ -27,10 +27,53 @@ use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
 pub enum Mode {
     #[default]
     Search,
+    Files,
     Calculator,
 }
 
 pub use Mode as LauncherMode;
+
+/// The active filter in file-search mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FileFilter {
+    #[default]
+    All,
+    Folders,
+    Documents,
+    Images,
+    Code,
+}
+
+impl FileFilter {
+    pub const ALL: &'static [Self] = &[
+        Self::All,
+        Self::Folders,
+        Self::Documents,
+        Self::Images,
+        Self::Code,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Folders => "Folders",
+            Self::Documents => "Documents",
+            Self::Images => "Images",
+            Self::Code => "Code",
+        }
+    }
+
+    fn matches(self, file: &FileEntry) -> bool {
+        match self {
+            Self::All => true,
+            Self::Folders => file.category() == FileCategory::Folder,
+            Self::Documents => file.category() == FileCategory::Document,
+            Self::Images => file.category() == FileCategory::Image,
+            Self::Code => file.category() == FileCategory::Code,
+        }
+    }
+}
 
 /// The categories listed in the settings window's first column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -216,6 +259,10 @@ pub enum AppAction {
     ActivateSelected,
     OpenCalculator,
     ToggleCalculator,
+    ToggleFiles,
+    OpenFiles,
+    RevealSelected,
+    FileFilterChanged(FileFilter),
     Refresh,
     DragWindow,
 }
@@ -357,6 +404,8 @@ pub struct Launcher {
     pub frecency: FrecencyConfig,
     /// File and folder entries from the index, indexed by [`ResultRow::File`].
     pub files: Vec<FileEntry>,
+    /// Active filter in file-search mode.
+    pub file_filter: FileFilter,
     /// Durable redb file index, if it started.
     pub file_index: Option<IndexHandle>,
     /// Scope fingerprint the running index was built with.
@@ -472,6 +521,7 @@ impl Launcher {
             usage: Arc::new(RwLock::new(HashMap::new())),
             frecency,
             files: Vec::new(),
+            file_filter: FileFilter::All,
             file_index: None,
             index_fingerprint: scope.fingerprint(),
             scope,
@@ -540,6 +590,7 @@ impl Launcher {
             usage,
             frecency,
             files: Vec::new(),
+            file_filter: FileFilter::All,
             file_index,
             index_fingerprint,
             scope,
@@ -681,7 +732,15 @@ impl Launcher {
                     .as_ref()
                     .map_or_else(IndexStatus::default, IndexHandle::status);
 
-                let refresh = if self.index_status.building {
+                let refresh = if self.mode == Mode::Files {
+                    let term = self.query.trim().to_owned();
+
+                    if term.is_empty() {
+                        Task::none()
+                    } else {
+                        self.search_files(term)
+                    }
+                } else if self.index_status.building {
                     folders::folder_term(&self.query, &self.scope.trigger)
                         .map(str::to_owned)
                         .map_or_else(Task::none, |term| self.search_files(term))
@@ -743,6 +802,15 @@ impl Launcher {
             AppAction::ActivateSelected => self.activate_selected(),
             AppAction::OpenCalculator => self.open_calculator(),
             AppAction::ToggleCalculator => self.toggle_calculator(),
+            AppAction::ToggleFiles => self.toggle_files(),
+            AppAction::OpenFiles => self.open_files(),
+            AppAction::RevealSelected => self.reveal_selected(),
+            AppAction::FileFilterChanged(filter) => {
+                self.file_filter = filter;
+                self.refilter_files();
+                self.selected = 0;
+                Task::none()
+            }
             AppAction::Refresh => {
                 let scan = self.rescan();
                 let index = self.rebuild_index();
@@ -765,18 +833,36 @@ impl Launcher {
         self.calc = None;
         self.calc_error = None;
 
-        let term = folders::folder_term(&self.query, &self.scope.trigger).map(str::to_owned);
+        if self.mode == Mode::Files {
+            self.cancel_file_search();
+            self.selected = 0;
+            let term = self.query.trim().to_owned();
 
-        if let Some(term) = term {
-            self.cancel_file_search();
-            self.selected = 0;
-            self.search_files(term)
-        } else {
-            self.cancel_file_search();
-            self.recompute();
-            self.selected = 0;
-            Task::none()
+            return if term.is_empty() {
+                Task::none()
+            } else {
+                self.search_files(term)
+            };
         }
+
+        // Typing the configured trigger in app search switches to Files mode.
+        if let Some(term) =
+            folders::folder_term(&self.query, &self.scope.trigger).map(str::to_owned)
+        {
+            self.enter_files();
+            self.query.clone_from(&term);
+
+            return if term.trim().is_empty() {
+                Task::none()
+            } else {
+                self.search_files(term)
+            };
+        }
+
+        self.cancel_file_search();
+        self.recompute();
+        self.selected = 0;
+        Task::none()
     }
 
     fn clear_query(&mut self) -> Task<Message> {
@@ -792,6 +878,13 @@ impl Launcher {
 
         self.calc = None;
         self.calc_error = None;
+
+        if self.mode == Mode::Files {
+            self.cancel_file_search();
+            self.selected = 0;
+            return Task::none();
+        }
+
         self.cancel_file_search();
         self.recompute();
         self.selected = 0;
@@ -1299,6 +1392,10 @@ impl Launcher {
             tasks.push(self.open_calculator());
         }
 
+        if requests.files {
+            tasks.push(self.open_files());
+        }
+
         Task::batch(tasks)
     }
 
@@ -1548,8 +1645,10 @@ impl Launcher {
         } else {
             None
         };
-        self.recompute();
-        self.selected = 0;
+        if self.mode == Mode::Search {
+            self.recompute();
+            self.selected = 0;
+        }
 
         util::log(format!("indexed {count} apps"));
 
@@ -1564,6 +1663,7 @@ impl Launcher {
     /// Clears the query and any error, then rebuilds the result list.
     fn reset_search(&mut self) {
         self.mode = Mode::Search;
+        self.file_filter = FileFilter::All;
         self.query.clear();
         self.calc = None;
         self.calc_error = None;
@@ -1574,10 +1674,10 @@ impl Launcher {
     }
 
     fn recompute(&mut self) {
-        if self.mode == Mode::Calculator
+        if self.mode != Mode::Search
             || folders::folder_term(&self.query, &self.scope.trigger).is_some()
         {
-            // Calculator mode has its own view; file-mode rows come from redb.
+            // Calculator and file modes have their own rows.
             return;
         }
 
@@ -1615,15 +1715,25 @@ impl Launcher {
     /// ranking. Both kinds share one list so a folder launch records usage just
     /// like a file launch.
     fn apply_file_hits(&mut self, hits: Vec<FileEntry>) {
-        self.files.clear();
+        self.files = hits;
+        self.refilter_files();
+    }
+
+    /// Rebuilds the visible rows from `files` using the active filter.
+    fn refilter_files(&mut self) {
         self.rows.clear();
 
-        for (index, hit) in hits.into_iter().enumerate() {
-            self.files.push(hit);
-            self.rows.push(ResultRow::File(index));
+        for (index, file) in self.files.iter().enumerate() {
+            if self.file_filter.matches(file) {
+                self.rows.push(ResultRow::File(index));
+            }
         }
 
-        self.selected = 0;
+        let selectable = self.selectable_count();
+
+        if self.selected >= selectable {
+            self.selected = selectable.saturating_sub(1);
+        }
     }
 
     /// Number of rows that fit on screen.
@@ -1810,6 +1920,67 @@ impl Launcher {
         Task::from(Effect::FocusInput)
     }
 
+    fn enter_files(&mut self) -> Task<Message> {
+        self.remember_calc();
+        self.mode = Mode::Files;
+        self.file_filter = FileFilter::All;
+        self.query.clear();
+        self.calc = None;
+        self.calc_error = None;
+        self.cancel_file_search();
+        self.selected = 0;
+        Task::from(Effect::FocusInput)
+    }
+
+    fn leave_files(&mut self) -> Task<Message> {
+        self.mode = Mode::Search;
+        self.file_filter = FileFilter::All;
+        self.query.clear();
+        self.cancel_file_search();
+        self.recompute();
+        self.selected = 0;
+        Task::from(Effect::FocusInput)
+    }
+
+    fn toggle_files(&mut self) -> Task<Message> {
+        if self.mode == Mode::Files {
+            self.leave_files()
+        } else {
+            self.enter_files()
+        }
+    }
+
+    /// Global file-search chord: show the launcher in Files mode. When it is
+    /// already visible, Alt+L toggles back out of Files instead.
+    fn open_files(&mut self) -> Task<Message> {
+        if self.visible {
+            return self.toggle_files();
+        }
+
+        let show = self.show();
+        self.enter_files();
+        Task::batch([show, Task::from(Effect::FocusInput)])
+    }
+
+    /// Opens Explorer with the selected file or folder selected.
+    fn reveal_selected(&mut self) -> Task<Message> {
+        let Some(ResultRow::File(index)) = self.rows.get(self.selected) else {
+            return Task::none();
+        };
+        let Some(file) = self.files.get(*index) else {
+            return Task::none();
+        };
+
+        let name = file.name().to_owned();
+        let path = file.path().to_path_buf();
+
+        if let Err(error) = platform::reveal_path(&path) {
+            self.error = Some(format!("Could not reveal {name}: {error}"));
+            return Task::none();
+        }
+
+        self.hide()
+    }
     /// Handles the global calculator chord: reveal the launcher when hidden,
     /// then enter calculator mode instead of toggling out of it.
     fn open_calculator(&mut self) -> Task<Message> {
@@ -1869,6 +2040,10 @@ impl Launcher {
             return self.toggle_calculator();
         }
 
+        if self.binding_matches(BindingAction::FileSearch, &key, modifiers) {
+            return self.toggle_files();
+        }
+
         if self.binding_matches(BindingAction::Settings, &key, modifiers) {
             return self.open_settings();
         }
@@ -1881,6 +2056,13 @@ impl Launcher {
             let scan = self.rescan();
             let index = self.rebuild_index();
             return Task::batch([scan, index]);
+        }
+
+        if self.mode == Mode::Files
+            && modifiers.control()
+            && matches!(&key, AppKey::Named(name) if name == "Enter")
+        {
+            return self.reveal_selected();
         }
 
         // Ctrl+1..9, Ctrl+0, Ctrl+-, and Ctrl+= launch the visible rows.

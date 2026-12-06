@@ -35,6 +35,17 @@ pub fn open_path(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Reveals a file or folder in a new Explorer window with the item selected.
+pub fn reveal_path(path: &Path) -> Result<(), String> {
+    let argument = format!("/select,{}", path.display());
+
+    std::process::Command::new("explorer")
+        .arg(argument)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Windows could not open Explorer: {error}"))
+}
+
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }

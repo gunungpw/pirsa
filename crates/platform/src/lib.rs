@@ -23,7 +23,7 @@ mod window_memory;
 pub use apps::launch;
 pub use console::attach_console;
 pub use folder_picker::pick_async as pick_folder;
-pub use folders::open_path;
+pub use folders::{open_path, reveal_path};
 pub use local_fonts::{LocalFonts, local_fonts};
 pub use shell::scan;
 pub use window::show_fatal_error;
@@ -34,8 +34,12 @@ static START_VISIBLE: AtomicBool = AtomicBool::new(false);
 ///
 /// If another launcher is already running, this notifies it and exits.
 #[must_use]
-pub fn init(toggle: KeyChord, calculator: Option<KeyChord>) -> HotkeyStatus {
-    let status = pirsa_activation::start(toggle, calculator);
+pub fn init(
+    toggle: KeyChord,
+    calculator: Option<KeyChord>,
+    files: Option<KeyChord>,
+) -> HotkeyStatus {
+    let status = pirsa_activation::start(toggle, calculator, files);
     shell::start();
     status
 }

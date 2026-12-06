@@ -142,6 +142,10 @@ impl Shell {
         if requests.calculator {
             self.open_calculator(cx);
         }
+
+        if requests.files {
+            self.open_files(cx);
+        }
     }
 
     fn toggle(&mut self, cx: &mut Context<'_, Self>) {
@@ -180,6 +184,19 @@ impl Shell {
     fn open_calculator(&mut self, cx: &mut Context<'_, Self>) {
         self.show(cx);
         self.launcher_view.update(cx, LauncherView::open_calculator);
+    }
+
+    fn open_files(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(handle) = self.launcher else {
+            return;
+        };
+
+        handle
+            .update(cx, |_, window, cx| {
+                self.launcher_view
+                    .update(cx, |view, cx| view.open_files(window, cx));
+            })
+            .ok();
     }
 
     fn open_settings(&mut self, cx: &mut Context<'_, Self>) {
@@ -232,10 +249,12 @@ impl Render for Shell {
 pub fn run_app(settings: Settings, start_visible: bool) {
     let theme = settings.theme;
     let font = settings.font;
+    let key_settings = settings.clone();
     let (state, boot) = Launcher::boot(settings);
 
     application().with_assets(assets::Assets).run(move |cx| {
         init(cx);
+        super::bind_configured_keys(&key_settings, cx);
         super::apply_theme(theme, cx);
         super::register_font(font, cx);
         super::apply_font(font, cx);

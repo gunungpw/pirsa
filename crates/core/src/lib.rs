@@ -11,6 +11,6 @@ pub mod model;
 pub mod results;
 pub mod search;
 
-pub use model::{AppEntry, FileEntry, HotkeyStatus, LaunchTarget, ScanResult};
+pub use model::{AppEntry, FileCategory, FileEntry, HotkeyStatus, LaunchTarget, ScanResult};
 pub use results::ResultRow;
 pub use search::AppHit;

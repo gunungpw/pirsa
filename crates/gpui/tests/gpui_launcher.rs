@@ -7,7 +7,7 @@ use gpui_kit::{AppContext, TestAppContext, px, size};
 use pirsa::app::{AppAction, Launcher, LauncherMode};
 use pirsa_calc::{CalcKind, CalcResult};
 use pirsa_config::settings::Settings;
-use pirsa_core::{AppEntry, LaunchTarget, ResultRow};
+use pirsa_core::{AppEntry, FileEntry, LaunchTarget, ResultRow};
 use pirsa_gpui::{LauncherView, init};
 
 fn launcher_with_apps() -> Launcher {
@@ -396,6 +396,72 @@ fn arrow_keys_scroll_the_selected_row_into_view(cx: &mut TestAppContext) {
             "selected row should be scrolled into view, bounds: {:?}",
             row.bounds()
         );
+    })
+    .unwrap();
+}
+
+fn launcher_with_files() -> Launcher {
+    let mut launcher = launcher_with_apps();
+    launcher.mode = LauncherMode::Files;
+    launcher.files = vec![
+        FileEntry::new(
+            std::path::PathBuf::from(r"C:\work\Projects"),
+            "Projects".to_owned(),
+            true,
+            0,
+            0,
+            "dir".to_owned(),
+        ),
+        FileEntry::new(
+            std::path::PathBuf::from(r"C:\work\shot.png"),
+            "shot.png".to_owned(),
+            false,
+            0,
+            0,
+            "png".to_owned(),
+        ),
+    ];
+    launcher.rows = vec![ResultRow::File(0), ResultRow::File(1)];
+    launcher
+}
+
+#[gpui_kit::test]
+fn files_mode_shows_chips_columns_and_footer(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let (handle, _view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher_with_files(), window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+
+        assert!(window.try_find("file-filter-All").is_some());
+        assert!(window.try_find("file-filter-Images").is_some());
+        assert!(window.try_find("file-0").is_some());
+        assert!(window.try_find("footer-reveal").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn alt_l_toggles_file_mode(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let (handle, view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher_with_apps(), window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let focus = view.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+
+        window.press("alt-l", cx);
+        assert_eq!(view.read(cx).launcher.mode, LauncherMode::Files);
+
+        window.press("alt-l", cx);
+        assert_eq!(view.read(cx).launcher.mode, LauncherMode::Search);
     })
     .unwrap();
 }

@@ -221,6 +221,10 @@ fn default_bindings() -> Bindings {
             KeyChord::new("C", false, true, false, false),
         ),
         (
+            BindingAction::FileSearch,
+            KeyChord::new("L", false, true, false, false),
+        ),
+        (
             BindingAction::Settings,
             KeyChord::new(",", true, false, false, false),
         ),
@@ -456,6 +460,12 @@ mod tests {
                 .binding(BindingAction::ToggleLauncher)
                 .map(KeyChord::label),
             Some("Alt+Space".to_owned())
+        );
+        assert_eq!(
+            settings
+                .binding(BindingAction::FileSearch)
+                .map(KeyChord::label),
+            Some("Alt+L".to_owned())
         );
     }
 
