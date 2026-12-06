@@ -526,7 +526,6 @@ impl LauncherView {
                     shell::ShellCommand::HideLauncher
                 });
             }
-            Effect::DragWindow(_) => {}
         }
     }
 
@@ -1251,6 +1250,17 @@ fn file_row(
         .into_any_element()
 }
 
+fn home_dir() -> Option<&'static str> {
+    static HOME: OnceLock<Option<String>> = OnceLock::new();
+
+    HOME.get_or_init(|| {
+        std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(|value| value.to_string_lossy().into_owned())
+    })
+    .as_deref()
+}
+
 /// Shows the parent folder with the home directory shortened to `~`.
 fn file_parent_label(path: &std::path::Path) -> String {
     let Some(parent) = path.parent() else {
@@ -1258,20 +1268,16 @@ fn file_parent_label(path: &std::path::Path) -> String {
     };
     let parent = parent.display().to_string();
 
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
+    if let Some(home) = home_dir()
+        && let Some(rest) = parent.strip_prefix(home)
+    {
+        let rest = rest.trim_start_matches(['\\', '/']);
 
-    if let Some(home) = home {
-        let home = home.to_string_lossy();
-
-        if let Some(rest) = parent.strip_prefix(home.as_ref()) {
-            let rest = rest.trim_start_matches(['\\', '/']);
-
-            return if rest.is_empty() {
-                "~".to_owned()
-            } else {
-                format!("~\\{rest}")
-            };
-        }
+        return if rest.is_empty() {
+            "~".to_owned()
+        } else {
+            format!("~\\{rest}")
+        };
     }
 
     parent

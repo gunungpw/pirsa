@@ -337,9 +337,7 @@ impl SettingsView {
             Effect::OpenLauncherWindow { .. } | Effect::FocusWindow(_) => {
                 super::shell::request(super::shell::ShellCommand::FocusLauncher);
             }
-            Effect::OpenSettingsWindow { .. }
-            | Effect::SetWindowMode(_, true)
-            | Effect::DragWindow(_) => {}
+            Effect::OpenSettingsWindow { .. } | Effect::SetWindowMode(_, true) => {}
             Effect::CloseWindow(_) | Effect::SetWindowMode(_, false) => {
                 super::shell::request(super::shell::ShellCommand::CloseSettings);
             }

@@ -264,7 +264,6 @@ pub enum AppAction {
     RevealSelected,
     FileFilterChanged(FileFilter),
     Refresh,
-    DragWindow,
 }
 
 /// Actions produced by the settings UI.
@@ -296,7 +295,6 @@ pub enum SettingsAction {
     ResetUsageCancelled,
     RefreshUsage,
     RebuildIndex,
-    DragWindow,
     CategorySelected(SettingsCategory),
 }
 
@@ -311,7 +309,6 @@ pub enum Effect {
     OpenLauncherWindow { id: WindowId, visible: bool },
     OpenSettingsWindow { id: WindowId },
     CloseWindow(WindowId),
-    DragWindow(WindowId),
     FocusWindow(WindowId),
     SetWindowMode(WindowId, bool),
     FocusInput,
@@ -459,7 +456,6 @@ pub enum Message {
     Ui(AppAction),
     Settings(SettingsAction),
     SettingsOpened(WindowId),
-    Platform,
     EnsureFocus,
     WindowReady(WindowId, isize),
     ScanComplete {
@@ -649,7 +645,6 @@ impl Launcher {
                 self.settings_opening = false;
                 Task::none()
             }
-            Message::Platform => self.tick(),
             Message::EnsureFocus => self.ensure_focus(),
             Message::ScanComplete { generation, scan } => self.apply_scan(generation, scan),
             Message::HotkeyChangeFinished {
@@ -816,9 +811,6 @@ impl Launcher {
                 let index = self.rebuild_index();
                 Task::batch([scan, index])
             }
-            AppAction::DragWindow => self
-                .window_id
-                .map_or_else(Task::none, |id| Task::from(Effect::DragWindow(id))),
         }
     }
 
@@ -1308,9 +1300,6 @@ impl Launcher {
             }
             SettingsAction::RefreshUsage => self.refresh_usage(),
             SettingsAction::RebuildIndex => self.rebuild_index(),
-            SettingsAction::DragWindow => self
-                .settings_window
-                .map_or_else(Task::none, |id| Task::from(Effect::DragWindow(id))),
             SettingsAction::CategorySelected(category) => {
                 self.settings_category = category;
                 Task::none()
@@ -1361,16 +1350,11 @@ impl Launcher {
         Task::batch([task, usage])
     }
 
-    fn tick(&mut self) -> Task<Message> {
-        let requests = pirsa_activation::take_requests();
-        self.apply_requests(requests)
-    }
-
     /// Handles every request collected since the last tick.
     ///
-    /// Reading the flags clears them, so dropping one here loses it. Visibility
-    /// requests are merged (a toggle already decides show or hide), while a
-    /// settings request is independent of them.
+    /// The GPUI shell drains requests itself; this state-machine path is kept
+    /// for request-handling tests.
+    #[cfg(test)]
     fn apply_requests(&mut self, requests: pirsa_activation::Requests) -> Task<Message> {
         if requests.quit {
             return Task::from(Effect::Exit);
@@ -1399,6 +1383,7 @@ impl Launcher {
         Task::batch(tasks)
     }
 
+    #[cfg(test)]
     fn toggle(&mut self) -> Task<Message> {
         let actually_visible = self.hwnd.map_or(self.visible, platform::window::is_visible);
 
