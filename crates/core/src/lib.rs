@@ -4,7 +4,7 @@
 //! scoring, and shared models. User settings and TOML persistence live in
 //! the separate `pirsa-config` crate. The Numbat calculator lives in its own
 //! crate so this one stays fast to compile. It intentionally has no Windows
-//! or iced dependencies.
+//! or GUI dependencies.
 
 pub mod folders;
 pub mod model;

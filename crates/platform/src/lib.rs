@@ -30,7 +30,7 @@ pub use window::show_fatal_error;
 
 static START_VISIBLE: AtomicBool = AtomicBool::new(false);
 
-/// Must be called once, before the iced application is created.
+/// Must be called once, before the GUI application is created.
 ///
 /// If another launcher is already running, this notifies it and exits.
 #[must_use]

@@ -69,7 +69,7 @@ struct SearchState {
     active: Option<Arc<AtomicBool>>,
 }
 
-/// Cheap handle used by iced tasks. The database lives on a worker thread.
+/// Cheap handle used by UI tasks. The database lives on a worker thread.
 #[derive(Clone, Debug)]
 pub struct IndexHandle {
     tx: mpsc::UnboundedSender<Command>,

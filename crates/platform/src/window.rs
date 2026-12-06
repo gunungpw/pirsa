@@ -1,6 +1,6 @@
 //! Native Win32 window positioning, focus, and visibility helpers.
 //!
-//! iced's `window::set_mode` updates its own visibility state, while these
+//! GPUI tracks its own visibility state, while these
 //! helpers handle the native side: remembering the launcher's spot on each
 //! monitor, reliable foreground activation, and returning focus to the
 //! previous window.
@@ -18,10 +18,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_MENU, keybd_event,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, HWND_NOTOPMOST,
-    HWND_TOPMOST, IsWindowVisible, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW, SW_HIDE,
-    SW_SHOWNORMAL, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos, ShowWindow, SwitchToThisWindow,
+    BringWindowToTop, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
+    GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, IsWindowVisible, MB_ICONERROR, MB_OK,
+    MB_SETFOREGROUND, MessageBoxW, SW_HIDE, SW_SHOWNORMAL, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, SwitchToThisWindow, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, HSTRING};
 
@@ -33,6 +34,21 @@ static PREVIOUS_FOREGROUND: AtomicIsize = AtomicIsize::new(0);
 
 fn hwnd(raw: isize) -> HWND {
     HWND(raw as *mut c_void)
+}
+
+/// Marks the window as a tool window so it never gets a taskbar button.
+pub fn hide_from_taskbar(raw: isize) {
+    let hwnd = hwnd(raw);
+
+    if hwnd.0.is_null() {
+        return;
+    }
+
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let style = (style | WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_APPWINDOW.0 as isize);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
+    }
 }
 
 /// Shows a blocking native error dialog.

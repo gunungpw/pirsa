@@ -1,0 +1,194 @@
+mod common;
+
+use common::open_window;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AppContext, TestAppContext, px, size};
+
+use pirsa::app::{Launcher, SettingsAction, SettingsCategory};
+use pirsa::gpui::{SettingsView, init};
+use pirsa_config::keybind::{BindingAction, KeyChord};
+use pirsa_config::settings::{Settings, ThemeChoice};
+
+fn settings_view(
+    cx: &mut TestAppContext,
+) -> (
+    gpui_kit::WindowHandle<gpui_kit::base::Root>,
+    gpui_kit::Entity<SettingsView>,
+) {
+    open_window(cx, Some(size(px(780.), px(600.))), |window, cx| {
+        cx.new(|cx| SettingsView::with_launcher(Launcher::empty(Settings::default()), window, cx))
+    })
+}
+
+#[gpui_kit::test]
+fn categories_switch_the_detail_pane(cx: &mut TestAppContext) {
+    cx.update(init);
+    let (handle, view) = settings_view(cx);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("category-Keybindings").is_some());
+
+        window.click("category-Keybindings", cx);
+        assert_eq!(
+            view.read(cx).launcher.settings_category,
+            SettingsCategory::Keybindings
+        );
+        assert!(window.try_find("binding-Settings").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn recording_a_non_global_binding_updates_settings(cx: &mut TestAppContext) {
+    cx.update(init);
+    let (handle, view) = settings_view(cx);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("category-Keybindings", cx);
+        window.click("record-Settings", cx);
+        window.render_frame(cx);
+        window.press("alt-k", cx);
+    })
+    .unwrap();
+
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, _window, cx| {
+        assert_eq!(
+            view.read(cx)
+                .launcher
+                .settings
+                .binding(BindingAction::Settings),
+            Some(&KeyChord::new("K", false, true, false, false))
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn duplicate_binding_shows_a_notice(cx: &mut TestAppContext) {
+    cx.update(init);
+    let mut launcher = Launcher::empty(Settings::default());
+    launcher.settings.set_binding(
+        BindingAction::Settings,
+        KeyChord::new("K", true, false, false, false),
+    );
+
+    let (handle, view) = open_window(cx, Some(size(px(780.), px(600.))), |window, cx| {
+        cx.new(|cx| SettingsView::with_launcher(launcher, window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("category-Keybindings", cx);
+        window.click("record-Quit", cx);
+        window.render_frame(cx);
+        window.press("ctrl-k", cx);
+    })
+    .unwrap();
+
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        let notice = view.read(cx).launcher.settings_notice.clone();
+        assert!(notice.is_some_and(|text| text.contains("already assigned")));
+        assert!(window.try_find("settings-notice").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn global_binding_cannot_be_cleared(cx: &mut TestAppContext) {
+    cx.update(init);
+    let (handle, view) = settings_view(cx);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("category-Keybindings", cx);
+        window.click("record-ToggleLauncher", cx);
+        window.render_frame(cx);
+        window.press("backspace", cx);
+    })
+    .unwrap();
+
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, _window, cx| {
+        let notice = view.read(cx).launcher.settings_notice.clone();
+        assert!(notice.is_some_and(|text| text.contains("cannot be cleared")));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn theme_choice_updates_the_launcher(cx: &mut TestAppContext) {
+    cx.update(init);
+    let (handle, view) = settings_view(cx);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        view.update(cx, |view, cx| {
+            view.apply_action(SettingsAction::ThemeChanged(ThemeChoice::Nord), window, cx);
+        });
+        assert_eq!(view.read(cx).launcher.settings.theme, ThemeChoice::Nord);
+        assert_eq!(view.read(cx).launcher.theme, ThemeChoice::Nord);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn maintenance_reset_flow_updates_state(cx: &mut TestAppContext) {
+    cx.update(init);
+    let (handle, view) = settings_view(cx);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("category-Maintenance", cx);
+        window.click("reset-usage", cx);
+        assert!(view.read(cx).launcher.confirm_reset_usage);
+
+        window.click("reset-cancel", cx);
+        assert!(!view.read(cx).launcher.confirm_reset_usage);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn file_search_actions_update_scope(cx: &mut TestAppContext) {
+    cx.update(init);
+    let (handle, view) = settings_view(cx);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("category-File search", cx);
+        let depth = view.read(cx).launcher.scope.depth;
+        view.update(cx, |view, cx| {
+            view.apply_action(SettingsAction::DepthChanged((depth + 1) as u8), window, cx);
+        });
+        assert_eq!(view.read(cx).launcher.scope.depth, depth + 1);
+
+        view.update(cx, |view, cx| {
+            view.apply_action(SettingsAction::HiddenToggled(true), window, cx);
+        });
+        assert!(view.read(cx).launcher.scope.include_hidden);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn close_action_clears_recording(cx: &mut TestAppContext) {
+    cx.update(init);
+    let (handle, view) = settings_view(cx);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.apply_action(
+                SettingsAction::BindingRecordRequested(BindingAction::Settings),
+                window,
+                cx,
+            );
+            assert!(view.launcher.recording.is_some());
+
+            view.apply_action(SettingsAction::Close, window, cx);
+            assert!(view.launcher.recording.is_none());
+        });
+    })
+    .unwrap();
+}

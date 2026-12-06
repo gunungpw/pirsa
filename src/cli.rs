@@ -15,6 +15,7 @@ use pirsa_rank::frecency::{self, FrecencyConfig};
 /// Runs a maintenance command when the process was started with one.
 ///
 /// Returns the exit code for a handled command, or None to start the GUI.
+#[must_use]
 pub fn run_from_args() -> Option<i32> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = args.first()?;

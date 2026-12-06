@@ -1,7 +1,7 @@
 //! Global hotkeys, single instance, tray icon, and the shared request queue.
 //!
 //! These pieces own one process-wide signal path: a chord or tray click posts
-//! a request, and the iced daemon drains it once per tick.
+//! a request, and the GPUI shell drains it from its platform loop.
 
 mod hotkey;
 mod instance;

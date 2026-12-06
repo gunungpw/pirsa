@@ -9,12 +9,11 @@ members = [
     "crates/platform",
     "crates/rank",
     "crates/store",
-    "crates/ui",
 ]
 resolver = "3"
 
 [workspace.package]
-version = "0.19.1"
+version = "0.19.2"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -54,19 +53,12 @@ pirsa-index = { path = "crates/index" }
 pirsa-platform = { path = "crates/platform" }
 pirsa-rank = { path = "crates/rank" }
 pirsa-store = { path = "crates/store" }
-pirsa-ui = { path = "crates/ui" }
 anyhow = "1"
 bincode = "1.3"
 fontdb = "0.23"
 fs2 = "0.4"
-iced = { version = "0.14", default-features = false, features = [
-    "advanced",
-    "wgpu",
-    "web-colors",
-    "tokio",
-    "crisp",
-    "image-without-codecs",
-] }
+gpui-kit = "=0.12.0"
+raw-window-handle = "0.6"
 ignore = "0.4"
 nucleo-matcher = "0.3"
 numbat = { version = "=1.24.0", default-features = false }
@@ -97,9 +89,13 @@ name = "pirsa"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Pirsa - a fast, keyboard-first Windows launcher built with Rust and iced"
+description = "Pirsa - a fast, keyboard-first Windows launcher built with Rust and GPUI"
 license.workspace = true
 repository.workspace = true
+
+[lib]
+name = "pirsa"
+path = "src/lib.rs"
 
 [[bin]]
 name = "pirsa"
@@ -115,9 +111,12 @@ pirsa-index.workspace = true
 pirsa-platform.workspace = true
 pirsa-rank.workspace = true
 pirsa-store.workspace = true
-pirsa-ui.workspace = true
-iced.workspace = true
+gpui-kit.workspace = true
+raw-window-handle.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+gpui-kit = { version = "=0.12.0", features = ["test-support"] }
 
 [build-dependencies]
 winresource = "0.1"

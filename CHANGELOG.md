@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.2] - 2026-12-06
+
+### Changed
+
+- The desktop GUI now runs on GPUI + GPUI Kit. The launcher, calculator,
+  history, and Settings window live in the binary crate's `gpui` module, with
+  headless GPUI tests instead of `iced_tester`.
+
+### Removed
+
+- The iced `pirsa-ui` crate and the `iced` dependency.
+
 ## [0.19.1] - 2026-12-05
 
 ### Added

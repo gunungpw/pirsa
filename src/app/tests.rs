@@ -10,7 +10,7 @@ fn launcher_with_results(count: usize) -> Launcher {
     Launcher {
         apps: Vec::new(),
         rows: (0..count).map(ResultRow::App).collect(),
-        mode: ui::Mode::Search,
+        mode: Mode::Search,
         calc: None,
         calc_error: None,
         calculator: None,
@@ -27,7 +27,7 @@ fn launcher_with_results(count: usize) -> Launcher {
         exclude_draft: String::new(),
         index_status: IndexStatus::default(),
         settings: Settings::default(),
-        theme: theme_from_choice(ThemeChoice::Dark),
+        theme: ThemeChoice::Dark,
         query: String::new(),
         selected: 0,
         visible: true,
@@ -40,7 +40,7 @@ fn launcher_with_results(count: usize) -> Launcher {
         hotkey_pending: None,
         recording: None,
         settings_notice: None,
-        settings_category: ui::SettingsCategory::default(),
+        settings_category: SettingsCategory::default(),
         usage_rows: Vec::new(),
         confirm_reset_usage: false,
         usage_generation: 0,
@@ -53,19 +53,12 @@ fn launcher_with_results(count: usize) -> Launcher {
     }
 }
 
-fn key_pressed(key: Key, modifiers: Modifiers) -> Event {
-    use iced::keyboard::Location;
-    use iced::keyboard::key::{NativeCode, Physical};
-
-    Event::Keyboard(KeyboardEvent::KeyPressed {
+fn key_pressed(key: AppKey, modifiers: Modifiers) -> AppEvent {
+    AppEvent::Keyboard {
         key,
-        modified_key: Key::Unidentified,
-        physical_key: Physical::Unidentified(NativeCode::Unidentified),
-        location: Location::Standard,
         modifiers,
-        text: None,
         repeat: false,
-    })
+    }
 }
 
 fn confirm_hotkey(launcher: &mut Launcher, action: BindingAction, chord: KeyChord) {
@@ -80,10 +73,10 @@ fn confirm_hotkey(launcher: &mut Launcher, action: BindingAction, chord: KeyChor
 fn navigation_stays_within_visible_rows() {
     let mut launcher = launcher_with_results(20);
 
-    let _ = launcher.update(Message::Ui(ui::Message::Navigate(100)));
-    assert_eq!(launcher.selected, ui::MAX_RESULTS - 1);
+    let _ = launcher.update(Message::Ui(AppAction::Navigate(100)));
+    assert_eq!(launcher.selected, MAX_RESULTS - 1);
 
-    let _ = launcher.update(Message::Ui(ui::Message::Navigate(-100)));
+    let _ = launcher.update(Message::Ui(AppAction::Navigate(-100)));
     assert_eq!(launcher.selected, 0);
 }
 
@@ -193,27 +186,35 @@ fn search_mode_does_not_evaluate_math() {
 
     assert!(launcher.calc.is_none());
     assert!(launcher.calc_error.is_none());
-    assert_eq!(launcher.mode, ui::Mode::Search);
+    assert_eq!(launcher.mode, Mode::Search);
 }
 
 #[test]
 fn the_calculator_hotkey_toggles_modes() {
     let mut launcher = launcher_with_results(0);
 
-    let _ = launcher.handle_key(Key::Character("c".into()), Modifiers::ALT, false);
+    let _ = launcher.handle_key(
+        AppKey::Character("c".to_owned()),
+        Modifiers::new(false, true, false, false),
+        false,
+    );
 
-    assert_eq!(launcher.mode, ui::Mode::Calculator);
+    assert_eq!(launcher.mode, Mode::Calculator);
     assert!(launcher.calculator.is_some());
 
-    let _ = launcher.handle_key(Key::Character("c".into()), Modifiers::ALT, false);
+    let _ = launcher.handle_key(
+        AppKey::Character("c".to_owned()),
+        Modifiers::new(false, true, false, false),
+        false,
+    );
 
-    assert_eq!(launcher.mode, ui::Mode::Search);
+    assert_eq!(launcher.mode, Mode::Search);
 }
 
 #[test]
 fn calculator_mode_uses_native_numbat_results() {
     let mut launcher = launcher_with_results(0);
-    launcher.mode = ui::Mode::Calculator;
+    launcher.mode = Mode::Calculator;
     launcher.calculator = Some(Calculator::new().unwrap());
 
     let _ = launcher.change_query("2 + 2".to_owned());
@@ -238,15 +239,19 @@ fn calculator_binding_controls_the_shortcut() {
         KeyChord::new("C", true, true, false, false),
     );
 
-    let _ = launcher.handle_key(Key::Character("c".into()), Modifiers::ALT, false);
-    assert_eq!(launcher.mode, ui::Mode::Search);
-
     let _ = launcher.handle_key(
-        Key::Character("c".into()),
-        Modifiers::ALT | Modifiers::CTRL,
+        AppKey::Character("c".to_owned()),
+        Modifiers::new(false, true, false, false),
         false,
     );
-    assert_eq!(launcher.mode, ui::Mode::Calculator);
+    assert_eq!(launcher.mode, Mode::Search);
+
+    let _ = launcher.handle_key(
+        AppKey::Character("c".to_owned()),
+        Modifiers::new(true, true, false, false),
+        false,
+    );
+    assert_eq!(launcher.mode, Mode::Calculator);
 }
 
 #[test]
@@ -254,7 +259,11 @@ fn recording_a_binding_updates_settings() {
     let mut launcher = launcher_with_results(0);
     launcher.recording = Some(BindingAction::Calculator);
 
-    let _ = launcher.handle_key(Key::Character("k".into()), Modifiers::ALT, false);
+    let _ = launcher.handle_key(
+        AppKey::Character("k".to_owned()),
+        Modifiers::new(false, true, false, false),
+        false,
+    );
     confirm_hotkey(
         &mut launcher,
         BindingAction::Calculator,
@@ -274,18 +283,18 @@ fn recording_a_binding_updates_settings() {
 #[test]
 fn hiding_resets_calculator_mode() {
     let mut launcher = launcher_with_results(0);
-    launcher.mode = ui::Mode::Calculator;
+    launcher.mode = Mode::Calculator;
 
     let _ = launcher.hide();
 
-    assert_eq!(launcher.mode, ui::Mode::Search);
+    assert_eq!(launcher.mode, Mode::Search);
     assert!(launcher.calc.is_none());
 }
 
 #[test]
 fn typing_does_not_fill_calculator_history() {
     let mut launcher = launcher_with_results(0);
-    launcher.mode = ui::Mode::Calculator;
+    launcher.mode = Mode::Calculator;
     launcher.calculator = Some(Calculator::new().unwrap());
 
     let _ = launcher.change_query("2".to_owned());
@@ -301,7 +310,7 @@ fn typing_does_not_fill_calculator_history() {
 #[test]
 fn calculator_uses_the_pretty_printed_expression() {
     let mut launcher = launcher_with_results(0);
-    launcher.mode = ui::Mode::Calculator;
+    launcher.mode = Mode::Calculator;
     launcher.calculator = Some(Calculator::new().unwrap());
 
     let _ = launcher.change_query("2in + 3ft".to_owned());
@@ -319,7 +328,7 @@ fn calculator_uses_the_pretty_printed_expression() {
 #[test]
 fn history_stores_the_pretty_printed_expression() {
     let mut launcher = launcher_with_results(0);
-    launcher.mode = ui::Mode::Calculator;
+    launcher.mode = Mode::Calculator;
     launcher.calculator = Some(Calculator::new().unwrap());
 
     let _ = launcher.change_query("2in + 3ft".to_owned());
@@ -338,7 +347,7 @@ fn history_stores_the_pretty_printed_expression() {
 #[test]
 fn copying_a_calculation_adds_it_to_history() {
     let mut launcher = launcher_with_results(0);
-    launcher.mode = ui::Mode::Calculator;
+    launcher.mode = Mode::Calculator;
     launcher.calculator = Some(Calculator::new().unwrap());
 
     let _ = launcher.change_query("2 + 2".to_owned());
@@ -351,17 +360,21 @@ fn copying_a_calculation_adds_it_to_history() {
             .map(|calc| (calc.expression.as_str(), calc.primary.as_str())),
         Some(("2 + 2", "4"))
     );
-    assert_eq!(launcher.mode, ui::Mode::Search);
+    assert_eq!(launcher.mode, Mode::Search);
 }
 
 #[test]
 fn closing_calculator_mode_remembers_the_last_result() {
     let mut launcher = launcher_with_results(0);
-    launcher.mode = ui::Mode::Calculator;
+    launcher.mode = Mode::Calculator;
     launcher.calculator = Some(Calculator::new().unwrap());
 
     let _ = launcher.change_query("1 inch to cm".to_owned());
-    let _ = launcher.handle_key(Key::Named(Named::Escape), Modifiers::empty(), false);
+    let _ = launcher.handle_key(
+        AppKey::Named("Escape".to_owned()),
+        Modifiers::default(),
+        false,
+    );
 
     assert_eq!(
         launcher
@@ -375,13 +388,13 @@ fn closing_calculator_mode_remembers_the_last_result() {
 #[test]
 fn the_same_calculation_is_not_duplicated() {
     let mut launcher = launcher_with_results(0);
-    launcher.mode = ui::Mode::Calculator;
+    launcher.mode = Mode::Calculator;
     launcher.calculator = Some(Calculator::new().unwrap());
 
     let _ = launcher.change_query("2 + 2".to_owned());
     let _ = launcher.copy_calc();
 
-    launcher.mode = ui::Mode::Calculator;
+    launcher.mode = Mode::Calculator;
     let _ = launcher.change_query("2 + 2".to_owned());
     let _ = launcher.copy_calc();
 
@@ -437,7 +450,7 @@ fn trigger_results_render_files_and_folders() {
     );
     assert_eq!(launcher.selectable_count(), 3);
 
-    let _ = launcher.update(Message::Ui(ui::Message::Navigate(100)));
+    let _ = launcher.update(Message::Ui(AppAction::Navigate(100)));
     assert_eq!(launcher.selected, 2);
 }
 
@@ -500,7 +513,7 @@ fn a_valid_trigger_is_committed() {
     let mut launcher = launcher_with_results(0);
     launcher.trigger_draft = "  >>  ".to_owned();
 
-    let _ = launcher.update(Message::Settings(ui::SettingsMessage::TriggerCommitted));
+    let _ = launcher.update(Message::Settings(SettingsAction::TriggerCommitted));
 
     assert_eq!(launcher.scope.trigger, ">>");
     assert_eq!(launcher.trigger_draft, ">>");
@@ -513,7 +526,7 @@ fn an_invalid_trigger_is_rejected() {
     launcher.scope.trigger = ":".to_owned();
     launcher.trigger_draft = "two words".to_owned();
 
-    let _ = launcher.update(Message::Settings(ui::SettingsMessage::TriggerCommitted));
+    let _ = launcher.update(Message::Settings(SettingsAction::TriggerCommitted));
 
     assert_eq!(launcher.scope.trigger, ":");
     assert!(launcher.settings_notice.is_some());
@@ -523,15 +536,11 @@ fn an_invalid_trigger_is_rejected() {
 fn toggling_a_drive_switches_to_selected_drives() {
     let mut launcher = launcher_with_results(0);
 
-    let _ = launcher.update(Message::Settings(ui::SettingsMessage::DriveToggled(
-        'D', true,
-    )));
+    let _ = launcher.update(Message::Settings(SettingsAction::DriveToggled('D', true)));
 
     assert_eq!(launcher.scope.drives, DriveMode::Selected(vec!['D']));
 
-    let _ = launcher.update(Message::Settings(ui::SettingsMessage::DriveToggled(
-        'D', false,
-    )));
+    let _ = launcher.update(Message::Settings(SettingsAction::DriveToggled('D', false)));
 
     assert_eq!(launcher.scope.drives, DriveMode::Profile);
 }
@@ -544,8 +553,8 @@ fn a_scope_change_clears_stale_file_results() {
         .push(file_entry("C:\\Users\\me\\reports", false));
     launcher.rows.push(ResultRow::File(0));
 
-    let _ = launcher.update(Message::Settings(ui::SettingsMessage::DepthChanged(9)));
-    let _ = launcher.update(Message::Settings(ui::SettingsMessage::ScopeCommitted));
+    let _ = launcher.update(Message::Settings(SettingsAction::DepthChanged(9)));
+    let _ = launcher.update(Message::Settings(SettingsAction::ScopeCommitted));
 
     assert!(launcher.files.is_empty());
     assert!(launcher.rows.is_empty(), "rows index the dropped files");
@@ -556,15 +565,12 @@ fn a_scope_change_clears_stale_file_results() {
 fn theme_change_updates_runtime_theme_and_settings() {
     let mut launcher = launcher_with_results(0);
 
-    let _ = launcher.update(Message::Settings(ui::SettingsMessage::ThemeChanged(
+    let _ = launcher.update(Message::Settings(SettingsAction::ThemeChanged(
         ThemeChoice::Nord,
     )));
 
     assert_eq!(launcher.settings.theme, ThemeChoice::Nord);
-    assert_eq!(
-        launcher.theme.palette().background,
-        Theme::Nord.palette().background
-    );
+    assert_eq!(launcher.theme, ThemeChoice::Nord);
 }
 
 #[test]
@@ -572,8 +578,8 @@ fn a_scope_change_asks_for_a_restart_until_reverted() {
     let mut launcher = launcher_with_results(0);
     let original = launcher.scope.depth;
 
-    let _ = launcher.update(Message::Settings(ui::SettingsMessage::DepthChanged(9)));
-    let _ = launcher.update(Message::Settings(ui::SettingsMessage::ScopeCommitted));
+    let _ = launcher.update(Message::Settings(SettingsAction::DepthChanged(9)));
+    let _ = launcher.update(Message::Settings(SettingsAction::ScopeCommitted));
 
     assert!(launcher.scope_dirty());
     assert!(
@@ -584,10 +590,10 @@ fn a_scope_change_asks_for_a_restart_until_reverted() {
         "the settings window must say the running index still uses the old scope"
     );
 
-    let _ = launcher.update(Message::Settings(ui::SettingsMessage::DepthChanged(
+    let _ = launcher.update(Message::Settings(SettingsAction::DepthChanged(
         original as u8,
     )));
-    let _ = launcher.update(Message::Settings(ui::SettingsMessage::ScopeCommitted));
+    let _ = launcher.update(Message::Settings(SettingsAction::ScopeCommitted));
 
     assert!(!launcher.scope_dirty());
     assert!(launcher.settings_notice.is_none());
@@ -597,15 +603,15 @@ fn a_scope_change_asks_for_a_restart_until_reverted() {
 fn exclusion_rules_are_added_and_removed() {
     let mut launcher = launcher_with_results(0);
 
-    let _ = launcher.update(Message::Settings(ui::SettingsMessage::ExcludeDraftChanged(
+    let _ = launcher.update(Message::Settings(SettingsAction::ExcludeDraftChanged(
         "scratch".to_owned(),
     )));
-    let _ = launcher.update(Message::Settings(ui::SettingsMessage::ExcludeAdded));
+    let _ = launcher.update(Message::Settings(SettingsAction::ExcludeAdded));
 
     assert!(launcher.scope.exclude.contains(&"scratch".to_owned()));
     assert_eq!(launcher.exclude_draft, "");
 
-    let _ = launcher.update(Message::Settings(ui::SettingsMessage::ExcludeRemoved(
+    let _ = launcher.update(Message::Settings(SettingsAction::ExcludeRemoved(
         "scratch".to_owned(),
     )));
 
@@ -682,7 +688,7 @@ fn opening_settings_keeps_launcher_visible() {
     let mut launcher = launcher_with_results(0);
     launcher.focused = true;
 
-    let _ = launcher.update(Message::Ui(ui::Message::OpenSettings));
+    let _ = launcher.update(Message::Ui(AppAction::OpenSettings));
 
     assert!(
         launcher.visible,
@@ -698,11 +704,11 @@ fn opening_settings_keeps_launcher_visible() {
 fn settings_window_unfocus_does_not_hide_launcher() {
     let mut launcher = launcher_with_results(0);
     launcher.focused = true;
-    let launcher_window = window::Id::unique();
+    let launcher_window = WindowId::next();
     launcher.window_id = Some(launcher_window);
-    launcher.settings_window = Some(window::Id::unique());
+    launcher.settings_window = Some(WindowId::next());
 
-    let _ = launcher.handle_event(launcher_window, Event::Window(window::Event::Unfocused));
+    let _ = launcher.handle_event(launcher_window, AppEvent::Window(WindowEvent::Unfocused));
 
     assert!(launcher.visible);
     assert!(!launcher.focused);
@@ -714,10 +720,7 @@ fn pending_settings_window_unfocus_does_not_hide_launcher() {
     launcher.focused = true;
     launcher.settings_opening = true;
 
-    let _ = launcher.handle_event(
-        window::Id::unique(),
-        Event::Window(window::Event::Unfocused),
-    );
+    let _ = launcher.handle_event(WindowId::next(), AppEvent::Window(WindowEvent::Unfocused));
 
     assert!(launcher.visible);
 }
@@ -727,10 +730,7 @@ fn unfocus_without_settings_still_hides_launcher() {
     let mut launcher = launcher_with_results(0);
     launcher.focused = true;
 
-    let _ = launcher.handle_event(
-        window::Id::unique(),
-        Event::Window(window::Event::Unfocused),
-    );
+    let _ = launcher.handle_event(WindowId::next(), AppEvent::Window(WindowEvent::Unfocused));
 
     assert!(!launcher.visible);
 }
@@ -746,20 +746,20 @@ fn global_calculator_request_opens_calculator_mode() {
     });
 
     assert!(launcher.visible);
-    assert_eq!(launcher.mode, ui::Mode::Calculator);
+    assert_eq!(launcher.mode, Mode::Calculator);
 }
 
 #[test]
 fn global_calculator_request_does_not_toggle_out_of_the_mode() {
     let mut launcher = launcher_with_results(0);
-    launcher.mode = ui::Mode::Calculator;
+    launcher.mode = Mode::Calculator;
 
     let _ = launcher.apply_requests(pirsa_activation::Requests {
         calculator: true,
         ..pirsa_activation::Requests::default()
     });
 
-    assert_eq!(launcher.mode, ui::Mode::Calculator);
+    assert_eq!(launcher.mode, Mode::Calculator);
 }
 
 #[test]
@@ -786,13 +786,16 @@ fn calculator_binding_change_keeps_the_launcher_hotkey_status() {
 #[test]
 fn recording_a_binding_in_settings_captures_the_combination() {
     let mut launcher = launcher_with_results(0);
-    let settings_id = window::Id::unique();
+    let settings_id = WindowId::next();
     launcher.settings_window = Some(settings_id);
     launcher.recording = Some(BindingAction::Calculator);
 
     let _ = launcher.handle_event(
         settings_id,
-        key_pressed(Key::Character("k".into()), Modifiers::ALT),
+        key_pressed(
+            AppKey::Character("k".to_owned()),
+            Modifiers::new(false, true, false, false),
+        ),
     );
     confirm_hotkey(
         &mut launcher,
@@ -813,13 +816,16 @@ fn recording_a_binding_in_settings_captures_the_combination() {
 #[test]
 fn modifier_press_does_not_finish_recording() {
     let mut launcher = launcher_with_results(0);
-    let settings_id = window::Id::unique();
+    let settings_id = WindowId::next();
     launcher.settings_window = Some(settings_id);
     launcher.recording = Some(BindingAction::Calculator);
 
     let _ = launcher.handle_event(
         settings_id,
-        key_pressed(Key::Named(Named::Alt), Modifiers::ALT),
+        key_pressed(
+            AppKey::Named("Alt".to_owned()),
+            Modifiers::new(false, true, false, false),
+        ),
     );
 
     assert!(launcher.recording.is_some());
@@ -833,7 +839,10 @@ fn modifier_press_does_not_finish_recording() {
 
     let _ = launcher.handle_event(
         settings_id,
-        key_pressed(Key::Character("k".into()), Modifiers::ALT),
+        key_pressed(
+            AppKey::Character("k".to_owned()),
+            Modifiers::new(false, true, false, false),
+        ),
     );
     confirm_hotkey(
         &mut launcher,
@@ -855,7 +864,11 @@ fn backspace_does_not_clear_a_global_binding() {
     let mut launcher = launcher_with_results(0);
     launcher.recording = Some(BindingAction::Calculator);
 
-    let _ = launcher.handle_key(Key::Named(Named::Backspace), Modifiers::NONE, false);
+    let _ = launcher.handle_key(
+        AppKey::Named("Backspace".to_owned()),
+        Modifiers::default(),
+        false,
+    );
 
     assert!(
         launcher
@@ -870,13 +883,13 @@ fn backspace_does_not_clear_a_global_binding() {
 #[test]
 fn escape_while_recording_cancels_without_closing_settings() {
     let mut launcher = launcher_with_results(0);
-    let settings_id = window::Id::unique();
+    let settings_id = WindowId::next();
     launcher.settings_window = Some(settings_id);
     launcher.recording = Some(BindingAction::Calculator);
 
     let _ = launcher.handle_event(
         settings_id,
-        key_pressed(Key::Named(Named::Escape), Modifiers::NONE),
+        key_pressed(AppKey::Named("Escape".to_owned()), Modifiers::default()),
     );
 
     assert!(launcher.recording.is_none());

@@ -33,9 +33,9 @@ flowchart LR
     end
 
     Activation --> Requests["Request queue"]
-    Requests --> Daemon["iced daemon"]
-    Daemon --> Launcher["Launcher state"]
-    Launcher --> Views["pirsa-ui views"]
+    Requests --> Shell["GPUI shell"]
+    Shell --> Launcher["Launcher state"]
+    Launcher --> Views["GPUI launcher / settings views"]
 
     Launcher --> Calc["pirsa-calc<br/>Numbat"]
     Launcher --> Index["pirsa-index<br/>nucleo snapshot"]
@@ -55,25 +55,23 @@ changes stay fast to compile.
 
 | Crate | Responsibility |
 | --- | --- |
-| `pirsa` (binary) | Startup, iced daemon, launcher state and messages, settings wiring, maintenance commands. |
+| `pirsa` (binary) | Startup, GPUI shell, launcher/settings views, launcher state and messages, settings wiring, maintenance commands. |
 | `pirsa-activation` | Global hotkeys, single instance, tray icon, and the process-wide request queue. |
-| `pirsa-config` | Single `settings.toml` reader/writer, settings and key-binding types, file-search scope, window placement, and shared utilities. No Windows or iced deps. |
+| `pirsa-config` | Single `settings.toml` reader/writer, settings and key-binding types, file-search scope, window placement, and shared utilities. No Windows or GUI deps. |
 | `pirsa-rank` | Frecency scoring, match-strength tiers, and stable app/file usage ids. Depends on `pirsa-config`. |
 | `pirsa-core` | Platform-independent app models and nucleo app ranking. Depends on `pirsa-config` and `pirsa-rank`. |
 | `pirsa-store` | redb tables, entry/usage records, schema migrations, and batch writes. Depends on `pirsa-rank`. |
 | `pirsa-fs` | Filesystem scan policy, exclusion rules, and watcher setup. Depends on `pirsa-config` and `pirsa-store`. |
 | `pirsa-index` | In-memory nucleo snapshot and async index handle over `pirsa-store` and `pirsa-fs`. |
 | `pirsa-platform` | Windows integration: app discovery (Start Menu and `shell:AppsFolder`), drives, folder picker, fonts, scan worker, focus, and window placement. |
-| `pirsa-ui` | iced views, settings layout, result rows, theme colors, and widget styles. |
 | `pirsa-calc` | Numbat-backed calculator isolated in its own crate for compile speed. |
 
 Dependency direction is intentionally one-way: `pirsa-config` is the bottom
 layer, `pirsa-rank` and `pirsa-core` build on it, `pirsa-store` builds on
 `pirsa-rank`, `pirsa-fs` builds on `pirsa-config` and `pirsa-store`, and
 `pirsa-index` builds on both. `pirsa-activation` builds on `pirsa-config` and
-`pirsa-core`; `pirsa-platform` builds on both. `pirsa-core`
-has no Windows or iced dependency, `pirsa-ui` has no direct Windows FFI, and
-`pirsa-calc` does not pull Numbat into `pirsa-core`.
+`pirsa-core`; `pirsa-platform` builds on both. `pirsa-core` has no Windows or GUI dependency, the `gpui` module has no direct
+Windows FFI of its own, and `pirsa-calc` does not pull Numbat into `pirsa-core`.
 
 ### Crate dependency graph
 
@@ -99,10 +97,10 @@ flowchart TD
     Platform["pirsa-platform"] --> Activation
     Platform --> Core
 
-    UI["pirsa-ui"] --> Core
-    UI --> Calc
+    Gpui["GPUI shell + views"] --> Core
+    Gpui --> Calc
 
-    App["pirsa binary"] --> UI
+    App["pirsa binary"] --> Gpui
     App --> Index
     App --> Platform
     App --> Activation
@@ -116,8 +114,8 @@ flowchart TD
 2. Otherwise it loads `settings.toml`, initialises the global hotkey, and decides
    whether the launcher should start visible.
 3. Local custom fonts are discovered, but only the families already selected in
-   settings are read and loaded into iced.
-4. The iced daemon opens the launcher window and calls `Launcher::boot`.
+   settings are read and loaded into GPUI.
+4. The GPUI shell opens the launcher window and calls `Launcher::boot`.
 5. `Launcher::boot` loads the search scope and drives, starts the file-index
    worker, and opens the window before the Start Menu scan finishes.
 6. Background work proceeds independently:
@@ -411,7 +409,8 @@ The same operations are exposed in Settings:
 
 ## Build, release, and testing
 
-The workspace contains `core`, `index`, `platform`, `ui`, and `calc` crates plus
+The workspace contains `core`, `index`, `platform`, and `calc` crates plus the
+`gpui` module in the binary crate, plus
 the `pirsa` binary.
 
 Release builds:
@@ -429,8 +428,9 @@ cargo nextest run --workspace
 cargo test --workspace --doc
 ```
 
-Nextest does not run doctests, so they are a separate step. `pirsa-ui` uses
-`iced_tester` to exercise the launcher and settings views headlessly. GUI tests
+Nextest does not run doctests, so they are a separate step. GPUI tests use
+`gpui-kit`'s headless `TestAppContext` to exercise the launcher and settings
+views. GUI tests
 must not launch the app, drive its windows, or take screenshots.
 
 The install script builds the release binary, copies it to
@@ -457,7 +457,7 @@ crates/
       frecency.rs      usage stats, decay, normalization, boost
       matching.rs      shared match-strength tiers
       ids.rs           app/file item ids and normalized path keys
-  core/                platform-independent logic (no iced or Windows deps)
+  core/                platform-independent logic (no GUI or Windows deps)
     src/
       lib.rs           public models and module re-exports
       model.rs         AppEntry, FileEntry, LaunchTarget, ScanResult, Icon, HotkeyStatus
@@ -490,7 +490,7 @@ crates/
       lib.rs           extraction and public re-exports
       com.rs           RAII STA COM apartment guard
       worker.rs        background icon worker
-  platform/            Windows integration (no iced)
+  platform/            Windows integration (no GUI)
     src/
       lib.rs           startup and platform re-exports
       apps.rs          Start Menu + shell:AppsFolder scanning, ShellExecute
@@ -502,14 +502,16 @@ crates/
       shell.rs         dedicated app scan worker
       window.rs        show/hide, focus, monitor enumeration
       window_memory.rs per-monitor placement memory
-  ui/                  iced view layer
+  gpui.rs              GPUI shell, launcher, settings, effects
+  gpui/settings.rs     GPUI settings window
+  gpui/shell.rs        window lifecycle and platform bridge
     src/
       lib.rs           public view types, categories, fonts, theme colors
       launcher.rs      launcher view and result rows
       settings.rs      settings categories and maintenance pane
       style.rs         widget styles
 src/
-  main.rs              iced daemon bootstrap and maintenance entry point
+  main.rs              GPUI bootstrap and maintenance entry point
   app.rs               launcher state, settings window, query modes, view state
   cli.rs               --reindex, usage, and root maintenance commands
 .config/nextest.toml        nextest timeout and failure-reporting policy

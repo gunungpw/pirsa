@@ -1,15 +1,13 @@
-//! Launcher state and iced update logic.
+//! Launcher state and UI-independent update logic.
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::marker::PhantomData;
 use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
-
-use iced::futures::{StreamExt, stream};
-use iced::keyboard::key::Named;
-use iced::keyboard::{Event as KeyboardEvent, Key, Modifiers};
-use iced::widget::operation;
-use iced::{Event, Subscription, Task, Theme, window};
 
 use pirsa_calc::{CalcOutcome, CalcResult, Calculator};
 use pirsa_config::search_scope::{DriveDetails, DriveInfo, DriveMode, IndexStatus, SearchScope};
@@ -23,93 +21,397 @@ use pirsa_core::{AppEntry, FileEntry, HotkeyStatus, ScanResult};
 use pirsa_index::IndexHandle;
 use pirsa_platform as platform;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
-use pirsa_ui as ui;
 
+/// Which mode the launcher window is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    #[default]
+    Search,
+    Calculator,
+}
+
+pub use Mode as LauncherMode;
+
+/// The categories listed in the settings window's first column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsCategory {
+    #[default]
+    Appearance,
+    Keybindings,
+    FileSearch,
+    Maintenance,
+}
+
+impl SettingsCategory {
+    pub const ALL: &'static [Self] = &[
+        Self::Appearance,
+        Self::Keybindings,
+        Self::FileSearch,
+        Self::Maintenance,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Appearance => "Appearance",
+            Self::Keybindings => "Keybindings",
+            Self::FileSearch => "File search",
+            Self::Maintenance => "Maintenance",
+        }
+    }
+}
+
+/// The scope choices offered by the settings window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopePreset {
+    Profile,
+    Fixed,
+    All,
+    Selected,
+}
+
+impl ScopePreset {
+    pub const ALL: &'static [Self] = &[Self::Profile, Self::Fixed, Self::All, Self::Selected];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Profile => "Profile only",
+            Self::Fixed => "Fixed drives",
+            Self::All => "All drives",
+            Self::Selected => "Selected drives",
+        }
+    }
+}
+
+impl std::fmt::Display for ScopePreset {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.label())
+    }
+}
+
+/// One row in the Settings → Maintenance most-used list.
+#[derive(Debug, Clone)]
+pub struct UsageRow {
+    pub label: String,
+    pub launches: u32,
+}
+
+pub const MAX_RESULTS: usize = 12;
 const SCOPE_RESTART_NOTICE: &str = "Restart Pirsa to apply file-index scope changes.";
 /// Number of rows in the Settings → Maintenance most-used list.
 const SETTINGS_USAGE_LIMIT: usize = 10;
 /// How many calculations are remembered for the history list.
 const CALC_HISTORY_LIMIT: usize = 16;
 
+/// Window handle used by the state machine. The UI adapter maps this to its
+/// own native id; the app itself never needs a framework window type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct WindowId(u64);
+
+static NEXT_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
+
+impl WindowId {
+    #[must_use]
+    pub fn next() -> Self {
+        Self(NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed))
+    }
+
+    #[must_use]
+    pub fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    #[must_use]
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub logo: bool,
+}
+
+impl Modifiers {
+    #[must_use]
+    #[allow(clippy::fn_params_excessive_bools)] // four modifier flags, not four independent options
+    pub fn new(control: bool, alt: bool, shift: bool, logo: bool) -> Self {
+        Self {
+            control,
+            alt,
+            shift,
+            logo,
+        }
+    }
+
+    #[must_use]
+    pub fn control(self) -> bool {
+        self.control
+    }
+
+    #[must_use]
+    pub fn alt(self) -> bool {
+        self.alt
+    }
+
+    #[must_use]
+    pub fn shift(self) -> bool {
+        self.shift
+    }
+
+    #[must_use]
+    pub fn logo(self) -> bool {
+        self.logo
+    }
+
+    #[must_use]
+    pub fn is_plain(self) -> bool {
+        !self.control && !self.alt && !self.shift && !self.logo
+    }
+}
+
+/// Framework-independent key event payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppKey {
+    Character(String),
+    Named(String),
+    Unidentified,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowEvent {
+    Closed,
+    Focused,
+    Unfocused,
+    CloseRequested,
+}
+
+#[derive(Debug, Clone)]
+pub enum AppEvent {
+    Window(WindowEvent),
+    Keyboard {
+        key: AppKey,
+        modifiers: Modifiers,
+        repeat: bool,
+    },
+}
+
+/// Actions produced by the GPUI launcher views.
+#[derive(Debug, Clone)]
+pub enum AppAction {
+    QueryChanged(String),
+    ClearQuery,
+    Navigate(i32),
+    Activate(String),
+    ActivateFile(PathBuf),
+    CopyCalc,
+    CopyCalcHistory(usize),
+    OpenSettings,
+    Quit,
+    Hide,
+    ActivateSelected,
+    OpenCalculator,
+    Refresh,
+    DragWindow,
+}
+
+/// Actions produced by the settings UI.
+#[derive(Debug, Clone)]
+pub enum SettingsAction {
+    FontChanged(FontChoice),
+    AppNameFontChanged(FontChoice),
+    CategoryFontChanged(FontChoice),
+    ThemeChanged(ThemeChoice),
+    BindingRecordRequested(BindingAction),
+    BindingRecorded(KeyChord),
+    BindingRecordCancelled,
+    BindingCleared(BindingAction),
+    Close,
+    ScopePresetChanged(ScopePreset),
+    DriveToggled(char, bool),
+    AddFolderRequested,
+    IncludeRemoved(PathBuf),
+    ExcludeDraftChanged(String),
+    ExcludeAdded,
+    ExcludeRemoved(String),
+    DepthChanged(u8),
+    HiddenToggled(bool),
+    TriggerDraftChanged(String),
+    TriggerCommitted,
+    ScopeCommitted,
+    ResetUsageRequested,
+    ResetUsageConfirmed,
+    ResetUsageCancelled,
+    RefreshUsage,
+    RebuildIndex,
+    DragWindow,
+    CategorySelected(SettingsCategory),
+}
+
+/// A side effect the UI layer performs.
+///
+/// The state machine only describes what should happen; the GPUI shell
+/// executes the effects.
+#[allow(missing_debug_implementations)]
+pub enum Effect {
+    Exit,
+    Clipboard(String),
+    OpenLauncherWindow { id: WindowId, visible: bool },
+    OpenSettingsWindow { id: WindowId },
+    CloseWindow(WindowId),
+    DragWindow(WindowId),
+    FocusWindow(WindowId),
+    SetWindowMode(WindowId, bool),
+    FocusInput,
+    EnsureFocusLater,
+    LoadFont(FontChoice),
+    Perform(Pin<Box<dyn Future<Output = Message> + Send + 'static>>),
+}
+
+/// Framework-independent task/effect builder.
+///
+/// The message parameter is only kept so existing call sites stay readable;
+/// effects always produce the app's `Message`.
+#[allow(missing_debug_implementations)]
+pub struct Task<M = Message> {
+    effects: Vec<Effect>,
+    marker: PhantomData<M>,
+}
+
+impl<M> Task<M> {
+    #[must_use]
+    pub fn none() -> Self {
+        Self {
+            effects: Vec::new(),
+            marker: PhantomData,
+        }
+    }
+
+    #[must_use]
+    pub fn batch(tasks: impl IntoIterator<Item = Self>) -> Self {
+        Self {
+            effects: tasks.into_iter().flat_map(|task| task.effects).collect(),
+            marker: PhantomData,
+        }
+    }
+
+    #[must_use]
+    pub fn perform<F, O, Mapper>(future: F, mapper: Mapper) -> Self
+    where
+        F: Future<Output = O> + Send + 'static,
+        O: Send + 'static,
+        Mapper: FnOnce(O) -> Message + Send + 'static,
+    {
+        Self::future(async move { mapper(future.await) })
+    }
+
+    #[must_use]
+    pub fn future<F>(future: F) -> Self
+    where
+        F: Future<Output = Message> + Send + 'static,
+    {
+        Self::from(Effect::Perform(Box::pin(future)))
+    }
+
+    #[must_use]
+    pub fn into_effects(self) -> Vec<Effect> {
+        self.effects
+    }
+}
+
+impl<M> From<Effect> for Task<M> {
+    fn from(effect: Effect) -> Self {
+        Self {
+            effects: vec![effect],
+            marker: PhantomData,
+        }
+    }
+}
+
 /// The application's complete state.
+#[allow(missing_debug_implementations)]
 pub struct Launcher {
-    pub(crate) apps: Vec<AppEntry>,
+    pub apps: Vec<AppEntry>,
     /// Rows for the active query: apps, or files and folders from the index.
-    pub(crate) rows: Vec<ResultRow>,
+    pub rows: Vec<ResultRow>,
     /// Which mode the launcher is showing.
-    pub(crate) mode: ui::Mode,
+    pub mode: Mode,
     /// Optional calculator result in calculator mode.
-    pub(crate) calc: Option<CalcResult>,
+    pub calc: Option<CalcResult>,
     /// Error from the calculator engine.
-    pub(crate) calc_error: Option<String>,
+    pub calc_error: Option<String>,
     /// Numbat calculator, created lazily on the first calculator entry.
-    pub(crate) calculator: Option<Calculator>,
+    pub calculator: Option<Calculator>,
     /// Store a calculator startup failure instead of retrying every keystroke.
-    pub(crate) calculator_failed: Option<String>,
+    pub calculator_failed: Option<String>,
     /// Completed calculations, newest first, shown under the live result.
-    pub(crate) calculator_history: Vec<CalcResult>,
+    pub calculator_history: Vec<CalcResult>,
     /// Shared launch history for apps and files. The index persists it in redb.
-    pub(crate) usage: Arc<RwLock<HashMap<String, UsageStats>>>,
+    pub usage: Arc<RwLock<HashMap<String, UsageStats>>>,
     /// Frecency tunables for app and file ranking.
-    pub(crate) frecency: FrecencyConfig,
+    pub frecency: FrecencyConfig,
     /// File and folder entries from the index, indexed by [`ResultRow::File`].
-    pub(crate) files: Vec<FileEntry>,
+    pub files: Vec<FileEntry>,
     /// Durable redb file index, if it started.
-    pub(crate) file_index: Option<IndexHandle>,
+    pub file_index: Option<IndexHandle>,
     /// Scope fingerprint the running index was built with.
-    pub(crate) index_fingerprint: u64,
+    pub index_fingerprint: u64,
     /// File-search trigger, roots, exclusions, and index settings.
-    pub(crate) scope: SearchScope,
-    pub(crate) drives: Vec<DriveDetails>,
-    pub(crate) trigger_draft: String,
-    pub(crate) exclude_draft: String,
-    pub(crate) index_status: IndexStatus,
-    pub(crate) settings: Settings,
-    pub(crate) theme: Theme,
-    pub(crate) query: String,
-    pub(crate) selected: usize,
-    pub(crate) visible: bool,
-    pub(crate) focused: bool,
-    pub(crate) window_id: Option<window::Id>,
-    pub(crate) settings_window: Option<window::Id>,
+    pub scope: SearchScope,
+    pub drives: Vec<DriveDetails>,
+    pub trigger_draft: String,
+    pub exclude_draft: String,
+    pub index_status: IndexStatus,
+    pub settings: Settings,
+    pub theme: ThemeChoice,
+    pub query: String,
+    pub selected: usize,
+    pub visible: bool,
+    pub focused: bool,
+    pub window_id: Option<WindowId>,
+    pub settings_window: Option<WindowId>,
     /// Set as soon as an open is requested, before the window id arrives.
     /// Keeps the launcher visible while the settings window takes focus.
-    pub(crate) settings_opening: bool,
-    pub(crate) hwnd: Option<isize>,
-    pub(crate) hotkey: HotkeyStatus,
+    pub settings_opening: bool,
+    pub hwnd: Option<isize>,
+    pub hotkey: HotkeyStatus,
     /// Hotkey change currently round-tripping through the platform thread.
-    pub(crate) hotkey_pending: Option<KeyChord>,
+    pub hotkey_pending: Option<KeyChord>,
     /// Command currently capturing a recorded key sequence.
-    pub(crate) recording: Option<BindingAction>,
+    pub recording: Option<BindingAction>,
     /// Feedback shown inside the settings window, such as a rejected hotkey.
-    pub(crate) settings_notice: Option<String>,
+    pub settings_notice: Option<String>,
     /// Category shown in the settings window's right column.
-    pub(crate) settings_category: ui::SettingsCategory,
+    pub settings_category: SettingsCategory,
     /// Most-used apps and files shown in Settings → Maintenance.
-    pub(crate) usage_rows: Vec<ui::UsageRow>,
+    pub usage_rows: Vec<UsageRow>,
     /// Whether the maintenance pane is asking for reset confirmation.
-    pub(crate) confirm_reset_usage: bool,
+    pub confirm_reset_usage: bool,
     /// Generation for asynchronous usage-label resolution.
-    pub(crate) usage_generation: u64,
-    pub(crate) error: Option<String>,
-    pub(crate) warning: Option<String>,
-    pub(crate) indexing: bool,
+    pub usage_generation: u64,
+    pub error: Option<String>,
+    pub warning: Option<String>,
+    pub indexing: bool,
     /// Set when F5 arrives while a scan is running; runs once the scan lands.
-    pub(crate) rescan_queued: bool,
+    pub rescan_queued: bool,
     /// Monotonic token for the newest file-index search; older results are discarded.
-    pub(crate) file_generation: u64,
+    pub file_generation: u64,
     /// Monotonic token for the newest scan; older results are discarded.
-    pub(crate) scan_generation: u64,
+    pub scan_generation: u64,
 }
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    Ui(ui::Message),
-    Settings(ui::SettingsMessage),
-    SettingsOpened(window::Id),
+    Ui(AppAction),
+    Settings(SettingsAction),
+    SettingsOpened(WindowId),
     Platform,
     EnsureFocus,
-    WindowReady(window::Id, isize),
+    WindowReady(WindowId, isize),
     ScanComplete {
         generation: u64,
         scan: ScanResult,
@@ -134,12 +436,66 @@ pub enum Message {
         generation: u64,
         labels: HashMap<String, String>,
     },
-    Event(window::Id, Event),
+    Event(WindowId, AppEvent),
 }
 
 impl Launcher {
+    /// Builds a lightweight launcher for UI tests and previews: no file index,
+    /// no background work, and no persisted state.
+    #[must_use]
+    pub fn empty(settings: Settings) -> Self {
+        let scope = SearchScope::default();
+        let frecency = FrecencyConfig::from_scope(&scope);
+        let trigger_draft = scope.trigger.clone();
+
+        Self {
+            apps: Vec::new(),
+            rows: Vec::new(),
+            mode: Mode::Search,
+            calc: None,
+            calc_error: None,
+            calculator: None,
+            calculator_failed: None,
+            calculator_history: Vec::new(),
+            usage: Arc::new(RwLock::new(HashMap::new())),
+            frecency,
+            files: Vec::new(),
+            file_index: None,
+            index_fingerprint: scope.fingerprint(),
+            scope,
+            drives: Vec::new(),
+            trigger_draft,
+            exclude_draft: String::new(),
+            index_status: IndexStatus::default(),
+            theme: settings.theme,
+            settings,
+            query: String::new(),
+            selected: 0,
+            visible: true,
+            focused: false,
+            window_id: None,
+            settings_window: None,
+            settings_opening: false,
+            hwnd: None,
+            hotkey: HotkeyStatus::Ready,
+            hotkey_pending: None,
+            recording: None,
+            settings_notice: None,
+            settings_category: SettingsCategory::default(),
+            usage_rows: Vec::new(),
+            confirm_reset_usage: false,
+            usage_generation: 0,
+            error: None,
+            warning: None,
+            indexing: false,
+            rescan_queued: false,
+            file_generation: 0,
+            scan_generation: 0,
+        }
+    }
+
     pub fn boot(settings: Settings) -> (Self, Task<Message>) {
-        let theme = theme_from_choice(settings.theme);
+        let theme = settings.theme;
         let scope = SearchScope::load();
         let trigger_draft = scope.trigger.clone();
         let drives = platform::drives::list();
@@ -163,7 +519,7 @@ impl Launcher {
         let mut launcher = Self {
             apps: Vec::new(),
             rows: Vec::new(),
-            mode: ui::Mode::Search,
+            mode: Mode::Search,
             calc: None,
             calc_error: None,
             calculator: None,
@@ -193,7 +549,7 @@ impl Launcher {
             hotkey_pending: None,
             recording: None,
             settings_notice: None,
-            settings_category: ui::SettingsCategory::default(),
+            settings_category: SettingsCategory::default(),
             usage_rows: Vec::new(),
             confirm_reset_usage: false,
             usage_generation: 0,
@@ -205,18 +561,18 @@ impl Launcher {
             scan_generation: 0,
         };
 
-        let (window_id, open) = window::open(launcher_window_settings(launcher.visible));
+        let window_id = WindowId::next();
         launcher.window_id = Some(window_id);
-
-        let ready = open.then(move |id| {
-            window::raw_id::<Message>(id).map(move |raw| Message::WindowReady(id, raw as isize))
+        let open = Task::from(Effect::OpenLauncherWindow {
+            id: window_id,
+            visible: launcher.visible,
         });
 
         // Do not block window creation on the Start Menu scan. The window
         // appears immediately while the shell worker indexes in the background.
         let scan = launcher.begin_scan();
         let ticks = launcher.start_index_tick();
-        let task = Task::batch([ready, scan, ticks]);
+        let task = Task::batch([open, scan, ticks]);
 
         (launcher, task)
     }
@@ -305,10 +661,10 @@ impl Launcher {
                     }
 
                     Task::batch([
-                        window::set_mode::<Message>(id, window::Mode::Windowed),
-                        window::gain_focus::<Message>(id),
-                        focus_input(),
-                        ensure_focus_later(),
+                        Task::from(Effect::SetWindowMode(id, true)),
+                        Task::from(Effect::FocusWindow(id)),
+                        Task::from(Effect::FocusInput),
+                        Task::from(Effect::EnsureFocusLater),
                     ])
                 } else {
                     Task::none()
@@ -318,11 +674,11 @@ impl Launcher {
         }
     }
 
-    fn update_ui(&mut self, message: ui::Message) -> Task<Message> {
+    fn update_ui(&mut self, message: AppAction) -> Task<Message> {
         match message {
-            ui::Message::QueryChanged(query) => self.change_query(query),
-            ui::Message::ClearQuery => self.clear_query(),
-            ui::Message::Navigate(delta) => {
+            AppAction::QueryChanged(query) => self.change_query(query),
+            AppAction::ClearQuery => self.clear_query(),
+            AppAction::Navigate(delta) => {
                 let total = self.selectable_count();
 
                 if total > 0 {
@@ -336,15 +692,23 @@ impl Launcher {
 
                 Task::none()
             }
-            ui::Message::Activate(key) => self.activate(&key),
-            ui::Message::ActivateFile(path) => self.open_file_path(&path),
-            ui::Message::CopyCalc => self.copy_calc(),
-            ui::Message::CopyCalcHistory(index) => self.copy_calc_history(index),
-            ui::Message::OpenSettings => self.open_settings(),
-            ui::Message::Quit => iced::exit(),
-            ui::Message::DragWindow => self
+            AppAction::Activate(key) => self.activate(&key),
+            AppAction::ActivateFile(path) => self.open_file_path(&path),
+            AppAction::CopyCalc => self.copy_calc(),
+            AppAction::CopyCalcHistory(index) => self.copy_calc_history(index),
+            AppAction::OpenSettings => self.open_settings(),
+            AppAction::Quit => Task::from(Effect::Exit),
+            AppAction::Hide => self.hide(),
+            AppAction::ActivateSelected => self.activate_selected(),
+            AppAction::OpenCalculator => self.open_calculator(),
+            AppAction::Refresh => {
+                let scan = self.rescan();
+                let index = self.rebuild_index();
+                Task::batch([scan, index])
+            }
+            AppAction::DragWindow => self
                 .window_id
-                .map_or_else(Task::none, window::drag::<Message>),
+                .map_or_else(Task::none, |id| Task::from(Effect::DragWindow(id))),
         }
     }
 
@@ -352,7 +716,7 @@ impl Launcher {
         self.query = query;
         self.error = None;
 
-        if self.mode == ui::Mode::Calculator {
+        if self.mode == Mode::Calculator {
             return self.evaluate_calculator();
         }
 
@@ -377,7 +741,7 @@ impl Launcher {
         self.query.clear();
         self.error = None;
 
-        if self.mode == ui::Mode::Calculator {
+        if self.mode == Mode::Calculator {
             self.calc = None;
             self.calc_error = self.calculator_failed.clone();
             self.selected = 0;
@@ -561,7 +925,7 @@ impl Launcher {
 
         self.usage_rows = rows
             .into_iter()
-            .map(|(_, item_id, launches)| ui::UsageRow {
+            .map(|(_, item_id, launches)| UsageRow {
                 label: usage_label(&item_id, labels, &self.apps),
                 launches,
             })
@@ -651,55 +1015,66 @@ impl Launcher {
         }
     }
 
-    fn update_settings(&mut self, message: ui::SettingsMessage) -> Task<Message> {
+    fn update_settings(&mut self, message: SettingsAction) -> Task<Message> {
         match message {
-            ui::SettingsMessage::FontChanged(font) => {
+            SettingsAction::FontChanged(font) => {
                 self.settings.font = font;
-                load_custom_font(font);
                 self.persist_settings();
-                Task::none()
+                Task::from(Effect::LoadFont(font))
             }
-            ui::SettingsMessage::AppNameFontChanged(font) => {
+            SettingsAction::AppNameFontChanged(font) => {
                 self.settings.app_name_font = font;
-                load_custom_font(font);
                 self.persist_settings();
-                Task::none()
+                Task::from(Effect::LoadFont(font))
             }
-            ui::SettingsMessage::CategoryFontChanged(font) => {
+            SettingsAction::CategoryFontChanged(font) => {
                 self.settings.category_font = font;
-                load_custom_font(font);
                 self.persist_settings();
-                Task::none()
+                Task::from(Effect::LoadFont(font))
             }
-            ui::SettingsMessage::ThemeChanged(theme) => {
+            SettingsAction::ThemeChanged(theme) => {
                 self.settings.theme = theme;
-                self.theme = theme_from_choice(theme);
+                self.theme = theme;
                 self.persist_settings();
                 Task::none()
             }
-            ui::SettingsMessage::BindingRecordRequested(action) => {
+            SettingsAction::BindingRecordRequested(action) => {
                 self.recording = Some(action);
                 self.settings_notice = None;
                 Task::none()
             }
-            ui::SettingsMessage::BindingRecordCancelled => {
+            SettingsAction::BindingRecorded(chord) => {
+                let Some(action) = self.recording else {
+                    return Task::none();
+                };
+                self.apply_recorded_binding(action, chord)
+            }
+            SettingsAction::BindingRecordCancelled => {
                 self.recording = None;
                 Task::none()
             }
-            ui::SettingsMessage::BindingCleared(action) => {
+            SettingsAction::BindingCleared(action) => {
                 self.recording = None;
+
+                if action.is_global() {
+                    self.settings_notice = Some(
+                        "Global bindings cannot be cleared; record another combination.".to_owned(),
+                    );
+                    return Task::none();
+                }
+
                 self.settings.clear_binding(action);
                 self.persist_settings();
                 self.settings_notice = None;
                 Task::none()
             }
-            ui::SettingsMessage::Close => self.close_settings(),
-            ui::SettingsMessage::ScopePresetChanged(preset) => {
+            SettingsAction::Close => self.close_settings(),
+            SettingsAction::ScopePresetChanged(preset) => {
                 self.scope.drives = match preset {
-                    ui::ScopePreset::Profile => DriveMode::Profile,
-                    ui::ScopePreset::Fixed => DriveMode::Fixed,
-                    ui::ScopePreset::All => DriveMode::All,
-                    ui::ScopePreset::Selected => {
+                    ScopePreset::Profile => DriveMode::Profile,
+                    ScopePreset::Fixed => DriveMode::Fixed,
+                    ScopePreset::All => DriveMode::All,
+                    ScopePreset::Selected => {
                         let letters = self.selected_letters();
 
                         if letters.is_empty() {
@@ -712,7 +1087,7 @@ impl Launcher {
 
                 self.scope_changed()
             }
-            ui::SettingsMessage::DriveToggled(letter, checked) => {
+            SettingsAction::DriveToggled(letter, checked) => {
                 let mut letters = self.selected_letters();
 
                 if checked {
@@ -733,18 +1108,18 @@ impl Launcher {
 
                 self.scope_changed()
             }
-            ui::SettingsMessage::AddFolderRequested => {
+            SettingsAction::AddFolderRequested => {
                 Task::perform(platform::pick_folder(), Message::FolderPicked)
             }
-            ui::SettingsMessage::IncludeRemoved(path) => {
+            SettingsAction::IncludeRemoved(path) => {
                 self.scope.remove_include(&path);
                 self.scope_changed()
             }
-            ui::SettingsMessage::ExcludeDraftChanged(draft) => {
+            SettingsAction::ExcludeDraftChanged(draft) => {
                 self.exclude_draft = draft;
                 Task::none()
             }
-            ui::SettingsMessage::ExcludeAdded => {
+            SettingsAction::ExcludeAdded => {
                 if self.scope.add_exclude(&self.exclude_draft) {
                     self.exclude_draft.clear();
                     return self.scope_changed();
@@ -753,27 +1128,27 @@ impl Launcher {
                 self.exclude_draft.clear();
                 Task::none()
             }
-            ui::SettingsMessage::ExcludeRemoved(rule) => {
+            SettingsAction::ExcludeRemoved(rule) => {
                 self.scope.remove_exclude(&rule);
                 self.scope_changed()
             }
-            ui::SettingsMessage::DepthChanged(depth) => {
+            SettingsAction::DepthChanged(depth) => {
                 // Only stores the new depth; the rebuild waits for release so a
                 // drag does not restart the indexer on every step.
                 self.scope.set_depth(depth as usize);
                 self.persist_scope();
                 Task::none()
             }
-            ui::SettingsMessage::ScopeCommitted => self.scope_changed(),
-            ui::SettingsMessage::HiddenToggled(hidden) => {
+            SettingsAction::ScopeCommitted => self.scope_changed(),
+            SettingsAction::HiddenToggled(hidden) => {
                 self.scope.include_hidden = hidden;
                 self.scope_changed()
             }
-            ui::SettingsMessage::TriggerDraftChanged(draft) => {
+            SettingsAction::TriggerDraftChanged(draft) => {
                 self.trigger_draft = draft;
                 Task::none()
             }
-            ui::SettingsMessage::TriggerCommitted => {
+            SettingsAction::TriggerCommitted => {
                 if self.scope.set_trigger(&self.trigger_draft) {
                     self.trigger_draft = self.scope.trigger.clone();
                     self.persist_scope();
@@ -787,21 +1162,21 @@ impl Launcher {
                     Task::none()
                 }
             }
-            ui::SettingsMessage::ResetUsageRequested => {
+            SettingsAction::ResetUsageRequested => {
                 self.confirm_reset_usage = true;
                 Task::none()
             }
-            ui::SettingsMessage::ResetUsageConfirmed => self.reset_usage(),
-            ui::SettingsMessage::ResetUsageCancelled => {
+            SettingsAction::ResetUsageConfirmed => self.reset_usage(),
+            SettingsAction::ResetUsageCancelled => {
                 self.confirm_reset_usage = false;
                 Task::none()
             }
-            ui::SettingsMessage::RefreshUsage => self.refresh_usage(),
-            ui::SettingsMessage::RebuildIndex => self.rebuild_index(),
-            ui::SettingsMessage::DragWindow => self
+            SettingsAction::RefreshUsage => self.refresh_usage(),
+            SettingsAction::RebuildIndex => self.rebuild_index(),
+            SettingsAction::DragWindow => self
                 .settings_window
-                .map_or_else(Task::none, window::drag::<Message>),
-            ui::SettingsMessage::CategorySelected(category) => {
+                .map_or_else(Task::none, |id| Task::from(Effect::DragWindow(id))),
+            SettingsAction::CategorySelected(category) => {
                 self.settings_category = category;
                 Task::none()
             }
@@ -813,7 +1188,7 @@ impl Launcher {
         self.settings_opening = false;
         self.settings_window
             .take()
-            .map_or_else(Task::none, window::close::<Message>)
+            .map_or_else(Task::none, |id| Task::from(Effect::CloseWindow(id)))
     }
 
     fn open_settings(&mut self) -> Task<Message> {
@@ -830,18 +1205,18 @@ impl Launcher {
         self.confirm_reset_usage = false;
 
         let task = if let Some(id) = self.settings_window {
-            window::gain_focus::<Message>(id)
+            Task::from(Effect::FocusWindow(id))
         } else {
             // The launcher stays visible, so remember the pending open before
             // the new window takes focus and emits an Unfocused event.
             self.settings_opening = true;
-            // The window id is recorded when the open task reports back, so a
+            // The adapter records the native id when the open lands, so a
             // failed open never leaves a dead id behind.
-            let (_, open) = window::open(settings_window_settings());
+            let id = WindowId::next();
             self.trigger_draft = self.scope.trigger.clone();
             self.settings_notice = self.scope_dirty().then(|| SCOPE_RESTART_NOTICE.to_owned());
             util::log("opening settings window");
-            open.map(Message::SettingsOpened)
+            Task::from(Effect::OpenSettingsWindow { id })
         };
 
         let usage = self.refresh_usage();
@@ -849,30 +1224,6 @@ impl Launcher {
         // The open task runs first, so the settings window appears right away;
         // usage labels resolve in the background. The launcher is not hidden.
         Task::batch([task, usage])
-    }
-
-    // Signature is fixed by `iced::daemon`, which passes the state.
-    #[allow(clippy::unused_self)]
-    pub fn subscription(&self) -> Subscription<Message> {
-        let platform_signals = Subscription::run(|| {
-            // Deliver a first message so requests that arrived before the UI
-            // was ready are handled, then wait for the next notification.
-            stream::once(async { Message::Platform }).chain(stream::unfold(
-                pirsa_activation::subscribe(),
-                |notifier| async move {
-                    notifier.notified().await;
-                    Some((Message::Platform, notifier))
-                },
-            ))
-        });
-
-        Subscription::batch([
-            platform_signals,
-            iced::event::listen_with(|event, _status, window| match event {
-                Event::Keyboard(_) | Event::Window(_) => Some(Message::Event(window, event)),
-                _ => None,
-            }),
-        ])
     }
 
     fn tick(&mut self) -> Task<Message> {
@@ -887,7 +1238,7 @@ impl Launcher {
     /// settings request is independent of them.
     fn apply_requests(&mut self, requests: pirsa_activation::Requests) -> Task<Message> {
         if requests.quit {
-            return iced::exit();
+            return Task::from(Effect::Exit);
         }
 
         let mut tasks = Vec::new();
@@ -937,12 +1288,12 @@ impl Launcher {
         let mut tasks = Vec::with_capacity(3);
 
         if let Some(id) = self.window_id {
-            tasks.push(window::set_mode::<Message>(id, window::Mode::Windowed));
-            tasks.push(window::gain_focus::<Message>(id));
+            tasks.push(Task::from(Effect::SetWindowMode(id, true)));
+            tasks.push(Task::from(Effect::FocusWindow(id)));
         }
 
-        tasks.push(focus_input());
-        tasks.push(ensure_focus_later());
+        tasks.push(Task::from(Effect::FocusInput));
+        tasks.push(Task::from(Effect::EnsureFocusLater));
         Task::batch(tasks)
     }
 
@@ -957,7 +1308,7 @@ impl Launcher {
             let _ = platform::window::focus(hwnd);
         }
 
-        focus_input()
+        Task::from(Effect::FocusInput)
     }
 
     fn hide(&mut self) -> Task<Message> {
@@ -971,7 +1322,7 @@ impl Launcher {
         self.reset_search();
 
         self.window_id.map_or_else(Task::none, |id| {
-            window::set_mode::<Message>(id, window::Mode::Hidden)
+            Task::from(Effect::SetWindowMode(id, false))
         })
     }
 
@@ -1005,7 +1356,7 @@ impl Launcher {
     }
 
     fn activate_selected(&mut self) -> Task<Message> {
-        if self.mode == ui::Mode::Calculator {
+        if self.mode == Mode::Calculator {
             return self.copy_calc();
         }
 
@@ -1085,7 +1436,7 @@ impl Launcher {
         self.remember_calc();
         util::log("copied calculation result");
 
-        Task::batch([iced::clipboard::write::<Message>(text), self.hide()])
+        Task::batch([Task::from(Effect::Clipboard(text)), self.hide()])
     }
 
     /// Copies a result selected from the calculator history.
@@ -1097,7 +1448,7 @@ impl Launcher {
         let text = calc.copy_text.clone();
         util::log("copied calculation from history");
 
-        Task::batch([iced::clipboard::write::<Message>(text), self.hide()])
+        Task::batch([Task::from(Effect::Clipboard(text)), self.hide()])
     }
 
     /// Moves the live result into the history list. Called when a calculation
@@ -1183,7 +1534,7 @@ impl Launcher {
 
     /// Clears the query and any error, then rebuilds the result list.
     fn reset_search(&mut self) {
-        self.mode = ui::Mode::Search;
+        self.mode = Mode::Search;
         self.query.clear();
         self.calc = None;
         self.calc_error = None;
@@ -1194,7 +1545,7 @@ impl Launcher {
     }
 
     fn recompute(&mut self) {
-        if self.mode == ui::Mode::Calculator
+        if self.mode == Mode::Calculator
             || folders::folder_term(&self.query, &self.scope.trigger).is_some()
         {
             // Calculator mode has its own view; file-mode rows come from redb.
@@ -1248,8 +1599,9 @@ impl Launcher {
 
     /// Number of rows that fit on screen.
     #[allow(clippy::unused_self)]
-    pub(crate) fn result_limit(&self) -> usize {
-        ui::MAX_RESULTS
+    #[must_use]
+    pub fn result_limit(&self) -> usize {
+        MAX_RESULTS
     }
 
     /// Number of visible app or file rows.
@@ -1257,10 +1609,10 @@ impl Launcher {
         self.rows.len().min(self.result_limit())
     }
 
-    fn handle_event(&mut self, window_id: window::Id, event: Event) -> Task<Message> {
+    fn handle_event(&mut self, window_id: WindowId, event: AppEvent) -> Task<Message> {
         if self.settings_window == Some(window_id) {
             return match event {
-                Event::Window(window::Event::Closed) => {
+                AppEvent::Window(WindowEvent::Closed) => {
                     self.settings_window = None;
                     self.settings_opening = false;
                     self.recording = None;
@@ -1270,37 +1622,35 @@ impl Launcher {
                 // Recording captures keys in whatever window has focus, so
                 // Settings key presses must reach the same handler as those
                 // from the launcher. Otherwise the combination never registers.
-                Event::Keyboard(KeyboardEvent::KeyPressed {
+                AppEvent::Keyboard {
                     key,
                     modifiers,
                     repeat,
+                } if self.recording.is_some() => self.handle_key(key, modifiers, repeat),
+                AppEvent::Keyboard {
+                    key: AppKey::Named(name),
                     ..
-                }) if self.recording.is_some() => self.handle_key(key, modifiers, repeat),
-                Event::Keyboard(KeyboardEvent::KeyPressed {
-                    key: Key::Named(Named::Escape),
-                    ..
-                }) => self.close_settings(),
-                _ => Task::none(),
+                } if name == "Escape" => self.close_settings(),
+                AppEvent::Window(_) | AppEvent::Keyboard { .. } => Task::none(),
             };
         }
 
         match event {
-            Event::Keyboard(KeyboardEvent::KeyPressed {
+            AppEvent::Keyboard {
                 key,
                 modifiers,
                 repeat,
-                ..
-            }) => self.handle_key(key, modifiers, repeat),
-            Event::Window(window::Event::Focused) => {
+            } => self.handle_key(key, modifiers, repeat),
+            AppEvent::Window(WindowEvent::Focused) => {
                 self.focused = true;
 
                 if self.visible {
-                    focus_input()
+                    Task::from(Effect::FocusInput)
                 } else {
                     Task::none()
                 }
             }
-            Event::Window(window::Event::Unfocused) => {
+            AppEvent::Window(WindowEvent::Unfocused) => {
                 // Settings shares focus with the launcher. Losing focus to it
                 // (or while it is opening) must not close the launcher;
                 // clicking away with no settings open still hides it.
@@ -1315,39 +1665,41 @@ impl Launcher {
                     Task::none()
                 }
             }
-            Event::Window(window::Event::CloseRequested) => self.hide(),
-            _ => Task::none(),
+            AppEvent::Window(WindowEvent::CloseRequested) => self.hide(),
+            AppEvent::Window(_) => Task::none(),
         }
     }
 
-    fn chord_from_event<S: AsRef<str>>(key: &Key<S>, modifiers: Modifiers) -> Option<KeyChord> {
+    fn chord_from_event(key: &AppKey, modifiers: Modifiers) -> Option<KeyChord> {
         let name = match key {
-            Key::Character(character) => character.as_ref().to_owned(),
-            // Winit reports a modifier key press on its own before the key
-            // that follows it. Recording that would yield Alt+Alt or
+            AppKey::Character(character) => character.clone(),
+            // A modifier key press on its own arrives before the key that
+            // follows it. Recording that would yield Alt+Alt or
             // Ctrl+Control instead of the completed combination.
-            Key::Named(Named::Alt | Named::Control | Named::Shift | Named::Super) => {
+            AppKey::Named(name)
+                if name == "Alt" || name == "Control" || name == "Shift" || name == "Super" =>
+            {
                 return None;
             }
-            Key::Named(named) => match named {
-                Named::Space => "Space".to_owned(),
-                Named::Enter => "Enter".to_owned(),
-                Named::Escape => "Esc".to_owned(),
-                Named::Tab => "Tab".to_owned(),
-                Named::Backspace => "Backspace".to_owned(),
-                Named::ArrowUp => "Up".to_owned(),
-                Named::ArrowDown => "Down".to_owned(),
-                Named::ArrowLeft => "Left".to_owned(),
-                Named::ArrowRight => "Right".to_owned(),
-                Named::Home => "Home".to_owned(),
-                Named::End => "End".to_owned(),
-                Named::PageUp => "PageUp".to_owned(),
-                Named::PageDown => "PageDown".to_owned(),
-                Named::Insert => "Insert".to_owned(),
-                Named::Delete => "Delete".to_owned(),
-                _ => format!("{named:?}"),
+            AppKey::Named(name) => match name.as_str() {
+                "Space" => "Space".to_owned(),
+                "Enter" => "Enter".to_owned(),
+                "Escape" => "Esc".to_owned(),
+                "Tab" => "Tab".to_owned(),
+                "Backspace" => "Backspace".to_owned(),
+                "ArrowUp" => "Up".to_owned(),
+                "ArrowDown" => "Down".to_owned(),
+                "ArrowLeft" => "Left".to_owned(),
+                "ArrowRight" => "Right".to_owned(),
+                "Home" => "Home".to_owned(),
+                "End" => "End".to_owned(),
+                "PageUp" => "PageUp".to_owned(),
+                "PageDown" => "PageDown".to_owned(),
+                "Insert" => "Insert".to_owned(),
+                "Delete" => "Delete".to_owned(),
+                other => other.to_owned(),
             },
-            Key::Unidentified => return None,
+            AppKey::Unidentified => return None,
         };
 
         Some(KeyChord::new(
@@ -1359,12 +1711,7 @@ impl Launcher {
         ))
     }
 
-    fn binding_matches<S: AsRef<str>>(
-        &self,
-        action: BindingAction,
-        key: &Key<S>,
-        modifiers: Modifiers,
-    ) -> bool {
+    fn binding_matches(&self, action: BindingAction, key: &AppKey, modifiers: Modifiers) -> bool {
         self.settings.binding(action).is_some_and(|bound| {
             Self::chord_from_event(key, modifiers).is_some_and(|chord| chord == *bound)
         })
@@ -1403,7 +1750,7 @@ impl Launcher {
     }
 
     fn enter_calculator(&mut self) {
-        self.mode = ui::Mode::Calculator;
+        self.mode = Mode::Calculator;
         self.query.clear();
         self.calc = None;
         self.calc_error = None;
@@ -1415,7 +1762,7 @@ impl Launcher {
 
     fn leave_calculator(&mut self) {
         self.remember_calc();
-        self.mode = ui::Mode::Search;
+        self.mode = Mode::Search;
         self.query.clear();
         self.calc = None;
         self.calc_error = None;
@@ -1425,13 +1772,13 @@ impl Launcher {
     }
 
     fn toggle_calculator(&mut self) -> Task<Message> {
-        if self.mode == ui::Mode::Calculator {
+        if self.mode == Mode::Calculator {
             self.leave_calculator();
         } else {
             self.enter_calculator();
         }
 
-        focus_input()
+        Task::from(Effect::FocusInput)
     }
 
     /// Handles the global calculator chord: reveal the launcher when hidden,
@@ -1445,32 +1792,31 @@ impl Launcher {
 
         self.enter_calculator();
 
-        Task::batch([show, focus_input()])
+        Task::batch([show, Task::from(Effect::FocusInput)])
     }
 
-    fn handle_key(&mut self, key: Key, modifiers: Modifiers, repeat: bool) -> Task<Message> {
-        let key = key.as_ref();
-
+    fn handle_key(&mut self, key: AppKey, modifiers: Modifiers, repeat: bool) -> Task<Message> {
         // Repeats only ever repeat navigation. Handling this first keeps a held
         // Ctrl+, from opening one settings window per repeat.
         if repeat {
-            return match key {
-                Key::Named(Named::ArrowUp) => self.update(Message::Ui(ui::Message::Navigate(-1))),
-                Key::Named(Named::ArrowDown) => self.update(Message::Ui(ui::Message::Navigate(1))),
+            return match &key {
+                AppKey::Named(name) if name == "ArrowUp" => {
+                    self.update(Message::Ui(AppAction::Navigate(-1)))
+                }
+                AppKey::Named(name) if name == "ArrowDown" => {
+                    self.update(Message::Ui(AppAction::Navigate(1)))
+                }
                 _ => Task::none(),
             };
         }
 
         if let Some(action) = self.recording {
-            let plain =
-                !modifiers.control() && !modifiers.alt() && !modifiers.shift() && !modifiers.logo();
-
-            if plain && matches!(key, Key::Named(Named::Escape)) {
+            if modifiers.is_plain() && matches!(&key, AppKey::Named(name) if name == "Escape") {
                 self.recording = None;
                 return Task::none();
             }
 
-            if plain && matches!(key, Key::Named(Named::Backspace)) {
+            if modifiers.is_plain() && matches!(&key, AppKey::Named(name) if name == "Backspace") {
                 // A cleared global binding would stay registered in Windows.
                 if action.is_global() {
                     self.recording = None;
@@ -1480,9 +1826,7 @@ impl Launcher {
                     return Task::none();
                 }
 
-                return self.update(Message::Settings(ui::SettingsMessage::BindingCleared(
-                    action,
-                )));
+                return self.update(Message::Settings(SettingsAction::BindingCleared(action)));
             }
 
             let Some(chord) = Self::chord_from_event(&key, modifiers) else {
@@ -1501,7 +1845,7 @@ impl Launcher {
         }
 
         if self.binding_matches(BindingAction::Quit, &key, modifiers) {
-            return iced::exit();
+            return Task::from(Effect::Exit);
         }
 
         if self.binding_matches(BindingAction::Refresh, &key, modifiers) {
@@ -1512,44 +1856,24 @@ impl Launcher {
 
         // Ctrl+1..9, Ctrl+0, Ctrl+-, and Ctrl+= launch the visible rows.
         if modifiers.control()
-            && let Key::Character(character) = &key
+            && let AppKey::Character(character) = &key
             && let Some(number) = Self::quick_select_number(character)
         {
             return self.activate_number(number);
         }
 
-        match key {
-            Key::Named(Named::Tab) => self.open_settings(),
-            Key::Named(Named::Escape) => self.hide(),
-            Key::Named(Named::ArrowUp) => self.update(Message::Ui(ui::Message::Navigate(-1))),
-            Key::Named(Named::ArrowDown) => self.update(Message::Ui(ui::Message::Navigate(1))),
-            Key::Named(Named::Enter) => self.activate_selected(),
+        match &key {
+            AppKey::Named(name) if name == "Tab" => self.open_settings(),
+            AppKey::Named(name) if name == "Escape" => self.hide(),
+            AppKey::Named(name) if name == "ArrowUp" => {
+                self.update(Message::Ui(AppAction::Navigate(-1)))
+            }
+            AppKey::Named(name) if name == "ArrowDown" => {
+                self.update(Message::Ui(AppAction::Navigate(1)))
+            }
+            AppKey::Named(name) if name == "Enter" => self.activate_selected(),
             _ => Task::none(),
         }
-    }
-}
-
-/// Loads a local font family on demand when it is selected in Settings.
-///
-/// Startup only loads the families already configured. This keeps the common
-/// Segoe UI setup from reading a multi-gigabyte font collection.
-fn load_custom_font(choice: FontChoice) {
-    if !matches!(choice, FontChoice::Custom { .. }) {
-        return;
-    }
-
-    let files = platform::local_fonts().files_for_family(choice.name());
-
-    if files.is_empty() {
-        return;
-    }
-
-    let mut font_system = iced::advanced::graphics::text::font_system()
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-
-    for bytes in files {
-        font_system.load_font(std::borrow::Cow::Owned(bytes));
     }
 }
 
@@ -1560,7 +1884,7 @@ fn available_fonts() -> &'static [FontChoice] {
     static FONTS: OnceLock<Vec<FontChoice>> = OnceLock::new();
 
     FONTS.get_or_init(|| {
-        let mut fonts = ui::available_fonts().to_vec();
+        let mut fonts = FontChoice::ALL.to_vec();
 
         for choice in &platform::local_fonts().choices {
             if !fonts
@@ -1596,97 +1920,5 @@ fn now_secs() -> i64 {
         .map_or(0, |duration| duration.as_secs() as i64)
 }
 
-mod view;
-
 #[cfg(test)]
 mod tests;
-
-fn focus_input() -> Task<Message> {
-    operation::focus::<Message>(ui::INPUT_ID)
-}
-
-fn ensure_focus_later() -> Task<Message> {
-    Task::future(async {
-        tokio::time::sleep(Duration::from_millis(140)).await;
-        Message::EnsureFocus
-    })
-}
-
-fn launcher_window_settings(visible: bool) -> window::Settings {
-    let platform_specific = window::settings::PlatformSpecific {
-        skip_taskbar: true,
-        undecorated_shadow: true,
-        corner_preference: window::settings::platform::CornerPreference::RoundSmall,
-        ..window::settings::PlatformSpecific::default()
-    };
-
-    window::Settings {
-        size: iced::Size::new(ui::WINDOW_WIDTH, ui::WINDOW_HEIGHT),
-        position: window::Position::Centered,
-        resizable: false,
-        minimizable: false,
-        closeable: false,
-        decorations: false,
-        transparent: false,
-        visible,
-        icon: app_icon(),
-        exit_on_close_request: false,
-        platform_specific,
-        ..window::Settings::default()
-    }
-}
-
-fn settings_window_settings() -> window::Settings {
-    // Borderless like the launcher: the view draws its own frame and header,
-    // and the header is the drag handle.
-    let platform_specific = window::settings::PlatformSpecific {
-        undecorated_shadow: true,
-        corner_preference: window::settings::platform::CornerPreference::RoundSmall,
-        ..window::settings::PlatformSpecific::default()
-    };
-
-    window::Settings {
-        size: iced::Size::new(ui::SETTINGS_WINDOW_WIDTH, ui::SETTINGS_WINDOW_HEIGHT),
-        position: window::Position::Centered,
-        resizable: false,
-        minimizable: false,
-        closeable: true,
-        decorations: false,
-        transparent: false,
-        visible: true,
-        icon: app_icon(),
-        exit_on_close_request: true,
-        platform_specific,
-        ..window::Settings::default()
-    }
-}
-
-fn app_icon() -> Option<window::icon::Icon> {
-    window::icon::from_rgba(include_bytes!("../assets/icon-64.rgba").to_vec(), 64, 64).ok()
-}
-
-fn theme_from_choice(choice: ThemeChoice) -> Theme {
-    match choice {
-        ThemeChoice::Light => Theme::Light,
-        ThemeChoice::Dark => Theme::custom(
-            "Pirsa Dark",
-            iced::theme::Palette {
-                background: iced::Color::from_rgb8(0x15, 0x18, 0x20),
-                text: iced::Color::from_rgb8(0xf3, 0xf5, 0xf9),
-                primary: iced::Color::from_rgb8(0x7a, 0xa2, 0xf7),
-                success: iced::Color::from_rgb8(0x73, 0xd8, 0xa3),
-                warning: iced::Color::from_rgb8(0xe0, 0xaf, 0x68),
-                danger: iced::Color::from_rgb8(0xf0, 0x7a, 0x8c),
-            },
-        ),
-        ThemeChoice::Nord => Theme::Nord,
-        ThemeChoice::Dracula => Theme::Dracula,
-        ThemeChoice::GruvboxDark => Theme::GruvboxDark,
-        ThemeChoice::CatppuccinMocha => Theme::CatppuccinMocha,
-        ThemeChoice::TokyoNight => Theme::TokyoNight,
-        ThemeChoice::SolarizedLight => Theme::SolarizedLight,
-        ThemeChoice::GruvboxLight => Theme::GruvboxLight,
-        ThemeChoice::CatppuccinLatte => Theme::CatppuccinLatte,
-        ThemeChoice::TokyoNightLight => Theme::TokyoNightLight,
-    }
-}

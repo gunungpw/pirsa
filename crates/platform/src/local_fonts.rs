@@ -24,7 +24,7 @@ struct LocalFontFile {
 /// Font files and the families they contain, discovered once at startup.
 ///
 /// The file contents are intentionally not retained: a user font directory can
-/// contain gigabytes of fonts, and iced keeps its own copy of every file it
+/// contain gigabytes of fonts, and the GUI keeps its own copy of every file it
 /// loads. LocalFonts::files_for reads only the families the launcher needs.
 #[derive(Debug, Default)]
 pub struct LocalFonts {

@@ -8,7 +8,6 @@ includes a unit-aware calculator.
 
 Repository: [github.com/gunungpw/pirsa](https://github.com/gunungpw/pirsa)
 
-![Pirsa](docs/screenshot.png)
 
 ## What you can do
 

@@ -48,7 +48,7 @@ pub fn request_quit() {
     signal();
 }
 
-/// Returns the notifier that wakes up the iced subscription.
+/// Returns the notifier that wakes up the platform bridge.
 #[must_use]
 pub fn subscribe() -> &'static Notify {
     signal_notifier()

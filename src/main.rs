@@ -3,17 +3,12 @@
 #[cfg(not(windows))]
 compile_error!("Pirsa only supports Windows.");
 
-mod app;
-mod cli;
-
-use iced::{Font, window};
-use pirsa_config::settings::{FontChoice, Settings};
+use pirsa::cli;
+use pirsa_config::settings::Settings;
 use pirsa_config::util;
 use pirsa_platform as platform;
 
-use crate::app::Launcher;
-
-fn main() -> iced::Result {
+fn main() {
     if let Some(code) = cli::run_from_args() {
         std::process::exit(code);
     }
@@ -57,35 +52,5 @@ fn main() -> iced::Result {
         std::env::args().any(|argument| argument == "--show") || !hotkey.available();
     platform::set_start_visible(show_on_start);
 
-    let default_font = Font::with_name(settings.font.name());
-    let boot_settings = settings.clone();
-    let custom_fonts: Vec<FontChoice> = [
-        settings.font,
-        settings.app_name_font,
-        settings.category_font,
-    ]
-    .into_iter()
-    .filter(|font| matches!(font, FontChoice::Custom { .. }))
-    .collect();
-
-    let mut daemon = iced::daemon(
-        move || Launcher::boot(boot_settings.clone()),
-        Launcher::update,
-        Launcher::view,
-    )
-    .title(|state: &Launcher, window| state.title(window))
-    .subscription(Launcher::subscription)
-    .theme(|state: &Launcher, _window: window::Id| Some(state.window_theme()))
-    .default_font(default_font)
-    .antialiasing(true);
-
-    // Load only the configured custom families, and only when one is selected.
-    // The default system-font setup does not read the local font directory.
-    if !custom_fonts.is_empty() {
-        for font in platform::local_fonts().files_for(&custom_fonts) {
-            daemon = daemon.font(font);
-        }
-    }
-
-    daemon.run()
+    pirsa::gpui::run_app(settings, show_on_start);
 }

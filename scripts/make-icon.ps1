@@ -38,7 +38,6 @@ if ($LASTEXITCODE -ne 0) { throw 'PNG generation failed.' }
 & magick (Join-Path $assets 'icon.png') -define icon:auto-resize=256,128,64,48,32,24,16 (Join-Path $assets 'icon.ico')
 if ($LASTEXITCODE -ne 0) { throw 'ICO generation failed.' }
 
-& magick (Join-Path $assets 'icon.png') -resize '64x64!' -depth 8 "rgba:$(Join-Path $assets 'icon-64.rgba')"
 if ($LASTEXITCODE -ne 0) { throw 'RGBA generation failed.' }
 
-Write-Host 'Regenerated assets/icon.png, icon.ico, and icon-64.rgba.' -ForegroundColor Green
+Write-Host 'Regenerated assets/icon.png and icon.ico.' -ForegroundColor Green

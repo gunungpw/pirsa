@@ -1,0 +1,1114 @@
+//! GPUI launcher view for Pirsa (Phase 2).
+//!
+//! The state machine lives in `pirsa::app`; this crate owns only rendering and
+//! translating GPUI events into `AppAction` / `SettingsAction`.
+
+use std::borrow::Cow;
+use std::sync::OnceLock;
+
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::ThemeMode;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::app::{AppAction, Effect, Launcher, LauncherMode, Message, Task};
+use pirsa_calc::CalcSpanKind;
+use pirsa_config::settings::{FontChoice, Settings, ThemeChoice};
+use pirsa_core::{AppEntry, LaunchTarget, ResultRow};
+
+static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+
+/// Runtime for the app's async tasks (debounce, scans, hotkeys).
+///
+/// GPUI has its own executor, but the state machine's futures use tokio time
+/// and task APIs, so they must run inside a Tokio context.
+/// Applies the configured theme to GPUI Kit, including its distinct colors.
+pub(crate) fn apply_theme(choice: ThemeChoice, cx: &mut App) {
+    let (mode, colors) = theme_spec(choice);
+    // Preserve the user's font choice: `change` reloads the mode's config,
+    // which can reset the family to the registered default.
+    let font_family = component::Theme::global(cx).font_family.clone();
+
+    component::Theme::change(mode, None, cx);
+    component::Theme::update(cx, |theme| {
+        theme.background = colors.background;
+        theme.foreground = colors.foreground;
+        theme.muted = colors.secondary;
+        theme.muted_foreground = colors.muted_foreground;
+        theme.border = colors.border;
+        theme.accent = colors.accent;
+        theme.accent_foreground = colors.background;
+        theme.secondary = colors.secondary;
+        theme.secondary_foreground = colors.foreground;
+        theme.danger = colors.danger;
+        theme.warning = colors.warning;
+        theme.success = colors.success;
+        theme.popover = colors.background;
+        theme.popover_foreground = colors.foreground;
+        theme.input = colors.border;
+        theme.ring = colors.accent;
+        theme.selection = colors.accent.alpha(0.25);
+        theme.font_family = font_family;
+        theme.window_radius = px(10.);
+    });
+}
+
+/// The color set that gives each theme choice its own identity.
+#[derive(Debug, Clone, Copy)]
+struct ThemeColors {
+    background: Hsla,
+    foreground: Hsla,
+    muted_foreground: Hsla,
+    border: Hsla,
+    accent: Hsla,
+    secondary: Hsla,
+    danger: Hsla,
+    warning: Hsla,
+    success: Hsla,
+}
+
+fn c(hex: u32) -> Hsla {
+    Hsla::from(rgb(hex))
+}
+
+fn theme_spec(choice: ThemeChoice) -> (ThemeMode, ThemeColors) {
+    use ThemeChoice::{
+        CatppuccinLatte, CatppuccinMocha, Dark, Dracula, GruvboxDark, GruvboxLight, Light, Nord,
+        SolarizedLight, TokyoNight, TokyoNightLight,
+    };
+
+    let colors = match choice {
+        Light => ThemeColors {
+            background: c(0x00ff_ffff),
+            foreground: c(0x001f_2937),
+            muted_foreground: c(0x006b_7280),
+            border: c(0x00e5_e7eb),
+            accent: c(0x0025_63eb),
+            secondary: c(0x00f3_f4f6),
+            danger: c(0x00dc_2626),
+            warning: c(0x00d9_7706),
+            success: c(0x0005_9669),
+        },
+        Dark => ThemeColors {
+            background: c(0x0018_181b),
+            foreground: c(0x00f4_f4f5),
+            muted_foreground: c(0x00a1_a1aa),
+            border: c(0x003f_3f46),
+            accent: c(0x0060_a5fa),
+            secondary: c(0x0027_272a),
+            danger: c(0x00ef_4444),
+            warning: c(0x00f5_9e0b),
+            success: c(0x0010_b981),
+        },
+        Nord => ThemeColors {
+            background: c(0x002e_3440),
+            foreground: c(0x00d8_dee9),
+            muted_foreground: c(0x0088_c0d0),
+            border: c(0x004c_566a),
+            accent: c(0x0088_c0d0),
+            secondary: c(0x003b_4252),
+            danger: c(0x00bf_616a),
+            warning: c(0x00eb_cb8b),
+            success: c(0x00a3_be8c),
+        },
+        Dracula => ThemeColors {
+            background: c(0x0028_2a36),
+            foreground: c(0x00f8_f8f2),
+            muted_foreground: c(0x0062_72a4),
+            border: c(0x0044_475a),
+            accent: c(0x00bd_93f9),
+            secondary: c(0x0034_3746),
+            danger: c(0x00ff_5555),
+            warning: c(0x00f1_fa8c),
+            success: c(0x0050_fa7b),
+        },
+        GruvboxDark => ThemeColors {
+            background: c(0x0028_2828),
+            foreground: c(0x00eb_dbb2),
+            muted_foreground: c(0x0092_8374),
+            border: c(0x0050_4945),
+            accent: c(0x00fe_8019),
+            secondary: c(0x003c_3836),
+            danger: c(0x00fb_4934),
+            warning: c(0x00fa_bd2f),
+            success: c(0x00b8_bb26),
+        },
+        CatppuccinMocha => ThemeColors {
+            background: c(0x001e_1e2e),
+            foreground: c(0x00cd_d6f4),
+            muted_foreground: c(0x006c_7086),
+            border: c(0x0031_3244),
+            accent: c(0x00cb_a6f7),
+            secondary: c(0x0031_3244),
+            danger: c(0x00f3_8ba8),
+            warning: c(0x00f9_e2af),
+            success: c(0x00a6_e3a1),
+        },
+        TokyoNight => ThemeColors {
+            background: c(0x001a_1b26),
+            foreground: c(0x00c0_caf5),
+            muted_foreground: c(0x0056_5f89),
+            border: c(0x0029_2e42),
+            accent: c(0x007a_a2f7),
+            secondary: c(0x0024_283b),
+            danger: c(0x00f7_768e),
+            warning: c(0x00e0_af68),
+            success: c(0x009e_ce6a),
+        },
+        SolarizedLight => ThemeColors {
+            background: c(0x00fd_f6e3),
+            foreground: c(0x0065_7b83),
+            muted_foreground: c(0x0093_a1a1),
+            border: c(0x00d3_d7cf),
+            accent: c(0x0026_8bd2),
+            secondary: c(0x00ee_e8d5),
+            danger: c(0x00dc_322f),
+            warning: c(0x00b5_8900),
+            success: c(0x0085_9900),
+        },
+        GruvboxLight => ThemeColors {
+            background: c(0x00fb_f1c7),
+            foreground: c(0x003c_3836),
+            muted_foreground: c(0x0092_8374),
+            border: c(0x00d5_c4a1),
+            accent: c(0x00af_3a03),
+            secondary: c(0x00eb_dbb2),
+            danger: c(0x00cc_241d),
+            warning: c(0x00d7_9921),
+            success: c(0x0079_840f),
+        },
+        CatppuccinLatte => ThemeColors {
+            background: c(0x00ef_f1f5),
+            foreground: c(0x004c_4f69),
+            muted_foreground: c(0x008c_8fa1),
+            border: c(0x00cc_d0da),
+            accent: c(0x0088_39ef),
+            secondary: c(0x00e6_e9ef),
+            danger: c(0x00d2_0f39),
+            warning: c(0x00df_8e1d),
+            success: c(0x0040_a02b),
+        },
+        TokyoNightLight => ThemeColors {
+            background: c(0x00ea_eaf0),
+            foreground: c(0x0034_3b58),
+            muted_foreground: c(0x006f_7692),
+            border: c(0x00c0_c5d5),
+            accent: c(0x0034_548a),
+            secondary: c(0x00dc_e0ee),
+            danger: c(0x00c5_3b53),
+            warning: c(0x00a4_761c),
+            success: c(0x0040_8564),
+        },
+    };
+
+    let mode = match choice {
+        Light | SolarizedLight | GruvboxLight | CatppuccinLatte | TokyoNightLight => {
+            ThemeMode::Light
+        }
+        _ => ThemeMode::Dark,
+    };
+
+    (mode, colors)
+}
+
+/// Applies the selected body font to GPUI Kit.
+pub(crate) fn apply_font(choice: FontChoice, cx: &mut App) {
+    component::Theme::update(cx, |theme| {
+        theme.font_family = choice.name().into();
+    });
+}
+
+pub(crate) fn runtime() -> &'static tokio::runtime::Handle {
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .thread_name("pirsa-ui")
+                .build()
+                .expect("could not start the UI runtime")
+        })
+        .handle()
+}
+
+actions!(
+    pirsa_gpui,
+    [
+        NavigateUp,
+        NavigateDown,
+        Activate,
+        Hide,
+        OpenSettings,
+        Quit,
+        Refresh
+    ]
+);
+
+mod settings;
+mod shell;
+
+pub use settings::SettingsView;
+pub use shell::run_app;
+
+/// Initializes the GPUI Kit layers and Pirsa's launcher key bindings.
+pub fn init(cx: &mut App) {
+    gpui_kit::init(cx);
+    cx.bind_keys([
+        KeyBinding::new("up", NavigateUp, None),
+        KeyBinding::new("down", NavigateDown, None),
+        KeyBinding::new("escape", Hide, None),
+        KeyBinding::new("tab", OpenSettings, None),
+        KeyBinding::new("ctrl-,", OpenSettings, None),
+        KeyBinding::new("ctrl-q", Quit, None),
+        KeyBinding::new("f5", Refresh, None),
+    ]);
+}
+
+#[allow(missing_debug_implementations)]
+pub struct LauncherView {
+    pub launcher: Launcher,
+    input: Entity<InputState>,
+    _subscriptions: Vec<Subscription>,
+    focus: FocusHandle,
+    focus_input: bool,
+}
+
+impl LauncherView {
+    pub fn new(settings: Settings, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+        Self::with_launcher(Launcher::empty(settings), window, cx)
+    }
+
+    pub fn with_launcher(
+        launcher: Launcher,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        let query = launcher.query.clone();
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Type to search…")
+                .default_value(query)
+        });
+        let focus = cx.focus_handle();
+
+        let subscription =
+            cx.subscribe_in(
+                &input,
+                window,
+                |this, state, event, window, cx| match event {
+                    InputEvent::Change => {
+                        let text = state.read(cx).value().to_string();
+                        this.apply_action(AppAction::QueryChanged(text), window, cx);
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        this.apply_action(AppAction::ActivateSelected, window, cx);
+                    }
+                    InputEvent::Focus | InputEvent::Blur => {}
+                },
+            );
+
+        let input_focus = input.read(cx).focus_handle(cx).clone();
+        window.focus(&input_focus, cx);
+
+        Self {
+            launcher,
+            input,
+            _subscriptions: vec![subscription],
+            focus,
+            focus_input: true,
+        }
+    }
+
+    pub(crate) fn start(&mut self, boot: Task, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.run_task(boot, window, cx);
+        self.sync_input(window, cx);
+        cx.notify();
+    }
+
+    pub fn open_calculator(&mut self, cx: &mut Context<'_, Self>) {
+        let task = self.launcher.update(Message::Ui(AppAction::OpenCalculator));
+
+        for effect in task.into_effects() {
+            if matches!(effect, Effect::FocusInput | Effect::EnsureFocusLater) {
+                self.focus_input = true;
+            }
+        }
+
+        cx.notify();
+    }
+
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<'_, Self>) {
+        self.launcher.visible = visible;
+        self.launcher.focused = visible;
+
+        if visible {
+            self.focus_input = true;
+        }
+
+        cx.notify();
+    }
+
+    #[must_use]
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
+    }
+
+    pub fn input_focus(&self, cx: &App) -> FocusHandle {
+        self.input.read(cx).focus_handle(cx).clone()
+    }
+
+    pub fn apply_action(
+        &mut self,
+        action: AppAction,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let task = self.launcher.update(Message::Ui(action));
+        self.run_task(task, window, cx);
+        self.sync_input(window, cx);
+        cx.notify();
+    }
+
+    fn sync_input(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let value = self.input.read(cx).value().to_string();
+
+        if value != self.launcher.query {
+            let query = self.launcher.query.clone();
+            self.input
+                .update(cx, |input, cx| input.set_value(query, window, cx));
+        }
+    }
+
+    fn run_task(&mut self, task: Task, window: &mut Window, cx: &mut Context<'_, Self>) {
+        for effect in task.into_effects() {
+            self.run_effect(effect, window, cx);
+        }
+    }
+
+    fn run_effect(&mut self, effect: Effect, _window: &mut Window, cx: &mut Context<'_, Self>) {
+        match effect {
+            Effect::Exit => cx.quit(),
+            Effect::Clipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Effect::FocusInput | Effect::EnsureFocusLater => self.focus_input = true,
+            Effect::LoadFont(choice) => load_font(choice, cx),
+            Effect::Perform(future) => {
+                let handle = runtime().clone();
+                cx.spawn(async move |this, cx| {
+                    let message = handle.spawn(future).await.expect("app task panicked");
+                    this.update(cx, |this, cx| this.apply_message(message, cx))
+                        .ok();
+                })
+                .detach();
+            }
+            Effect::OpenLauncherWindow { .. } | Effect::FocusWindow(_) => {
+                shell::request(shell::ShellCommand::FocusLauncher);
+            }
+            Effect::OpenSettingsWindow { .. } => {
+                shell::request(shell::ShellCommand::OpenSettings);
+            }
+            Effect::CloseWindow(_) => {
+                shell::request(shell::ShellCommand::HideLauncher);
+            }
+            Effect::SetWindowMode(_, visible) => {
+                shell::request(if visible {
+                    shell::ShellCommand::FocusLauncher
+                } else {
+                    shell::ShellCommand::HideLauncher
+                });
+            }
+            Effect::DragWindow(_) => {}
+        }
+    }
+
+    fn apply_message(&mut self, message: Message, cx: &mut Context<'_, Self>) {
+        let task = self.launcher.update(message);
+
+        for effect in task.into_effects() {
+            match effect {
+                Effect::Exit => cx.quit(),
+                Effect::Clipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                Effect::FocusInput | Effect::EnsureFocusLater => self.focus_input = true,
+                Effect::LoadFont(choice) => load_font(choice, cx),
+                Effect::Perform(future) => {
+                    cx.spawn(async move |this, cx| {
+                        let message = future.await;
+                        this.update(cx, |this, cx| this.apply_message(message, cx))
+                            .ok();
+                    })
+                    .detach();
+                }
+                Effect::OpenLauncherWindow { .. }
+                | Effect::FocusWindow(_)
+                | Effect::SetWindowMode(_, true) => {
+                    shell::request(shell::ShellCommand::FocusLauncher);
+                }
+                Effect::OpenSettingsWindow { .. } => {
+                    shell::request(shell::ShellCommand::OpenSettings);
+                }
+                Effect::CloseWindow(_) | Effect::SetWindowMode(_, false) => {
+                    shell::request(shell::ShellCommand::HideLauncher);
+                }
+                Effect::DragWindow(_) => {}
+            }
+        }
+
+        cx.notify();
+    }
+
+    fn palette(cx: &App) -> Palette {
+        Palette::new(cx)
+    }
+
+    fn search_row(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let clear = (!self.launcher.query.is_empty()).then(|| {
+            Button::new("clear")
+                .label("Clear")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.apply_action(AppAction::ClearQuery, window, cx);
+                }))
+        });
+
+        let row = div()
+            .id("search-row")
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_6()
+            .py_4()
+            .child(
+                Input::new(&self.input)
+                    .id("search")
+                    .appearance(false)
+                    .bordered(false)
+                    .focus_bordered(false)
+                    .flex_1(),
+            );
+
+        match clear {
+            Some(button) => row.child(button).into_any_element(),
+            None => row.into_any_element(),
+        }
+    }
+
+    fn section_label(&self, cx: &App) -> AnyElement {
+        let palette = Self::palette(cx);
+        let (title, count) = if self.launcher.mode == LauncherMode::Calculator {
+            let count = if self.launcher.calc_error.is_some() {
+                "ERROR"
+            } else if self.launcher.calc.is_some() {
+                "ENTER TO COPY"
+            } else {
+                "TYPE AN EXPRESSION"
+            };
+            ("Calculator".to_owned(), Some(count.to_owned()))
+        } else if self.launcher.indexing && self.launcher.apps.is_empty() {
+            ("Indexing…".to_owned(), None)
+        } else if self.launcher.query.trim().is_empty() {
+            (format!("Applications ({})", self.launcher.apps.len()), None)
+        } else {
+            (format!("Results ({})", self.launcher.rows.len()), None)
+        };
+
+        let row = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px_2()
+            .py_1()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.muted)
+                    .font_family(self.launcher.settings.category_font.name().to_owned())
+                    .child(title),
+            );
+
+        match count {
+            Some(count) => row
+                .child(div().text_xs().text_color(palette.muted).child(count))
+                .into_any_element(),
+            None => row.into_any_element(),
+        }
+    }
+
+    fn body(&self, window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
+        if self.launcher.mode == LauncherMode::Calculator {
+            return self.calculator_body(window, cx);
+        }
+
+        if self.launcher.rows.is_empty() {
+            return self.empty_state(cx);
+        }
+
+        self.result_list(cx)
+    }
+
+    fn result_list(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let palette = Self::palette(cx);
+        let mut list = div().flex().flex_col().gap(px(2.));
+
+        for (position, row) in self
+            .launcher
+            .rows
+            .iter()
+            .take(self.launcher.result_limit())
+            .enumerate()
+        {
+            let selected = position == self.launcher.selected;
+
+            let row = match *row {
+                ResultRow::App(index) => self.launcher.apps.get(index).map(|app| {
+                    app_row(
+                        app,
+                        position,
+                        selected,
+                        palette,
+                        self.launcher.settings.app_name_font.name().to_owned(),
+                        cx,
+                    )
+                }),
+                ResultRow::File(index) => self
+                    .launcher
+                    .files
+                    .get(index)
+                    .map(|file| file_row(file, position, selected, palette, cx)),
+            };
+
+            if let Some(row) = row {
+                list = list.child(row);
+            }
+        }
+
+        list.into_any_element()
+    }
+
+    fn empty_state(&self, cx: &App) -> AnyElement {
+        let palette = Self::palette(cx);
+        let (title, subtitle) = if self.launcher.indexing {
+            (
+                "Indexing Start Menu…".to_owned(),
+                "Apps will appear in a moment.".to_owned(),
+            )
+        } else if self.launcher.apps.is_empty() {
+            (
+                "No apps indexed".to_owned(),
+                "Press F5 to scan the Start Menu again.".to_owned(),
+            )
+        } else {
+            (
+                format!("No matches for “{}”", self.launcher.query.trim()),
+                "Try a different name, or press Esc to close.".to_owned(),
+            )
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .h(px(320.))
+            .gap_2()
+            .child(div().text_lg().child(title))
+            .child(div().text_sm().text_color(palette.muted).child(subtitle))
+            .into_any_element()
+    }
+
+    fn calculator_body(&self, window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
+        let palette = Self::palette(cx);
+        let mut body = div().flex().flex_col().gap_3();
+
+        if let Some(error) = &self.launcher.calc_error {
+            body = body.child(
+                div()
+                    .id("calc-error")
+                    .test_support()
+                    .aria_label("Calculation error")
+                    .p_4()
+                    .rounded_lg()
+                    .bg(palette.secondary)
+                    .border_1()
+                    .border_color(palette.border)
+                    .child(div().text_color(palette.danger).child("Calculation error"))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(palette.danger)
+                            .child(error.clone()),
+                    ),
+            );
+        } else if let Some(calc) = &self.launcher.calc {
+            body = body.child(
+                div()
+                    .id("calc-result")
+                    .test_support()
+                    .aria_label(calc.primary.clone())
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .p_4()
+                    .rounded_lg()
+                    .bg(palette.secondary)
+                    .border_1()
+                    .border_color(palette.border)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.apply_action(AppAction::CopyCalc, window, cx);
+                    }))
+                    .child(value_with_tag_element(
+                        "Expression",
+                        expression_element(calc, palette, window),
+                        palette.muted,
+                    ))
+                    .child(div().text_xl().text_color(palette.muted).child("→"))
+                    .child(value_with_tag(
+                        "Result",
+                        calc.primary.clone(),
+                        palette.muted,
+                        palette.foreground,
+                    )),
+            );
+        } else {
+            body = body.child(
+                div()
+                    .id("calc-placeholder")
+                    .test_support()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .p_4()
+                    .rounded_lg()
+                    .bg(palette.secondary)
+                    .border_1()
+                    .border_color(palette.border)
+                    .child(value_with_tag(
+                        "Expression",
+                        "...".to_owned(),
+                        palette.muted,
+                        palette.muted,
+                    ))
+                    .child(div().text_xl().text_color(palette.muted).child("→"))
+                    .child(value_with_tag(
+                        "Result",
+                        "...".to_owned(),
+                        palette.muted,
+                        palette.muted,
+                    )),
+            );
+        }
+
+        if !self.launcher.calculator_history.is_empty() {
+            body = body.child(div().text_sm().text_color(palette.muted).child("History"));
+
+            for (index, entry) in self.launcher.calculator_history.iter().take(5).enumerate() {
+                body = body.child(
+                    div()
+                        .id(format!("history-{index}"))
+                        .test_support()
+                        .aria_label(entry.expression.clone())
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .h(px(36.))
+                        .px_3()
+                        .rounded_md()
+                        .hover(|style| style.bg(palette.secondary))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.apply_action(AppAction::CopyCalcHistory(index), window, cx);
+                        }))
+                        .child(div().child(entry.expression.clone()))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(palette.muted)
+                                .child(entry.primary.clone()),
+                        ),
+                );
+            }
+        }
+
+        body.into_any_element()
+    }
+
+    fn footer(mode: LauncherMode, cx: &mut Context<'_, Self>) -> AnyElement {
+        let palette = Self::palette(cx);
+        let primary = if mode == LauncherMode::Calculator {
+            "Copy Answer"
+        } else {
+            "Open Application"
+        };
+        let calc = if mode == LauncherMode::Calculator {
+            "Search"
+        } else {
+            "Calc"
+        };
+
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px_5()
+            .py_2()
+            .text_xs()
+            .text_color(palette.muted)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(palette.success))
+                    .child("Pirsa"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().text_color(palette.foreground).child(primary))
+                    .child(div().child("|"))
+                    .child(div().child("Hide"))
+                    .child(div().child("|"))
+                    .child(div().child(calc))
+                    .child(div().child("|"))
+                    .child(
+                        div()
+                            .id("footer-settings")
+                            .child("Settings")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.apply_action(AppAction::OpenSettings, window, cx);
+                            })),
+                    )
+                    .child(div().child("|"))
+                    .child(
+                        div()
+                            .id("footer-quit")
+                            .child("Quit")
+                            .on_click(cx.listener(|_, _, _, cx| cx.quit())),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for LauncherView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        if self.focus_input {
+            let focus = self.input.read(cx).focus_handle(cx).clone();
+            window.focus(&focus, cx);
+            self.focus_input = false;
+        }
+
+        let palette = Self::palette(cx);
+
+        div()
+            .id("launcher-root")
+            .key_context("Pirsa")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &NavigateUp, window, cx| {
+                this.apply_action(AppAction::Navigate(-1), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NavigateDown, window, cx| {
+                this.apply_action(AppAction::Navigate(1), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Activate, window, cx| {
+                this.apply_action(AppAction::ActivateSelected, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Hide, window, cx| {
+                this.apply_action(AppAction::Hide, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+                this.apply_action(AppAction::OpenSettings, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Refresh, window, cx| {
+                this.apply_action(AppAction::Refresh, window, cx);
+            }))
+            .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(palette.background)
+            .text_color(palette.foreground)
+            .child(self.search_row(cx))
+            .child(div().h(px(1.)).w_full().bg(palette.border))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .gap_2()
+                    .px_4()
+                    .py_3()
+                    .child(self.section_label(cx))
+                    .child(
+                        div()
+                            .id("results-scroll")
+                            .flex_1()
+                            .max_h(px(310.))
+                            .overflow_y_scroll()
+                            .child(self.body(window, cx)),
+                    ),
+            )
+            .child(div().h(px(1.)).w_full().bg(palette.border))
+            .child(Self::footer(self.launcher.mode, cx))
+    }
+}
+
+fn app_row(
+    app: &AppEntry,
+    position: usize,
+    selected: bool,
+    palette: Palette,
+    name_font: String,
+    cx: &mut Context<'_, LauncherView>,
+) -> AnyElement {
+    let key = app.search_key().to_owned();
+
+    div()
+        .id(format!("result-{position}"))
+        .test_support()
+        .aria_label(app.name().to_owned())
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(44.))
+        .px_3()
+        .rounded_md()
+        .text_color(palette.foreground)
+        .when(selected, |row| row.bg(palette.border))
+        .hover(|style| style.bg(palette.secondary))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.apply_action(AppAction::Activate(key.clone()), window, cx);
+        }))
+        .child(
+            div()
+                .text_sm()
+                .font_family(name_font)
+                .child(app.name().to_owned()),
+        )
+        .child(
+            div()
+                .text_sm()
+                .text_color(palette.muted)
+                .child(entry_kind(app.target())),
+        )
+        .into_any_element()
+}
+
+fn file_row(
+    file: &pirsa_core::FileEntry,
+    position: usize,
+    selected: bool,
+    palette: Palette,
+    cx: &mut Context<'_, LauncherView>,
+) -> AnyElement {
+    let path = file.path().to_path_buf();
+    let kind = if file.is_dir() { "Folder" } else { "File" };
+
+    div()
+        .id(format!("file-{position}"))
+        .test_support()
+        .aria_label(file.name().to_owned())
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(44.))
+        .px_3()
+        .rounded_md()
+        .text_color(palette.foreground)
+        .when(selected, |row| row.bg(palette.border))
+        .hover(|style| style.bg(palette.secondary))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.apply_action(AppAction::ActivateFile(path.clone()), window, cx);
+        }))
+        .child(div().text_sm().child(file.name().to_owned()))
+        .child(div().text_sm().text_color(palette.muted).child(kind))
+        .into_any_element()
+}
+
+fn expression_element(
+    calc: &pirsa_calc::CalcResult,
+    palette: Palette,
+    window: &Window,
+) -> AnyElement {
+    if calc.expression_spans.is_empty() {
+        return div()
+            .text_xl()
+            .text_color(palette.foreground)
+            .child(calc.expression.clone())
+            .into_any_element();
+    }
+
+    let base = window.text_style();
+    let runs = calc
+        .expression_spans
+        .iter()
+        .map(|span| TextRun {
+            len: span.text.len(),
+            font: base.font(),
+            color: match span.kind {
+                CalcSpanKind::Value => palette.warning,
+                CalcSpanKind::Unit | CalcSpanKind::Identifier | CalcSpanKind::Keyword => {
+                    palette.accent
+                }
+                CalcSpanKind::Operator | CalcSpanKind::Text => palette.foreground,
+            },
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        })
+        .collect();
+
+    div()
+        .text_xl()
+        .child(StyledText::new(calc.expression.clone()).with_runs(runs))
+        .into_any_element()
+}
+
+fn value_with_tag_element(tag: &'static str, value: AnyElement, tag_color: Hsla) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_1()
+        .child(value)
+        .child(
+            div()
+                .id(format!("calc-tag-{tag}"))
+                .test_support()
+                .aria_label(tag)
+                .text_xs()
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .bg(tag_color.opacity(0.15))
+                .text_color(tag_color)
+                .child(tag),
+        )
+        .into_any_element()
+}
+
+fn value_with_tag(
+    tag: &'static str,
+    value: String,
+    tag_color: Hsla,
+    value_color: Hsla,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_1()
+        .child(div().text_xl().text_color(value_color).child(value))
+        .child(
+            div()
+                .id(format!("calc-tag-{tag}"))
+                .test_support()
+                .aria_label(tag)
+                .text_xs()
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .bg(tag_color.opacity(0.15))
+                .text_color(tag_color)
+                .child(tag),
+        )
+        .into_any_element()
+}
+
+fn entry_kind(target: &LaunchTarget) -> &'static str {
+    match target {
+        LaunchTarget::Shortcut(_) => "Application",
+        LaunchTarget::Executable(_) => "Desktop app",
+        LaunchTarget::Shell(_) => "Windows app",
+    }
+}
+
+pub(crate) fn load_font(choice: FontChoice, cx: &mut Context<'_, LauncherView>) {
+    register_font(choice, cx);
+}
+
+pub(crate) fn register_font(choice: FontChoice, cx: &mut App) {
+    if !matches!(choice, FontChoice::Custom { .. }) {
+        return;
+    }
+
+    let files = pirsa_platform::local_fonts().files_for_family(choice.name());
+
+    if files.is_empty() {
+        return;
+    }
+
+    let _ = cx
+        .text_system()
+        .add_fonts(files.into_iter().map(Cow::Owned).collect());
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Palette {
+    background: Hsla,
+    foreground: Hsla,
+    muted: Hsla,
+    border: Hsla,
+    accent: Hsla,
+    secondary: Hsla,
+    danger: Hsla,
+    warning: Hsla,
+    success: Hsla,
+}
+
+impl Palette {
+    pub(crate) fn new(cx: &App) -> Self {
+        let theme = cx.theme();
+        Self {
+            background: theme.background,
+            foreground: theme.foreground,
+            muted: theme.muted_foreground,
+            border: theme.border,
+            accent: theme.accent,
+            secondary: theme.secondary,
+            danger: theme.danger,
+            warning: theme.warning,
+            success: theme.success,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+    use gpui_kit::component::Theme;
+    use pirsa_config::settings::ThemeChoice;
+
+    #[test]
+    fn runtime_runs_tokio_time() {
+        let value = super::runtime().block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            42
+        });
+
+        assert_eq!(value, 42);
+    }
+
+    fn snapshot(cx: &mut TestAppContext) -> (gpui_kit::Hsla, gpui_kit::Hsla, gpui_kit::Hsla) {
+        cx.update(|cx| {
+            let theme = Theme::global(cx);
+            (theme.background, theme.foreground, theme.accent)
+        })
+    }
+
+    #[gpui_kit::test]
+    fn named_themes_have_distinct_colors(cx: &mut TestAppContext) {
+        cx.update(super::init);
+
+        cx.update(|cx| super::apply_theme(ThemeChoice::Dark, cx));
+        let dark = snapshot(cx);
+
+        cx.update(|cx| super::apply_theme(ThemeChoice::TokyoNight, cx));
+        let tokyo = snapshot(cx);
+
+        cx.update(|cx| super::apply_theme(ThemeChoice::Nord, cx));
+        let nord = snapshot(cx);
+
+        assert_ne!(dark, tokyo, "Tokyo Night should differ from Dark");
+        assert_ne!(tokyo, nord, "Nord should differ from Tokyo Night");
+    }
+}
