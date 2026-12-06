@@ -13,7 +13,7 @@ use gpui_kit::*;
 use pirsa::app::{Effect, Launcher, Message, ScopePreset, SettingsAction, SettingsCategory, Task};
 use pirsa_config::keybind::{BindingAction, KeyChord};
 use pirsa_config::search_scope::DriveMode;
-use pirsa_config::settings::{FontChoice, Settings, ThemeChoice};
+use pirsa_config::settings::{Settings, ThemeChoice};
 
 use super::{LauncherView, Palette, runtime};
 
@@ -72,14 +72,15 @@ impl SettingsView {
             )
         });
 
-        let font_items = FontChoice::ALL
+        let font_choices = pirsa::app::available_fonts();
+        let font_items = font_choices
             .iter()
             .map(|item| item.name().to_owned())
             .collect::<Vec<_>>();
         let font_select = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(font_items.clone()),
-                FontChoice::ALL
+                font_choices
                     .iter()
                     .position(|item| *item == font)
                     .map(IndexPath::new),
@@ -91,7 +92,7 @@ impl SettingsView {
         let app_name_font_select = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(font_items.clone()),
-                FontChoice::ALL
+                font_choices
                     .iter()
                     .position(|item| *item == app_name_font)
                     .map(IndexPath::new),
@@ -103,7 +104,7 @@ impl SettingsView {
         let category_font_select = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(font_items),
-                FontChoice::ALL
+                font_choices
                     .iter()
                     .position(|item| *item == category_font)
                     .map(IndexPath::new),
@@ -173,9 +174,9 @@ impl SettingsView {
         let font_subscription = cx.subscribe_in(
             &font_select,
             window,
-            |this, _, event: &SelectEvent<SearchableVec<String>>, window, cx| {
+            move |this, _, event: &SelectEvent<SearchableVec<String>>, window, cx| {
                 if let SelectEvent::Confirm(Some(name)) = event
-                    && let Some(font) = FontChoice::ALL
+                    && let Some(font) = font_choices
                         .iter()
                         .find(|item| item.name() == name.as_str())
                 {
@@ -186,9 +187,9 @@ impl SettingsView {
         let app_name_font_subscription = cx.subscribe_in(
             &app_name_font_select,
             window,
-            |this, _, event: &SelectEvent<SearchableVec<String>>, window, cx| {
+            move |this, _, event: &SelectEvent<SearchableVec<String>>, window, cx| {
                 if let SelectEvent::Confirm(Some(name)) = event
-                    && let Some(font) = FontChoice::ALL
+                    && let Some(font) = font_choices
                         .iter()
                         .find(|item| item.name() == name.as_str())
                 {
@@ -199,9 +200,9 @@ impl SettingsView {
         let category_font_subscription = cx.subscribe_in(
             &category_font_select,
             window,
-            |this, _, event: &SelectEvent<SearchableVec<String>>, window, cx| {
+            move |this, _, event: &SelectEvent<SearchableVec<String>>, window, cx| {
                 if let SelectEvent::Confirm(Some(name)) = event
-                    && let Some(font) = FontChoice::ALL
+                    && let Some(font) = font_choices
                         .iter()
                         .find(|item| item.name() == name.as_str())
                 {
@@ -256,9 +257,6 @@ impl SettingsView {
         if let Some(theme) = theme {
             super::apply_theme(theme, cx);
         }
-        if let Some(font) = font {
-            super::apply_font(font, cx);
-        }
         if close {
             super::shell::request(super::shell::ShellCommand::CloseSettings);
         }
@@ -268,6 +266,9 @@ impl SettingsView {
         }
 
         self.run_task(task, cx);
+        if let Some(font) = font {
+            super::apply_font(font, cx);
+        }
         self.sync_inputs(window, cx);
         self.sync_launcher(cx);
         cx.notify();

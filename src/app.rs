@@ -1909,7 +1909,8 @@ impl Launcher {
 /// Installed system fonts plus families loaded from `~/.local/share/fonts`.
 ///
 /// Cached because the settings view asks for the list on every frame.
-fn available_fonts() -> &'static [FontChoice] {
+#[must_use]
+pub fn available_fonts() -> &'static [FontChoice] {
     static FONTS: OnceLock<Vec<FontChoice>> = OnceLock::new();
 
     FONTS.get_or_init(|| {

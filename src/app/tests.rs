@@ -917,3 +917,16 @@ fn rejected_global_binding_keeps_the_previous_choice() {
     );
     assert!(launcher.settings_notice.is_some());
 }
+
+#[test]
+fn available_fonts_include_builtins() {
+    use pirsa_config::settings::FontChoice;
+
+    let fonts = available_fonts();
+
+    assert!(fonts.len() >= FontChoice::ALL.len());
+
+    for builtin in FontChoice::ALL {
+        assert!(fonts.contains(builtin), "missing builtin {builtin:?}");
+    }
+}
