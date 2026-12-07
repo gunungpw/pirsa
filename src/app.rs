@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
 use pirsa_calc::{CalcOutcome, CalcResult, Calculator};
-use pirsa_config::search_scope::{DriveDetails, DriveInfo, DriveMode, IndexStatus, SearchScope};
+use pirsa_config::search_scope::{DriveDetails, DriveMode, IndexStatus, SearchScope};
 use pirsa_config::settings::{FontChoice, Settings, ThemeChoice};
 use pirsa_config::util;
 use pirsa_config::{BindingAction, KeyChord};
@@ -473,6 +473,8 @@ pub enum Message {
         generation: u64,
         files: Vec<FileEntry>,
     },
+    /// Drive labels and free space loaded off the UI thread.
+    DrivesLoaded(Vec<DriveDetails>),
     /// Result of the native folder picker.
     FolderPicked(Option<PathBuf>),
     /// Result of launching an app off the UI thread.
@@ -556,10 +558,11 @@ impl Launcher {
         let theme = settings.theme;
         let scope = SearchScope::load();
         let trigger_draft = scope.trigger.clone();
-        let drives = platform::drives::list();
+        // Only the drive mask and type are needed to expand roots; volume
+        // labels and free space are loaded off the UI thread below.
+        let drive_infos = platform::drives::infos();
         let profile =
             std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("."), PathBuf::from);
-        let drive_infos: Vec<DriveInfo> = drives.iter().map(|drive| drive.info.clone()).collect();
         let index_config = pirsa_index::IndexConfig::from_scope(&scope, &profile, &drive_infos);
         let index_fingerprint = index_config.fingerprint;
         // Keep the index out of the install directory at all costs: without
@@ -590,7 +593,7 @@ impl Launcher {
             file_index,
             index_fingerprint,
             scope,
-            drives,
+            drives: Vec::new(),
             trigger_draft,
             exclude_draft: String::new(),
             index_status,
@@ -631,7 +634,7 @@ impl Launcher {
         // appears immediately while the shell worker indexes in the background.
         let scan = launcher.begin_scan();
         let ticks = launcher.start_index_tick();
-        let task = Task::batch([open, scan, ticks]);
+        let task = Task::batch([open, scan, ticks, Self::refresh_drives()]);
 
         (launcher, task)
     }
@@ -683,6 +686,10 @@ impl Launcher {
                     self.apply_usage_rows(&labels);
                 }
 
+                Task::none()
+            }
+            Message::DrivesLoaded(drives) => {
+                self.drives = drives;
                 Task::none()
             }
             Message::FolderPicked(picked) => match picked {
@@ -947,11 +954,19 @@ impl Launcher {
         };
         let generation = self.file_generation;
 
+        // A filtered mode throws away non-matching hits, so ask for a few
+        // extra; unfiltered mode only needs the rows that can be displayed.
+        let limit = if self.file_filter == FileFilter::All {
+            self.result_limit()
+        } else {
+            self.result_limit() * 4
+        };
+
         Task::perform(
             async move {
                 // Short debounce; the in-memory snapshot answers without disk I/O.
                 tokio::time::sleep(Duration::from_millis(40)).await;
-                index.search(term, 200).await
+                index.search(term, limit).await
             },
             move |files| Message::FileSearchComplete { generation, files },
         )
@@ -1086,7 +1101,6 @@ impl Launcher {
     /// next start, so say so instead of pretending the change is live.
     fn scope_changed(&mut self) -> Task<Message> {
         self.persist_scope();
-        self.drives = platform::drives::list();
         self.frecency = FrecencyConfig::from_scope(&self.scope);
         self.cancel_file_search();
         self.recompute();
@@ -1323,9 +1337,8 @@ impl Launcher {
             util::log("configured fonts are not installed; using available fonts");
         }
 
-        // Drives can be plugged in after boot, so refresh before showing the
-        // scope controls.
-        self.drives = platform::drives::list();
+        // Drive details arrive from the background refresh started at boot;
+        // keep the last known list until then.
         self.confirm_reset_usage = false;
 
         let task = if let Some(id) = self.settings_window {
@@ -1348,6 +1361,11 @@ impl Launcher {
         // The open task runs first, so the settings window appears right away;
         // usage labels resolve in the background. The launcher is not hidden.
         Task::batch([task, usage])
+    }
+
+    /// Loads drive labels and free space without blocking the UI thread.
+    fn refresh_drives() -> Task<Message> {
+        Task::perform(async { platform::drives::list() }, Message::DrivesLoaded)
     }
 
     /// Handles every request collected since the last tick.
@@ -1681,12 +1699,7 @@ impl Launcher {
 
         self.rows = hits
             .into_iter()
-            .filter_map(|hit| {
-                self.apps
-                    .iter()
-                    .position(|app| app.search_key() == hit.key)
-                    .map(ResultRow::App)
-            })
+            .map(|hit| ResultRow::App(hit.index))
             .collect();
 
         let selectable = self.selectable_count();

@@ -3,11 +3,12 @@
 //! not need separate database handlers.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use notify::{RecursiveMode, Watcher};
 use tokio::sync::mpsc::UnboundedSender;
 
-use pirsa_config::search_scope::SearchScope;
+use pirsa_config::CompiledScope;
 
 use crate::walker::is_excluded_tree;
 
@@ -18,16 +19,18 @@ use crate::walker::is_excluded_tree;
 /// writer.
 pub fn start(
     roots: &[PathBuf],
-    scope: SearchScope,
+    scope: Arc<CompiledScope>,
     sender: UnboundedSender<Vec<PathBuf>>,
 ) -> notify::Result<notify::RecommendedWatcher> {
+    let filter = Arc::clone(&scope);
+
     let mut watcher =
         notify::recommended_watcher(move |event: notify::Result<notify::Event>| match event {
             Ok(event) => {
                 let paths: Vec<PathBuf> = event
                     .paths
                     .into_iter()
-                    .filter(|path| !is_excluded_tree(path, &scope))
+                    .filter(|path| !is_excluded_tree(path, &filter))
                     .collect();
 
                 if !paths.is_empty() {
@@ -59,6 +62,6 @@ pub fn start(
 
 /// Whether a path is filtered by the scope, for callers that only need the rule.
 #[must_use]
-pub fn path_is_ignored(path: &Path, scope: &SearchScope) -> bool {
+pub fn path_is_ignored(path: &Path, scope: &CompiledScope) -> bool {
     is_excluded_tree(path, scope)
 }

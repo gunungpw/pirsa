@@ -9,7 +9,8 @@ use anyhow::{Context, Result};
 use redb::Database;
 use tokio::sync::{mpsc, oneshot};
 
-use pirsa_config::search_scope::{IndexStatus, SearchScope};
+use pirsa_config::search_scope::IndexStatus;
+use pirsa_config::{CompiledScope, SearchScope};
 use pirsa_core::FileEntry;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
 use pirsa_rank::ids::{file_item_id as item_id, path_key};
@@ -24,7 +25,7 @@ use pirsa_store::EntryMeta;
 #[derive(Debug, Clone)]
 pub struct IndexConfig {
     pub roots: Vec<PathBuf>,
-    pub scope: SearchScope,
+    pub compiled: Arc<CompiledScope>,
     pub fingerprint: u64,
     pub frecency: FrecencyConfig,
 }
@@ -39,7 +40,7 @@ impl IndexConfig {
     ) -> Self {
         Self {
             roots: scope.roots(profile, drives),
-            scope: scope.clone(),
+            compiled: Arc::new(CompiledScope::new(scope)),
             fingerprint: scope.fingerprint(),
             frecency: FrecencyConfig::from_scope(scope),
         }
@@ -327,7 +328,7 @@ async fn run(
     }
 
     let (watch_tx, watch_rx) = mpsc::unbounded_channel();
-    let watcher = match watcher::start(&config.roots, config.scope.clone(), watch_tx) {
+    let watcher = match watcher::start(&config.roots, Arc::clone(&config.compiled), watch_tx) {
         Ok(watcher) => Some(watcher),
         Err(error) => {
             pirsa_config::util::log(format!("could not start the file watcher: {error}"));
@@ -570,7 +571,7 @@ fn scan_entries(
     let mut entries = Vec::new();
     let mut total = 0_u64;
 
-    walker::walk(&config.roots, &config.scope, |entry| {
+    walker::walk(&config.roots, &config.compiled, |entry| {
         entries.push(entry);
         total += 1;
 
@@ -639,7 +640,7 @@ fn apply_paths(
     let mut removes = Vec::new();
 
     for path in paths {
-        if walker::is_excluded_tree(path, &config.scope) {
+        if walker::is_excluded_tree(path, &config.compiled) {
             continue;
         }
 
@@ -654,7 +655,7 @@ fn apply_paths(
                 inserts.push(EntryMeta::from_path(path, &metadata, schema::now_secs()));
 
                 if !known {
-                    walker::walk_one(path, &config.scope, &mut |entry| inserts.push(entry));
+                    walker::walk_one(path, &config.compiled, &mut |entry| inserts.push(entry));
                 }
             }
             Ok(metadata) => inserts.push(EntryMeta::from_path(path, &metadata, schema::now_secs())),
@@ -845,7 +846,7 @@ mod tests {
         };
         let config = IndexConfig {
             roots: vec![root],
-            scope,
+            compiled: Arc::new(CompiledScope::new(&scope)),
             fingerprint: 1,
             frecency: FrecencyConfig::default(),
         };
@@ -907,7 +908,7 @@ mod tests {
         };
         let config = IndexConfig {
             roots: vec![root.clone()],
-            scope,
+            compiled: Arc::new(CompiledScope::new(&scope)),
             fingerprint: 2,
             frecency: FrecencyConfig::default(),
         };

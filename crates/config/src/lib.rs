@@ -13,5 +13,7 @@ pub mod util;
 
 pub use config::ConfigError;
 pub use keybind::{BindingAction, KeyChord};
-pub use search_scope::{DriveDetails, DriveInfo, DriveKind, DriveMode, IndexStatus, SearchScope};
+pub use search_scope::{
+    CompiledScope, DriveDetails, DriveInfo, DriveKind, DriveMode, IndexStatus, SearchScope,
+};
 pub use settings::{FontChoice, Settings, ThemeChoice};

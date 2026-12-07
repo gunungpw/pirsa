@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.4] - 2026-12-07
+
+### Changed
+
+- Files mode now follows the three-column launcher layout: inverted filter
+  tabs, alternating row tints, and a selected row with an accent border. The
+  Name/Path/Type header and the Apps footer chip were removed. Type labels
+  align right, footer shortcuts sit on the left, and filter tabs are smaller.
+- File rows are full-bleed edge to edge with a visible scrollbar, and the
+  Settings and Quit icons are grouped at the far right of the footer, and
+  row highlights have square corners. App search uses the same full-bleed,
+  alternating-row style while keeping its Applications/Results label.
+- Calculator mode uses a fixed result card with expression/result badges and
+  a full-bleed scrolling history list; its footer keeps only Copy Answer.
+- The Calculator label now sits above the result card, and the History label
+  is fixed while only its rows scroll.
+- Drive labels and free space load off the UI thread at boot; root expansion
+  uses a cheap drive-type-only list, so the window appears sooner.
+- App ranking uses precomputed usage ids and lowercase names, and results
+  carry their app index so the launcher no longer rescans every app per query.
+- File indexing checks exclusions once per path using precompiled rules,
+  removing repeated lowercasing and suffix allocation on every ancestor.
+- File search requests only the rows it can show (24, or 96 in a filtered
+  mode) instead of always fetching 200.
+
 ## [0.19.3] - 2026-12-06
 
 ### Added

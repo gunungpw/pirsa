@@ -12,33 +12,22 @@ const DRIVE_REMOVABLE: u32 = 2;
 const DRIVE_FIXED: u32 = 3;
 const DRIVE_REMOTE: u32 = 4;
 
-/// Lists attached drives, sorted by letter. CD-ROM and unknown device types are
-/// skipped because they cannot be searched.
+/// Lists attached drives with their labels and free space.
+///
+/// This queries volume metadata, so it can block on absent or network drives
+/// and must not run on the UI thread.
 #[must_use]
 pub fn list() -> Vec<DriveDetails> {
-    let mask = unsafe { GetLogicalDrives() };
     let mut drives = Vec::new();
 
-    for bit in 0..26_u32 {
-        if mask & (1 << bit) == 0 {
-            continue;
-        }
-
-        let letter = char::from(b'A' + bit as u8);
-        let root = format!("{letter}:\\");
-        let wide_root = wide(&root);
-
-        let kind = match unsafe { GetDriveTypeW(PCWSTR(wide_root.as_ptr())) } {
-            DRIVE_FIXED => DriveKind::Fixed,
-            DRIVE_REMOVABLE => DriveKind::Removable,
-            DRIVE_REMOTE => DriveKind::Remote,
-            _ => continue,
-        };
-
+    for (letter, wide_root) in drive_roots() {
         let (free_bytes, total_bytes) = free_space(&wide_root);
 
         drives.push(DriveDetails {
-            info: DriveInfo { letter, kind },
+            info: DriveInfo {
+                letter,
+                kind: drive_kind(&wide_root).expect("drive roots are already filtered"),
+            },
             label: volume_label(&wide_root),
             free_bytes,
             total_bytes,
@@ -50,9 +39,46 @@ pub fn list() -> Vec<DriveDetails> {
 }
 
 /// The minimal drive list the scope needs for root expansion.
+///
+/// Only reads the drive mask and type, never volume metadata, so it is safe
+/// to call before the first frame.
 #[must_use]
 pub fn infos() -> Vec<DriveInfo> {
-    list().into_iter().map(|drive| drive.info).collect()
+    let mut drives: Vec<DriveInfo> = drive_roots()
+        .map(|(letter, root)| DriveInfo {
+            letter,
+            kind: drive_kind(&root).expect("drive roots are already filtered"),
+        })
+        .collect();
+
+    drives.sort_by_key(|drive| drive.letter);
+    drives
+}
+
+/// Attached drive letters and their wide root paths, excluding CD-ROM and
+/// unknown device types that cannot be searched.
+fn drive_roots() -> impl Iterator<Item = (char, Vec<u16>)> {
+    let mask = unsafe { GetLogicalDrives() };
+
+    (0..26_u32).filter_map(move |bit| {
+        if mask & (1 << bit) == 0 {
+            return None;
+        }
+
+        let letter = char::from(b'A' + bit as u8);
+        let root = wide(&format!("{letter}:\\"));
+
+        drive_kind(&root).map(|_| (letter, root))
+    })
+}
+
+fn drive_kind(root: &[u16]) -> Option<DriveKind> {
+    match unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } {
+        DRIVE_FIXED => Some(DriveKind::Fixed),
+        DRIVE_REMOVABLE => Some(DriveKind::Removable),
+        DRIVE_REMOTE => Some(DriveKind::Remote),
+        _ => None,
+    }
 }
 
 fn free_space(root: &[u16]) -> (u64, u64) {

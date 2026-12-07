@@ -339,8 +339,11 @@ fn footer_calc_button_toggles_calculator(cx: &mut TestAppContext) {
         window.click("footer-calc", cx);
         assert_eq!(view.read(cx).launcher.mode, LauncherMode::Calculator);
 
-        window.render_frame(cx);
-        window.click("footer-calc", cx);
+        // Calculator mode intentionally has no footer calc chip, so toggle
+        // back through the action instead.
+        view.update(cx, |view, cx| {
+            view.apply_action(AppAction::ToggleCalculator, window, cx);
+        });
         assert_eq!(view.read(cx).launcher.mode, LauncherMode::Search);
     })
     .unwrap();
@@ -440,6 +443,7 @@ fn files_mode_shows_chips_columns_and_footer(cx: &mut TestAppContext) {
         assert!(window.try_find("file-filter-Images").is_some());
         assert!(window.try_find("file-0").is_some());
         assert!(window.try_find("footer-reveal").is_some());
+        assert!(window.try_find("footer-files").is_none());
     })
     .unwrap();
 }

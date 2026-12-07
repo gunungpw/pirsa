@@ -1,8 +1,10 @@
 //! Shared application models used by the core, platform, and UI crates.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use pirsa_config::util::SearchText;
+use pirsa_rank::ids::app_item_id;
 
 /// Where an application should be launched from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +23,10 @@ pub struct AppEntry {
     name: String,
     detail: String,
     target: LaunchTarget,
+    /// Stable usage-table id, built once at scan time.
+    item_id: Arc<str>,
+    /// Lowercased display name for cheap match-tier checks.
+    name_lower: String,
     name_search: SearchText,
     detail_search: SearchText,
 }
@@ -31,11 +37,15 @@ impl AppEntry {
     pub fn new(name: String, detail: String, target: LaunchTarget) -> Self {
         let name_search = SearchText::new(&name);
         let detail_search = SearchText::new(&detail);
+        let item_id = Arc::from(app_item_id(name_search.normalized()).as_str());
+        let name_lower = name.to_lowercase();
 
         Self {
             name,
             detail,
             target,
+            item_id,
+            name_lower,
             name_search,
             detail_search,
         }
@@ -54,6 +64,18 @@ impl AppEntry {
     #[must_use]
     pub fn target(&self) -> &LaunchTarget {
         &self.target
+    }
+
+    /// Stable usage-table id for this app.
+    #[must_use]
+    pub fn item_id(&self) -> &str {
+        &self.item_id
+    }
+
+    /// Lowercased display name used for match tiers.
+    #[must_use]
+    pub fn name_lower(&self) -> &str {
+        &self.name_lower
     }
 
     /// Normalized name used for de-duplication, usage history, and searching.

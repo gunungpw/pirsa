@@ -7,7 +7,6 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config as MatcherConfig, Matcher, Utf32Str};
 
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
-use pirsa_rank::ids::app_item_id;
 use pirsa_rank::matching::match_tier;
 
 use crate::model::AppEntry;
@@ -15,8 +14,8 @@ use crate::model::AppEntry;
 /// One ranked application.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppHit {
-    /// Stable search key, also the suffix of the usage item id.
-    pub key: String,
+    /// Position of the app in the ranked slice.
+    pub index: usize,
     /// Final combined score.
     pub score: u32,
     /// Normalized frecency in [0, 1].
@@ -43,24 +42,13 @@ pub fn rank_apps<S: std::hash::BuildHasher>(
     let limit = limit.max(1);
 
     if term.is_empty() {
-        let mut hits: Vec<(f64, usize, AppHit)> = apps
+        let limit = limit.min(config.empty_query_top_n);
+        let mut hits: Vec<(f64, usize)> = apps
             .iter()
             .enumerate()
             .map(|(position, app)| {
-                let stats = usage
-                    .get(&app_item_id(app.search_key()))
-                    .copied()
-                    .unwrap_or_default();
-                let raw = frecency::raw(&stats, now, config);
-                (
-                    raw,
-                    position,
-                    AppHit {
-                        key: app.search_key().to_owned(),
-                        score: u32::try_from(position).unwrap_or(u32::MAX),
-                        frecency: frecency::normalized(&stats, now, config),
-                    },
-                )
+                let stats = usage.get(app.item_id()).copied().unwrap_or_default();
+                (frecency::raw(&stats, now, config), position)
             })
             .collect();
 
@@ -70,9 +58,22 @@ pub fn rank_apps<S: std::hash::BuildHasher>(
                 .total_cmp(&left.0)
                 .then_with(|| left.1.cmp(&right.1))
         });
-        hits.truncate(limit.min(config.empty_query_top_n));
+        hits.truncate(limit);
 
-        return hits.into_iter().map(|(_, _, hit)| hit).collect();
+        return hits
+            .into_iter()
+            .map(|(_, position)| {
+                let stats = usage
+                    .get(apps[position].item_id())
+                    .copied()
+                    .unwrap_or_default();
+                AppHit {
+                    index: position,
+                    score: u32::try_from(position).unwrap_or(u32::MAX),
+                    frecency: frecency::normalized(&stats, now, config),
+                }
+            })
+            .collect();
     }
 
     let needle = term.to_lowercase();
@@ -81,34 +82,32 @@ pub fn rank_apps<S: std::hash::BuildHasher>(
     let mut buffer = Vec::new();
     let mut hits = Vec::new();
 
-    for app in apps {
+    for (index, app) in apps.iter().enumerate() {
         let name = app.name();
         let Some(nucleo_score) = pattern.score(Utf32Str::new(name, &mut buffer), &mut matcher)
         else {
             continue;
         };
 
-        let stats = usage
-            .get(&app_item_id(app.search_key()))
-            .copied()
-            .unwrap_or_default();
+        let stats = usage.get(app.item_id()).copied().unwrap_or_default();
         let frecency_norm = frecency::normalized(&stats, now, config);
-        let score = match_tier(name, &needle) * 1_000_000
+        let score = match_tier(app.name_lower(), &needle) * 1_000_000
             + nucleo_score.min(999_999)
             + frecency::boost_points(frecency_norm, config);
 
         hits.push(AppHit {
-            key: app.search_key().to_owned(),
+            index,
             score,
             frecency: frecency_norm,
         });
     }
 
     hits.sort_by(|left, right| {
-        right
-            .score
-            .cmp(&left.score)
-            .then_with(|| left.key.cmp(&right.key))
+        right.score.cmp(&left.score).then_with(|| {
+            apps[left.index]
+                .search_key()
+                .cmp(apps[right.index].search_key())
+        })
     });
     hits.truncate(limit);
     hits
@@ -124,6 +123,7 @@ fn now_secs() -> i64 {
 mod tests {
     use super::*;
     use crate::model::LaunchTarget;
+    use pirsa_rank::ids::app_item_id;
 
     fn app(name: &str) -> AppEntry {
         AppEntry::new(
@@ -152,7 +152,9 @@ mod tests {
         let hits = rank_apps(&apps, "", &stats, &FrecencyConfig::default(), usize::MAX);
 
         assert_eq!(
-            hits.iter().map(|hit| hit.key.as_str()).collect::<Vec<_>>(),
+            hits.iter()
+                .map(|hit| apps[hit.index].search_key())
+                .collect::<Vec<_>>(),
             ["bravo", "alpha", "charlie"]
         );
     }
@@ -166,7 +168,7 @@ mod tests {
 
         let hits = rank_apps(&apps, "reports", &stats, &FrecencyConfig::default(), 10);
 
-        assert_eq!(hits[0].key, "reports");
+        assert_eq!(apps[hits[0].index].search_key(), "reports");
     }
 
     #[test]
@@ -178,7 +180,7 @@ mod tests {
 
         let hits = rank_apps(&apps, "alpha", &stats, &FrecencyConfig::default(), 10);
 
-        assert_eq!(hits[0].key, "alpha b");
+        assert_eq!(apps[hits[0].index].search_key(), "alpha b");
     }
 
     #[test]

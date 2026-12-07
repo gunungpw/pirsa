@@ -1,11 +1,11 @@
 //! Full scans and single-directory reconciliation using the ignore walker.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use ignore::WalkBuilder;
 
-use pirsa_config::search_scope::SearchScope;
-
+use pirsa_config::CompiledScope;
 use pirsa_store::EntryMeta;
 
 const SYSTEM_DIRECTORIES: &[&str] = &[
@@ -21,16 +21,18 @@ const SYSTEM_DIRECTORIES: &[&str] = &[
 
 /// Whether a path or any ancestor is hidden, excluded, or a system directory.
 #[must_use]
-pub fn is_excluded_tree(path: &Path, scope: &SearchScope) -> bool {
+pub fn is_excluded_tree(path: &Path, scope: &CompiledScope) -> bool {
     path.ancestors().any(|ancestor| {
         let name = ancestor
             .file_name()
-            .map(|name| name.to_string_lossy().to_lowercase())
+            .map(|name| name.to_string_lossy())
             .unwrap_or_default();
 
         !name.is_empty()
             && (scope.is_hidden_skipped(&name)
-                || SYSTEM_DIRECTORIES.contains(&name.as_str())
+                || SYSTEM_DIRECTORIES
+                    .iter()
+                    .any(|dir| name.eq_ignore_ascii_case(dir))
                 || scope.is_excluded(ancestor))
     })
 }
@@ -40,7 +42,7 @@ pub fn is_excluded_tree(path: &Path, scope: &SearchScope) -> bool {
 /// The ignore crate supplies .gitignore handling and hidden-file filtering.
 /// Explicit exclusions and Windows system directories are applied through
 /// filter_entry, and symlinks/junctions are not followed.
-pub fn walk(roots: &[PathBuf], scope: &SearchScope, mut sink: impl FnMut(EntryMeta)) {
+pub fn walk(roots: &[PathBuf], scope: &Arc<CompiledScope>, mut sink: impl FnMut(EntryMeta)) {
     for root in roots {
         if !root.exists() {
             continue;
@@ -52,16 +54,18 @@ pub fn walk(roots: &[PathBuf], scope: &SearchScope, mut sink: impl FnMut(EntryMe
 
 /// Walks one directory tree. Used by watcher reconciliation for a new or
 /// renamed directory.
-pub fn walk_one(root: &Path, scope: &SearchScope, sink: &mut impl FnMut(EntryMeta)) {
+pub fn walk_one(root: &Path, scope: &Arc<CompiledScope>, sink: &mut impl FnMut(EntryMeta)) {
     let mut builder = WalkBuilder::new(root);
-    builder.hidden(!scope.include_hidden);
+    builder.hidden(!scope.include_hidden());
     builder.git_ignore(true);
     builder.git_global(true);
     builder.git_exclude(true);
     builder.follow_links(false);
-    builder.max_depth(Some(scope.depth.saturating_add(1)));
+    builder.max_depth(Some(scope.depth().saturating_add(1)));
 
-    let filter_scope = scope.clone();
+    // filter_entry prunes whole excluded trees, so the loop below does not
+    // need to check exclusions again for every entry it yields.
+    let filter_scope = Arc::clone(scope);
     builder.filter_entry(move |entry| {
         entry.depth() == 0 || !is_excluded_tree(entry.path(), &filter_scope)
     });
@@ -77,10 +81,6 @@ pub fn walk_one(root: &Path, scope: &SearchScope, sink: &mut impl FnMut(EntryMet
         }
 
         let path = entry.path();
-
-        if is_excluded_tree(path, scope) {
-            continue;
-        }
 
         let Some(file_type) = entry.file_type() else {
             continue;
@@ -105,14 +105,17 @@ pub fn walk_one(root: &Path, scope: &SearchScope, sink: &mut impl FnMut(EntryMet
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pirsa_config::SearchScope;
 
-    fn scope() -> SearchScope {
-        SearchScope {
+    fn scope() -> Arc<CompiledScope> {
+        let scope = SearchScope {
             exclude: vec!["node_modules".to_owned()],
             include_hidden: true,
             depth: 8,
             ..SearchScope::default()
-        }
+        };
+
+        Arc::new(CompiledScope::new(&scope))
     }
 
     #[test]
@@ -136,10 +139,10 @@ mod tests {
 
     #[test]
     fn excluded_ancestors_are_recognized() {
-        let scope = SearchScope {
+        let scope = Arc::new(CompiledScope::new(&SearchScope {
             include_hidden: true,
             ..SearchScope::default()
-        };
+        }));
 
         assert!(is_excluded_tree(
             Path::new("C:\\Users\\me\\AppData\\Local\\cache.bin"),

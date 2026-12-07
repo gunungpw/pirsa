@@ -605,7 +605,7 @@ impl LauncherView {
             .flex()
             .items_center()
             .justify_between()
-            .px_2()
+            .px_4()
             .py_1()
             .child(
                 div()
@@ -625,7 +625,7 @@ impl LauncherView {
 
     fn file_filter_bar(&self, cx: &mut Context<'_, Self>) -> AnyElement {
         let palette = Self::palette(cx);
-        let mut bar = div().flex().items_center().gap_2();
+        let mut bar = div().flex().items_center().gap_1().px_4().pb_2();
 
         for filter in FileFilter::ALL {
             let filter = *filter;
@@ -637,19 +637,26 @@ impl LauncherView {
                     .test_support()
                     .px_2()
                     .py_1()
-                    .rounded_md()
+                    .text_xs()
+                    .rounded_sm()
                     .bg(if selected {
-                        palette.border
+                        palette.foreground
                     } else {
-                        palette.secondary
+                        palette.background
                     })
                     .text_color(if selected {
-                        palette.foreground
+                        palette.background
                     } else {
                         palette.muted
                     })
                     .cursor_pointer()
-                    .hover(|style| style.bg(palette.border))
+                    .hover(|style| {
+                        if selected {
+                            style
+                        } else {
+                            style.bg(palette.secondary).text_color(palette.foreground)
+                        }
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.apply_action(AppAction::FileFilterChanged(filter), window, cx);
                     }))
@@ -660,25 +667,9 @@ impl LauncherView {
         bar.into_any_element()
     }
 
-    fn file_columns(cx: &App) -> AnyElement {
-        let palette = Self::palette(cx);
-
-        div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .px_2()
-            .py_1()
-            .text_xs()
-            .text_color(palette.muted)
-            .child(div().w(px(FILE_NAME_WIDTH)).flex_shrink_0().child("Name"))
-            .child(div().flex_1().child("Path"))
-            .child(div().w(px(FILE_TYPE_WIDTH)).flex_shrink_0().child("Type"))
-            .into_any_element()
-    }
-    fn body(&self, window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
+    fn body(&self, _window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
         if self.launcher.mode == LauncherMode::Calculator {
-            return self.calculator_body(window, cx);
+            return self.calculator_history(cx);
         }
 
         if self.launcher.rows.is_empty() {
@@ -774,93 +765,109 @@ impl LauncherView {
             .child(div().text_sm().text_color(palette.muted).child(subtitle))
             .into_any_element()
     }
-
-    fn calculator_body(&self, window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
+    /// Fixed calculator card: expression and result with badges, edge to edge.
+    fn calculator_card(&self, window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
         let palette = Self::palette(cx);
-        let mut body = div().flex().flex_col().gap_3();
+        let card_id = if self.launcher.calc_error.is_some() {
+            "calc-error"
+        } else if self.launcher.calc.is_some() {
+            "calc-result"
+        } else {
+            "calc-placeholder"
+        };
+
+        let mut card = div()
+            .id(card_id)
+            .test_support()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap_12()
+            .py_6()
+            .px_4()
+            .bg(palette.secondary)
+            .border_1()
+            .border_color(palette.border);
 
         if let Some(error) = &self.launcher.calc_error {
-            body = body.child(
-                div()
-                    .id("calc-error")
-                    .test_support()
-                    .aria_label("Calculation error")
-                    .p_4()
-                    .rounded_lg()
-                    .bg(palette.secondary)
-                    .border_1()
-                    .border_color(palette.border)
-                    .child(div().text_color(palette.danger).child("Calculation error"))
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(palette.danger)
-                            .child(error.clone()),
-                    ),
-            );
+            card = card
+                .aria_label("Calculation error")
+                .text_color(palette.danger)
+                .child(div().child("Calculation error"))
+                .child(div().text_sm().child(error.clone()));
         } else if let Some(calc) = &self.launcher.calc {
-            body = body.child(
-                div()
-                    .id("calc-result")
-                    .test_support()
-                    .aria_label(calc.primary.clone())
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .p_4()
-                    .rounded_lg()
-                    .bg(palette.secondary)
-                    .border_1()
-                    .border_color(palette.border)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.apply_action(AppAction::CopyCalc, window, cx);
-                    }))
-                    .child(value_with_tag_element(
-                        "Expression",
-                        expression_element(calc, palette, window),
-                        palette.muted,
-                    ))
-                    .child(div().text_xl().text_color(palette.muted).child("→"))
-                    .child(value_with_tag(
-                        "Result",
-                        calc.primary.clone(),
-                        palette.muted,
-                        palette.foreground,
-                    )),
-            );
+            card = card
+                .aria_label(calc.primary.clone())
+                .child(value_with_tag_element(
+                    "Expression",
+                    expression_element(calc, palette, window).into_any_element(),
+                    palette.warning,
+                ))
+                .child(div().text_xl().text_color(palette.muted).child("→"))
+                .child(value_with_tag_element(
+                    "Result",
+                    div()
+                        .text_2xl()
+                        .child(calc.primary.clone())
+                        .into_any_element(),
+                    palette.foreground,
+                ))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.apply_action(AppAction::CopyCalc, window, cx);
+                }));
         } else {
-            body = body.child(
-                div()
-                    .id("calc-placeholder")
-                    .test_support()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .p_4()
-                    .rounded_lg()
-                    .bg(palette.secondary)
-                    .border_1()
-                    .border_color(palette.border)
-                    .child(value_with_tag(
-                        "Expression",
-                        "...".to_owned(),
-                        palette.muted,
-                        palette.muted,
-                    ))
-                    .child(div().text_xl().text_color(palette.muted).child("→"))
-                    .child(value_with_tag(
-                        "Result",
-                        "...".to_owned(),
-                        palette.muted,
-                        palette.muted,
-                    )),
-            );
+            card = card
+                .child(value_with_tag_element(
+                    "Expression",
+                    div()
+                        .text_2xl()
+                        .text_color(palette.muted)
+                        .child("...")
+                        .into_any_element(),
+                    palette.muted,
+                ))
+                .child(div().text_xl().text_color(palette.muted).child("→"))
+                .child(value_with_tag_element(
+                    "Result",
+                    div()
+                        .text_2xl()
+                        .text_color(palette.muted)
+                        .child("...")
+                        .into_any_element(),
+                    palette.muted,
+                ));
         }
 
-        if !self.launcher.calculator_history.is_empty() {
-            body = body.child(div().text_sm().text_color(palette.muted).child("History"));
+        card.into_any_element()
+    }
 
-            for (index, entry) in self.launcher.calculator_history.iter().take(5).enumerate() {
+    /// Fixed label above the scrolling history list.
+    fn history_header(cx: &App) -> AnyElement {
+        let palette = Self::palette(cx);
+
+        div()
+            .px_4()
+            .pt_4()
+            .pb_2()
+            .text_sm()
+            .text_color(palette.muted)
+            .child("History")
+            .into_any_element()
+    }
+
+    /// Scrollable calculator history with the same row rhythm as the lists.
+    fn calculator_history(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let palette = Self::palette(cx);
+        let mut body = div().flex().flex_col();
+
+        if !self.launcher.calculator_history.is_empty() {
+            for (index, entry) in self
+                .launcher
+                .calculator_history
+                .iter()
+                .take(self.launcher.result_limit())
+                .enumerate()
+            {
                 body = body.child(
                     div()
                         .id(format!("history-{index}"))
@@ -869,16 +876,27 @@ impl LauncherView {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .h(px(36.))
-                        .px_3()
-                        .rounded_md()
+                        .gap_4()
+                        .h(px(RESULT_ROW_HEIGHT))
+                        .px_4()
+                        .text_color(palette.foreground)
+                        .when(index % 2 == 1, |row| {
+                            row.bg(palette.secondary.opacity(0.35))
+                        })
                         .hover(|style| style.bg(palette.secondary))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.apply_action(AppAction::CopyCalcHistory(index), window, cx);
                         }))
-                        .child(div().child(entry.expression.clone()))
                         .child(
                             div()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .child(entry.expression.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
                                 .text_sm()
                                 .text_color(palette.muted)
                                 .child(entry.primary.clone()),
@@ -889,7 +907,6 @@ impl LauncherView {
 
         body.into_any_element()
     }
-
     fn footer(&self, mode: LauncherMode, cx: &mut Context<'_, Self>) -> AnyElement {
         let palette = Self::palette(cx);
         let settings = &self.launcher.settings;
@@ -922,46 +939,18 @@ impl LauncherView {
                         palette,
                         AppAction::RevealSelected,
                         cx,
-                    ))
-                    .child(footer_hint(
-                        "footer-files",
-                        "Apps",
-                        palette.muted,
-                        file_shortcut,
-                        palette,
-                        AppAction::ToggleFiles,
-                        cx,
                     ));
             }
             LauncherMode::Calculator => {
-                actions = actions
-                    .child(footer_hint(
-                        "footer-primary",
-                        "Copy Answer",
-                        palette.foreground,
-                        Some("Enter".to_owned()),
-                        palette,
-                        AppAction::CopyCalc,
-                        cx,
-                    ))
-                    .child(footer_hint(
-                        "footer-hide",
-                        "Hide",
-                        palette.muted,
-                        Some("Esc".to_owned()),
-                        palette,
-                        AppAction::Hide,
-                        cx,
-                    ))
-                    .child(footer_hint(
-                        "footer-calc",
-                        "Search",
-                        palette.muted,
-                        calc_shortcut,
-                        palette,
-                        AppAction::ToggleCalculator,
-                        cx,
-                    ));
+                actions = actions.child(footer_hint(
+                    "footer-primary",
+                    "Copy Answer",
+                    palette.foreground,
+                    Some("Enter".to_owned()),
+                    palette,
+                    AppAction::CopyCalc,
+                    cx,
+                ));
             }
             LauncherMode::Search => {
                 actions = actions
@@ -1007,7 +996,7 @@ impl LauncherView {
         div()
             .flex()
             .items_center()
-            .justify_end()
+            .justify_between()
             .gap_3()
             .px_5()
             .py_2()
@@ -1016,33 +1005,39 @@ impl LauncherView {
             .child(actions)
             .child(
                 div()
-                    .id("footer-settings")
-                    .test_support()
                     .flex()
                     .items_center()
-                    .gap_1()
-                    .p_1()
-                    .rounded_sm()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(palette.secondary))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.apply_action(AppAction::OpenSettings, window, cx);
-                    }))
-                    .child(settings::material_icon(ICON_SETTINGS, palette.muted, 14.)),
-            )
-            .child(
-                div()
-                    .id("footer-quit")
-                    .test_support()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .p_1()
-                    .rounded_sm()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(palette.secondary))
-                    .on_click(cx.listener(|_, _, _, cx| cx.quit()))
-                    .child(settings::material_icon(ICON_QUIT, palette.muted, 14.)),
+                    .gap_3()
+                    .child(
+                        div()
+                            .id("footer-settings")
+                            .test_support()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .p_1()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .hover(|style| style.bg(palette.secondary))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.apply_action(AppAction::OpenSettings, window, cx);
+                            }))
+                            .child(settings::material_icon(ICON_SETTINGS, palette.muted, 14.)),
+                    )
+                    .child(
+                        div()
+                            .id("footer-quit")
+                            .test_support()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .p_1()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .hover(|style| style.bg(palette.secondary))
+                            .on_click(cx.listener(|_, _, _, cx| cx.quit()))
+                            .child(settings::material_icon(ICON_QUIT, palette.muted, 14.)),
+                    ),
             )
             .into_any_element()
     }
@@ -1128,23 +1123,41 @@ impl Render for LauncherView {
                     .flex_1()
                     .min_h_0()
                     .gap_2()
-                    .px_4()
                     .py_3()
-                    .when(self.launcher.mode == LauncherMode::Files, |body| {
-                        body.child(self.file_filter_bar(cx))
-                            .child(Self::file_columns(cx))
-                    })
                     .when(self.launcher.mode != LauncherMode::Files, |body| {
                         body.child(self.section_label(cx))
                     })
+                    .when(self.launcher.mode == LauncherMode::Files, |body| {
+                        body.child(self.file_filter_bar(cx))
+                    })
+                    .when(self.launcher.mode == LauncherMode::Calculator, |body| {
+                        body.child(self.calculator_card(window, cx))
+                            .child(Self::history_header(cx))
+                    })
                     .child(
                         div()
-                            .id("results-scroll")
+                            .relative()
                             .flex_1()
                             .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .child(self.body(window, cx)),
+                            .child(
+                                div()
+                                    .id("results-scroll")
+                                    .absolute()
+                                    .inset_0()
+                                    .overflow_y_scroll()
+                                    .scrollbar_width(px(8.))
+                                    .track_scroll(&self.scroll)
+                                    .child(self.body(window, cx)),
+                            )
+                            .child(
+                                base::Scrollbar::vertical(&self.scroll)
+                                    .mode(base::ScrollbarMode::Always)
+                                    .styles(|styles| {
+                                        styles
+                                            .track(|style| style.bg(palette.background))
+                                            .thumb(|style| style.bg(palette.border))
+                                    }),
+                            ),
                     ),
             )
             .child(div().h(px(1.)).w_full().bg(palette.border))
@@ -1170,10 +1183,16 @@ fn app_row(
         .items_center()
         .justify_between()
         .h(px(RESULT_ROW_HEIGHT))
-        .px_2()
-        .rounded_md()
+        .px_4()
         .text_color(palette.foreground)
-        .when(selected, |row| row.bg(palette.border))
+        .when(position % 2 == 1, |row| {
+            row.bg(palette.secondary.opacity(0.35))
+        })
+        .when(selected, |row| {
+            row.bg(palette.border)
+                .border_l(px(3.))
+                .border_color(palette.accent)
+        })
         .hover(|style| style.bg(palette.secondary))
         .on_click(cx.listener(move |this, _, window, cx| {
             this.apply_action(AppAction::Activate(key.clone()), window, cx);
@@ -1212,10 +1231,16 @@ fn file_row(
         .items_center()
         .gap_3()
         .h(px(RESULT_ROW_HEIGHT))
-        .px_2()
-        .rounded_md()
+        .px_4()
         .text_color(palette.foreground)
-        .when(selected, |row| row.bg(palette.border))
+        .when(position % 2 == 1, |row| {
+            row.bg(palette.secondary.opacity(0.35))
+        })
+        .when(selected, |row| {
+            row.bg(palette.border)
+                .border_l(px(3.))
+                .border_color(palette.accent)
+        })
         .hover(|style| style.bg(palette.secondary))
         .on_click(cx.listener(move |this, _, window, cx| {
             this.apply_action(AppAction::ActivateFile(path.clone()), window, cx);
@@ -1244,6 +1269,7 @@ fn file_row(
                 .flex_shrink_0()
                 .truncate()
                 .text_xs()
+                .text_right()
                 .text_color(palette.muted)
                 .child(kind),
         )
@@ -1328,34 +1354,6 @@ fn value_with_tag_element(tag: &'static str, value: AnyElement, tag_color: Hsla)
         .items_center()
         .gap_1()
         .child(value)
-        .child(
-            div()
-                .id(format!("calc-tag-{tag}"))
-                .test_support()
-                .aria_label(tag)
-                .text_xs()
-                .px_2()
-                .py_1()
-                .rounded_sm()
-                .bg(tag_color.opacity(0.15))
-                .text_color(tag_color)
-                .child(tag),
-        )
-        .into_any_element()
-}
-
-fn value_with_tag(
-    tag: &'static str,
-    value: String,
-    tag_color: Hsla,
-    value_color: Hsla,
-) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_1()
-        .child(div().text_xl().text_color(value_color).child(value))
         .child(
             div()
                 .id(format!("calc-tag-{tag}"))
