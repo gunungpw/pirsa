@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Durable redb entry and usage storage for Pirsa"
+description = "Durable Tantivy entry and usage storage for Pirsa"
 
 [lib]
 name = "pirsa_store"
@@ -14,7 +14,7 @@ path = "src/lib.rs"
 pirsa-rank.workspace = true
 anyhow.workspace = true
 bincode.workspace = true
-redb.workspace = true
+tantivy.workspace = true
 serde.workspace = true
 
 [dev-dependencies]

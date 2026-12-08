@@ -390,27 +390,19 @@ impl LauncherView {
 
     fn section_label(&self, cx: &App) -> AnyElement {
         let palette = Self::palette(cx);
-        let (title, count) = if self.launcher.mode == LauncherMode::Calculator {
-            let count = if self.launcher.calc_error.is_some() {
-                "ERROR"
-            } else if self.launcher.calc.is_some() {
-                "ENTER TO COPY"
-            } else {
-                "TYPE AN EXPRESSION"
-            };
-            ("Calculator".to_owned(), Some(count.to_owned()))
-        } else if self.launcher.indexing && self.launcher.apps.is_empty() {
-            ("Indexing…".to_owned(), None)
+        let title = if self.launcher.indexing && self.launcher.apps.is_empty() {
+            "Indexing…".to_owned()
         } else if self.launcher.query.trim().is_empty() {
-            (format!("Applications ({})", self.launcher.apps.len()), None)
+            format!("Applications ({})", self.launcher.apps.len())
         } else {
-            (format!("Results ({})", self.launcher.rows.len()), None)
+            format!("Results ({})", self.launcher.rows.len())
         };
 
-        let row = div()
+        div()
+            .id("section-label")
+            .test_support()
             .flex()
             .items_center()
-            .justify_between()
             .px_4()
             .py_1()
             .child(
@@ -419,14 +411,8 @@ impl LauncherView {
                     .text_color(palette.muted)
                     .font_family(self.launcher.settings.category_font.name().to_owned())
                     .child(title),
-            );
-
-        match count {
-            Some(count) => row
-                .child(div().text_xs().text_color(palette.muted).child(count))
-                .into_any_element(),
-            None => row.into_any_element(),
-        }
+            )
+            .into_any_element()
     }
 
     fn file_filter_bar(&self, cx: &mut Context<'_, Self>) -> AnyElement {
@@ -574,9 +560,7 @@ impl LauncherView {
     /// Fixed calculator card: expression and result with badges, edge to edge.
     fn calculator_card(&self, window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
         let palette = Self::palette(cx);
-        let card_id = if self.launcher.calc_error.is_some() {
-            "calc-error"
-        } else if self.launcher.calc.is_some() {
+        let card_id = if self.launcher.calc.is_some() {
             "calc-result"
         } else {
             "calc-placeholder"
@@ -595,13 +579,7 @@ impl LauncherView {
             .border_1()
             .border_color(palette.border);
 
-        if let Some(error) = &self.launcher.calc_error {
-            card = card
-                .aria_label("Calculation error")
-                .text_color(palette.danger)
-                .child(div().child("Calculation error"))
-                .child(div().text_sm().child(error.clone()));
-        } else if let Some(calc) = &self.launcher.calc {
+        if let Some(calc) = &self.launcher.calc {
             card = card
                 .aria_label(calc.primary.clone())
                 .child(value_with_tag_element(

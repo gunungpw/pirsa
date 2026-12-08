@@ -45,7 +45,6 @@ pub struct CalcResult {
     /// The same expression split into syntax-highlighted runs.
     pub expression_spans: Vec<CalcSpan>,
     pub primary: String,
-    pub detail: String,
     pub copy_text: String,
 }
 
@@ -140,7 +139,6 @@ impl Calculator {
                     expression,
                     expression_spans,
                     primary: primary.clone(),
-                    detail: String::new(),
                     copy_text: primary,
                 })
             }
@@ -227,6 +225,21 @@ mod tests {
         assert_eq!(
             result(&mut calculator, "2km+2cm -> in").expression,
             "2 kilometre + 2 centimetre ➞ inch"
+        );
+    }
+
+    #[test]
+    fn formats_string_interpolations_like_numbat() {
+        let mut calculator = Calculator::new().unwrap();
+
+        assert_eq!(value(&mut calculator, "\"{0.2:0.5}\""), "\"0.20000\"");
+        assert_eq!(
+            value(&mut calculator, "\"pi ~= {pi:.3}\""),
+            "\"pi ~= 3.142\""
+        );
+        assert_eq!(
+            value(&mut calculator, "\"{1_000_300:+.3}\""),
+            "\"+1000300.000\""
         );
     }
 

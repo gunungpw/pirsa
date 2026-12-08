@@ -1,13 +1,15 @@
-//! In-memory nucleo snapshot and ranked file search.
+//! In-memory Tantivy snapshot and ranked file search.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
-use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
-use nucleo_matcher::{Config as MatcherConfig, Matcher, Utf32String};
+use tantivy::collector::TopDocs;
+use tantivy::query::{BooleanQuery, FuzzyTermQuery, Occur, Query, TermQuery};
+use tantivy::schema::{Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Value};
+use tantivy::{Index, IndexReader, ReloadPolicy, Term, doc};
 
 use pirsa_core::FileEntry;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
@@ -15,35 +17,43 @@ use pirsa_rank::matching::match_tier;
 
 use pirsa_store::EntryMeta;
 
-type Ranked = (u32, Reverse<Arc<str>>, usize);
 type Hit = (u32, Arc<str>, usize);
+type HeapEntry = Reverse<(u32, Reverse<Arc<str>>, usize)>;
 
-/// The searchable in-memory view of the redb entries.
+/// The searchable in-memory view of the stored entries.
 ///
-/// Entries and their nucleo names live in parallel vectors so loading the
-/// index does not allocate a second copy of every entry just to wrap it.
+/// Entries live in a vector with an id index; the Tantivy index used for
+/// matching is rebuilt lazily after a mutation and cached until the next one.
 #[derive(Default)]
 pub struct Snapshot {
     entries: Vec<EntryMeta>,
-    names: Vec<Utf32String>,
     index: HashMap<Arc<str>, usize>,
+    revision: u64,
+    cache: Mutex<Option<Cache>>,
+}
+
+struct Cache {
+    revision: u64,
+    reader: IndexReader,
+    name: Field,
+    path: Field,
+    item_id: Field,
 }
 
 impl Snapshot {
     #[must_use]
     pub fn new(entries: Vec<EntryMeta>) -> Self {
-        let mut index = HashMap::with_capacity(entries.len());
-        let mut names = Vec::with_capacity(entries.len());
-
-        for (position, entry) in entries.iter().enumerate() {
-            index.insert(Arc::clone(&entry.item_id), position);
-            names.push(Utf32String::from(entry.name.as_str()));
-        }
+        let index = entries
+            .iter()
+            .enumerate()
+            .map(|(position, entry)| (Arc::clone(&entry.item_id), position))
+            .collect();
 
         Self {
             entries,
-            names,
             index,
+            revision: 0,
+            cache: Mutex::new(None),
         }
     }
 
@@ -72,40 +82,38 @@ impl Snapshot {
 
     /// Inserts or replaces one entry.
     pub fn insert(&mut self, meta: EntryMeta) {
-        let name = Utf32String::from(meta.name.as_str());
-
         if let Some(&position) = self.index.get(&*meta.item_id) {
             let old_id = Arc::clone(&self.entries[position].item_id);
             self.entries[position] = meta;
-            self.names[position] = name;
             self.index.remove(&*old_id);
             self.index
                 .insert(Arc::clone(&self.entries[position].item_id), position);
-            return;
+        } else {
+            let position = self.entries.len();
+            self.index.insert(Arc::clone(&meta.item_id), position);
+            self.entries.push(meta);
         }
 
-        let position = self.entries.len();
-        self.index.insert(Arc::clone(&meta.item_id), position);
-        self.entries.push(meta);
-        self.names.push(name);
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// Removes one entry by id.
     pub fn remove(&mut self, item_id: &str) -> Option<EntryMeta> {
         let position = self.index.remove(item_id)?;
         let removed = self.entries.swap_remove(position);
-        let _ = self.names.swap_remove(position);
 
         if position < self.entries.len() {
             let moved = Arc::clone(&self.entries[position].item_id);
             self.index.insert(moved, position);
         }
 
+        self.revision = self.revision.wrapping_add(1);
+
         Some(removed)
     }
 
-    /// Searches files and folders. Paths are ranked by a nucleo name match
-    /// plus a tier bonus and a bounded, additive frecency boost.
+    /// Searches files and folders. Names are matched by a Tantivy query, then
+    /// ranked by a tier bonus and a bounded, additive frecency boost.
     #[must_use]
     #[cfg(test)] // the worker uses the cancellable variant
     pub fn search<S: std::hash::BuildHasher>(
@@ -146,28 +154,52 @@ impl Snapshot {
         }
 
         let needle = term.to_lowercase();
-        let pattern = Pattern::parse(term, CaseMatching::Smart, Normalization::Smart);
-        let mut matcher = Matcher::new(MatcherConfig::DEFAULT);
-        let mut heap: BinaryHeap<Reverse<Ranked>> = BinaryHeap::with_capacity(limit + 1);
+        let mut guard = self
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-        for (position, entry) in self.entries.iter().enumerate() {
-            if position % 1_024 == 0 && cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        if guard
+            .as_ref()
+            .is_none_or(|cache| cache.revision != self.revision)
+        {
+            *guard = self.build_cache();
+        }
+
+        let cache = guard.as_ref()?;
+        let query = cache.query(&needle)?;
+        let searcher = cache.reader.searcher();
+        let top = searcher
+            .search(
+                &query,
+                &TopDocs::with_limit(self.entries.len()).order_by_score(),
+            )
+            .ok()?;
+        let mut heap: BinaryHeap<HeapEntry> = BinaryHeap::with_capacity(limit + 1);
+
+        for (text_score, address) in top {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
                 return None;
             }
 
-            let name_score = pattern.score(self.names[position].slice(..), &mut matcher);
-            let tier = if name_score.is_some() {
-                match_tier(&entry.name, &needle)
-            } else if entry.path_key.contains(&needle) {
-                1
-            } else {
+            let Ok(document) = searcher.doc::<tantivy::TantivyDocument>(address) else {
+                continue;
+            };
+            let Some(id) = document
+                .get_first(cache.item_id)
+                .and_then(|value| value.as_str())
+            else {
+                continue;
+            };
+            let Some(&position) = self.index.get(id) else {
                 continue;
             };
 
+            let entry = &self.entries[position];
             let stats = usage.get(&*entry.item_id).copied().unwrap_or_default();
             let normalized = frecency::normalized(&stats, now, config);
-            let score = tier * 1_000_000
-                + name_score.unwrap_or(0).min(999_999)
+            let score = match_tier(&entry.name.to_lowercase(), &needle) * 1_000_000
+                + (text_score * 10_000.0).round().min(999_999.0) as u32
                 + frecency::boost_points(normalized, config);
 
             heap.push(Reverse((
@@ -191,6 +223,42 @@ impl Snapshot {
                 .filter_map(|(_, _, position)| self.entries.get(position).map(file_entry))
                 .collect(),
         )
+    }
+
+    fn build_cache(&self) -> Option<Cache> {
+        let mut builder = Schema::builder();
+        let item_id = builder.add_text_field("item_id", STRING | STORED);
+        let name = builder.add_text_field("name", TEXT);
+        let path = builder.add_text_field("path", TEXT);
+        let schema = builder.build();
+        let index = Index::create_in_ram(schema);
+        let mut writer = index.writer(15_000_000).ok()?;
+
+        for entry in &self.entries {
+            writer
+                .add_document(doc!(
+                    item_id => entry.item_id.to_string(),
+                    name => entry.name.clone(),
+                    path => entry.path_key.clone(),
+                ))
+                .ok()?;
+        }
+
+        writer.commit().ok()?;
+
+        let reader = index
+            .reader_builder()
+            .reload_policy(ReloadPolicy::Manual)
+            .try_into()
+            .ok()?;
+
+        Some(Cache {
+            revision: self.revision,
+            reader,
+            name,
+            path,
+            item_id,
+        })
     }
 
     fn empty_query<S: std::hash::BuildHasher>(
@@ -250,6 +318,55 @@ impl Snapshot {
         }
 
         result
+    }
+}
+
+impl Cache {
+    /// Every word must match the name, or every word must match the path.
+    fn query(&self, needle: &str) -> Option<BooleanQuery> {
+        let words = pirsa_core::text::words(needle);
+
+        if words.is_empty() {
+            return None;
+        }
+
+        let name = Self::field_query(self.name, &words);
+        let path = Self::field_query(self.path, &words);
+
+        Some(BooleanQuery::new(vec![
+            (Occur::Should, Box::new(name) as Box<dyn Query>),
+            (Occur::Should, Box::new(path)),
+        ]))
+    }
+
+    fn field_query(field: Field, words: &[&str]) -> BooleanQuery {
+        let clauses: Vec<(Occur, Box<dyn Query>)> = words
+            .iter()
+            .map(|word| {
+                let term = Term::from_field_text(field, word);
+                let alternatives: Vec<(Occur, Box<dyn Query>)> = vec![
+                    (
+                        Occur::Should,
+                        Box::new(TermQuery::new(term.clone(), IndexRecordOption::WithFreqs)),
+                    ),
+                    (
+                        Occur::Should,
+                        Box::new(FuzzyTermQuery::new_prefix(term.clone(), 0, true)),
+                    ),
+                    (
+                        Occur::Should,
+                        Box::new(FuzzyTermQuery::new_prefix(term, 1, true)),
+                    ),
+                ];
+
+                (
+                    Occur::Must,
+                    Box::new(BooleanQuery::new(alternatives)) as Box<dyn Query>,
+                )
+            })
+            .collect();
+
+        BooleanQuery::new(clauses)
     }
 }
 

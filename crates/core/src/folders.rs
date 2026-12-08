@@ -2,7 +2,7 @@
 //!
 //! File search is a separate mode selected by the trigger prefix stored in
 //! [`crate::search_scope::SearchScope`]. [`folder_term`] strips that prefix;
-//! the redb/nucleo index does the matching and ranking.
+//! the Tantivy index does the matching and ranking.
 
 use std::path::Path;
 

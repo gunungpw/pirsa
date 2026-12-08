@@ -2,7 +2,7 @@
 //!
 //! Frecency scoring, match-strength tiers, and stable usage ids live here so
 //! both search paths rank results the same way. The crate has no Windows,
-//! GUI, or redb dependencies.
+//! GUI, or storage dependencies.
 
 pub mod frecency;
 pub mod ids;

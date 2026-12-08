@@ -13,7 +13,7 @@ path = "src/lib.rs"
 [dependencies]
 pirsa-config.workspace = true
 pirsa-rank.workspace = true
-nucleo-matcher.workspace = true
+tantivy.workspace = true
 
 [lints]
 workspace = true

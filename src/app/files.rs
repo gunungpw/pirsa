@@ -66,7 +66,7 @@ impl Launcher {
         })
     }
 
-    /// Builds file and folder rows from the redb snapshot, preserving its
+    /// Builds file and folder rows from the index snapshot, preserving its
     /// ranking. Both kinds share one list so a folder launch records usage just
     /// like a file launch.
     pub(super) fn apply_file_hits(&mut self, hits: Vec<FileEntry>) {

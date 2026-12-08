@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Replaced `nucleo-matcher` and `redb` with Tantivy for app search and the
+  durable file index. Both searches now run against cached in-memory Tantivy
+  indexes, and the durable store lives at `index.tantivy`. File contents are
+  not indexed.
+- The calculator card no longer shows the "Calculator" / "Type an
+  expression" header, and incomplete or invalid formulas no longer surface a
+  red calculation error while typing.
+- Vendored Numbat 1.24 at `vendor/numbat` as a trimmed copy: unused modules,
+  dependencies, features, and REPL-only APIs were removed while keeping the
+  calculator's supported expressions and error messages unchanged. Codespan
+  diagnostics were replaced with a local source map, and `compact_str`'s unused
+  serde feature was dropped.
+- Disabled unused Tantivy features (stemming, stopwords, extra compressors),
+  Windows-irrelevant fontdb features, and removed the unused `CalcResult::detail`
+  field. Replaced `heck`, `strsim`, `num-format`, and `strfmt` in the vendor with
+  small local helpers, keeping Numbat's interpolation output unchanged.
+
 ## [0.19.5] - 2026-12-08
 
 ### Added

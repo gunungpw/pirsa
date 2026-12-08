@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Durable redb file index and nucleo search for Pirsa"
+description = "Durable Tantivy file index and search for Pirsa"
 
 [lib]
 name = "pirsa_index"
@@ -17,8 +17,8 @@ pirsa-fs.workspace = true
 pirsa-rank.workspace = true
 pirsa-store.workspace = true
 anyhow.workspace = true
-nucleo-matcher.workspace = true
-redb.workspace = true
+tantivy.workspace = true
+
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 
 [target.'cfg(windows)'.dependencies]

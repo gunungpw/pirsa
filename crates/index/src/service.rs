@@ -1,4 +1,4 @@
-//! Background redb writer, watcher, and the handle used by the UI.
+//! Background index writer, watcher, and the handle used by the UI.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use anyhow::{Context, Result};
-use redb::Database;
+use pirsa_store::Database;
 use tokio::sync::{mpsc, oneshot};
 
 use pirsa_config::search_scope::IndexStatus;
@@ -120,7 +120,7 @@ impl IndexHandle {
     /// Records one successful launch and queues the persistent update.
     ///
     /// The in-memory map is updated immediately, so the next search sees the
-    /// new ranking without waiting for redb.
+    /// new ranking without waiting for the index.
     pub fn record_launch(&self, item_id: String) {
         let now = schema::now_secs();
         let stats = {
@@ -151,7 +151,7 @@ impl IndexHandle {
         receiver.await.unwrap_or_default()
     }
 
-    /// Clears launch history in memory and deletes it from redb.
+    /// Clears launch history in memory and deletes it from the index.
     pub fn reset_usage(&self) {
         self.usage
             .write()
@@ -807,7 +807,7 @@ pub fn reindex(db_path: PathBuf, config: IndexConfig) -> Result<()> {
 
 /// Opens the database for read-only CLI helpers.
 pub fn open_database(db_path: &std::path::Path) -> Result<Database> {
-    schema::open(db_path).context("opening the redb index")
+    schema::open(db_path).context("opening the file index")
 }
 
 pub fn load_usage(db: &Database) -> Result<HashMap<String, UsageStats>> {
@@ -819,10 +819,7 @@ pub fn load_entries(db: &Database) -> Result<Vec<EntryMeta>> {
 }
 
 pub fn clear_usage(db: &Database) -> Result<()> {
-    let write = db.begin_write()?;
-    let _ = write.delete_table(schema::USAGE);
-    write.commit()?;
-    Ok(())
+    schema::clear_usage(db)
 }
 
 #[cfg(test)]
@@ -850,7 +847,7 @@ mod tests {
             fingerprint: 1,
             frecency: FrecencyConfig::default(),
         };
-        let handle = start(directory.path().join("index.redb"), config);
+        let handle = start(directory.path().join("index"), config);
 
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
         while tokio::time::Instant::now() < deadline && !handle.status().ready {
@@ -912,7 +909,7 @@ mod tests {
             fingerprint: 2,
             frecency: FrecencyConfig::default(),
         };
-        let handle = start(directory.path().join("index.redb"), config);
+        let handle = start(directory.path().join("index"), config);
 
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
         while tokio::time::Instant::now() < deadline && !handle.status().ready {

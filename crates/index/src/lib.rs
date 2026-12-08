@@ -1,6 +1,6 @@
-//! Durable redb file index with an in-memory nucleo search snapshot.
+//! Durable Tantivy file index with an in-memory search snapshot.
 //!
-//! One background worker owns redb writes. File search runs against a
+//! One background worker owns index writes. File search runs against a
 //! read-only in-memory snapshot, so the UI never waits for disk or locks.
 
 mod search;

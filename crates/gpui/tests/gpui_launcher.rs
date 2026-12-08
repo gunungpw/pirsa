@@ -48,7 +48,6 @@ fn calc_result() -> CalcResult {
         expression: "2 + 2".to_owned(),
         expression_spans: Vec::new(),
         primary: "4".to_owned(),
-        detail: String::new(),
         copy_text: "4".to_owned(),
     }
 }
@@ -166,6 +165,46 @@ fn calculator_renders_result_and_history(cx: &mut TestAppContext) {
         assert!(window.try_find("history-0").is_some());
         assert!(window.try_find("calc-tag-Expression").is_some());
         assert!(window.try_find("calc-tag-Result").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn calculator_mode_has_no_section_label(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let mut launcher = launcher_with_apps();
+    launcher.mode = LauncherMode::Calculator;
+
+    let (handle, _view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("section-label").is_none());
+        assert!(window.try_find("calc-placeholder").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn typing_an_invalid_formula_shows_no_error(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let mut launcher = launcher_with_apps();
+    launcher.mode = LauncherMode::Calculator;
+    launcher.query = "2 /".to_owned();
+    launcher.calc_error = Some("division by zero".to_owned());
+
+    let (handle, _view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("calc-error").is_none());
+        assert!(window.try_find("calc-placeholder").is_some());
     })
     .unwrap();
 }

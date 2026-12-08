@@ -38,8 +38,8 @@ flowchart LR
     Launcher --> Views["GPUI launcher / settings views"]
 
     Launcher --> Calc["pirsa-calc<br/>Numbat"]
-    Launcher --> Index["pirsa-index<br/>nucleo snapshot"]
-    Index --> Store["pirsa-store<br/>redb entries + usage"]
+    Launcher --> Index["pirsa-index<br/>Tantivy snapshot"]
+    Index --> Store["pirsa-store<br/>Tantivy entries + usage"]
     Index --> Fs["pirsa-fs<br/>walker + watcher"]
 
     Launcher --> Platform
@@ -59,12 +59,12 @@ changes stay fast to compile.
 | `pirsa-activation` | Global hotkeys, single instance, tray icon, and the process-wide request queue. |
 | `pirsa-config` | Single `settings.toml` reader/writer, settings and key-binding types, file-search scope, window placement, and shared utilities. No Windows or GUI deps. |
 | `pirsa-rank` | Frecency scoring, match-strength tiers, and stable app/file usage ids. Depends on `pirsa-config`. |
-| `pirsa-core` | Platform-independent app models and nucleo app ranking. Depends on `pirsa-config` and `pirsa-rank`. |
-| `pirsa-store` | redb tables, entry/usage records, schema migrations, and batch writes. Depends on `pirsa-rank`. |
+| `pirsa-core` | Platform-independent app models and Tantivy app search. Depends on `pirsa-config` and `pirsa-rank`. |
+| `pirsa-store` | Tantivy entry/usage/meta documents, schema migrations, and batch writes. Depends on `pirsa-rank`. |
 | `pirsa-fs` | Filesystem scan policy, exclusion rules, and watcher setup. Depends on `pirsa-config` and `pirsa-store`. |
-| `pirsa-index` | In-memory nucleo snapshot and async index handle over `pirsa-store` and `pirsa-fs`. |
+| `pirsa-index` | In-memory Tantivy snapshot and async index handle over `pirsa-store` and `pirsa-fs`. |
 | `pirsa-platform` | Windows integration: app discovery (Start Menu and `shell:AppsFolder`), drives, folder picker, fonts, scan worker, focus, and window placement. |
-| `pirsa-calc` | Numbat-backed calculator isolated in its own crate for compile speed. |
+| `pirsa-calc` | Calculator wrapper over a trimmed, vendored Numbat in `vendor/numbat`. |
 
 Dependency direction is intentionally one-way: `pirsa-config` is the bottom
 layer, `pirsa-rank` and `pirsa-core` build on it, `pirsa-store` builds on
@@ -120,7 +120,7 @@ flowchart TD
    worker, and opens the window before the Start Menu scan finishes.
 6. Background work proceeds independently:
    - the shell worker scans both Start Menu roots and `shell:AppsFolder`;
-   - the index worker loads the redb snapshot or starts a full scan;
+   - the index worker loads the Tantivy snapshot or starts a full scan;
    - the icon worker extracts missing application icons;
    - the tray icon and global hotkey become available.
 
@@ -147,8 +147,10 @@ help files, release notes, and website shortcuts are filtered out by whole-word
 matching. Each remaining `AppEntry` stores its display name, detail text, launch
 target, and precomputed normalized search text.
 
-App ranking uses `nucleo-matcher` with smart case and smart normalization.
-`pirsa-core` combines the match score with frecency and returns the best rows.
+App ranking uses an in-memory Tantivy index over app names. Every query word
+must match an exact token, a prefix, or a one-edit prefix; `pirsa-core`
+combines the text score with the match tier and frecency and returns the best
+rows.
 The launcher shows at most twelve results. Ctrl+1..9, Ctrl+0, Ctrl+-, and
 Ctrl+= select rows 1..12 directly.
 
@@ -158,10 +160,10 @@ A query is app search unless it starts with the configured file trigger
 (default `:`). The trigger is parsed in `pirsa-core::folders`. A bare trigger
 opens a most-used/most-recent list; text after it searches files and folders.
 
-File search does not query redb for every keystroke. At startup the index is
-loaded into an in-memory snapshot, and searches run against that snapshot on a
-blocking worker. This keeps the UI independent of disk latency and database
-locks.
+File search does not query the durable index for every keystroke. At startup
+the entries are loaded into an in-memory snapshot with a lazily built Tantivy
+index, and searches run against that snapshot on a blocking worker. This keeps
+the UI independent of disk latency and writer locks.
 
 ### Match quality and frecency
 
@@ -175,7 +177,7 @@ Match tiers are one million ranking points apart:
 | 2 | Name contains the query |
 | 1 | Path contains the query |
 
-Within a tier, the best nucleo score wins, then frecency adds a bounded boost.
+Within a tier, the best Tantivy text score wins, then frecency adds a bounded boost.
 An exact match always outranks a weaker match, even if the weaker item has a
 large launch history.
 
@@ -183,8 +185,10 @@ large launch history.
 
 ### Storage
 
-The durable index is a redb database at `%LOCALAPPDATA%\Pirsa\index.redb`.
-It contains three tables:
+The durable index is a Tantivy index at `%LOCALAPPDATA%\Pirsa\index.tantivy`
+(the configured base name `index` is resolved by `pirsa_store::open`). Each
+document carries a `doc_type` of `entry`, `usage`, or `meta` plus a bincode
+payload:
 
 - `entries`: key `file:<normalized path>`, value bincode `EntryMeta`.
 - `usage`: key `app:<search key>` or `file:<normalized path>`, value bincode
@@ -197,21 +201,22 @@ mtime, size, indexed timestamp, and an `Arc<str>` item id. Paths are keyed in
 lower case with backslash separators, so a case-only rename cannot create a
 duplicate. The original spelling is retained for display.
 
-redb is configured with a 32 MiB page cache. The default 1 GiB cache was too
-large for a launcher and competed with the in-memory snapshot.
+The writer uses a 15 MiB memory budget, close to the previous 32 MiB page
+cache cap; Tantivy's default budget was too large for a launcher and competed
+with the in-memory snapshot.
 
 ### In-memory snapshot
 
 `pirsa-index::search::Snapshot` stores:
 
 - `Vec<EntryMeta>` in index order;
-- a parallel `Vec<Utf32String>` of nucleo-ready names;
-- a `HashMap<Arc<str>, usize>` that maps item ids to positions.
+- a `HashMap<Arc<str>, usize>` that maps item ids to positions;
+- a lazily built, cached in-memory Tantivy index over names and path keys.
 
-The item id is shared between the entry and the map instead of copied. Entries
-and names use parallel vectors so loading a snapshot does not allocate a second
-wrapper vector. Clears replace the snapshot, releasing the old capacity, and
-the index worker is the only writer.
+The item id is shared between the entry and the map instead of copied. A
+revision counter invalidates the cached Tantivy index whenever an entry is
+inserted or removed; queries rebuild it on demand. Clears replace the snapshot,
+releasing the old capacity, and the index worker is the only writer.
 
 Memory therefore scales linearly with the number of indexed entries. This is a
 deliberate tradeoff: it makes every query an in-memory scan and keeps the UI
@@ -223,7 +228,7 @@ A full scan:
 
 1. Marks the index incomplete.
 2. Clears the entries table and the live snapshot.
-3. Walks every configured root, batching 4096 entries per redb transaction.
+3. Walks every configured root, batching 4096 entries per store transaction.
 4. Updates the live snapshot as each batch commits.
 5. Marks the index complete and stores the scope fingerprint.
 
@@ -266,7 +271,7 @@ otherwise generate endless events.
 ### File ranking details
 
 The file snapshot uses the same tier model as app search. A name match uses
-nucleo; a path-only match enters at tier 1. Usage is looked up by item id and
+Tantivy; a path-only match enters at tier 1. Usage is looked up by item id and
 converted to a ranking boost. Empty queries are ordered by raw frecency first,
 then by modification time.
 
@@ -298,9 +303,13 @@ Changing these values affects ranking only; it does not rebuild the index.
 
 ## Calculator architecture
 
-The calculator lives in `crates/calc` and depends on Numbat 1.24 with default
-features disabled. Keeping Numbat out of `pirsa-core` means ordinary app and
-file search builds do not pay its compile cost.
+The calculator lives in `crates/calc` and depends on a trimmed copy of Numbat
+1.24 vendored at `vendor/numbat`. The vendor keeps the parser, typechecker,
+interpreter, quantity math, and pretty printer, but drops exchange rates,
+plotting, chemistry, randomness, codespan diagnostics, and REPL-only APIs.
+Small local helpers replace `heck`, `strsim`, `num-format`, and `strfmt`.
+Only the 14 `.nbt` modules needed by the prelude are embedded. Keeping Numbat out of `pirsa-core` means
+ordinary app and file search builds do not pay its compile cost.
 
 The calculator is created lazily on the first calculator-mode entry. It keeps a
 persistent Numbat context for the lifetime of the launcher, so definitions such
@@ -312,9 +321,10 @@ Numbat semantics are preserved:
 - `log` is the natural logarithm; `log10` is base 10.
 - `4K` means 4 kelvin.
 - `1"` and `1'` are not aliases; use `1 in` and `1 ft`.
-- Errors and non-finite results are shown as Numbat reports them.
-- Exchange-rate fetching and Plotly plotting are disabled, so there is no
-  network dependency.
+- Errors are kept in state but not displayed while typing; the card stays in
+  its placeholder state until a valid result is available.
+- Exchange-rate fetching, Plotly plotting, and other unused modules are removed
+  from the vendor, so there is no network dependency.
 
 Calculator mode is separate from app/file search. App names such as
 `1Password`, `7-Zip`, `4K`, and `5G` are never parsed as expressions.
@@ -363,7 +373,7 @@ Pirsa stores its state under `%LOCALAPPDATA%\Pirsa`:
 | File | Contents |
 | --- | --- |
 | `settings.toml` | All user-editable settings: fonts, theme, keybindings, file-search scope, frecency tunables, and window placement |
-| `index.redb` | Durable file entries, usage rows, and index metadata |
+| `index.tantivy` | Durable Tantivy file entries, usage rows, and index metadata |
 | `icons` | Cached application icons |
 | `launcher.log` | Startup, index, and error diagnostics |
 
@@ -396,8 +406,8 @@ pirsa.exe --list-roots
 ```
 
 The release binary uses the Windows GUI subsystem. A shell that needs to wait
-for completion should use `Start-Process -NoNewWindow -Wait`. redb holds a write
-lock, so index and usage commands require Pirsa to be closed. Root edits change
+for completion should use `Start-Process -NoNewWindow -Wait`. The index directory
+holds a writer lock, so index and usage commands require Pirsa to be closed. Root edits change
 `settings.toml` and take effect on the next start.
 
 The same operations are exposed in Settings:
@@ -463,20 +473,21 @@ crates/
       model.rs         AppEntry, FileEntry, LaunchTarget, ScanResult, Icon, HotkeyStatus
       folders.rs       file-search trigger parsing and path labels
       results.rs       result row model
-      search.rs        nucleo app search with the shared rank crate
-  calc/                Numbat-backed calculator, isolated for compile speed
+      search.rs        Tantivy app search with the shared rank crate
+      text.rs          shared query tokenizer matching Tantivy's default
+  calc/                calculator wrapper over the vendored Numbat
     src/lib.rs         Calculator, CalcResult, CalcKind, native Numbat output
-  store/               durable redb entry and usage storage
+  store/               durable Tantivy entry and usage storage
     src/
-      lib.rs           redb tables, EntryMeta/UsageStats, migrations
+      lib.rs           Tantivy documents, EntryMeta/UsageStats, migrations
   fs/                  filesystem scan policy and watching
     src/
       lib.rs           public scan and watch re-exports
       walker.rs        ignore-based scan, system/exclusion filters
       watcher.rs       notify setup and event filtering
-  index/               nucleo file index over pirsa-store and pirsa-fs
+  index/               Tantivy file index over pirsa-store and pirsa-fs
     src/
-      search.rs        in-memory nucleo snapshot, tiers, empty-query list
+      search.rs        in-memory Tantivy snapshot, tiers, empty-query list
       service.rs       writer thread, debounce, usage, async handle
   activation/          global activation and request queue
     src/
@@ -527,13 +538,15 @@ build.rs                    embeds icon and version metadata
 
 ## Design decisions and tradeoffs
 
-- **redb + nucleo instead of SQLite FTS.** The index is an in-memory snapshot
-  loaded from a durable log-structured store. Queries never wait for a database
-  lock or a disk read, and redb avoids a C dependency.
+- **Tantivy instead of SQLite FTS.** The durable index is a Tantivy store, and
+  queries run against cached in-memory Tantivy indexes so they never wait for a
+  disk read or a writer lock. Tantivy avoids a C dependency.
 - **Frecency inside tiers.** Tiers are far enough apart that an exact match
   always wins, while usage still breaks ties among similar matches.
-- **Separate calculator crate.** Numbat is large; isolating it keeps
-  `pirsa-core` and normal search iteration fast.
+- **Trimmed vendored Numbat.** Numbat is large; vendoring a reduced copy keeps
+  `pirsa-core` and normal search iteration fast while preserving the supported
+  calculator semantics. Unused Tantivy analyzers/compressors and Windows-only
+  fontconfig features are disabled as well.
 - **Lazy local fonts.** A font directory can contain gigabytes of files. Keeping
   only paths and family names avoids a multi-gigabyte startup cost.
 - **One binary, no CLI executable.** Maintenance commands live in `pirsa.exe`

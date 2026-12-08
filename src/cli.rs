@@ -106,7 +106,7 @@ fn print_help() {
 fn database_path() -> Result<PathBuf> {
     let directory = util::data_directory()
         .context("LOCALAPPDATA is not set; the Pirsa data directory is unknown")?;
-    Ok(directory.join("index.redb"))
+    Ok(directory.join("index"))
 }
 
 fn scope_and_roots() -> (SearchScope, Vec<PathBuf>) {

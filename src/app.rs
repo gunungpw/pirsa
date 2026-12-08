@@ -397,7 +397,7 @@ pub struct Launcher {
     pub calculator_failed: Option<String>,
     /// Completed calculations, newest first, shown under the live result.
     pub calculator_history: Vec<CalcResult>,
-    /// Shared launch history for apps and files. The index persists it in redb.
+    /// Shared launch history for apps and files. The index persists it.
     pub usage: Arc<RwLock<HashMap<String, UsageStats>>>,
     /// Frecency tunables for app and file ranking.
     pub frecency: FrecencyConfig,
@@ -405,7 +405,7 @@ pub struct Launcher {
     pub files: Vec<FileEntry>,
     /// Active filter in file-search mode.
     pub file_filter: FileFilter,
-    /// Durable redb file index, if it started.
+    /// Durable Tantivy file index, if it started.
     pub file_index: Option<IndexHandle>,
     /// Scope fingerprint the running index was built with.
     pub index_fingerprint: u64,
@@ -470,7 +470,7 @@ pub enum Message {
         chord: KeyChord,
         status: HotkeyStatus,
     },
-    /// Result of a redb file-index search for the current query.
+    /// Result of a file-index search for the current query.
     FileSearchComplete {
         generation: u64,
         files: Vec<FileEntry>,
@@ -570,7 +570,7 @@ impl Launcher {
         // Keep the index out of the install directory at all costs: without
         // LOCALAPPDATA there is no durable per-user location to write to.
         let file_index = util::data_directory()
-            .map(|directory| pirsa_index::start(directory.join("index.redb"), index_config));
+            .map(|directory| pirsa_index::start(directory.join("index"), index_config));
         let usage = file_index.as_ref().map_or_else(
             || Arc::new(RwLock::new(HashMap::new())),
             IndexHandle::usage_map,

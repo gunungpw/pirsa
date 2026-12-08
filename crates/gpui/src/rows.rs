@@ -83,9 +83,11 @@ impl Render for LauncherView {
                     .min_h_0()
                     .gap_2()
                     .py_3()
-                    .when(self.launcher.mode != LauncherMode::Files, |body| {
-                        body.child(self.section_label(cx))
-                    })
+                    .when(
+                        self.launcher.mode != LauncherMode::Files
+                            && self.launcher.mode != LauncherMode::Calculator,
+                        |body| body.child(self.section_label(cx)),
+                    )
                     .when(self.launcher.mode == LauncherMode::Files, |body| {
                         body.child(self.file_filter_bar(cx))
                     })
