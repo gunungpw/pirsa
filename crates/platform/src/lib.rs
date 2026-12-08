@@ -14,14 +14,16 @@ mod apps;
 mod com;
 mod console;
 pub mod drives;
+mod error;
 mod folder_picker;
 mod folders;
 mod local_fonts;
 mod shell;
-mod window_memory;
+mod window_placement;
 
 pub use apps::launch;
 pub use console::attach_console;
+pub use error::PlatformError;
 pub use folder_picker::pick_async as pick_folder;
 pub use folders::{open_path, reveal_path};
 pub use local_fonts::{LocalFonts, local_fonts};
@@ -29,6 +31,11 @@ pub use shell::scan;
 pub use window::show_fatal_error;
 
 static START_VISIBLE: AtomicBool = AtomicBool::new(false);
+
+/// Encodes a string as a NUL-terminated UTF-16 buffer for Win32 calls.
+pub(crate) fn wide(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(std::iter::once(0)).collect()
+}
 
 /// Must be called once, before the GUI application is created.
 ///

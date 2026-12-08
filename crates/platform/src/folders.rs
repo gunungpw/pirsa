@@ -9,9 +9,9 @@ use windows::core::{PCWSTR, w};
 use pirsa_config::util::log;
 
 /// Opens a file or folder with its default Windows handler.
-pub fn open_path(path: &Path) -> Result<(), String> {
+pub fn open_path(path: &Path) -> Result<(), crate::PlatformError> {
     let target = path.to_string_lossy();
-    let path = wide(&target);
+    let path = crate::wide(&target);
 
     let result = unsafe {
         ShellExecuteW(
@@ -27,8 +27,11 @@ pub fn open_path(path: &Path) -> Result<(), String> {
     let code = result.0 as isize;
 
     if code <= 32 {
-        let error = std::io::Error::last_os_error();
-        return Err(format!("Windows could not open it (code {code}: {error})."));
+        return Err(crate::PlatformError::Shell {
+            operation: "open",
+            code,
+            message: std::io::Error::last_os_error().to_string(),
+        });
     }
 
     log(format!("opened {target}"));
@@ -36,16 +39,15 @@ pub fn open_path(path: &Path) -> Result<(), String> {
 }
 
 /// Reveals a file or folder in a new Explorer window with the item selected.
-pub fn reveal_path(path: &Path) -> Result<(), String> {
+pub fn reveal_path(path: &Path) -> Result<(), crate::PlatformError> {
     let argument = format!("/select,{}", path.display());
 
     std::process::Command::new("explorer")
         .arg(argument)
         .spawn()
         .map(|_| ())
-        .map_err(|error| format!("Windows could not open Explorer: {error}"))
-}
-
-fn wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(std::iter::once(0)).collect()
+        .map_err(|error| crate::PlatformError::Process {
+            program: "Explorer",
+            message: error.to_string(),
+        })
 }

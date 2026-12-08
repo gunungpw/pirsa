@@ -1,0 +1,155 @@
+//! File-search mode: index queries, filtering, opening, and revealing.
+
+use super::*;
+
+impl Launcher {
+    /// Drops file/folder rows and invalidates any in-flight index search.
+    pub(super) fn cancel_file_search(&mut self) {
+        self.files.clear();
+        self.rows.clear();
+        self.file_generation = self.file_generation.wrapping_add(1);
+    }
+
+    pub(super) fn search_files(&mut self, term: String) -> Task<Message> {
+        let Some(index) = self.file_index.clone() else {
+            return Task::none();
+        };
+        let generation = self.file_generation;
+
+        // A filtered mode throws away non-matching hits, so ask for a few
+        // extra; unfiltered mode only needs the rows that can be displayed.
+        let limit = if self.file_filter == FileFilter::All {
+            self.result_limit()
+        } else {
+            self.result_limit() * 4
+        };
+
+        Task::perform(
+            async move {
+                // Short debounce; the in-memory snapshot answers without disk I/O.
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                index.search(term, limit).await
+            },
+            move |files| Message::FileSearchComplete { generation, files },
+        )
+    }
+
+    pub(super) fn start_index_tick(&self) -> Task<Message> {
+        if !self.index_status.building {
+            return Task::none();
+        }
+
+        Task::future(async {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            Message::IndexTick
+        })
+    }
+
+    pub(super) fn open_file_path(&mut self, path: &std::path::Path) -> Task<Message> {
+        if let Some(file) = self.files.iter().find(|file| file.path() == path)
+            && let Some(index) = &self.file_index
+        {
+            index.record_launch(file.usage_key().to_owned());
+        }
+
+        Self::open_path(path)
+    }
+
+    pub(super) fn open_path(path: &std::path::Path) -> Task<Message> {
+        // ShellExecuteW runs a nested Windows message loop, so run it off the
+        // UI thread just like app launches.
+        let path = path.to_path_buf();
+        let open = path.clone();
+
+        Task::perform(async move { platform::open_path(&open) }, move |result| {
+            Message::OpenPathComplete { path, result }
+        })
+    }
+
+    /// Builds file and folder rows from the redb snapshot, preserving its
+    /// ranking. Both kinds share one list so a folder launch records usage just
+    /// like a file launch.
+    pub(super) fn apply_file_hits(&mut self, hits: Vec<FileEntry>) {
+        self.files = hits;
+        self.refilter_files();
+    }
+
+    /// Rebuilds the visible rows from `files` using the active filter.
+    pub(super) fn refilter_files(&mut self) {
+        self.rows.clear();
+
+        for (index, file) in self.files.iter().enumerate() {
+            if self.file_filter.matches(file) {
+                self.rows.push(ResultRow::File(index));
+            }
+        }
+
+        let selectable = self.selectable_count();
+
+        if self.selected >= selectable {
+            self.selected = selectable.saturating_sub(1);
+        }
+    }
+
+    pub(super) fn enter_files(&mut self) -> Task<Message> {
+        self.remember_calc();
+        self.mode = Mode::Files;
+        self.file_filter = FileFilter::All;
+        self.query.clear();
+        self.calc = None;
+        self.calc_error = None;
+        self.cancel_file_search();
+        self.selected = 0;
+        Task::from(Effect::FocusInput)
+    }
+
+    pub(super) fn leave_files(&mut self) -> Task<Message> {
+        self.mode = Mode::Search;
+        self.file_filter = FileFilter::All;
+        self.query.clear();
+        self.cancel_file_search();
+        self.recompute();
+        self.selected = 0;
+        Task::from(Effect::FocusInput)
+    }
+
+    pub(super) fn toggle_files(&mut self) -> Task<Message> {
+        if self.mode == Mode::Files {
+            self.leave_files()
+        } else {
+            self.enter_files()
+        }
+    }
+
+    /// Global file-search chord: show the launcher in Files mode. When it is
+    /// already visible, Alt+L toggles back out of Files instead.
+    pub(super) fn open_files(&mut self) -> Task<Message> {
+        if self.visible {
+            return self.toggle_files();
+        }
+
+        let show = self.show();
+        self.enter_files();
+        Task::batch([show, Task::from(Effect::FocusInput)])
+    }
+
+    /// Opens Explorer with the selected file or folder selected.
+    pub(super) fn reveal_selected(&mut self) -> Task<Message> {
+        let Some(ResultRow::File(index)) = self.rows.get(self.selected) else {
+            return Task::none();
+        };
+        let Some(file) = self.files.get(*index) else {
+            return Task::none();
+        };
+
+        let name = file.name().to_owned();
+        let path = file.path().to_path_buf();
+
+        if let Err(error) = platform::reveal_path(&path) {
+            self.error = Some(format!("Could not reveal {name}: {error}"));
+            return Task::none();
+        }
+
+        self.hide()
+    }
+}

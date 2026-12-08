@@ -436,22 +436,15 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use crate::test_support::temp_path;
 
-    static COUNTER: AtomicU32 = AtomicU32::new(0);
-
-    fn temp_path() -> PathBuf {
-        let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!(
-            "pirsa-settings-{}-{unique}.toml",
-            std::process::id()
-        ))
+    fn settings_path() -> std::path::PathBuf {
+        temp_path("pirsa-settings")
     }
 
     #[test]
     fn missing_file_uses_defaults() {
-        let settings = Settings::load_from(&temp_path());
+        let settings = Settings::load_from(&settings_path());
 
         assert_eq!(settings.font, FontChoice::CascadiaMono);
         assert_eq!(settings.theme, ThemeChoice::Dark);
@@ -471,7 +464,7 @@ mod tests {
 
     #[test]
     fn settings_round_trip() {
-        let path = temp_path();
+        let path = settings_path();
         let settings = Settings {
             font: FontChoice::Consolas,
             app_name_font: FontChoice::Georgia,
@@ -489,7 +482,7 @@ mod tests {
 
     #[test]
     fn custom_fonts_round_trip() {
-        let path = temp_path();
+        let path = settings_path();
         let settings = Settings {
             app_name_font: FontChoice::custom("JetBrains Mono"),
             ..Settings::default()

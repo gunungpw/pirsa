@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.5] - 2026-12-08
+
+### Added
+
+- `scripts/check.ps1` runs the local quality gate (formatting, lints, and the
+  test suite), with an optional MSRV check, since the GitHub CI workflow was
+  removed.
+
+### Changed
+
+- Every crate now uses the single workspace version; the per-crate version
+  overrides are gone.
+- The largest modules were split by concern: `app` into calculator, files,
+  keys, results, settings, and window modules; the GPUI launcher into `theme`
+  and `rows` modules plus one Settings module per pane; and the drive models
+  out of `search_scope`.
+- Launcher visibility is decided only by the state machine; the GPUI shell
+  executes its commands instead of duplicating show/hide/toggle logic.
+- `pirsa-platform` returns a typed `PlatformError` instead of `String`
+  errors.
+- Shared helpers replaced copies: one `wide()` for Win32 strings, one
+  test-support module for config temp paths, and `window_memory` was renamed
+  to `window_placement`.
+
+### Fixed
+
+- Removed the last `#[allow(dead_code)]` sites by gating test-only helpers and
+  naming the held configuration lock field.
+
+### Performance
+
+- Result rows resolve their target on click instead of allocating a key or
+  path for every row on every frame.
+- File categories and type labels match extensions case-insensitively without
+  allocating.
+- The file index refreshes search results when its build finishes instead of
+  on every 400 ms tick.
+
 ## [0.19.4] - 2026-12-07
 
 ### Changed

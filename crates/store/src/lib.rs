@@ -115,7 +115,7 @@ pub fn get_meta(db: &Database, key: &str) -> Result<Option<String>> {
     Ok(value)
 }
 
-#[allow(dead_code)] // migrations and tests can set metadata directly
+#[cfg(test)] // used by the test helpers below
 pub fn set_meta(db: &Database, key: &str, value: &str) -> Result<()> {
     let write = db.begin_write()?;
     {
@@ -279,7 +279,7 @@ pub fn insert_entries(db: &Database, entries: &[EntryMeta]) -> Result<()> {
 }
 
 /// Reads roots stored in the meta table, if present.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn load_roots(db: &Database) -> Result<Vec<PathBuf>> {
     let Some(bytes) = get_meta(db, "roots")? else {
         return Ok(Vec::new());
@@ -290,7 +290,7 @@ pub fn load_roots(db: &Database) -> Result<Vec<PathBuf>> {
     Ok(bytes.lines().map(PathBuf::from).collect())
 }
 
-#[allow(dead_code)] // replace_entries stores roots in its transaction
+#[cfg(test)] // replace_entries stores roots in its transaction
 pub fn store_roots(db: &Database, roots: &[PathBuf]) -> Result<()> {
     let mut value = String::new();
     for root in roots {

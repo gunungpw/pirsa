@@ -1,0 +1,200 @@
+//! Keyboard handling and binding recording.
+
+use super::*;
+
+impl Launcher {
+    pub(super) fn quick_select_number(key: &str) -> Option<usize> {
+        match key {
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => key.parse().ok(),
+            "0" => Some(10),
+            "-" => Some(11),
+            "=" => Some(12),
+            _ => None,
+        }
+    }
+
+    pub(super) fn chord_from_event(key: &AppKey, modifiers: Modifiers) -> Option<KeyChord> {
+        let name = match key {
+            AppKey::Character(character) => character.clone(),
+            // A modifier key press on its own arrives before the key that
+            // follows it. Recording that would yield Alt+Alt or
+            // Ctrl+Control instead of the completed combination.
+            AppKey::Named(name)
+                if name == "Alt" || name == "Control" || name == "Shift" || name == "Super" =>
+            {
+                return None;
+            }
+            AppKey::Named(name) => match name.as_str() {
+                "Space" => "Space".to_owned(),
+                "Enter" => "Enter".to_owned(),
+                "Escape" => "Esc".to_owned(),
+                "Tab" => "Tab".to_owned(),
+                "Backspace" => "Backspace".to_owned(),
+                "ArrowUp" => "Up".to_owned(),
+                "ArrowDown" => "Down".to_owned(),
+                "ArrowLeft" => "Left".to_owned(),
+                "ArrowRight" => "Right".to_owned(),
+                "Home" => "Home".to_owned(),
+                "End" => "End".to_owned(),
+                "PageUp" => "PageUp".to_owned(),
+                "PageDown" => "PageDown".to_owned(),
+                "Insert" => "Insert".to_owned(),
+                "Delete" => "Delete".to_owned(),
+                other => other.to_owned(),
+            },
+            AppKey::Unidentified => return None,
+        };
+
+        Some(KeyChord::new(
+            name,
+            modifiers.control(),
+            modifiers.alt(),
+            modifiers.shift(),
+            modifiers.logo(),
+        ))
+    }
+
+    pub(super) fn binding_matches(
+        &self,
+        action: BindingAction,
+        key: &AppKey,
+        modifiers: Modifiers,
+    ) -> bool {
+        self.settings.binding(action).is_some_and(|bound| {
+            Self::chord_from_event(key, modifiers).is_some_and(|chord| chord == *bound)
+        })
+    }
+
+    pub(super) fn apply_recorded_binding(
+        &mut self,
+        action: BindingAction,
+        chord: KeyChord,
+    ) -> Task<Message> {
+        self.recording = None;
+
+        if self.settings.binding(action) == Some(&chord)
+            || self.settings.binding_conflicts(action, &chord)
+        {
+            self.settings_notice = Some("That combination is already assigned.".to_owned());
+            return Task::none();
+        }
+
+        self.settings_notice = None;
+
+        if action.is_global() {
+            // Keep the old binding until Windows confirms the new one. If
+            // registration fails, the platform restores the previous chord
+            // and the stored setting must stay in sync with it.
+            self.hotkey_pending = Some(chord.clone());
+            Task::perform(
+                pirsa_activation::set_hotkey(action, chord.clone()),
+                move |status| Message::HotkeyChangeFinished {
+                    action,
+                    chord: chord.clone(),
+                    status,
+                },
+            )
+        } else {
+            self.settings.set_binding(action, chord);
+            self.persist_settings();
+            Task::none()
+        }
+    }
+
+    pub(super) fn handle_key(
+        &mut self,
+        key: AppKey,
+        modifiers: Modifiers,
+        repeat: bool,
+    ) -> Task<Message> {
+        // Repeats only ever repeat navigation. Handling this first keeps a held
+        // Ctrl+, from opening one settings window per repeat.
+        if repeat {
+            return match &key {
+                AppKey::Named(name) if name == "ArrowUp" => {
+                    self.update(Message::Ui(AppAction::Navigate(-1)))
+                }
+                AppKey::Named(name) if name == "ArrowDown" => {
+                    self.update(Message::Ui(AppAction::Navigate(1)))
+                }
+                _ => Task::none(),
+            };
+        }
+
+        if let Some(action) = self.recording {
+            if modifiers.is_plain() && matches!(&key, AppKey::Named(name) if name == "Escape") {
+                self.recording = None;
+                return Task::none();
+            }
+
+            if modifiers.is_plain() && matches!(&key, AppKey::Named(name) if name == "Backspace") {
+                // A cleared global binding would stay registered in Windows.
+                if action.is_global() {
+                    self.recording = None;
+                    self.settings_notice = Some(
+                        "Global bindings cannot be cleared; record another combination.".to_owned(),
+                    );
+                    return Task::none();
+                }
+
+                return self.update(Message::Settings(SettingsAction::BindingCleared(action)));
+            }
+
+            let Some(chord) = Self::chord_from_event(&key, modifiers) else {
+                return Task::none();
+            };
+
+            return self.apply_recorded_binding(action, chord);
+        }
+
+        if self.binding_matches(BindingAction::Calculator, &key, modifiers) {
+            return self.toggle_calculator();
+        }
+
+        if self.binding_matches(BindingAction::FileSearch, &key, modifiers) {
+            return self.toggle_files();
+        }
+
+        if self.binding_matches(BindingAction::Settings, &key, modifiers) {
+            return self.open_settings();
+        }
+
+        if self.binding_matches(BindingAction::Quit, &key, modifiers) {
+            return Task::from(Effect::Exit);
+        }
+
+        if self.binding_matches(BindingAction::Refresh, &key, modifiers) {
+            let scan = self.rescan();
+            let index = self.rebuild_index();
+            return Task::batch([scan, index]);
+        }
+
+        if self.mode == Mode::Files
+            && modifiers.control()
+            && matches!(&key, AppKey::Named(name) if name == "Enter")
+        {
+            return self.reveal_selected();
+        }
+
+        // Ctrl+1..9, Ctrl+0, Ctrl+-, and Ctrl+= launch the visible rows.
+        if modifiers.control()
+            && let AppKey::Character(character) = &key
+            && let Some(number) = Self::quick_select_number(character)
+        {
+            return self.activate_number(number);
+        }
+
+        match &key {
+            AppKey::Named(name) if name == "Tab" => self.open_settings(),
+            AppKey::Named(name) if name == "Escape" => self.hide(),
+            AppKey::Named(name) if name == "ArrowUp" => {
+                self.update(Message::Ui(AppAction::Navigate(-1)))
+            }
+            AppKey::Named(name) if name == "ArrowDown" => {
+                self.update(Message::Ui(AppAction::Navigate(1)))
+            }
+            AppKey::Named(name) if name == "Enter" => self.activate_selected(),
+            _ => Task::none(),
+        }
+    }
+}

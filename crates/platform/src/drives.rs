@@ -66,7 +66,7 @@ fn drive_roots() -> impl Iterator<Item = (char, Vec<u16>)> {
         }
 
         let letter = char::from(b'A' + bit as u8);
-        let root = wide(&format!("{letter}:\\"));
+        let root = crate::wide(&format!("{letter}:\\"));
 
         drive_kind(&root).map(|_| (letter, root))
     })
@@ -126,10 +126,6 @@ fn volume_label(root: &[u16]) -> String {
         .unwrap_or(label.len());
 
     String::from_utf16_lossy(&label[..length]).trim().to_owned()
-}
-
-fn wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 #[cfg(test)]

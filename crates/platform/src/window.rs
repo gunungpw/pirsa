@@ -27,7 +27,7 @@ use windows::core::HSTRING;
 
 use pirsa_config::util::log;
 
-use super::window_memory::{self, WorkArea};
+use super::window_placement::{self, WorkArea};
 
 static PREVIOUS_FOREGROUND: AtomicIsize = AtomicIsize::new(0);
 
@@ -235,7 +235,7 @@ fn place(hwnd: HWND) {
     let area = foreground_area().or_else(|| window_area(hwnd));
 
     if let Some(area) = area {
-        let (x, y) = window_memory::centered(&area, size);
+        let (x, y) = window_placement::centered(&area, size);
         move_to(hwnd, x, y);
     }
 }

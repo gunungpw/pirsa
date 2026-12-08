@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::ConfigError;
+pub use crate::drives::{DriveDetails, DriveInfo, DriveKind, IndexStatus};
 use toml::{Table, Value};
 
 pub const MIN_DEPTH: usize = 1;
@@ -16,90 +17,6 @@ pub const DEFAULT_DEPTH: usize = 6;
 pub const DEFAULT_TRIGGER: &str = ":";
 /// Longest accepted trigger, in characters.
 pub const MAX_TRIGGER_LEN: usize = 8;
-
-/// How a drive is classified by Windows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DriveKind {
-    Fixed,
-    Removable,
-    Remote,
-    Other,
-}
-
-impl DriveKind {
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Fixed => "Fixed",
-            Self::Removable => "Removable",
-            Self::Remote => "Network",
-            Self::Other => "Other",
-        }
-    }
-}
-
-/// A drive the scope can search.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DriveInfo {
-    pub letter: char,
-    pub kind: DriveKind,
-}
-
-impl DriveInfo {
-    #[must_use]
-    pub fn root(&self) -> PathBuf {
-        PathBuf::from(format!("{letter}:\\", letter = self.letter))
-    }
-}
-
-/// A drive with the details the settings window shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DriveDetails {
-    pub info: DriveInfo,
-    pub label: String,
-    pub free_bytes: u64,
-    pub total_bytes: u64,
-}
-
-impl DriveDetails {
-    /// `"C: · Local Disk · 123 GB free"`, used by the settings checkboxes.
-    #[must_use]
-    pub fn summary(&self) -> String {
-        let mut summary = format!("{}:", self.info.letter);
-
-        if !self.label.is_empty() {
-            summary.push_str(" · ");
-            summary.push_str(&self.label);
-        }
-
-        if self.total_bytes > 0 {
-            summary.push_str(&format!(" · {} free", format_bytes(self.free_bytes)));
-        }
-
-        summary
-    }
-}
-
-fn format_bytes(bytes: u64) -> String {
-    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
-    const MIB: f64 = 1024.0 * 1024.0;
-
-    let bytes = bytes as f64;
-
-    if bytes >= GIB {
-        format!("{:.0} GB", bytes / GIB)
-    } else {
-        format!("{:.0} MB", (bytes / MIB).max(1.0))
-    }
-}
-
-/// Build state of the persistent file index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct IndexStatus {
-    pub ready: bool,
-    pub building: bool,
-    pub entries: u64,
-}
 
 /// Which drives participate in the search.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -769,6 +686,7 @@ fn glob_match_ascii(pattern: &[u8], text: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drives::DriveDetails;
 
     fn drives() -> Vec<DriveInfo> {
         vec![
@@ -792,9 +710,7 @@ mod tests {
     }
 
     fn temp_path() -> PathBuf {
-        static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        std::env::temp_dir().join(format!("pirsa-scope-{}-{unique}.toml", std::process::id()))
+        crate::test_support::temp_path("pirsa-scope")
     }
 
     #[test]

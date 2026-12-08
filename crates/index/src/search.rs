@@ -53,7 +53,6 @@ impl Snapshot {
     }
 
     #[must_use]
-    #[allow(dead_code)]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -107,8 +106,8 @@ impl Snapshot {
 
     /// Searches files and folders. Paths are ranked by a nucleo name match
     /// plus a tier bonus and a bounded, additive frecency boost.
-    #[allow(dead_code)] // cancellable variant is used by the worker
     #[must_use]
+    #[cfg(test)] // the worker uses the cancellable variant
     pub fn search<S: std::hash::BuildHasher>(
         &self,
         term: &str,
@@ -133,6 +132,10 @@ impl Snapshot {
     ) -> Option<Vec<FileEntry>> {
         let term = term.trim();
         let limit = limit.clamp(1, 5_000);
+
+        if self.is_empty() {
+            return Some(Vec::new());
+        }
 
         if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
             return None;

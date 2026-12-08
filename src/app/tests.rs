@@ -1019,3 +1019,15 @@ fn global_file_request_opens_files_mode() {
 
     assert_eq!(launcher.mode, Mode::Search);
 }
+
+#[test]
+fn showing_while_visible_keeps_the_query() {
+    let mut launcher = launcher_with_results(0);
+    launcher.visible = true;
+    launcher.query = "term".to_owned();
+
+    let _ = launcher.update(Message::Ui(AppAction::ShowLauncher));
+
+    assert!(launcher.visible);
+    assert_eq!(launcher.query, "term");
+}

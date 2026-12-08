@@ -7,7 +7,7 @@ use gpui_kit::base::Root;
 use gpui_kit::*;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use pirsa::app::{Launcher, Task};
+use pirsa::app::{AppAction, Launcher, Task};
 use pirsa_config::settings::Settings;
 
 use super::{LauncherView, SettingsView, init};
@@ -134,9 +134,9 @@ impl Shell {
         }
 
         if requests.toggle {
-            self.toggle(cx);
+            self.dispatch(AppAction::ToggleLauncher, cx);
         } else if requests.show {
-            self.show(cx);
+            self.dispatch(AppAction::ShowLauncher, cx);
         }
 
         if requests.calculator {
@@ -148,18 +148,19 @@ impl Shell {
         }
     }
 
-    fn toggle(&mut self, cx: &mut Context<'_, Self>) {
-        let visible = self.launcher_hwnd != 0 && nudger::is_visible(self.launcher_hwnd);
-        let foreground = self.launcher_hwnd != 0 && nudger::is_foreground(self.launcher_hwnd);
-        pirsa_config::util::log(format!(
-            "toggle: visible={visible}, foreground={foreground}"
-        ));
+    /// Runs a launcher action in the state machine, which decides what
+    /// should happen and emits the window commands the shell then executes.
+    fn dispatch(&mut self, action: AppAction, cx: &mut Context<'_, Self>) {
+        let Some(handle) = self.launcher else {
+            return;
+        };
 
-        if visible && foreground {
-            self.hide(cx);
-        } else {
-            self.show(cx);
-        }
+        handle
+            .update(cx, |_, window, cx| {
+                self.launcher_view
+                    .update(cx, |view, cx| view.apply_action(action, window, cx));
+            })
+            .ok();
     }
 
     fn show(&mut self, cx: &mut Context<'_, Self>) {
@@ -187,16 +188,7 @@ impl Shell {
     }
 
     fn open_files(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(handle) = self.launcher else {
-            return;
-        };
-
-        handle
-            .update(cx, |_, window, cx| {
-                self.launcher_view
-                    .update(cx, |view, cx| view.open_files(window, cx));
-            })
-            .ok();
+        self.dispatch(AppAction::OpenFiles, cx);
     }
 
     fn open_settings(&mut self, cx: &mut Context<'_, Self>) {
@@ -341,13 +333,5 @@ mod nudger {
 
     pub fn focus(hwnd: isize) {
         let _ = pirsa_platform::window::focus(hwnd);
-    }
-
-    pub fn is_visible(hwnd: isize) -> bool {
-        pirsa_platform::window::is_visible(hwnd)
-    }
-
-    pub fn is_foreground(hwnd: isize) -> bool {
-        pirsa_platform::window::is_foreground(hwnd)
     }
 }

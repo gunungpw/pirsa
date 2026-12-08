@@ -15,7 +15,7 @@ default-members = [".", "crates/gpui"]
 resolver = "3"
 
 [workspace.package]
-version = "0.19.3"
+version = "0.19.5"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -88,7 +88,7 @@ windows = { version = "0.62", features = [
 
 [package]
 name = "pirsa"
-version = "0.19.4"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "Pirsa - a fast, keyboard-first Windows launcher built with Rust and GPUI"

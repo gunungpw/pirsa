@@ -64,7 +64,7 @@ pub(crate) fn scan() -> ScanResult {
 }
 
 /// Launches an application through the Windows shell.
-pub fn launch(app: &AppEntry) -> Result<(), String> {
+pub fn launch(app: &AppEntry) -> Result<(), crate::PlatformError> {
     let target = match app.target() {
         LaunchTarget::Shortcut(path) | LaunchTarget::Executable(path) => {
             path.to_string_lossy().into_owned()
@@ -72,8 +72,8 @@ pub fn launch(app: &AppEntry) -> Result<(), String> {
         LaunchTarget::Shell(target) => target.clone(),
     };
 
-    let operation = wide("open");
-    let file = wide(&target);
+    let operation = crate::wide("open");
+    let file = crate::wide(&target);
 
     let result = unsafe {
         windows::Win32::UI::Shell::ShellExecuteW(
@@ -88,10 +88,11 @@ pub fn launch(app: &AppEntry) -> Result<(), String> {
 
     let code = result.0 as isize;
     if code <= 32 {
-        let error = std::io::Error::last_os_error();
-        return Err(format!(
-            "Windows could not start it (code {code}: {error})."
-        ));
+        return Err(crate::PlatformError::Shell {
+            operation: "start",
+            code,
+            message: std::io::Error::last_os_error().to_string(),
+        });
     }
 
     log(format!("launched {} via {}", app.name(), target));
@@ -334,10 +335,6 @@ fn is_uri_scheme(scheme: &str) -> bool {
         && characters.all(|character| {
             character.is_ascii_alphanumeric() || matches!(character, '+' | '-' | '.')
         })
-}
-
-fn wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 #[cfg(test)]

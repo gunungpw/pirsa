@@ -85,8 +85,10 @@ fn read_table_or_default(path: &Path) -> Table {
 /// The lock is advisory and released when the process exits, so a crash cannot
 /// leave a stale lock file behind. The lock file itself is only a rendezvous
 /// for `LockFileEx`; the configuration lives in `path`.
-#[allow(dead_code)] // the file handle holds the OS lock until drop
-struct ConfigLock(std::fs::File);
+struct ConfigLock {
+    /// Held open (never read) to keep the advisory lock until drop.
+    _file: std::fs::File,
+}
 
 impl ConfigLock {
     fn acquire(path: &Path) -> Result<Self, ConfigError> {
@@ -107,7 +109,7 @@ impl ConfigLock {
         file.lock_exclusive()
             .map_err(|error| ConfigError::Write(format!("{}: {error}", lock_path.display())))?;
 
-        Ok(Self(file))
+        Ok(Self { _file: file })
     }
 }
 
@@ -161,13 +163,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn temp_dir() -> PathBuf {
-        static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("pirsa-config-{}-{unique}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        path
+        crate::test_support::temp_dir()
     }
 
     #[test]

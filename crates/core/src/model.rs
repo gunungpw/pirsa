@@ -171,16 +171,27 @@ pub enum FileCategory {
 }
 
 impl FileEntry {
-    fn extension(&self) -> Option<String> {
-        self.path
-            .extension()
-            .and_then(std::ffi::OsStr::to_str)
-            .map(str::to_ascii_lowercase)
+    fn extension(&self) -> Option<&str> {
+        self.path.extension().and_then(std::ffi::OsStr::to_str)
     }
 
     /// The filter bucket this entry belongs to.
     #[must_use]
     pub fn category(&self) -> FileCategory {
+        const DOCUMENTS: &[&str] = &[
+            "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "markdown", "log", "csv", "xls",
+            "xlsx", "ppt", "pptx",
+        ];
+        const IMAGES: &[&str] = &[
+            "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "tif", "tiff", "heic", "avif",
+        ];
+        const CODE: &[&str] = &[
+            "rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "c", "h", "cpp", "hpp", "cc", "hh",
+            "cs", "rb", "php", "sh", "bash", "ps1", "bat", "cmd", "json", "jsonc", "toml", "yaml",
+            "yml", "xml", "html", "htm", "css", "scss", "sass", "less", "sql", "kt", "kts",
+            "swift", "lua", "r", "dart", "vue", "svelte",
+        ];
+
         if self.is_dir {
             return FileCategory::Folder;
         }
@@ -189,23 +200,101 @@ impl FileEntry {
             return FileCategory::Other;
         };
 
-        match extension.as_str() {
-            "pdf" | "doc" | "docx" | "odt" | "rtf" | "txt" | "md" | "markdown" | "log" | "csv"
-            | "xls" | "xlsx" | "ppt" | "pptx" => FileCategory::Document,
-            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "tif" | "tiff"
-            | "heic" | "avif" => FileCategory::Image,
-            "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "go" | "java" | "c" | "h" | "cpp"
-            | "hpp" | "cc" | "hh" | "cs" | "rb" | "php" | "sh" | "bash" | "ps1" | "bat" | "cmd"
-            | "json" | "jsonc" | "toml" | "yaml" | "yml" | "xml" | "html" | "htm" | "css"
-            | "scss" | "sass" | "less" | "sql" | "kt" | "kts" | "swift" | "lua" | "r" | "dart"
-            | "vue" | "svelte" => FileCategory::Code,
-            _ => FileCategory::Other,
+        if has_extension(DOCUMENTS, extension) {
+            FileCategory::Document
+        } else if has_extension(IMAGES, extension) {
+            FileCategory::Image
+        } else if has_extension(CODE, extension) {
+            FileCategory::Code
+        } else {
+            FileCategory::Other
         }
     }
 
     /// A short human-readable type for the file list.
     #[must_use]
     pub fn kind_label(&self) -> &'static str {
+        const LABELS: &[(&str, &str)] = &[
+            ("pdf", "PDF Document"),
+            ("doc", "Word Document"),
+            ("docx", "Word Document"),
+            ("xls", "Spreadsheet"),
+            ("xlsx", "Spreadsheet"),
+            ("csv", "Spreadsheet"),
+            ("ppt", "Presentation"),
+            ("pptx", "Presentation"),
+            ("md", "Markdown"),
+            ("markdown", "Markdown"),
+            ("txt", "Text File"),
+            ("log", "Text File"),
+            ("png", "Image"),
+            ("jpg", "Image"),
+            ("jpeg", "Image"),
+            ("gif", "Image"),
+            ("webp", "Image"),
+            ("svg", "Image"),
+            ("bmp", "Image"),
+            ("ico", "Image"),
+            ("tif", "Image"),
+            ("tiff", "Image"),
+            ("heic", "Image"),
+            ("avif", "Image"),
+            ("mp4", "Video"),
+            ("mkv", "Video"),
+            ("avi", "Video"),
+            ("mov", "Video"),
+            ("webm", "Video"),
+            ("mp3", "Audio"),
+            ("wav", "Audio"),
+            ("flac", "Audio"),
+            ("ogg", "Audio"),
+            ("m4a", "Audio"),
+            ("zip", "Archive"),
+            ("7z", "Archive"),
+            ("rar", "Archive"),
+            ("tar", "Archive"),
+            ("gz", "Archive"),
+            ("bz2", "Archive"),
+            ("xz", "Archive"),
+            ("json", "JSON File"),
+            ("jsonc", "JSON File"),
+            ("toml", "TOML File"),
+            ("yaml", "YAML File"),
+            ("yml", "YAML File"),
+            ("xml", "XML File"),
+            ("html", "HTML File"),
+            ("htm", "HTML File"),
+            ("css", "Stylesheet"),
+            ("scss", "Stylesheet"),
+            ("sass", "Stylesheet"),
+            ("less", "Stylesheet"),
+            ("rs", "Rust Source"),
+            ("ts", "TypeScript"),
+            ("tsx", "TypeScript"),
+            ("js", "JavaScript"),
+            ("jsx", "JavaScript"),
+            ("py", "Python"),
+            ("go", "Go Source"),
+            ("java", "Java Source"),
+            ("kt", "Java Source"),
+            ("kts", "Java Source"),
+            ("c", "C Source"),
+            ("h", "C Source"),
+            ("cpp", "C++ Source"),
+            ("hpp", "C++ Source"),
+            ("cc", "C++ Source"),
+            ("hh", "C++ Source"),
+            ("cs", "C# Source"),
+            ("rb", "Ruby"),
+            ("php", "PHP"),
+            ("sh", "Shell Script"),
+            ("bash", "Shell Script"),
+            ("ps1", "PowerShell Script"),
+            ("bat", "Batch File"),
+            ("cmd", "Batch File"),
+            ("exe", "Application"),
+        ];
+
         if self.is_dir {
             return "Folder";
         }
@@ -214,42 +303,18 @@ impl FileEntry {
             return "File";
         };
 
-        match extension.as_str() {
-            "pdf" => "PDF Document",
-            "doc" | "docx" => "Word Document",
-            "xls" | "xlsx" | "csv" => "Spreadsheet",
-            "ppt" | "pptx" => "Presentation",
-            "txt" | "log" => "Text File",
-            "md" | "markdown" => "Markdown",
-            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "tif" | "tiff"
-            | "heic" | "avif" => "Image",
-            "mp4" | "mkv" | "avi" | "mov" | "webm" => "Video",
-            "mp3" | "wav" | "flac" | "ogg" | "m4a" => "Audio",
-            "zip" | "7z" | "rar" | "tar" | "gz" | "bz2" | "xz" => "Archive",
-            "json" | "jsonc" => "JSON File",
-            "toml" => "TOML File",
-            "yaml" | "yml" => "YAML File",
-            "xml" => "XML File",
-            "html" | "htm" => "HTML File",
-            "css" | "scss" | "sass" | "less" => "Stylesheet",
-            "rs" => "Rust Source",
-            "ts" | "tsx" => "TypeScript",
-            "js" | "jsx" => "JavaScript",
-            "py" => "Python",
-            "go" => "Go Source",
-            "java" | "kt" | "kts" => "Java Source",
-            "c" | "h" => "C Source",
-            "cpp" | "hpp" | "cc" | "hh" => "C++ Source",
-            "cs" => "C# Source",
-            "rb" => "Ruby",
-            "php" => "PHP",
-            "sh" | "bash" => "Shell Script",
-            "ps1" => "PowerShell Script",
-            "bat" | "cmd" => "Batch File",
-            "exe" => "Application",
-            _ => "File",
-        }
+        // First match wins, so keep specific labels before generic ones.
+        LABELS
+            .iter()
+            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(extension))
+            .map_or("File", |(_, label)| label)
     }
+}
+
+fn has_extension(candidates: &[&str], extension: &str) -> bool {
+    candidates
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(extension))
 }
 /// Result of an application scan (Start Menu plus `shell:AppsFolder`).
 #[derive(Debug, Default, Clone)]
@@ -300,5 +365,10 @@ mod tests {
         assert_eq!(file("report.pdf", false).kind_label(), "PDF Document");
         assert_eq!(file("main.rs", false).kind_label(), "Rust Source");
         assert_eq!(file("Projects", true).kind_label(), "Folder");
+
+        // Extensions are matched case-insensitively without allocating.
+        assert_eq!(file("SHOT.PNG", false).category(), FileCategory::Image);
+        assert_eq!(file("MAIN.RS", false).kind_label(), "Rust Source");
+        assert_eq!(file("Readme", false).kind_label(), "File");
     }
 }

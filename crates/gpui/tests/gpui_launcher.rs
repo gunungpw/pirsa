@@ -302,8 +302,6 @@ fn footer_has_settings_and_quit_icons(cx: &mut TestAppContext) {
         window.render_frame(cx);
 
         assert!(window.try_find("footer-primary").is_some());
-        assert!(window.try_find("footer-hide").is_some());
-        assert!(window.try_find("footer-calc").is_some());
         assert!(window.try_find("footer-settings").is_some());
         assert!(window.try_find("footer-quit").is_some());
     })
@@ -327,7 +325,7 @@ fn footer_settings_icon_requests_settings(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn footer_calc_button_toggles_calculator(cx: &mut TestAppContext) {
+fn calculator_action_toggles_calculator(cx: &mut TestAppContext) {
     cx.update(init);
 
     let (handle, view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
@@ -336,11 +334,11 @@ fn footer_calc_button_toggles_calculator(cx: &mut TestAppContext) {
 
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("footer-calc", cx);
+        view.update(cx, |view, cx| {
+            view.apply_action(AppAction::ToggleCalculator, window, cx);
+        });
         assert_eq!(view.read(cx).launcher.mode, LauncherMode::Calculator);
 
-        // Calculator mode intentionally has no footer calc chip, so toggle
-        // back through the action instead.
         view.update(cx, |view, cx| {
             view.apply_action(AppAction::ToggleCalculator, window, cx);
         });
