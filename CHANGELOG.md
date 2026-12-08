@@ -23,10 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   serde feature was dropped. Datetime support and its `jiff` dependency were
   removed as well, along with the remaining datetime VM, typechecker, and FFI
   plumbing.
-- Disabled unused Tantivy features (stemming, stopwords, extra compressors),
-  Windows-irrelevant fontdb features, and removed the unused `CalcResult::detail`
-  field. Replaced `heck`, `strsim`, `num-format`, and `strfmt` in the vendor with
-  small local helpers, keeping Numbat's interpolation output unchanged.
+- Disabled unused Tantivy features (stemming and stopwords) and
+  Windows-irrelevant fontdb features, while keeping `lz4-compression` so existing
+  indexes stay readable. Removed the unused `CalcResult::detail` field and
+  replaced `heck`, `strsim`, `num-format`, and `strfmt` in the vendor with small
+  local helpers, keeping Numbat's interpolation output unchanged.
 
 ### Performance
 
