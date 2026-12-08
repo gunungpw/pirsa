@@ -78,7 +78,6 @@ impl ApplySubstitution for Type {
             Type::Dimension(dtype) => dtype.apply(s),
             Type::Boolean => Ok(()),
             Type::String => Ok(()),
-            Type::DateTime => Ok(()),
             Type::Fn(param_types, return_type) => {
                 for param_type in param_types {
                     param_type.apply(s)?;
@@ -182,16 +181,6 @@ impl ApplySubstitution for Expression<'_> {
                 type_scheme.apply(s)
             }
             Expression::BinaryOperator {
-                lhs,
-                rhs,
-                type_scheme,
-                ..
-            } => {
-                lhs.apply(s)?;
-                rhs.apply(s)?;
-                type_scheme.apply(s)
-            }
-            Expression::BinaryOperatorForDate {
                 lhs,
                 rhs,
                 type_scheme,

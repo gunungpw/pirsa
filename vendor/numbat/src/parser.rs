@@ -1745,8 +1745,6 @@ impl<'a> Parser<'a> {
             Ok(TypeAnnotation::Bool(token.span))
         } else if let Some(token) = self.match_exact(tokens, TokenKind::String) {
             Ok(TypeAnnotation::String(token.span))
-        } else if let Some(token) = self.match_exact(tokens, TokenKind::DateTime) {
-            Ok(TypeAnnotation::DateTime(token.span))
         } else if self.match_exact(tokens, TokenKind::CapitalFn).is_some() {
             let span = self.last(tokens).unwrap().span;
             if self.match_exact(tokens, TokenKind::LeftBracket).is_none() {

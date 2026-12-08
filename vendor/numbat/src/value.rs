@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use compact_str::{CompactString, ToCompactString};
 use itertools::Itertools;
-use jiff::Zoned;
 
 use crate::{
     list::NumbatList,
@@ -15,8 +14,6 @@ use crate::{
 pub enum FunctionReference {
     Foreign(CompactString),
     Normal(CompactString),
-    // TODO: We can get rid of this variant once we implement closures:
-    TzConversion(CompactString),
 }
 
 impl std::fmt::Display for FunctionReference {
@@ -24,9 +21,6 @@ impl std::fmt::Display for FunctionReference {
         match self {
             FunctionReference::Foreign(name) => write!(f, "<builtin function: {name}>"),
             FunctionReference::Normal(name) => write!(f, "<function: {name}>"),
-            FunctionReference::TzConversion(tz) => {
-                write!(f, "<builtin timezone conversion function: {tz}>")
-            }
         }
     }
 }
@@ -36,8 +30,6 @@ pub enum Value {
     Quantity(Quantity),
     Boolean(bool),
     String(CompactString),
-    /// A DateTime with an associated offset used when pretty printing
-    DateTime(Zoned),
     FunctionReference(FunctionReference),
     FormatSpecifiers(Option<CompactString>),
     StructInstance(Arc<StructInfo>, Vec<Value>),
@@ -67,15 +59,6 @@ impl Value {
     pub fn unsafe_as_string(self) -> CompactString {
         if let Value::String(s) = self {
             s
-        } else {
-            panic!("Expected value to be a string");
-        }
-    }
-
-    #[track_caller]
-    pub fn unsafe_as_datetime(self) -> jiff::Zoned {
-        if let Value::DateTime(dt) = self {
-            dt
         } else {
             panic!("Expected value to be a string");
         }
@@ -119,7 +102,6 @@ impl std::fmt::Display for Value {
             Value::Quantity(q) => write!(f, "{q}"),
             Value::Boolean(b) => write!(f, "{b}"),
             Value::String(s) => write!(f, "\"{s}\""),
-            Value::DateTime(dt) => write!(f, "datetime(\"{dt}\")"),
             Value::FunctionReference(r) => write!(f, "{r}"),
             Value::FormatSpecifiers(_) => write!(f, "<format specfiers>"),
             Value::StructInstance(struct_info, values) => write!(
@@ -162,7 +144,6 @@ impl Value {
             Value::Quantity(q) => q.pretty_print_with(options),
             Value::Boolean(b) => b.pretty_print(),
             Value::String(s) => s.pretty_print(),
-            Value::DateTime(dt) => crate::markup::string(crate::datetime::to_string(dt, options)),
             Value::FunctionReference(r) => crate::markup::string(r.to_compact_string()),
             Value::FormatSpecifiers(Some(s)) => crate::markup::string(s.clone()),
             Value::FormatSpecifiers(None) => crate::markup::empty(),

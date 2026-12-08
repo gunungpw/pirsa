@@ -33,16 +33,6 @@ impl ForAllTypeSchemes for Expression<'_> {
                 rhs.for_all_type_schemes(f);
                 f(type_scheme);
             }
-            Expression::BinaryOperatorForDate {
-                lhs,
-                rhs,
-                type_scheme,
-                ..
-            } => {
-                lhs.for_all_type_schemes(f);
-                rhs.for_all_type_schemes(f);
-                f(type_scheme);
-            }
             Expression::FunctionCall {
                 args, type_scheme, ..
             } => {
@@ -200,10 +190,6 @@ impl ForAllExpressions for Expression<'_> {
             Expression::UnitIdentifier { .. } => {}
             Expression::UnaryOperator { expr, .. } => expr.for_all_expressions(f),
             Expression::BinaryOperator { lhs, rhs, .. } => {
-                lhs.for_all_expressions(f);
-                rhs.for_all_expressions(f);
-            }
-            Expression::BinaryOperatorForDate { lhs, rhs, .. } => {
                 lhs.for_all_expressions(f);
                 rhs.for_all_expressions(f);
             }

@@ -345,7 +345,6 @@ impl TypeChecker {
             }
             TypeAnnotation::Bool(_) => Ok(Type::Boolean),
             TypeAnnotation::String(_) => Ok(Type::String),
-            TypeAnnotation::DateTime(_) => Ok(Type::DateTime),
             TypeAnnotation::Fn(_, param_types, return_type) => Ok(Type::Fn(
                 param_types
                     .iter()
@@ -518,55 +517,6 @@ impl TypeChecker {
                         callable: Box::new(rhs_checked),
                         args: vec![lhs_checked],
                         type_scheme: TypeScheme::concrete(*return_type),
-                    }
-                } else if lhs_type == Type::DateTime {
-                    // DateTime types need special handling here, since they're not scalars with dimensions,
-                    // yet some select binary operators can be applied to them
-
-                    let rhs_is_time = dtype(&rhs_checked)
-                        .ok()
-                        .map(|t| t.is_time_dimension())
-                        .unwrap_or(false);
-                    let rhs_is_datetime = rhs_type == Type::DateTime;
-
-                    if *op == BinaryOperator::Sub && rhs_is_datetime {
-                        let time = DType::base_dimension("Time"); // TODO: error handling
-                        // TODO make sure the "second" unit exists
-
-                        typed_ast::Expression::BinaryOperatorForDate {
-                            op_span: *span_op,
-                            op: *op,
-                            lhs: Box::new(lhs_checked),
-                            rhs: Box::new(rhs_checked),
-                            type_scheme: TypeScheme::concrete(Type::Dimension(time)),
-                        }
-                    } else if (*op == BinaryOperator::Add || *op == BinaryOperator::Sub)
-                        && rhs_is_time
-                    {
-                        typed_ast::Expression::BinaryOperatorForDate {
-                            op_span: *span_op,
-                            op: *op,
-                            lhs: Box::new(lhs_checked),
-                            rhs: Box::new(rhs_checked),
-                            type_scheme: TypeScheme::concrete(Type::DateTime),
-                        }
-                    } else {
-                        return Err(Box::new(TypeCheckError::IncompatibleTypesInOperator(
-                            span_op.unwrap_or_else(|| {
-                                ast::Expression::BinaryOperator {
-                                    op: *op,
-                                    lhs: lhs.clone(),
-                                    rhs: rhs.clone(),
-                                    span_op: *span_op,
-                                }
-                                .full_span()
-                            }),
-                            *op,
-                            lhs_type,
-                            lhs.full_span(),
-                            rhs_type,
-                            rhs.full_span(),
-                        )));
                     }
                 } else {
                     let mut get_type_and_assert_equal_dtypes = || -> Result<Type> {

@@ -35,13 +35,6 @@ macro_rules! string_arg {
 }
 pub(crate) use string_arg;
 
-macro_rules! datetime_arg {
-    ($args:ident) => {
-        arg!($args).unsafe_as_datetime()
-    };
-}
-pub(crate) use datetime_arg;
-
 macro_rules! return_scalar {
     ( $value:expr) => {
         Ok(Value::Quantity(Quantity::from_scalar($value)))
@@ -84,10 +77,3 @@ macro_rules! return_string {
     };
 }
 pub(crate) use return_string;
-
-macro_rules! return_datetime {
-    ($value:expr) => {
-        Ok(Value::DateTime($value))
-    };
-}
-pub(crate) use return_datetime;

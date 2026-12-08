@@ -675,28 +675,22 @@ fn apply_paths(
         let mut snapshot = snapshot
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for entry in batch {
-            snapshot.insert(entry.clone());
-        }
+        snapshot.insert_batch(batch);
     }
 
-    let mut removed_items = Vec::new();
-    for item in removes {
-        match schema::remove_path(db, &item) {
-            Ok(ids) => removed_items.extend(ids),
-            Err(error) => {
-                pirsa_config::util::log(format!("could not remove a path: {error:#}"));
-            }
+    let removed_items = match schema::remove_paths(db, &removes) {
+        Ok(ids) => ids,
+        Err(error) => {
+            pirsa_config::util::log(format!("could not remove paths: {error:#}"));
+            Vec::new()
         }
-    }
+    };
 
     if !removed_items.is_empty() {
         let mut snapshot = snapshot
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for item in &removed_items {
-            let _ = snapshot.remove(item);
-        }
+        snapshot.remove_batch(&removed_items);
         drop(snapshot);
 
         let _ = schema::remove_usage(db, &removed_items);

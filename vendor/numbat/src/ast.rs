@@ -294,7 +294,6 @@ pub enum TypeAnnotation {
     TypeExpression(TypeExpression),
     Bool(Span),
     String(Span),
-    DateTime(Span),
     Fn(Span, Vec<TypeAnnotation>, Box<TypeAnnotation>),
     List(Span, Box<TypeAnnotation>),
 }
@@ -305,7 +304,6 @@ impl TypeAnnotation {
             TypeAnnotation::TypeExpression(d) => d.full_span(),
             TypeAnnotation::Bool(span) => *span,
             TypeAnnotation::String(span) => *span,
-            TypeAnnotation::DateTime(span) => *span,
             TypeAnnotation::Fn(span, _, _) => *span,
             TypeAnnotation::List(span, _) => *span,
         }
@@ -318,7 +316,6 @@ impl PrettyPrint for TypeAnnotation {
             TypeAnnotation::TypeExpression(d) => d.pretty_print(),
             TypeAnnotation::Bool(_) => m::type_identifier("Bool"),
             TypeAnnotation::String(_) => m::type_identifier("String"),
-            TypeAnnotation::DateTime(_) => m::type_identifier("DateTime"),
             TypeAnnotation::Fn(_, parameter_types, return_type) => {
                 m::type_identifier("Fn")
                     + m::operator("[(")
@@ -578,7 +575,6 @@ impl ReplaceSpans for TypeAnnotation {
             TypeAnnotation::TypeExpression(d) => TypeAnnotation::TypeExpression(d.replace_spans()),
             TypeAnnotation::Bool(_) => TypeAnnotation::Bool(Span::dummy()),
             TypeAnnotation::String(_) => TypeAnnotation::String(Span::dummy()),
-            TypeAnnotation::DateTime(_) => TypeAnnotation::DateTime(Span::dummy()),
             TypeAnnotation::Fn(_, pt, rt) => {
                 TypeAnnotation::Fn(Span::dummy(), pt.clone(), rt.clone())
             }

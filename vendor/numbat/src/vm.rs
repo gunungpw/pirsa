@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use compact_str::{CompactString, ToCompactString};
 use indexmap::IndexMap;
-use num_traits::ToPrimitive;
 
 use crate::interpreter::RuntimeErrorKind;
 use crate::list::NumbatList;
@@ -20,9 +19,7 @@ use crate::{
     interpreter::{InterpreterResult, PrintFunction, Result, RuntimeError},
     markup::Markup,
     math,
-    number::Number,
     prefix::Prefix,
-    pretty_print::FormatOptions,
     quantity::{Quantity, QuantityError},
     unit::Unit,
     unit_registry::{UnitMetadata, UnitRegistry},
@@ -86,13 +83,6 @@ pub enum Op {
     LogicalOr,
     LogicalNeg,
 
-    /// Similar to Add, but has DateTime on the LHS and a quantity on the RHS
-    AddToDateTime,
-    /// Similar to Sub, but has DateTime on the LHS and a quantity on the RHS
-    SubFromDateTime,
-    /// Computes the difference between two DateTimes
-    DiffDateTime,
-
     /// Move IP forward by the given offset argument if the popped-of value on
     /// top of the stack is false.
     JumpIfFalse,
@@ -147,10 +137,7 @@ impl Op {
             Op::Negate
             | Op::Factorial
             | Op::Add
-            | Op::AddToDateTime
             | Op::Subtract
-            | Op::SubFromDateTime
-            | Op::DiffDateTime
             | Op::Multiply
             | Op::Divide
             | Op::Power
@@ -180,10 +167,7 @@ impl Op {
             Op::Negate => "Negate",
             Op::Factorial => "Factorial",
             Op::Add => "Add",
-            Op::AddToDateTime => "AddDateTime",
             Op::Subtract => "Subtract",
-            Op::SubFromDateTime => "SubDateTime",
-            Op::DiffDateTime => "DiffDateTime",
             Op::Multiply => "Multiply",
             Op::Divide => "Divide",
             Op::Power => "Power",
@@ -655,14 +639,6 @@ impl Vm {
     }
 
     #[track_caller]
-    fn pop_datetime(&mut self) -> jiff::Zoned {
-        match self.pop() {
-            Value::DateTime(q) => q,
-            _ => panic!("Expected datetime to be on the top of the stack"),
-        }
-    }
-
-    #[track_caller]
     fn pop(&mut self) -> Value {
         self.stack.pop().expect("stack should not be empty")
     }
@@ -780,52 +756,6 @@ impl Vm {
                         result
                             .map_err(|e| self.runtime_error(RuntimeErrorKind::QuantityError(e)))?,
                     );
-                }
-                op @ (Op::AddToDateTime | Op::SubFromDateTime) => {
-                    let rhs = self.pop_quantity();
-                    let lhs = self.pop_datetime();
-
-                    // for time, the base unit is in seconds
-                    let base = rhs.to_base_unit_representation();
-                    let seconds_f64 = base.unsafe_value().to_f64();
-
-                    let seconds_i64 = seconds_f64
-                        .to_i64()
-                        .ok_or_else(|| self.runtime_error(RuntimeErrorKind::DurationOutOfRange))?;
-
-                    let span = jiff::Span::new()
-                        .try_seconds(seconds_i64)
-                        .map_err(|_| self.runtime_error(RuntimeErrorKind::DurationOutOfRange))?
-                        .nanoseconds((seconds_f64.fract() * 1_000_000_000f64).round() as i64);
-
-                    self.push(Value::DateTime(match op {
-                        Op::AddToDateTime => lhs.checked_add(span).map_err(|_| {
-                            self.runtime_error(RuntimeErrorKind::DateTimeOutOfRange)
-                        })?,
-                        Op::SubFromDateTime => lhs.checked_sub(span).map_err(|_| {
-                            self.runtime_error(RuntimeErrorKind::DateTimeOutOfRange)
-                        })?,
-                        _ => unreachable!(),
-                    }));
-                }
-                Op::DiffDateTime => {
-                    let unit = self.pop_quantity();
-                    let rhs = self.pop_datetime();
-                    let lhs = self.pop_datetime();
-
-                    let duration = lhs
-                        .since(&rhs)
-                        .map_err(|_| self.runtime_error(RuntimeErrorKind::DateTimeOutOfRange))?;
-                    let duration = duration
-                        .total(jiff::Unit::Second)
-                        .map_err(|_| self.runtime_error(RuntimeErrorKind::DurationOutOfRange))?;
-
-                    let ret = Value::Quantity(Quantity::new(
-                        Number::from_f64(duration),
-                        unit.unit().clone(),
-                    ));
-
-                    self.push(ret);
                 }
                 op @ (Op::LessThan | Op::GreaterThan | Op::LessOrEqual | Op::GreatorOrEqual) => {
                     use crate::quantity::QuantityOrdering;
@@ -1030,21 +960,6 @@ impl Vm {
                                 ),
                             }
                         }
-                        FunctionReference::TzConversion(tz_name) => {
-                            // TODO: implement this using a closure, once we have that in the language
-
-                            let dt = self.pop_datetime();
-
-                            let tz = jiff::tz::TimeZone::get(&tz_name).map_err(|_| {
-                                self.runtime_error(RuntimeErrorKind::UnknownTimezone(
-                                    tz_name.to_string(),
-                                ))
-                            })?;
-
-                            let dt = dt.with_time_zone(tz);
-
-                            self.push(Value::DateTime(dt));
-                        }
                     }
                 }
                 Op::PrintString => {
@@ -1061,9 +976,6 @@ impl Vm {
                             .to_compact_string(),
                         Value::Boolean(b) => b.to_compact_string(),
                         Value::String(s) => s.to_compact_string(),
-                        Value::DateTime(dt) => {
-                            crate::datetime::to_string(&dt, &FormatOptions::default())
-                        }
                         Value::FunctionReference(r) => r.to_compact_string(),
                         s @ Value::StructInstance(..) => s.to_compact_string(),
                         l @ Value::List(_) => l.to_compact_string(),

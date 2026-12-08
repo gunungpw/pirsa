@@ -131,7 +131,6 @@ pub enum TokenKind {
     // Type names
     Bool,
     String,
-    DateTime,
     CapitalFn, // 'Fn'
     List,
 
@@ -505,7 +504,6 @@ impl Tokenizer {
             // type names
             m.insert("Bool", TokenKind::Bool);
             m.insert("String", TokenKind::String);
-            m.insert("DateTime", TokenKind::DateTime);
             m.insert("Fn", TokenKind::CapitalFn);
             m.insert("List", TokenKind::List);
 

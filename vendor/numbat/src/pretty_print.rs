@@ -13,9 +13,6 @@ pub struct FormatOptions {
 
     /// Maximum significant digits for floating-point display.
     pub significant_digits: usize,
-
-    /// The strftime format string for DateTime values.
-    pub datetime_format: String,
 }
 
 impl Default for FormatOptions {
@@ -24,7 +21,6 @@ impl Default for FormatOptions {
             digit_separator: "_".to_string(),
             digit_grouping_threshold: 6,
             significant_digits: 6,
-            datetime_format: crate::datetime::DEFAULT_DATETIME_FORMAT.to_string(),
         }
     }
 }

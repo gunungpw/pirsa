@@ -95,13 +95,6 @@ impl DType {
         }
     }
 
-    /// Is the current dimension type the Time dimension?
-    ///
-    /// This is special helper that's useful when dealing with DateTimes
-    pub fn is_time_dimension(&self) -> bool {
-        *self == DType::base_dimension("Time")
-    }
-
     pub fn from_type_variable(v: TypeVariable) -> DType {
         DType::from_factors(Arc::new(vec![(
             DTypeFactor::TVar(v),
@@ -354,7 +347,6 @@ pub enum Type {
     Dimension(DType),
     Boolean,
     String,
-    DateTime,
     Fn(Vec<Type>, Box<Type>),
     Struct(Box<StructInfo>),
     List(Box<Type>),
@@ -371,7 +363,6 @@ impl std::fmt::Display for Type {
             Type::Dimension(d) => d.fmt(f),
             Type::Boolean => write!(f, "Bool"),
             Type::String => write!(f, "String"),
-            Type::DateTime => write!(f, "DateTime"),
             Type::Fn(param_types, return_type) => {
                 write!(
                     f,
@@ -415,7 +406,6 @@ impl PrettyPrint for Type {
             Type::Dimension(d) => d.pretty_print(),
             Type::Boolean => m::type_identifier("Bool"),
             Type::String => m::type_identifier("String"),
-            Type::DateTime => m::type_identifier("DateTime"),
             Type::Fn(param_types, return_type) => {
                 m::type_identifier("Fn")
                     + m::operator("[(")
@@ -517,7 +507,6 @@ impl Type {
             (Dimension(_), Dimension(_))
             | (Boolean, Boolean)
             | (String, String)
-            | (DateTime, DateTime)
             | (Fn(_, _), Fn(_, _))
             | (Struct(_), Struct(_))
             | (List(_), List(_)) => false,
@@ -538,7 +527,7 @@ impl Type {
                 }
             }
             Type::Dimension(d) => d.type_variables(including_type_parameters),
-            Type::Boolean | Type::String | Type::DateTime => vec![],
+            Type::Boolean | Type::String => vec![],
             Type::Fn(param_types, return_type) => {
                 let mut vars = return_type.type_variables(including_type_parameters);
                 for param_type in param_types {
@@ -574,7 +563,7 @@ impl Type {
             Type::TVar(v) => Type::TVar(v.clone()),
             Type::TPar(n) => Type::TPar(n.clone()),
             Type::Dimension(d) => Type::Dimension(d.instantiate(type_variables)),
-            Type::Boolean | Type::String | Type::DateTime => self.clone(),
+            Type::Boolean | Type::String => self.clone(),
             Type::Fn(param_types, return_type) => Type::Fn(
                 param_types
                     .iter()
@@ -694,16 +683,6 @@ pub enum Expression<'a> {
         rhs: Box<Expression<'a>>,
         type_scheme: TypeScheme,
     },
-    /// A special binary operator that has a DateTime as one (or both) of the operands
-    BinaryOperatorForDate {
-        op_span: Option<Span>,
-        op: BinaryOperator,
-        /// LHS must evaluate to a DateTime
-        lhs: Box<Expression<'a>>,
-        /// RHS can evaluate to a DateTime or a quantity of type Time
-        rhs: Box<Expression<'a>>,
-        type_scheme: TypeScheme,
-    },
     /// A 'proper' function call
     FunctionCall {
         full_span: Span,
@@ -756,15 +735,6 @@ impl Expression<'_> {
             Expression::UnitIdentifier { span, .. } => *span,
             Expression::UnaryOperator { span, expr, .. } => span.extend(&expr.full_span()),
             Expression::BinaryOperator {
-                op_span, lhs, rhs, ..
-            } => {
-                let mut span = lhs.full_span().extend(&rhs.full_span());
-                if let Some(op_span) = op_span {
-                    span = span.extend(op_span);
-                }
-                span
-            }
-            Expression::BinaryOperatorForDate {
                 op_span, lhs, rhs, ..
             } => {
                 let mut span = lhs.full_span().extend(&rhs.full_span());
@@ -1031,9 +1001,6 @@ impl Expression<'_> {
             Expression::UnitIdentifier { type_scheme, .. } => type_scheme.unsafe_as_concrete(),
             Expression::UnaryOperator { type_scheme, .. } => type_scheme.unsafe_as_concrete(),
             Expression::BinaryOperator { type_scheme, .. } => type_scheme.unsafe_as_concrete(),
-            Expression::BinaryOperatorForDate { type_scheme, .. } => {
-                type_scheme.unsafe_as_concrete()
-            }
             Expression::FunctionCall { type_scheme, .. } => type_scheme.unsafe_as_concrete(),
             Expression::CallableCall { type_scheme, .. } => type_scheme.unsafe_as_concrete(),
             Expression::Boolean(_, _) => Type::Boolean,
@@ -1057,7 +1024,6 @@ impl Expression<'_> {
             Expression::UnitIdentifier { type_scheme, .. } => type_scheme.clone(),
             Expression::UnaryOperator { type_scheme, .. } => type_scheme.clone(),
             Expression::BinaryOperator { type_scheme, .. } => type_scheme.clone(),
-            Expression::BinaryOperatorForDate { type_scheme, .. } => type_scheme.clone(),
             Expression::FunctionCall { type_scheme, .. } => type_scheme.clone(),
             Expression::CallableCall { type_scheme, .. } => type_scheme.clone(),
             Expression::Boolean(_, _) => TypeScheme::make_quantified(Type::Boolean),
@@ -1416,7 +1382,6 @@ fn with_parens(expr: &Expression) -> Markup {
         | Expression::TypedHole(_, _) => expr.pretty_print(),
         Expression::UnaryOperator { .. }
         | Expression::BinaryOperator { .. }
-        | Expression::BinaryOperatorForDate { .. }
         | Expression::Condition { .. } => m::operator("(") + expr.pretty_print() + m::operator(")"),
     }
 }
@@ -1593,7 +1558,6 @@ impl PrettyPrint for Expression<'_> {
                 ..
             } => m::operator("!") + with_parens(expr),
             BinaryOperator { op, lhs, rhs, .. } => pretty_print_binop(op, lhs, rhs),
-            BinaryOperatorForDate { op, lhs, rhs, .. } => pretty_print_binop(op, lhs, rhs),
             FunctionCall { name, args, .. } => {
                 // Special case: render special temperature conversion functions in their sugar form:
                 if args.len() == 1 {

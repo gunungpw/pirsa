@@ -312,9 +312,13 @@ pub fn remove_usage(db: &Database, item_ids: &[String]) -> Result<()> {
     db.commit(&mut writer)
 }
 
-/// Removes a path and all descendants in one commit.
-pub fn remove_path(db: &Database, root: &str) -> Result<Vec<String>> {
-    let prefix = format!("{root}\\");
+/// Removes several paths and all their descendants in one scan and commit.
+pub fn remove_paths(db: &Database, roots: &[String]) -> Result<Vec<String>> {
+    if roots.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let prefixes: Vec<String> = roots.iter().map(|root| format!("{root}\\")).collect();
     let documents = db.documents(db.type_query(ENTRY))?;
     let mut removed = Vec::new();
     let mut writer = db.writer()?;
@@ -326,7 +330,9 @@ pub fn remove_path(db: &Database, root: &str) -> Result<Vec<String>> {
         let entry: EntryMeta = bincode::deserialize(bytes)?;
         let id = entry.item_id.to_string();
 
-        if id == root || id.starts_with(&prefix) {
+        let matched = roots.contains(&id) || prefixes.iter().any(|prefix| id.starts_with(prefix));
+
+        if matched {
             writer.delete_term(Database::term(db.fields.entry_id, &id));
             removed.push(id);
         }
@@ -335,6 +341,11 @@ pub fn remove_path(db: &Database, root: &str) -> Result<Vec<String>> {
     db.commit(&mut writer)?;
 
     Ok(removed)
+}
+
+/// Removes a path and all descendants in one commit.
+pub fn remove_path(db: &Database, root: &str) -> Result<Vec<String>> {
+    remove_paths(db, &[root.to_owned()])
 }
 
 /// Atomically replaces the whole index and its metadata.

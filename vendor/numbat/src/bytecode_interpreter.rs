@@ -173,48 +173,6 @@ impl BytecodeInterpreter {
                     }),
                 );
             }
-            Expression::BinaryOperatorForDate {
-                op_span,
-                op: operator,
-                lhs,
-                rhs,
-                type_scheme,
-            } => {
-                self.compile_expression(lhs);
-                self.compile_expression(rhs);
-
-                // if the result is a duration:
-                let op = if type_scheme.is_dtype() {
-                    // the VM will need to return a value with the units of Seconds.  so look up that unit here, and push it
-                    // onto the stack, so the VM can easily reference it.
-                    // TODO: We do not want to hard-code 'second' here. Instead, we might
-                    // introduce a decorator to register the 'second' unit in the prelude for
-                    // this specific purpose. We also need to handle errors in case no such unit
-                    // was registered.
-                    let second_idx = self.unit_name_to_constant_index.get("second");
-                    self.vm.add_op1(
-                        Op::LoadConstant,
-                        *second_idx.unwrap(),
-                        op_span.unwrap_or_else(|| {
-                            crate::span::Span::in_between(lhs.full_span(), rhs.full_span())
-                        }),
-                    );
-                    Op::DiffDateTime
-                } else {
-                    match operator {
-                        BinaryOperator::Add => Op::AddToDateTime,
-                        BinaryOperator::Sub => Op::SubFromDateTime,
-                        _ => unreachable!("{operator:?} is not valid with a DateTime"), // should be unreachable, because the typechecker will error first
-                    }
-                };
-
-                self.vm.add_op(
-                    op,
-                    op_span.unwrap_or_else(|| {
-                        crate::span::Span::in_between(lhs.full_span(), rhs.full_span())
-                    }),
-                );
-            }
             Expression::FunctionCall {
                 full_span,
                 name,

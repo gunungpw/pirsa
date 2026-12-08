@@ -20,11 +20,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dependencies, features, and REPL-only APIs were removed while keeping the
   calculator's supported expressions and error messages unchanged. Codespan
   diagnostics were replaced with a local source map, and `compact_str`'s unused
-  serde feature was dropped.
+  serde feature was dropped. Datetime support and its `jiff` dependency were
+  removed as well, along with the remaining datetime VM, typechecker, and FFI
+  plumbing.
 - Disabled unused Tantivy features (stemming, stopwords, extra compressors),
   Windows-irrelevant fontdb features, and removed the unused `CalcResult::detail`
   field. Replaced `heck`, `strsim`, `num-format`, and `strfmt` in the vendor with
   small local helpers, keeping Numbat's interpolation output unchanged.
+
+### Performance
+
+- The in-memory file index is updated incrementally instead of being rebuilt
+  after every watcher batch, so searches stay cheap while files change.
+- Directory removals are resolved in one store scan and one commit per batch,
+  and empty file queries select the top rows instead of sorting every entry.
+- Broad file queries collect a bounded candidate set before ranking.
 
 ## [0.19.5] - 2026-12-08
 

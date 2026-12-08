@@ -1,4 +1,3 @@
-mod datetime;
 mod functions;
 mod lists;
 mod macros;

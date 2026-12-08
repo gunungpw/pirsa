@@ -5,7 +5,6 @@
 mod arithmetic;
 mod ast;
 mod bytecode_interpreter;
-pub mod datetime;
 mod decorator;
 mod dimension;
 mod ffi;

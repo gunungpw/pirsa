@@ -161,7 +161,7 @@ A query is app search unless it starts with the configured file trigger
 opens a most-used/most-recent list; text after it searches files and folders.
 
 File search does not query the durable index for every keystroke. At startup
-the entries are loaded into an in-memory snapshot with a lazily built Tantivy
+the entries are loaded into an in-memory snapshot with a matching Tantivy
 index, and searches run against that snapshot on a blocking worker. This keeps
 the UI independent of disk latency and writer locks.
 
@@ -211,12 +211,14 @@ with the in-memory snapshot.
 
 - `Vec<EntryMeta>` in index order;
 - a `HashMap<Arc<str>, usize>` that maps item ids to positions;
-- a lazily built, cached in-memory Tantivy index over names and path keys.
+- an in-memory Tantivy index over names and path keys, updated incrementally.
 
-The item id is shared between the entry and the map instead of copied. A
-revision counter invalidates the cached Tantivy index whenever an entry is
-inserted or removed; queries rebuild it on demand. Clears replace the snapshot,
-releasing the old capacity, and the index worker is the only writer.
+The item id is shared between the entry and the map instead of copied. Watcher
+batches add and delete documents in one commit and then reload the reader, so a
+mutation does not rebuild the whole index. Deletions are resolved in one store
+scan per batch, and empty queries select the top rows with a bounded heap
+instead of sorting every entry. Clears replace the snapshot, releasing the old
+capacity, and the index worker is the only writer.
 
 Memory therefore scales linearly with the number of indexed entries. This is a
 deliberate tradeoff: it makes every query an in-memory scan and keeps the UI
@@ -228,8 +230,8 @@ A full scan:
 
 1. Marks the index incomplete.
 2. Clears the entries table and the live snapshot.
-3. Walks every configured root, batching 4096 entries per store transaction.
-4. Updates the live snapshot as each batch commits.
+3. Walks every configured root into one entry list.
+4. Replaces the store entries and rebuilds the snapshot and its search index.
 5. Marks the index complete and stores the scope fingerprint.
 
 If a scan fails or is interrupted, the completion flag remains false and the
@@ -306,7 +308,8 @@ Changing these values affects ranking only; it does not rebuild the index.
 The calculator lives in `crates/calc` and depends on a trimmed copy of Numbat
 1.24 vendored at `vendor/numbat`. The vendor keeps the parser, typechecker,
 interpreter, quantity math, and pretty printer, but drops exchange rates,
-plotting, chemistry, randomness, codespan diagnostics, and REPL-only APIs.
+plotting, chemistry, randomness, datetime support (and `jiff`), codespan
+diagnostics, and REPL-only APIs.
 Small local helpers replace `heck`, `strsim`, `num-format`, and `strfmt`.
 Only the 14 `.nbt` modules needed by the prelude are embedded. Keeping Numbat out of `pirsa-core` means
 ordinary app and file search builds do not pay its compile cost.
@@ -323,8 +326,8 @@ Numbat semantics are preserved:
 - `1"` and `1'` are not aliases; use `1 in` and `1 ft`.
 - Errors are kept in state but not displayed while typing; the card stays in
   its placeholder state until a valid result is available.
-- Exchange-rate fetching, Plotly plotting, and other unused modules are removed
-  from the vendor, so there is no network dependency.
+- Exchange-rate fetching, Plotly plotting, datetime expressions, and other
+  unused modules are removed from the vendor, so there is no network dependency.
 
 Calculator mode is separate from app/file search. App names such as
 `1Password`, `7-Zip`, `4K`, and `5G` are never parsed as expressions.
@@ -567,7 +570,8 @@ build.rs                    embeds icon and version metadata
 ## Known limitations
 
 - The file snapshot scales with the number of indexed entries.
-- Calculator mode does not fetch exchange rates or plot.
+- Calculator mode does not fetch exchange rates, plot, or evaluate date/time
+  expressions.
 - There is no MSI installer, auto-updater, or multi-user service mode.
 - The release binary uses the Windows GUI subsystem, so maintenance commands
   need a waiting shell when invoked from PowerShell.

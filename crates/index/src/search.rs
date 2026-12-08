@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use tantivy::collector::TopDocs;
 use tantivy::query::{BooleanQuery, FuzzyTermQuery, Occur, Query, TermQuery};
 use tantivy::schema::{Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Value};
-use tantivy::{Index, IndexReader, ReloadPolicy, Term, doc};
+use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, Term, doc};
 
 use pirsa_core::FileEntry;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
@@ -22,22 +22,27 @@ type HeapEntry = Reverse<(u32, Reverse<Arc<str>>, usize)>;
 
 /// The searchable in-memory view of the stored entries.
 ///
-/// Entries live in a vector with an id index; the Tantivy index used for
-/// matching is rebuilt lazily after a mutation and cached until the next one.
-#[derive(Default)]
+/// Entries live in a vector with an id index. The Tantivy index is built once
+/// and then updated incrementally, so a watcher batch only pays for the changed
+/// documents instead of rebuilding every document before the next search.
 pub struct Snapshot {
     entries: Vec<EntryMeta>,
     index: HashMap<Arc<str>, usize>,
-    revision: u64,
-    cache: Mutex<Option<Cache>>,
+    search: Option<SearchIndex>,
 }
 
-struct Cache {
-    revision: u64,
+struct SearchIndex {
     reader: IndexReader,
+    writer: Mutex<IndexWriter>,
     name: Field,
     path: Field,
     item_id: Field,
+}
+
+impl Default for Snapshot {
+    fn default() -> Self {
+        Self::new(Vec::new())
+    }
 }
 
 impl Snapshot {
@@ -48,12 +53,12 @@ impl Snapshot {
             .enumerate()
             .map(|(position, entry)| (Arc::clone(&entry.item_id), position))
             .collect();
+        let search = SearchIndex::build(&entries);
 
         Self {
             entries,
             index,
-            revision: 0,
-            cache: Mutex::new(None),
+            search,
         }
     }
 
@@ -81,7 +86,31 @@ impl Snapshot {
     }
 
     /// Inserts or replaces one entry.
+    #[cfg(test)]
     pub fn insert(&mut self, meta: EntryMeta) {
+        if let Some(search) = &self.search {
+            search.apply_inserts(std::slice::from_ref(&meta));
+        }
+
+        self.apply_entry(meta);
+    }
+
+    /// Inserts or replaces a batch of entries with one index commit.
+    pub fn insert_batch(&mut self, batch: &[EntryMeta]) {
+        if batch.is_empty() {
+            return;
+        }
+
+        if let Some(search) = &self.search {
+            search.apply_inserts(batch);
+        }
+
+        for meta in batch {
+            self.apply_entry(meta.clone());
+        }
+    }
+
+    fn apply_entry(&mut self, meta: EntryMeta) {
         if let Some(&position) = self.index.get(&*meta.item_id) {
             let old_id = Arc::clone(&self.entries[position].item_id);
             self.entries[position] = meta;
@@ -93,12 +122,34 @@ impl Snapshot {
             self.index.insert(Arc::clone(&meta.item_id), position);
             self.entries.push(meta);
         }
-
-        self.revision = self.revision.wrapping_add(1);
     }
 
     /// Removes one entry by id.
+    #[cfg(test)]
     pub fn remove(&mut self, item_id: &str) -> Option<EntryMeta> {
+        if let Some(search) = &self.search {
+            search.apply_remove(item_id);
+        }
+
+        self.remove_entry(item_id)
+    }
+
+    /// Removes a batch of entries with one index commit.
+    pub fn remove_batch(&mut self, item_ids: &[String]) {
+        if item_ids.is_empty() {
+            return;
+        }
+
+        if let Some(search) = &self.search {
+            search.apply_removes(item_ids);
+        }
+
+        for item_id in item_ids {
+            let _ = self.remove_entry(item_id);
+        }
+    }
+
+    fn remove_entry(&mut self, item_id: &str) -> Option<EntryMeta> {
         let position = self.index.remove(item_id)?;
         let removed = self.entries.swap_remove(position);
 
@@ -106,8 +157,6 @@ impl Snapshot {
             let moved = Arc::clone(&self.entries[position].item_id);
             self.index.insert(moved, position);
         }
-
-        self.revision = self.revision.wrapping_add(1);
 
         Some(removed)
     }
@@ -154,26 +203,15 @@ impl Snapshot {
         }
 
         let needle = term.to_lowercase();
-        let mut guard = self
-            .cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let search = self.search.as_ref()?;
+        let query = search.query(&needle)?;
+        let searcher = search.reader.searcher();
 
-        if guard
-            .as_ref()
-            .is_none_or(|cache| cache.revision != self.revision)
-        {
-            *guard = self.build_cache();
-        }
-
-        let cache = guard.as_ref()?;
-        let query = cache.query(&needle)?;
-        let searcher = cache.reader.searcher();
+        // Broad queries can match most of the index. Collect a generous but
+        // bounded candidate set instead of materializing every match.
+        let candidates = limit.saturating_mul(100).max(2_000).min(self.entries.len());
         let top = searcher
-            .search(
-                &query,
-                &TopDocs::with_limit(self.entries.len()).order_by_score(),
-            )
+            .search(&query, &TopDocs::with_limit(candidates).order_by_score())
             .ok()?;
         let mut heap: BinaryHeap<HeapEntry> = BinaryHeap::with_capacity(limit + 1);
 
@@ -186,7 +224,7 @@ impl Snapshot {
                 continue;
             };
             let Some(id) = document
-                .get_first(cache.item_id)
+                .get_first(search.item_id)
                 .and_then(|value| value.as_str())
             else {
                 continue;
@@ -225,42 +263,6 @@ impl Snapshot {
         )
     }
 
-    fn build_cache(&self) -> Option<Cache> {
-        let mut builder = Schema::builder();
-        let item_id = builder.add_text_field("item_id", STRING | STORED);
-        let name = builder.add_text_field("name", TEXT);
-        let path = builder.add_text_field("path", TEXT);
-        let schema = builder.build();
-        let index = Index::create_in_ram(schema);
-        let mut writer = index.writer(15_000_000).ok()?;
-
-        for entry in &self.entries {
-            writer
-                .add_document(doc!(
-                    item_id => entry.item_id.to_string(),
-                    name => entry.name.clone(),
-                    path => entry.path_key.clone(),
-                ))
-                .ok()?;
-        }
-
-        writer.commit().ok()?;
-
-        let reader = index
-            .reader_builder()
-            .reload_policy(ReloadPolicy::Manual)
-            .try_into()
-            .ok()?;
-
-        Some(Cache {
-            revision: self.revision,
-            reader,
-            name,
-            path,
-            item_id,
-        })
-    }
-
     fn empty_query<S: std::hash::BuildHasher>(
         &self,
         limit: usize,
@@ -279,12 +281,11 @@ impl Snapshot {
             })
             .collect();
 
-        used.sort_by(|left, right| {
-            right
-                .0
-                .total_cmp(&left.0)
-                .then_with(|| left.1.item_id.cmp(&right.1.item_id))
-        });
+        if used.len() > top {
+            used.select_nth_unstable_by(top, used_order);
+            used.truncate(top);
+        }
+        used.sort_by(used_order);
 
         let mut result: Vec<FileEntry> = used
             .into_iter()
@@ -305,6 +306,18 @@ impl Snapshot {
             .iter()
             .filter(|entry| !seen.contains(&*entry.item_id))
             .collect();
+
+        let remaining = top - result.len();
+        if rest.len() > remaining {
+            rest.select_nth_unstable_by(remaining, |left, right| {
+                right
+                    .mtime
+                    .cmp(&left.mtime)
+                    .then_with(|| right.indexed_at.cmp(&left.indexed_at))
+                    .then_with(|| left.item_id.cmp(&right.item_id))
+            });
+            rest.truncate(remaining);
+        }
         rest.sort_by(|left, right| {
             right
                 .mtime
@@ -313,7 +326,7 @@ impl Snapshot {
                 .then_with(|| left.item_id.cmp(&right.item_id))
         });
 
-        for entry in rest.into_iter().take(top - result.len()) {
+        for entry in rest {
             result.push(file_entry(entry));
         }
 
@@ -321,7 +334,104 @@ impl Snapshot {
     }
 }
 
-impl Cache {
+fn used_order(left: &(f64, &EntryMeta), right: &(f64, &EntryMeta)) -> std::cmp::Ordering {
+    right
+        .0
+        .total_cmp(&left.0)
+        .then_with(|| left.1.item_id.cmp(&right.1.item_id))
+}
+
+impl SearchIndex {
+    fn build(entries: &[EntryMeta]) -> Option<Self> {
+        let mut builder = Schema::builder();
+        let item_id = builder.add_text_field("item_id", STRING | STORED);
+        let name = builder.add_text_field("name", TEXT);
+        let path = builder.add_text_field("path", TEXT);
+        let schema = builder.build();
+        let index = Index::create_in_ram(schema);
+        let mut writer = index.writer(15_000_000).ok()?;
+
+        for entry in entries {
+            writer
+                .add_document(doc!(
+                    item_id => entry.item_id.to_string(),
+                    name => entry.name.clone(),
+                    path => entry.path_key.clone(),
+                ))
+                .ok()?;
+        }
+
+        writer.commit().ok()?;
+
+        let reader = index
+            .reader_builder()
+            .reload_policy(ReloadPolicy::Manual)
+            .try_into()
+            .ok()?;
+
+        Some(Self {
+            reader,
+            writer: Mutex::new(writer),
+            name,
+            path,
+            item_id,
+        })
+    }
+
+    fn apply_inserts(&self, batch: &[EntryMeta]) {
+        if batch.is_empty() {
+            return;
+        }
+
+        let item_id_field = self.item_id;
+        let name_field = self.name;
+        let path_field = self.path;
+        let mut writer = self
+            .writer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        for entry in batch {
+            writer.delete_term(Term::from_field_text(item_id_field, &entry.item_id));
+            let _ = writer.add_document(doc!(
+                item_id_field => entry.item_id.to_string(),
+                name_field => entry.name.clone(),
+                path_field => entry.path_key.clone(),
+            ));
+        }
+
+        let _ = writer.commit();
+        let _ = self.reader.reload();
+    }
+
+    #[cfg(test)]
+    fn apply_remove(&self, item_id: &str) {
+        self.delete_terms(std::iter::once(item_id));
+    }
+
+    fn apply_removes(&self, item_ids: &[String]) {
+        self.delete_terms(item_ids.iter().map(String::as_str));
+    }
+
+    fn delete_terms<'a>(&self, item_ids: impl IntoIterator<Item = &'a str>) {
+        let item_id_field = self.item_id;
+        let mut writer = self
+            .writer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut any = false;
+
+        for item_id in item_ids {
+            writer.delete_term(Term::from_field_text(item_id_field, item_id));
+            any = true;
+        }
+
+        if any {
+            let _ = writer.commit();
+            let _ = self.reader.reload();
+        }
+    }
+
     /// Every word must match the name, or every word must match the path.
     fn query(&self, needle: &str) -> Option<BooleanQuery> {
         let words = pirsa_core::text::words(needle);
@@ -508,6 +618,24 @@ mod tests {
         let hits = snapshot.search("bravo", 10, &HashMap::new(), &FrecencyConfig::default(), 0);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].name(), "bravo.txt");
+    }
+
+    #[test]
+    fn batch_updates_are_searchable() {
+        let mut snapshot = Snapshot::default();
+        snapshot.insert_batch(&[
+            entry("alpha.txt", "C:\\work\\alpha.txt", 0),
+            entry("bravo.txt", "C:\\work\\bravo.txt", 0),
+        ]);
+
+        let hits = snapshot.search("alpha", 10, &HashMap::new(), &FrecencyConfig::default(), 0);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name(), "alpha.txt");
+
+        snapshot.remove_batch(&[item_id("c:\\work\\alpha.txt")]);
+        let hits = snapshot.search("alpha", 10, &HashMap::new(), &FrecencyConfig::default(), 0);
+        assert!(hits.is_empty());
+        assert_eq!(snapshot.len(), 1);
     }
 
     #[test]

@@ -57,19 +57,6 @@ pub enum RuntimeErrorKind {
     CouldNotLoadExchangeRates,
     #[error("User error: {0}")]
     UserError(String),
-    #[error("Unrecognized datetime format: {0}")]
-    DateParsingError(String),
-    #[error("Unknown timezone: {0}")]
-    UnknownTimezone(String),
-    #[error("Exceeded maximum size for time durations")]
-    DurationOutOfRange,
-    #[error("DateTime out of range")]
-    DateTimeOutOfRange,
-    #[error(
-        "{0}. See https://docs.rs/jiff/latest/jiff/fmt/strtime/index.html#conversion-specifications for possible format specifiers."
-    )]
-    DateFormattingError(String),
-
     #[error("Invalid format specifiers: {0}")]
     InvalidFormatSpecifiers(String),
     #[error("Incorrect type for format specifiers: {0}")]
