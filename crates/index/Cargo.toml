@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Durable Tantivy file index and search for Pirsa"
+description = "Durable file index and in-memory search for Pirsa"
 
 [lib]
 name = "pirsa_index"
@@ -17,7 +17,7 @@ pirsa-fs.workspace = true
 pirsa-rank.workspace = true
 pirsa-store.workspace = true
 anyhow.workspace = true
-tantivy.workspace = true
+pirsa-search.workspace = true
 
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 

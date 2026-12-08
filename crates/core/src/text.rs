@@ -1,15 +1,6 @@
-//! Query tokenization shared with the Tantivy indexes.
+//! Query tokenization shared with the in-memory search index.
 
-/// Splits text the way Tantivy's default tokenizer does: on any
-/// non-alphanumeric character, dropping empty pieces.
-///
-/// The index lowercases tokens, so callers lowercase the text first.
-#[must_use]
-pub fn words(text: &str) -> Vec<&str> {
-    text.split(|character: char| !character.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect()
-}
+pub use pirsa_search::words;
 
 #[cfg(test)]
 mod tests {

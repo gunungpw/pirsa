@@ -405,7 +405,7 @@ pub struct Launcher {
     pub files: Vec<FileEntry>,
     /// Active filter in file-search mode.
     pub file_filter: FileFilter,
-    /// Durable Tantivy file index, if it started.
+    /// Durable file index, if it started.
     pub file_index: Option<IndexHandle>,
     /// Scope fingerprint the running index was built with.
     pub index_fingerprint: u64,

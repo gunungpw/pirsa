@@ -1,19 +1,15 @@
-//! In-memory Tantivy snapshot and ranked file search.
+//! In-memory snapshot and ranked file search.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-
-use tantivy::collector::TopDocs;
-use tantivy::query::{BooleanQuery, FuzzyTermQuery, Occur, Query, TermQuery};
-use tantivy::schema::{Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Value};
-use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, Term, doc};
 
 use pirsa_core::FileEntry;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
 use pirsa_rank::matching::match_tier;
+use pirsa_search::TextIndex;
 
 use pirsa_store::EntryMeta;
 
@@ -22,21 +18,14 @@ type HeapEntry = Reverse<(u32, Reverse<Arc<str>>, usize)>;
 
 /// The searchable in-memory view of the stored entries.
 ///
-/// Entries live in a vector with an id index. The Tantivy index is built once
-/// and then updated incrementally, so a watcher batch only pays for the changed
-/// documents instead of rebuilding every document before the next search.
+/// Entries use stable slots with tombstones, so removing an entry does not
+/// renumber the text indexes. Tombstones are compacted when they grow.
 pub struct Snapshot {
-    entries: Vec<EntryMeta>,
-    index: HashMap<Arc<str>, usize>,
-    search: Option<SearchIndex>,
-}
-
-struct SearchIndex {
-    reader: IndexReader,
-    writer: Mutex<IndexWriter>,
-    name: Field,
-    path: Field,
-    item_id: Field,
+    entries: Vec<Option<EntryMeta>>,
+    index: HashMap<Arc<str>, u32>,
+    names: TextIndex,
+    paths: TextIndex,
+    live: usize,
 }
 
 impl Default for Snapshot {
@@ -48,28 +37,34 @@ impl Default for Snapshot {
 impl Snapshot {
     #[must_use]
     pub fn new(entries: Vec<EntryMeta>) -> Self {
-        let index = entries
-            .iter()
-            .enumerate()
-            .map(|(position, entry)| (Arc::clone(&entry.item_id), position))
-            .collect();
-        let search = SearchIndex::build(&entries);
+        let mut snapshot = Self {
+            entries: Vec::with_capacity(entries.len()),
+            index: HashMap::with_capacity(entries.len()),
+            names: TextIndex::new(),
+            paths: TextIndex::new(),
+            live: 0,
+        };
 
-        Self {
-            entries,
-            index,
-            search,
+        for entry in entries {
+            let slot = snapshot.entries.len() as u32;
+            snapshot.names.insert(slot, &entry.name);
+            snapshot.paths.insert(slot, &entry.path_key);
+            snapshot.index.insert(Arc::clone(&entry.item_id), slot);
+            snapshot.entries.push(Some(entry));
+            snapshot.live += 1;
         }
+
+        snapshot
     }
 
     #[must_use]
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.live
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.live == 0
     }
 
     pub fn contains(&self, item_id: &str) -> bool {
@@ -79,90 +74,80 @@ impl Snapshot {
     /// Returns the display path for a file item id, if it is indexed.
     #[must_use]
     pub fn display_for(&self, item_id: &str) -> Option<&str> {
-        let position = *self.index.get(item_id)?;
+        let slot = *self.index.get(item_id)?;
         self.entries
-            .get(position)
+            .get(slot as usize)?
+            .as_ref()
             .map(|entry| entry.display.as_str())
     }
 
     /// Inserts or replaces one entry.
     #[cfg(test)]
     pub fn insert(&mut self, meta: EntryMeta) {
-        if let Some(search) = &self.search {
-            search.apply_inserts(std::slice::from_ref(&meta));
-        }
-
-        self.apply_entry(meta);
+        self.insert_batch(std::slice::from_ref(&meta));
     }
 
-    /// Inserts or replaces a batch of entries with one index commit.
+    /// Inserts or replaces a batch of entries.
     pub fn insert_batch(&mut self, batch: &[EntryMeta]) {
         if batch.is_empty() {
             return;
         }
 
-        if let Some(search) = &self.search {
-            search.apply_inserts(batch);
-        }
-
         for meta in batch {
-            self.apply_entry(meta.clone());
-        }
-    }
+            let _ = self.remove_slot(&meta.item_id);
 
-    fn apply_entry(&mut self, meta: EntryMeta) {
-        if let Some(&position) = self.index.get(&*meta.item_id) {
-            let old_id = Arc::clone(&self.entries[position].item_id);
-            self.entries[position] = meta;
-            self.index.remove(&*old_id);
-            self.index
-                .insert(Arc::clone(&self.entries[position].item_id), position);
-        } else {
-            let position = self.entries.len();
-            self.index.insert(Arc::clone(&meta.item_id), position);
-            self.entries.push(meta);
+            let slot = self.entries.len() as u32;
+            self.names.insert(slot, &meta.name);
+            self.paths.insert(slot, &meta.path_key);
+            self.index.insert(Arc::clone(&meta.item_id), slot);
+            self.entries.push(Some(meta.clone()));
+            self.live += 1;
         }
+
+        self.maybe_compact();
     }
 
     /// Removes one entry by id.
     #[cfg(test)]
     pub fn remove(&mut self, item_id: &str) -> Option<EntryMeta> {
-        if let Some(search) = &self.search {
-            search.apply_remove(item_id);
-        }
-
-        self.remove_entry(item_id)
+        let removed = self.remove_slot(item_id);
+        self.maybe_compact();
+        removed
     }
 
-    /// Removes a batch of entries with one index commit.
+    /// Removes a batch of entries.
     pub fn remove_batch(&mut self, item_ids: &[String]) {
         if item_ids.is_empty() {
             return;
         }
 
-        if let Some(search) = &self.search {
-            search.apply_removes(item_ids);
-        }
-
         for item_id in item_ids {
-            let _ = self.remove_entry(item_id);
+            let _ = self.remove_slot(item_id);
+        }
+
+        self.maybe_compact();
+    }
+
+    fn remove_slot(&mut self, item_id: &str) -> Option<EntryMeta> {
+        let slot = self.index.remove(item_id)?;
+        let entry = self.entries.get_mut(slot as usize)?.take()?;
+        self.names.remove(slot);
+        self.paths.remove(slot);
+        self.live = self.live.saturating_sub(1);
+        Some(entry)
+    }
+
+    fn maybe_compact(&mut self) {
+        let tombstones = self.entries.len().saturating_sub(self.live);
+
+        if tombstones > self.live / 4 + 1024 {
+            let live: Vec<EntryMeta> = self.entries.iter_mut().filter_map(Option::take).collect();
+            *self = Self::new(live);
         }
     }
 
-    fn remove_entry(&mut self, item_id: &str) -> Option<EntryMeta> {
-        let position = self.index.remove(item_id)?;
-        let removed = self.entries.swap_remove(position);
-
-        if position < self.entries.len() {
-            let moved = Arc::clone(&self.entries[position].item_id);
-            self.index.insert(moved, position);
-        }
-
-        Some(removed)
-    }
-
-    /// Searches files and folders. Names are matched by a Tantivy query, then
-    /// ranked by a tier bonus and a bounded, additive frecency boost.
+    /// Searches files and folders. Names and paths are matched by the text
+    /// index, then ranked by a tier bonus and a bounded frecency boost.
     #[must_use]
     #[cfg(test)] // the worker uses the cancellable variant
     pub fn search<S: std::hash::BuildHasher>(
@@ -203,47 +188,47 @@ impl Snapshot {
         }
 
         let needle = term.to_lowercase();
-        let search = self.search.as_ref()?;
-        let query = search.query(&needle)?;
-        let searcher = search.reader.searcher();
-
-        // Broad queries can match most of the index. Collect a generous but
-        // bounded candidate set instead of materializing every match.
         let candidates = limit.saturating_mul(100).max(2_000).min(self.entries.len());
-        let top = searcher
-            .search(&query, &TopDocs::with_limit(candidates).order_by_score())
-            .ok()?;
+        let mut merged: HashMap<u32, u32> = HashMap::new();
+
+        for candidate in self.names.search(&needle, candidates) {
+            merged
+                .entry(candidate.slot)
+                .and_modify(|score| *score = (*score).max(candidate.score))
+                .or_insert(candidate.score);
+        }
+        for candidate in self.paths.search(&needle, candidates) {
+            merged
+                .entry(candidate.slot)
+                .and_modify(|score| *score = (*score).max(candidate.score))
+                .or_insert(candidate.score);
+        }
+
+        if merged.is_empty() {
+            return Some(Vec::new());
+        }
+
         let mut heap: BinaryHeap<HeapEntry> = BinaryHeap::with_capacity(limit + 1);
 
-        for (text_score, address) in top {
+        for (slot, text_score) in merged {
             if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
                 return None;
             }
 
-            let Ok(document) = searcher.doc::<tantivy::TantivyDocument>(address) else {
-                continue;
-            };
-            let Some(id) = document
-                .get_first(search.item_id)
-                .and_then(|value| value.as_str())
-            else {
-                continue;
-            };
-            let Some(&position) = self.index.get(id) else {
+            let Some(entry) = self.entries.get(slot as usize).and_then(Option::as_ref) else {
                 continue;
             };
 
-            let entry = &self.entries[position];
             let stats = usage.get(&*entry.item_id).copied().unwrap_or_default();
             let normalized = frecency::normalized(&stats, now, config);
             let score = match_tier(&entry.name.to_lowercase(), &needle) * 1_000_000
-                + (text_score * 10_000.0).round().min(999_999.0) as u32
+                + text_score.saturating_mul(10_000).min(999_999)
                 + frecency::boost_points(normalized, config);
 
             heap.push(Reverse((
                 score,
                 Reverse(Arc::clone(&entry.item_id)),
-                position,
+                slot as usize,
             )));
             if heap.len() > limit {
                 let _ = heap.pop();
@@ -258,7 +243,12 @@ impl Snapshot {
 
         Some(
             hits.into_iter()
-                .filter_map(|(_, _, position)| self.entries.get(position).map(file_entry))
+                .filter_map(|(_, _, position)| {
+                    self.entries
+                        .get(position)
+                        .and_then(Option::as_ref)
+                        .map(file_entry)
+                })
                 .collect(),
         )
     }
@@ -274,6 +264,7 @@ impl Snapshot {
         let mut used: Vec<(f64, &EntryMeta)> = self
             .entries
             .iter()
+            .flatten()
             .filter_map(|entry| {
                 usage
                     .get(&*entry.item_id)
@@ -304,6 +295,7 @@ impl Snapshot {
         let mut rest: Vec<&EntryMeta> = self
             .entries
             .iter()
+            .flatten()
             .filter(|entry| !seen.contains(&*entry.item_id))
             .collect();
 
@@ -341,145 +333,6 @@ fn used_order(left: &(f64, &EntryMeta), right: &(f64, &EntryMeta)) -> std::cmp::
         .then_with(|| left.1.item_id.cmp(&right.1.item_id))
 }
 
-impl SearchIndex {
-    fn build(entries: &[EntryMeta]) -> Option<Self> {
-        let mut builder = Schema::builder();
-        let item_id = builder.add_text_field("item_id", STRING | STORED);
-        let name = builder.add_text_field("name", TEXT);
-        let path = builder.add_text_field("path", TEXT);
-        let schema = builder.build();
-        let index = Index::create_in_ram(schema);
-        let mut writer = index.writer(15_000_000).ok()?;
-
-        for entry in entries {
-            writer
-                .add_document(doc!(
-                    item_id => entry.item_id.to_string(),
-                    name => entry.name.clone(),
-                    path => entry.path_key.clone(),
-                ))
-                .ok()?;
-        }
-
-        writer.commit().ok()?;
-
-        let reader = index
-            .reader_builder()
-            .reload_policy(ReloadPolicy::Manual)
-            .try_into()
-            .ok()?;
-
-        Some(Self {
-            reader,
-            writer: Mutex::new(writer),
-            name,
-            path,
-            item_id,
-        })
-    }
-
-    fn apply_inserts(&self, batch: &[EntryMeta]) {
-        if batch.is_empty() {
-            return;
-        }
-
-        let item_id_field = self.item_id;
-        let name_field = self.name;
-        let path_field = self.path;
-        let mut writer = self
-            .writer
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-
-        for entry in batch {
-            writer.delete_term(Term::from_field_text(item_id_field, &entry.item_id));
-            let _ = writer.add_document(doc!(
-                item_id_field => entry.item_id.to_string(),
-                name_field => entry.name.clone(),
-                path_field => entry.path_key.clone(),
-            ));
-        }
-
-        let _ = writer.commit();
-        let _ = self.reader.reload();
-    }
-
-    #[cfg(test)]
-    fn apply_remove(&self, item_id: &str) {
-        self.delete_terms(std::iter::once(item_id));
-    }
-
-    fn apply_removes(&self, item_ids: &[String]) {
-        self.delete_terms(item_ids.iter().map(String::as_str));
-    }
-
-    fn delete_terms<'a>(&self, item_ids: impl IntoIterator<Item = &'a str>) {
-        let item_id_field = self.item_id;
-        let mut writer = self
-            .writer
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut any = false;
-
-        for item_id in item_ids {
-            writer.delete_term(Term::from_field_text(item_id_field, item_id));
-            any = true;
-        }
-
-        if any {
-            let _ = writer.commit();
-            let _ = self.reader.reload();
-        }
-    }
-
-    /// Every word must match the name, or every word must match the path.
-    fn query(&self, needle: &str) -> Option<BooleanQuery> {
-        let words = pirsa_core::text::words(needle);
-
-        if words.is_empty() {
-            return None;
-        }
-
-        let name = Self::field_query(self.name, &words);
-        let path = Self::field_query(self.path, &words);
-
-        Some(BooleanQuery::new(vec![
-            (Occur::Should, Box::new(name) as Box<dyn Query>),
-            (Occur::Should, Box::new(path)),
-        ]))
-    }
-
-    fn field_query(field: Field, words: &[&str]) -> BooleanQuery {
-        let clauses: Vec<(Occur, Box<dyn Query>)> = words
-            .iter()
-            .map(|word| {
-                let term = Term::from_field_text(field, word);
-                let alternatives: Vec<(Occur, Box<dyn Query>)> = vec![
-                    (
-                        Occur::Should,
-                        Box::new(TermQuery::new(term.clone(), IndexRecordOption::WithFreqs)),
-                    ),
-                    (
-                        Occur::Should,
-                        Box::new(FuzzyTermQuery::new_prefix(term.clone(), 0, true)),
-                    ),
-                    (
-                        Occur::Should,
-                        Box::new(FuzzyTermQuery::new_prefix(term, 1, true)),
-                    ),
-                ];
-
-                (
-                    Occur::Must,
-                    Box::new(BooleanQuery::new(alternatives)) as Box<dyn Query>,
-                )
-            })
-            .collect();
-
-        BooleanQuery::new(clauses)
-    }
-}
-
 fn file_entry(meta: &EntryMeta) -> FileEntry {
     FileEntry::new(
         PathBuf::from(&meta.display),
@@ -490,7 +343,6 @@ fn file_entry(meta: &EntryMeta) -> FileEntry {
         meta.item_id.to_string(),
     )
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

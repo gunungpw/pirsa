@@ -1,7 +1,7 @@
 //! The launcher's result list.
 //!
 //! App queries rank the Start Menu index; file-mode queries build their rows
-//! from the Tantivy file index, in ranked order. Each row indexes the matching
+//! from the file index, in ranked order. Each row indexes the matching
 //! list.
 
 /// One row of the launcher's result list.

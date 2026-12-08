@@ -1,39 +1,35 @@
-//! Tantivy-backed entry, usage, and metadata storage.
+//! Durable entry, usage, and metadata storage for the file index.
 //!
-//! Everything lives in one Tantivy index. Entry, usage, and metadata records
-//! are documents distinguished by `doc_type`, carrying a bincode payload plus
-//! the indexed key fields used for upserts and removals. The database path is
-//! treated as a base name: `index` maps to the `index.tantivy` directory.
+//! The store is a directory with an entries snapshot, a usage snapshot, a
+//! metadata file, and an append-only journal. Opening the store loads the
+//! snapshots and replays the journal, so the whole index is in memory.
 
 use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result};
+use fs2::FileExt;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use tantivy::collector::DocSetCollector;
-use tantivy::directory::MmapDirectory;
-use tantivy::query::{Query, TermQuery};
-use tantivy::schema::{Field, IndexRecordOption, STORED, STRING, Schema, Value};
-use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument, Term, doc};
 
 use pirsa_rank::frecency::UsageStats;
 use pirsa_rank::ids::{file_item_id as item_id, path_key};
 
 pub const SCHEMA_VERSION: u64 = 2;
-/// Writer memory budget, matching the previous storage layer's cache cap.
-const WRITER_MEMORY_BYTES: usize = 32 * 1024 * 1024;
 
-const ENTRY: &str = "entry";
-const USAGE: &str = "usage";
-const META: &str = "meta";
+const MAGIC: [u8; 4] = *b"PRSA";
+const FORMAT_VERSION: u32 = 1;
+const JOURNAL_COMPACT_BYTES: u64 = 1024 * 1024;
 
 /// One indexed file or directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EntryMeta {
     /// Shared with the snapshot's id index so the path is not stored twice.
-    pub item_id: Arc<str>,
+    pub item_id: std::sync::Arc<str>,
     pub display: String,
     pub name: String,
     pub path_key: String,
@@ -46,7 +42,7 @@ pub struct EntryMeta {
 impl EntryMeta {
     /// Builds file metadata from a path.
     #[must_use]
-    pub fn from_path(path: &Path, metadata: &std::fs::Metadata, now: i64) -> Self {
+    pub fn from_path(path: &Path, metadata: &fs::Metadata, now: i64) -> Self {
         let display = path.to_string_lossy().into_owned();
         let path_key = path_key(path);
         let name = path.file_name().map_or_else(
@@ -60,7 +56,7 @@ impl EntryMeta {
             .map_or(0, |duration| duration.as_secs() as i64);
 
         Self {
-            item_id: Arc::from(item_id(&path_key)),
+            item_id: std::sync::Arc::from(item_id(&path_key)),
             display,
             name,
             path_key,
@@ -72,202 +68,431 @@ impl EntryMeta {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Fields {
-    doc_type: Field,
-    entry_id: Field,
-    usage_id: Field,
-    meta_key: Field,
-    payload: Field,
+#[derive(Serialize, Deserialize)]
+struct EntriesFile {
+    magic: [u8; 4],
+    format: u32,
+    generation: u64,
+    entries: Vec<EntryMeta>,
 }
 
-fn schema() -> (Schema, Fields) {
-    let mut builder = Schema::builder();
-    let doc_type = builder.add_text_field("doc_type", STRING);
-    let entry_id = builder.add_text_field("entry_id", STRING);
-    let usage_id = builder.add_text_field("usage_id", STRING | STORED);
-    let meta_key = builder.add_text_field("meta_key", STRING);
-    let payload = builder.add_bytes_field("payload", STORED);
-    let schema = builder.build();
-
-    (
-        schema,
-        Fields {
-            doc_type,
-            entry_id,
-            usage_id,
-            meta_key,
-            payload,
-        },
-    )
+#[derive(Serialize, Deserialize)]
+struct UsageFile {
+    magic: [u8; 4],
+    format: u32,
+    generation: u64,
+    usage: Vec<(String, UsageStats)>,
 }
 
-/// An open Tantivy index with its single writer.
+#[derive(Serialize, Deserialize)]
+struct MetaFile {
+    magic: [u8; 4],
+    format: u32,
+    generation: u64,
+    meta: HashMap<String, String>,
+}
+
+#[derive(Serialize, Deserialize)]
+enum JournalRecord {
+    Insert(Vec<EntryMeta>),
+    Remove(Vec<String>),
+    Usage(Vec<(String, UsageStats)>),
+    RemoveUsage(Vec<String>),
+    ClearUsage,
+    Meta(String, String),
+}
+
+struct Store {
+    generation: u64,
+    entries: HashMap<String, EntryMeta>,
+    usage: HashMap<String, UsageStats>,
+    meta: HashMap<String, String>,
+    journal: File,
+    journal_len: u64,
+    snapshot_len: u64,
+}
+
+/// An open store with its in-memory state and exclusive writer lock.
 pub struct Database {
-    reader: IndexReader,
-    writer: Mutex<IndexWriter>,
-    fields: Fields,
+    directory: PathBuf,
+    state: Mutex<Store>,
+    _lock: File,
 }
 
 impl std::fmt::Debug for Database {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // The reader and writer have no Debug impls; the fields identify it.
         formatter.debug_struct("Database").finish_non_exhaustive()
     }
 }
 
 impl Database {
-    fn writer(&self) -> Result<MutexGuard<'_, IndexWriter>> {
-        self.writer
+    fn lock(&self) -> Result<MutexGuard<'_, Store>> {
+        self.state
             .lock()
-            .map_err(|_| anyhow::anyhow!("the index writer lock was poisoned"))
+            .map_err(|_| anyhow::anyhow!("the index state lock was poisoned"))
     }
 
-    fn commit(&self, writer: &mut IndexWriter) -> Result<()> {
-        writer.commit()?;
-        // The reader uses a manual reload policy so reads see this commit
-        // immediately instead of after Tantivy's delay.
-        self.reader.reload()?;
-        Ok(())
-    }
+    fn persist_generation(&self, state: &mut Store) -> Result<()> {
+        let next = state.generation + 1;
 
-    fn term(field: Field, value: &str) -> Term {
-        Term::from_field_text(field, value)
-    }
+        let entries: Vec<EntryMeta> = state.entries.values().cloned().collect();
+        let entries_bytes = bincode::serialize(&EntriesFile {
+            magic: MAGIC,
+            format: FORMAT_VERSION,
+            generation: next,
+            entries,
+        })?;
 
-    fn type_query(&self, kind: &str) -> Box<dyn Query> {
-        Box::new(TermQuery::new(
-            Self::term(self.fields.doc_type, kind),
-            IndexRecordOption::Basic,
-        ))
-    }
+        let usage: Vec<(String, UsageStats)> = state
+            .usage
+            .iter()
+            .map(|(key, stats)| (key.clone(), *stats))
+            .collect();
+        let usage_bytes = bincode::serialize(&UsageFile {
+            magic: MAGIC,
+            format: FORMAT_VERSION,
+            generation: next,
+            usage,
+        })?;
 
-    fn documents(&self, query: Box<dyn Query>) -> Result<Vec<TantivyDocument>> {
-        let searcher = self.reader.searcher();
-        let addresses = searcher.search(&query, &DocSetCollector)?;
-        let mut documents = Vec::with_capacity(addresses.len());
+        let entries_path = self.directory.join(format!("entries-{next}.bin"));
+        let usage_path = self.directory.join(format!("usage-{next}.bin"));
+        write_atomic(&entries_path, &entries_bytes)?;
+        write_atomic(&usage_path, &usage_bytes)?;
 
-        for address in addresses {
-            documents.push(searcher.doc(address)?);
+        let journal_path = self.directory.join(format!("journal-{next}.bin"));
+        let journal = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .append(true)
+            .open(&journal_path)?;
+
+        let meta_bytes = bincode::serialize(&MetaFile {
+            magic: MAGIC,
+            format: FORMAT_VERSION,
+            generation: next,
+            meta: state.meta.clone(),
+        })?;
+        write_atomic(&self.directory.join("meta.bin"), &meta_bytes)?;
+
+        let old = state.generation;
+        state.generation = next;
+        state.journal = journal;
+        state.journal_len = 0;
+        state.snapshot_len = fs::metadata(&entries_path).map_or(0, |metadata| metadata.len());
+
+        if old != 0 {
+            let _ = fs::remove_file(self.directory.join(format!("entries-{old}.bin")));
+            let _ = fs::remove_file(self.directory.join(format!("usage-{old}.bin")));
+            let _ = fs::remove_file(self.directory.join(format!("journal-{old}.bin")));
         }
 
-        Ok(documents)
-    }
-
-    fn payload<'a>(&self, document: &'a TantivyDocument) -> Option<&'a [u8]> {
-        document
-            .get_first(self.fields.payload)
-            .and_then(|value| value.as_bytes())
-    }
-
-    fn add_meta(&self, writer: &IndexWriter, key: &str, value: &str) -> Result<()> {
-        writer.delete_term(Self::term(self.fields.meta_key, key));
-        writer.add_document(doc!(
-            self.fields.doc_type => META,
-            self.fields.meta_key => key.to_owned(),
-            self.fields.payload => value.as_bytes().to_vec(),
-        ))?;
         Ok(())
+    }
+
+    fn maybe_compact(&self, state: &mut Store) -> Result<()> {
+        let threshold = JOURNAL_COMPACT_BYTES.max(state.snapshot_len / 10);
+
+        if state.journal_len > threshold {
+            self.persist_generation(state)?;
+        }
+
+        Ok(())
+    }
+
+    fn cleanup_stale(&self, state: &Store) {
+        let keep = [
+            format!("entries-{}.bin", state.generation),
+            format!("usage-{}.bin", state.generation),
+            format!("journal-{}.bin", state.generation),
+        ];
+        let Ok(entries) = fs::read_dir(&self.directory) else {
+            return;
+        };
+
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let managed = name.starts_with("entries-")
+                || name.starts_with("usage-")
+                || name.starts_with("journal-");
+
+            if managed && !keep.contains(&name) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
     }
 }
 
-/// Opens or creates the Tantivy index derived from `path`.
-pub fn open(path: &Path) -> Result<Database> {
-    let directory = path.with_extension("tantivy");
-    std::fs::create_dir_all(&directory).context("creating the index directory")?;
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let temporary = path.with_extension("tmp");
+    {
+        let mut file = File::create(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    fs::rename(&temporary, path)?;
+    Ok(())
+}
 
-    let (schema, fields) = schema();
-    let mmap = MmapDirectory::open(&directory).context("opening the index directory")?;
-    let index = Index::open_or_create(mmap, schema).context("opening the Tantivy index")?;
-    let writer = index
-        .writer(WRITER_MEMORY_BYTES)
-        .context("creating the index writer")?;
-    let reader = index
-        .reader_builder()
-        .reload_policy(ReloadPolicy::Manual)
-        .try_into()
-        .context("creating the index reader")?;
+fn read_bincode<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bincode::deserialize(&bytes)?)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
 
-    Ok(Database {
-        reader,
-        writer: Mutex::new(writer),
-        fields,
+fn checksum(bytes: &[u8]) -> u32 {
+    let mut hash = 0x811c_9dc5_u32;
+
+    for byte in bytes {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+
+    hash
+}
+
+fn append(state: &mut Store, record: &JournalRecord) -> Result<()> {
+    let payload = bincode::serialize(record)?;
+    let mut frame = Vec::with_capacity(8 + payload.len());
+    frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    frame.extend_from_slice(&checksum(&payload).to_le_bytes());
+    frame.extend_from_slice(&payload);
+
+    state.journal.write_all(&frame)?;
+    state.journal.flush()?;
+    state.journal.sync_data()?;
+    state.journal_len += frame.len() as u64;
+
+    Ok(())
+}
+
+fn replay(path: &Path, store: &mut Store) -> Result<u64> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error.into()),
+    };
+
+    let mut position = 0;
+
+    while position + 8 <= bytes.len() {
+        let len = u32::from_le_bytes(bytes[position..position + 4].try_into().unwrap()) as usize;
+        let crc = u32::from_le_bytes(bytes[position + 4..position + 8].try_into().unwrap());
+        let start = position + 8;
+        let end = start + len;
+
+        if end > bytes.len() {
+            break;
+        }
+
+        let payload = &bytes[start..end];
+        if checksum(payload) != crc {
+            break;
+        }
+
+        let Ok(record) = bincode::deserialize::<JournalRecord>(payload) else {
+            break;
+        };
+
+        apply(store, record);
+        position = end;
+    }
+
+    Ok(position as u64)
+}
+
+fn apply(store: &mut Store, record: JournalRecord) {
+    match record {
+        JournalRecord::Insert(entries) => {
+            for entry in entries {
+                store.entries.insert(entry.item_id.to_string(), entry);
+            }
+        }
+        JournalRecord::Remove(ids) => {
+            for id in ids {
+                store.entries.remove(&id);
+            }
+        }
+        JournalRecord::Usage(rows) => {
+            for (key, stats) in rows {
+                store.usage.insert(key, stats);
+            }
+        }
+        JournalRecord::RemoveUsage(ids) => {
+            for id in ids {
+                store.usage.remove(&id);
+            }
+        }
+        JournalRecord::ClearUsage => store.usage.clear(),
+        JournalRecord::Meta(key, value) => {
+            store.meta.insert(key, value);
+        }
+    }
+}
+
+fn fresh_store(directory: &Path) -> Result<Store> {
+    let journal_path = directory.join("journal-0.bin");
+    let journal = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(&journal_path)?;
+
+    Ok(Store {
+        generation: 0,
+        entries: HashMap::new(),
+        usage: HashMap::new(),
+        meta: HashMap::from([
+            ("schema_version".to_owned(), SCHEMA_VERSION.to_string()),
+            ("index_complete".to_owned(), "0".to_owned()),
+        ]),
+        journal,
+        journal_len: 0,
+        snapshot_len: 0,
     })
+}
+
+fn load_state(directory: &Path) -> Result<Store> {
+    let Some(meta_file) = read_bincode::<MetaFile>(&directory.join("meta.bin"))? else {
+        return fresh_store(directory);
+    };
+
+    if meta_file.magic != MAGIC || meta_file.format != FORMAT_VERSION {
+        anyhow::bail!("unsupported index format");
+    }
+
+    let generation = meta_file.generation;
+    let entries =
+        read_bincode::<EntriesFile>(&directory.join(format!("entries-{generation}.bin")))?
+            .filter(|file| file.magic == MAGIC && file.format == FORMAT_VERSION)
+            .map_or_else(Vec::new, |file| file.entries);
+    let usage = read_bincode::<UsageFile>(&directory.join(format!("usage-{generation}.bin")))?
+        .filter(|file| file.magic == MAGIC && file.format == FORMAT_VERSION)
+        .map_or_else(Vec::new, |file| file.usage);
+
+    let journal_path = directory.join(format!("journal-{generation}.bin"));
+    let journal = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(&journal_path)?;
+    let snapshot_len = fs::metadata(directory.join(format!("entries-{generation}.bin")))
+        .map_or(0, |metadata| metadata.len());
+
+    let actual = journal.metadata().map_or(0, |metadata| metadata.len());
+    let mut store = Store {
+        generation,
+        entries: entries
+            .into_iter()
+            .map(|entry| (entry.item_id.to_string(), entry))
+            .collect(),
+        usage: usage.into_iter().collect(),
+        meta: meta_file.meta,
+        journal,
+        journal_len: 0,
+        snapshot_len,
+    };
+
+    let valid = replay(&journal_path, &mut store)?;
+
+    if valid < actual {
+        // Ignore a torn tail left by a crash.
+        store.journal.set_len(valid)?;
+    }
+    store.journal_len = valid;
+
+    Ok(store)
+}
+
+/// Opens or creates the store derived from `path`.
+pub fn open(path: &Path) -> Result<Database> {
+    let directory = path.with_extension("store");
+    fs::create_dir_all(&directory).context("creating the index directory")?;
+
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join("LOCK"))
+        .context("opening the index lock")?;
+    lock.try_lock_exclusive()
+        .map_err(|_| anyhow::anyhow!("the file index is already open"))?;
+
+    let state = load_state(&directory)?;
+    let db = Database {
+        directory,
+        state: Mutex::new(state),
+        _lock: lock,
+    };
+
+    {
+        let mut state = db.lock()?;
+
+        if state.generation == 0 {
+            db.persist_generation(&mut state)?;
+        } else {
+            db.cleanup_stale(&state);
+        }
+    }
+
+    Ok(db)
 }
 
 /// Initializes the schema version and clears entries if it changed.
 pub fn ensure_schema(db: &Database) -> Result<()> {
-    let current = get_meta(db, "schema_version")?.and_then(|value| value.parse::<u64>().ok());
+    let mut state = db.lock()?;
+    let current = state
+        .meta
+        .get("schema_version")
+        .and_then(|value| value.parse::<u64>().ok());
 
     if current == Some(SCHEMA_VERSION) {
         return Ok(());
     }
 
-    let mut writer = db.writer()?;
     // Entry records are derived data; drop and rebuild them. Usage survives a
     // schema bump because UsageStats has its own versioned encoding.
-    writer.delete_query(db.type_query(ENTRY))?;
-    db.add_meta(&writer, "schema_version", &SCHEMA_VERSION.to_string())?;
-    db.add_meta(&writer, "index_complete", "0")?;
-    db.commit(&mut writer)?;
+    state.entries.clear();
+    state
+        .meta
+        .insert("schema_version".to_owned(), SCHEMA_VERSION.to_string());
+    state
+        .meta
+        .insert("index_complete".to_owned(), "0".to_owned());
+    db.persist_generation(&mut state)?;
 
     Ok(())
 }
 
 pub fn get_meta(db: &Database, key: &str) -> Result<Option<String>> {
-    let query = TermQuery::new(
-        Database::term(db.fields.meta_key, key),
-        IndexRecordOption::Basic,
-    );
-    let documents = db.documents(Box::new(query))?;
-
-    Ok(documents
-        .first()
-        .and_then(|document| db.payload(document))
-        .map(|bytes| String::from_utf8_lossy(bytes).into_owned()))
+    Ok(db.lock()?.meta.get(key).cloned())
 }
 
 #[cfg(test)] // used by the test helpers below
 pub fn set_meta(db: &Database, key: &str, value: &str) -> Result<()> {
-    let mut writer = db.writer()?;
-    db.add_meta(&writer, key, value)?;
-    db.commit(&mut writer)?;
+    let mut state = db.lock()?;
+    state.meta.insert(key.to_owned(), value.to_owned());
+    append(
+        &mut state,
+        &JournalRecord::Meta(key.to_owned(), value.to_owned()),
+    )?;
+    db.maybe_compact(&mut state)?;
     Ok(())
 }
 
 /// Loads every file entry.
 pub fn load_entries(db: &Database) -> Result<Vec<EntryMeta>> {
-    let documents = db.documents(db.type_query(ENTRY))?;
-    let mut entries = Vec::with_capacity(documents.len());
-
-    for document in documents {
-        if let Some(bytes) = db.payload(&document) {
-            entries.push(bincode::deserialize(bytes)?);
-        }
-    }
-
+    let state = db.lock()?;
+    let mut entries: Vec<EntryMeta> = state.entries.values().cloned().collect();
+    entries.sort_by(|left, right| left.item_id.cmp(&right.item_id));
     Ok(entries)
 }
 
 pub fn load_usage(db: &Database) -> Result<HashMap<String, UsageStats>> {
-    let documents = db.documents(db.type_query(USAGE))?;
-    let mut usage = HashMap::with_capacity(documents.len());
-
-    for document in documents {
-        let Some(bytes) = db.payload(&document) else {
-            continue;
-        };
-        let Some(key) = document
-            .get_first(db.fields.usage_id)
-            .and_then(|value| value.as_str())
-        else {
-            continue;
-        };
-
-        usage.insert(key.to_owned(), bincode::deserialize(bytes)?);
-    }
-
-    Ok(usage)
+    Ok(db.lock()?.usage.clone())
 }
 
 /// Writes a batch of usage rows in one commit.
@@ -276,25 +501,24 @@ pub fn store_usage(db: &Database, rows: &[(String, UsageStats)]) -> Result<()> {
         return Ok(());
     }
 
-    let mut writer = db.writer()?;
+    let mut state = db.lock()?;
 
     for (item_id, stats) in rows {
-        writer.delete_term(Database::term(db.fields.usage_id, item_id));
-        writer.add_document(doc!(
-            db.fields.doc_type => USAGE,
-            db.fields.usage_id => item_id.clone(),
-            db.fields.payload => bincode::serialize(stats)?,
-        ))?;
+        state.usage.insert(item_id.clone(), *stats);
     }
 
-    db.commit(&mut writer)
+    append(&mut state, &JournalRecord::Usage(rows.to_vec()))?;
+    db.maybe_compact(&mut state)?;
+    Ok(())
 }
 
 /// Removes every usage row in one commit.
 pub fn clear_usage(db: &Database) -> Result<()> {
-    let mut writer = db.writer()?;
-    writer.delete_query(db.type_query(USAGE))?;
-    db.commit(&mut writer)
+    let mut state = db.lock()?;
+    state.usage.clear();
+    append(&mut state, &JournalRecord::ClearUsage)?;
+    db.maybe_compact(&mut state)?;
+    Ok(())
 }
 
 /// Removes usage rows in one commit.
@@ -303,55 +527,55 @@ pub fn remove_usage(db: &Database, item_ids: &[String]) -> Result<()> {
         return Ok(());
     }
 
-    let mut writer = db.writer()?;
+    let mut state = db.lock()?;
 
     for item_id in item_ids {
-        writer.delete_term(Database::term(db.fields.usage_id, item_id));
+        state.usage.remove(item_id);
     }
 
-    db.commit(&mut writer)
+    append(&mut state, &JournalRecord::RemoveUsage(item_ids.to_vec()))?;
+    db.maybe_compact(&mut state)?;
+    Ok(())
 }
 
-/// Removes several paths and all their descendants in one scan and commit.
+/// Removes several paths and all their descendants.
 pub fn remove_paths(db: &Database, roots: &[String]) -> Result<Vec<String>> {
     if roots.is_empty() {
         return Ok(Vec::new());
     }
 
+    let mut state = db.lock()?;
     let prefixes: Vec<String> = roots.iter().map(|root| format!("{root}\\")).collect();
-    let documents = db.documents(db.type_query(ENTRY))?;
-    let mut removed = Vec::new();
-    let mut writer = db.writer()?;
+    let removed: Vec<String> = state
+        .entries
+        .keys()
+        .filter(|id| roots.contains(*id) || prefixes.iter().any(|prefix| id.starts_with(prefix)))
+        .cloned()
+        .collect();
 
-    for document in documents {
-        let Some(bytes) = db.payload(&document) else {
-            continue;
-        };
-        let entry: EntryMeta = bincode::deserialize(bytes)?;
-        let id = entry.item_id.to_string();
-
-        let matched = roots.contains(&id) || prefixes.iter().any(|prefix| id.starts_with(prefix));
-
-        if matched {
-            writer.delete_term(Database::term(db.fields.entry_id, &id));
-            removed.push(id);
-        }
+    if removed.is_empty() {
+        return Ok(removed);
     }
 
-    db.commit(&mut writer)?;
+    for id in &removed {
+        state.entries.remove(id);
+    }
+
+    append(&mut state, &JournalRecord::Remove(removed.clone()))?;
+    db.maybe_compact(&mut state)?;
 
     Ok(removed)
 }
 
-/// Removes a path and all descendants in one commit.
+/// Removes a path and all descendants.
 pub fn remove_path(db: &Database, root: &str) -> Result<Vec<String>> {
     remove_paths(db, &[root.to_owned()])
 }
 
-/// Atomically replaces the whole index and its metadata.
+/// Atomically replaces the whole entry index and its metadata.
 ///
 /// Usage rows are untouched so launches survive a rebuild for paths that still
-/// exist. Nothing is visible to readers until the commit.
+/// exist.
 pub fn replace_entries(
     db: &Database,
     entries: &[EntryMeta],
@@ -359,29 +583,30 @@ pub fn replace_entries(
     fingerprint: &str,
     now: i64,
 ) -> Result<()> {
-    let mut writer = db.writer()?;
-    writer.delete_query(db.type_query(ENTRY))?;
-
-    for entry in entries {
-        writer.add_document(doc!(
-            db.fields.doc_type => ENTRY,
-            db.fields.entry_id => entry.item_id.to_string(),
-            db.fields.payload => bincode::serialize(entry)?,
-        ))?;
-    }
-
-    db.add_meta(&writer, "index_complete", "1")?;
-    db.add_meta(&writer, "fingerprint", fingerprint)?;
-    db.add_meta(&writer, "last_full_scan", &now.to_string())?;
+    let mut state = db.lock()?;
+    state.entries = entries
+        .iter()
+        .map(|entry| (entry.item_id.to_string(), entry.clone()))
+        .collect();
+    state
+        .meta
+        .insert("index_complete".to_owned(), "1".to_owned());
+    state
+        .meta
+        .insert("fingerprint".to_owned(), fingerprint.to_owned());
+    state
+        .meta
+        .insert("last_full_scan".to_owned(), now.to_string());
 
     let mut stored_roots = String::new();
     for root in roots {
         stored_roots.push_str(&root.to_string_lossy());
         stored_roots.push('\n');
     }
-    db.add_meta(&writer, "roots", &stored_roots)?;
+    state.meta.insert("roots".to_owned(), stored_roots);
 
-    db.commit(&mut writer)
+    db.persist_generation(&mut state)?;
+    Ok(())
 }
 
 /// Inserts entries in one commit.
@@ -390,21 +615,20 @@ pub fn insert_entries(db: &Database, entries: &[EntryMeta]) -> Result<()> {
         return Ok(());
     }
 
-    let mut writer = db.writer()?;
+    let mut state = db.lock()?;
 
     for entry in entries {
-        writer.delete_term(Database::term(db.fields.entry_id, &entry.item_id));
-        writer.add_document(doc!(
-            db.fields.doc_type => ENTRY,
-            db.fields.entry_id => entry.item_id.to_string(),
-            db.fields.payload => bincode::serialize(entry)?,
-        ))?;
+        state
+            .entries
+            .insert(entry.item_id.to_string(), entry.clone());
     }
 
-    db.commit(&mut writer)
+    append(&mut state, &JournalRecord::Insert(entries.to_vec()))?;
+    db.maybe_compact(&mut state)?;
+    Ok(())
 }
 
-/// Reads roots stored in the metadata documents, if present.
+/// Reads roots stored in the metadata, if present.
 #[cfg(test)]
 pub fn load_roots(db: &Database) -> Result<Vec<PathBuf>> {
     let Some(bytes) = get_meta(db, "roots")? else {
@@ -482,6 +706,36 @@ mod tests {
             Some("fingerprint-2")
         );
         assert_eq!(load_roots(&db).unwrap(), vec![root]);
+    }
+
+    #[test]
+    fn reopening_reads_snapshot_and_journal() {
+        let directory = tempfile::tempdir().unwrap();
+        let base = directory.path().join("index");
+        let stats = UsageStats {
+            launch_count: 7,
+            first_seen: 1,
+            last_used: 2,
+        };
+
+        {
+            let db = open(&base).unwrap();
+            ensure_schema(&db).unwrap();
+            insert_entries(&db, &[entry("report.txt")]).unwrap();
+            store_usage(&db, &[("file:c:\\work\\report.txt".to_owned(), stats)]).unwrap();
+        }
+
+        let db = open(&base).unwrap();
+        let entries = load_entries(&db).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "report.txt");
+        assert_eq!(
+            load_usage(&db)
+                .unwrap()
+                .get("file:c:\\work\\report.txt")
+                .copied(),
+            Some(stats)
+        );
     }
 
     #[test]

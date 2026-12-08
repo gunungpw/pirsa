@@ -9,10 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Replaced `nucleo-matcher` and `redb` with Tantivy for app search and the
-  durable file index. Both searches now run against cached in-memory Tantivy
-  indexes, and the durable store lives at `index.tantivy`. File contents are
-  not indexed.
+- Replaced `nucleo-matcher`, `redb`, and Tantivy with a custom in-memory
+  index and store. The new `pirsa-search` crate handles tokenization,
+  exact/prefix/fuzzy matching, and multi-word queries; `pirsa-store` persists
+  entries, usage, and metadata as a compact snapshot plus an append-only
+  journal at `index.store`. File contents are not indexed.
 - The calculator card no longer shows the "Calculator" / "Type an
   expression" header, and incomplete or invalid formulas no longer surface a
   red calculation error while typing.
@@ -23,11 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   serde feature was dropped. Datetime support and its `jiff` dependency were
   removed as well, along with the remaining datetime VM, typechecker, and FFI
   plumbing.
-- Disabled unused Tantivy features (stemming and stopwords) and
-  Windows-irrelevant fontdb features, while keeping `lz4-compression` so existing
-  indexes stay readable. Removed the unused `CalcResult::detail` field and
-  replaced `heck`, `strsim`, `num-format`, and `strfmt` in the vendor with small
-  local helpers, keeping Numbat's interpolation output unchanged.
+- Disabled Windows-irrelevant fontdb features, removed the unused
+  `CalcResult::detail` field, and replaced `heck`, `strsim`, `num-format`, and
+  `strfmt` in the vendor with small local helpers, keeping Numbat's
+  interpolation output unchanged.
 
 ### Performance
 

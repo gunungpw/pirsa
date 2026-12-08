@@ -38,8 +38,8 @@ flowchart LR
     Launcher --> Views["GPUI launcher / settings views"]
 
     Launcher --> Calc["pirsa-calc<br/>Numbat"]
-    Launcher --> Index["pirsa-index<br/>Tantivy snapshot"]
-    Index --> Store["pirsa-store<br/>Tantivy entries + usage"]
+    Launcher --> Index["pirsa-index<br/>in-memory snapshot"]
+    Index --> Store["pirsa-store<br/>snapshot + journal"]
     Index --> Fs["pirsa-fs<br/>walker + watcher"]
 
     Launcher --> Platform
@@ -59,10 +59,11 @@ changes stay fast to compile.
 | `pirsa-activation` | Global hotkeys, single instance, tray icon, and the process-wide request queue. |
 | `pirsa-config` | Single `settings.toml` reader/writer, settings and key-binding types, file-search scope, window placement, and shared utilities. No Windows or GUI deps. |
 | `pirsa-rank` | Frecency scoring, match-strength tiers, and stable app/file usage ids. Depends on `pirsa-config`. |
-| `pirsa-core` | Platform-independent app models and Tantivy app search. Depends on `pirsa-config` and `pirsa-rank`. |
-| `pirsa-store` | Tantivy entry/usage/meta documents, schema migrations, and batch writes. Depends on `pirsa-rank`. |
+| `pirsa-core` | Platform-independent app models and in-memory app search. Depends on `pirsa-config`, `pirsa-rank`, and `pirsa-search`. |
+| `pirsa-search` | Dependency-free in-memory text index, tokenizer, and fuzzy matching. |
+| `pirsa-store` | Entry/usage snapshots and journal, schema migrations, and batch writes. Depends on `pirsa-rank`. |
 | `pirsa-fs` | Filesystem scan policy, exclusion rules, and watcher setup. Depends on `pirsa-config` and `pirsa-store`. |
-| `pirsa-index` | In-memory Tantivy snapshot and async index handle over `pirsa-store` and `pirsa-fs`. |
+| `pirsa-index` | In-memory file snapshot and async index handle over `pirsa-store`, `pirsa-search`, and `pirsa-fs`. |
 | `pirsa-platform` | Windows integration: app discovery (Start Menu and `shell:AppsFolder`), drives, folder picker, fonts, scan worker, focus, and window placement. |
 | `pirsa-calc` | Calculator wrapper over a trimmed, vendored Numbat in `vendor/numbat`. |
 
@@ -120,7 +121,7 @@ flowchart TD
    worker, and opens the window before the Start Menu scan finishes.
 6. Background work proceeds independently:
    - the shell worker scans both Start Menu roots and `shell:AppsFolder`;
-   - the index worker loads the Tantivy snapshot or starts a full scan;
+   - the index worker loads the file snapshot or starts a full scan;
    - the icon worker extracts missing application icons;
    - the tray icon and global hotkey become available.
 
@@ -147,7 +148,7 @@ help files, release notes, and website shortcuts are filtered out by whole-word
 matching. Each remaining `AppEntry` stores its display name, detail text, launch
 target, and precomputed normalized search text.
 
-App ranking uses an in-memory Tantivy index over app names. Every query word
+App ranking uses an in-memory text index over app names. Every query word
 must match an exact token, a prefix, or a one-edit prefix; `pirsa-core`
 combines the text score with the match tier and frecency and returns the best
 rows.
@@ -161,8 +162,8 @@ A query is app search unless it starts with the configured file trigger
 opens a most-used/most-recent list; text after it searches files and folders.
 
 File search does not query the durable index for every keystroke. At startup
-the entries are loaded into an in-memory snapshot with a matching Tantivy
-index, and searches run against that snapshot on a blocking worker. This keeps
+the entries are loaded into an in-memory snapshot with a matching in-memory
+text index, and searches run against that snapshot on a blocking worker. This keeps
 the UI independent of disk latency and writer locks.
 
 ### Match quality and frecency
@@ -177,7 +178,7 @@ Match tiers are one million ranking points apart:
 | 2 | Name contains the query |
 | 1 | Path contains the query |
 
-Within a tier, the best Tantivy text score wins, then frecency adds a bounded boost.
+Within a tier, the best text score wins, then frecency adds a bounded boost.
 An exact match always outranks a weaker match, even if the weaker item has a
 large launch history.
 
@@ -185,39 +186,39 @@ large launch history.
 
 ### Storage
 
-The durable index is a Tantivy index at `%LOCALAPPDATA%\Pirsa\index.tantivy`
-(the configured base name `index` is resolved by `pirsa_store::open`). Each
-document carries a `doc_type` of `entry`, `usage`, or `meta` plus a bincode
-payload:
+The durable store is a directory at `%LOCALAPPDATA%\Pirsa\index.store`
+(the configured base name `index` is resolved by `pirsa_store::open`):
 
-- `entries`: key `file:<normalized path>`, value bincode `EntryMeta`.
-- `usage`: key `app:<search key>` or `file:<normalized path>`, value bincode
-  `UsageStats`.
-- `meta`: schema version, scope fingerprint, completion flag, stored roots, and
-  last full scan time.
+- `meta.bin`: magic, format version, generation, schema version, scope
+  fingerprint, completion flag, roots, and last full scan time.
+- `entries-<generation>.bin`: bincode `EntryMeta` records with a header.
+- `usage-<generation>.bin`: bincode `UsageStats` records.
+- `journal-<generation>.bin`: length- and checksum-prefixed incremental records.
+- `LOCK`: exclusive writer lock.
+
+Snapshots are written to a temporary file, synced, and renamed, then `meta.bin`
+is replaced atomically. The journal records inserts, removals, usage updates,
+and metadata changes; replay ignores a torn tail, and compaction writes a new
+generation when the journal exceeds 1 MiB or a tenth of the snapshot.
 
 `EntryMeta` stores the display path, name, normalized path key, directory flag,
 mtime, size, indexed timestamp, and an `Arc<str>` item id. Paths are keyed in
 lower case with backslash separators, so a case-only rename cannot create a
 duplicate. The original spelling is retained for display.
 
-The writer uses a 15 MiB memory budget, close to the previous 32 MiB page
-cache cap; Tantivy's default budget was too large for a launcher and competed
-with the in-memory snapshot.
-
 ### In-memory snapshot
 
 `pirsa-index::search::Snapshot` stores:
 
-- `Vec<EntryMeta>` in index order;
-- a `HashMap<Arc<str>, usize>` that maps item ids to positions;
-- an in-memory Tantivy index over names and path keys, updated incrementally.
+- `Vec<Option<EntryMeta>>` with stable slots and tombstones;
+- a `HashMap<Arc<str>, u32>` that maps item ids to slots;
+- two `pirsa-search::TextIndex` values, one for names and one for path keys.
 
-The item id is shared between the entry and the map instead of copied. Watcher
-batches add and delete documents in one commit and then reload the reader, so a
-mutation does not rebuild the whole index. Deletions are resolved in one store
-scan per batch, and empty queries select the top rows with a bounded heap
-instead of sorting every entry. Clears replace the snapshot, releasing the old
+The item id is shared between the entry and the map instead of copied. Inserts
+and removals update the text indexes in place; removed slots are tombstoned and
+compacted when they exceed a quarter of the live entries. Batched store writes
+and snapshot updates are independent of the search path, so a watcher batch
+does not rebuild the index. Clears replace the snapshot, releasing the old
 capacity, and the index worker is the only writer.
 
 Memory therefore scales linearly with the number of indexed entries. This is a
@@ -273,7 +274,7 @@ otherwise generate endless events.
 ### File ranking details
 
 The file snapshot uses the same tier model as app search. A name match uses
-Tantivy; a path-only match enters at tier 1. Usage is looked up by item id and
+the text index; a path-only match enters at tier 1. Usage is looked up by item id and
 converted to a ranking boost. Empty queries are ordered by raw frecency first,
 then by modification time.
 
@@ -376,7 +377,7 @@ Pirsa stores its state under `%LOCALAPPDATA%\Pirsa`:
 | File | Contents |
 | --- | --- |
 | `settings.toml` | All user-editable settings: fonts, theme, keybindings, file-search scope, frecency tunables, and window placement |
-| `index.tantivy` | Durable Tantivy file entries, usage rows, and index metadata |
+| `index.store` | Durable entries, usage, metadata, and journal for the file index |
 | `icons` | Cached application icons |
 | `launcher.log` | Startup, index, and error diagnostics |
 
@@ -476,21 +477,23 @@ crates/
       model.rs         AppEntry, FileEntry, LaunchTarget, ScanResult, Icon, HotkeyStatus
       folders.rs       file-search trigger parsing and path labels
       results.rs       result row model
-      search.rs        Tantivy app search with the shared rank crate
-      text.rs          shared query tokenizer matching Tantivy's default
+      search.rs        in-memory app search with the shared rank crate
+      text.rs          re-exported query tokenizer
   calc/                calculator wrapper over the vendored Numbat
     src/lib.rs         Calculator, CalcResult, CalcKind, native Numbat output
-  store/               durable Tantivy entry and usage storage
+  search/              dependency-free in-memory text index
+    src/lib.rs         tokenizer, inverted index, exact/prefix/fuzzy matching
+  store/               durable snapshot + journal storage
     src/
-      lib.rs           Tantivy documents, EntryMeta/UsageStats, migrations
+      lib.rs           snapshots, journal, EntryMeta/UsageStats, migrations
   fs/                  filesystem scan policy and watching
     src/
       lib.rs           public scan and watch re-exports
       walker.rs        ignore-based scan, system/exclusion filters
       watcher.rs       notify setup and event filtering
-  index/               Tantivy file index over pirsa-store and pirsa-fs
+  index/               file index over pirsa-store, pirsa-search, and pirsa-fs
     src/
-      search.rs        in-memory Tantivy snapshot, tiers, empty-query list
+      search.rs        in-memory snapshot, tiers, empty-query list
       service.rs       writer thread, debounce, usage, async handle
   activation/          global activation and request queue
     src/
@@ -541,15 +544,16 @@ build.rs                    embeds icon and version metadata
 
 ## Design decisions and tradeoffs
 
-- **Tantivy instead of SQLite FTS.** The durable index is a Tantivy store, and
-  queries run against cached in-memory Tantivy indexes so they never wait for a
-  disk read or a writer lock. Tantivy avoids a C dependency.
+- **Custom in-memory index + snapshot store.** The launcher already keeps every
+  entry in memory, so a small inverted index handles exact, prefix, and fuzzy
+  matches without a search-engine dependency. The durable store is a compact
+  snapshot plus an append-only journal, which removes Tantivy and its feature
+  compatibility surface.
 - **Frecency inside tiers.** Tiers are far enough apart that an exact match
   always wins, while usage still breaks ties among similar matches.
 - **Trimmed vendored Numbat.** Numbat is large; vendoring a reduced copy keeps
   `pirsa-core` and normal search iteration fast while preserving the supported
-  calculator semantics. Unused Tantivy analyzers/compressors and Windows-only
-  fontconfig features are disabled as well.
+  calculator semantics. Windows-only fontconfig features are disabled as well.
 - **Lazy local fonts.** A font directory can contain gigabytes of files. Keeping
   only paths and family names avoids a multi-gigabyte startup cost.
 - **One binary, no CLI executable.** Maintenance commands live in `pirsa.exe`
