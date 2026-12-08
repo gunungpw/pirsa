@@ -909,13 +909,6 @@ impl LauncherView {
     }
     fn footer(&self, mode: LauncherMode, cx: &mut Context<'_, Self>) -> AnyElement {
         let palette = Self::palette(cx);
-        let settings = &self.launcher.settings;
-        let calc_shortcut = settings
-            .binding(BindingAction::Calculator)
-            .map(KeyChord::label);
-        let file_shortcut = settings
-            .binding(BindingAction::FileSearch)
-            .map(KeyChord::label);
 
         let mut actions = div().flex().items_center().gap_3();
 
@@ -926,7 +919,7 @@ impl LauncherView {
                         "footer-primary",
                         "Open",
                         palette.foreground,
-                        Some("Enter".to_owned()),
+                        Some("↩".to_owned()),
                         palette,
                         AppAction::ActivateSelected,
                         cx,
@@ -935,7 +928,7 @@ impl LauncherView {
                         "footer-reveal",
                         "Reveal",
                         palette.muted,
-                        Some("Ctrl+Enter".to_owned()),
+                        Some("Ctrl+↩".to_owned()),
                         palette,
                         AppAction::RevealSelected,
                         cx,
@@ -946,50 +939,22 @@ impl LauncherView {
                     "footer-primary",
                     "Copy Answer",
                     palette.foreground,
-                    Some("Enter".to_owned()),
+                    Some("↩".to_owned()),
                     palette,
                     AppAction::CopyCalc,
                     cx,
                 ));
             }
             LauncherMode::Search => {
-                actions = actions
-                    .child(footer_hint(
-                        "footer-primary",
-                        "Open",
-                        palette.foreground,
-                        Some("Enter".to_owned()),
-                        palette,
-                        AppAction::ActivateSelected,
-                        cx,
-                    ))
-                    .child(footer_hint(
-                        "footer-hide",
-                        "Hide",
-                        palette.muted,
-                        Some("Esc".to_owned()),
-                        palette,
-                        AppAction::Hide,
-                        cx,
-                    ))
-                    .child(footer_hint(
-                        "footer-calc",
-                        "Calc",
-                        palette.muted,
-                        calc_shortcut,
-                        palette,
-                        AppAction::ToggleCalculator,
-                        cx,
-                    ))
-                    .child(footer_hint(
-                        "footer-files",
-                        "Files",
-                        palette.muted,
-                        file_shortcut,
-                        palette,
-                        AppAction::ToggleFiles,
-                        cx,
-                    ));
+                actions = actions.child(footer_hint(
+                    "footer-primary",
+                    "Open",
+                    palette.foreground,
+                    Some("↩".to_owned()),
+                    palette,
+                    AppAction::ActivateSelected,
+                    cx,
+                ));
             }
         }
 
