@@ -13,32 +13,12 @@ pub enum CalcKind {
     Unit,
 }
 
-/// How one piece of the pretty-printed expression should be styled.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CalcSpanKind {
-    Value,
-    Unit,
-    Identifier,
-    Operator,
-    Keyword,
-    Text,
-}
-
-/// One styled run of the pretty-printed expression.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CalcSpan {
-    pub kind: CalcSpanKind,
-    pub text: String,
-}
-
 /// One successful calculator result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalcResult {
     pub kind: CalcKind,
     /// The expression as typed.
     pub expression: String,
-    /// The same expression split into syntax-highlighted runs.
-    pub expression_spans: Vec<CalcSpan>,
     pub primary: String,
     pub copy_text: String,
 }
@@ -81,11 +61,18 @@ impl std::fmt::Debug for Calculator {
     }
 }
 
+impl Default for Calculator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Calculator {
-    pub fn new() -> Result<Self, String> {
-        Ok(Self {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
             context: Context::new(),
-        })
+        }
     }
 
     /// Evaluates one calculator expression using native fend behavior.
@@ -109,7 +96,6 @@ impl Calculator {
                 CalcOutcome::Result(CalcResult {
                     kind,
                     expression: input.to_owned(),
-                    expression_spans: Vec::new(),
                     primary: primary.clone(),
                     copy_text: primary,
                 })
@@ -131,7 +117,7 @@ mod tests {
 
     #[test]
     fn evaluates_fend_natively() {
-        let mut calculator = Calculator::new().unwrap();
+        let mut calculator = Calculator::new();
 
         assert_eq!(value(&mut calculator, "2 + 2"), "4");
         assert_eq!(value(&mut calculator, "sqrt(16)"), "4");
@@ -157,7 +143,7 @@ mod tests {
 
     #[test]
     fn keeps_fend_state_between_evaluations() {
-        let mut calculator = Calculator::new().unwrap();
+        let mut calculator = Calculator::new();
 
         let _ = calculator.evaluate("x = 5");
         assert_eq!(value(&mut calculator, "x + 1"), "6");
@@ -165,7 +151,7 @@ mod tests {
 
     #[test]
     fn reports_fend_errors() {
-        let mut calculator = Calculator::new().unwrap();
+        let mut calculator = Calculator::new();
 
         assert!(matches!(
             calculator.evaluate("2 / 0"),
@@ -180,14 +166,14 @@ mod tests {
 
     #[test]
     fn blank_input_produces_nothing() {
-        let mut calculator = Calculator::new().unwrap();
+        let mut calculator = Calculator::new();
 
         assert_eq!(calculator.evaluate("   "), CalcOutcome::Empty);
     }
 
     #[test]
     fn marks_unit_results() {
-        let mut calculator = Calculator::new().unwrap();
+        let mut calculator = Calculator::new();
 
         let unit = match calculator.evaluate("1 m") {
             CalcOutcome::Result(result) => result,

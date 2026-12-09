@@ -7,6 +7,7 @@ use gpui_kit::base::Root;
 use gpui_kit::*;
 
 use pirsa::app::{AppAction, Launcher, Task};
+use pirsa_config::SearchScope;
 use pirsa_config::settings::Settings;
 
 use super::{LauncherView, SettingsView, init};
@@ -21,18 +22,12 @@ pub enum ShellCommand {
 static COMMANDS: Mutex<Vec<ShellCommand>> = Mutex::new(Vec::new());
 
 pub(crate) fn request(command: ShellCommand) {
-    COMMANDS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(command);
+    pirsa_config::util::lock_recover(&COMMANDS).push(command);
+    pirsa_activation::wake_waiters();
 }
 
 fn take_commands() -> Vec<ShellCommand> {
-    std::mem::take(
-        &mut *COMMANDS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-    )
+    std::mem::take(&mut *pirsa_config::util::lock_recover(&COMMANDS))
 }
 
 pub struct Shell {
@@ -86,14 +81,15 @@ impl Shell {
         }
 
         // Process hotkeys and queued window commands on the main thread. The
-        // launcher can be hidden and therefore render no frames, so this is a
-        // timer rather than a frame callback. App launches run on the Tokio
-        // runtime, so this never re-enters the App borrow during ShellExecuteW.
+        // launcher can be hidden and therefore render no frames, so wait on
+        // the activation notifier instead of polling: hotkey/tray requests
+        // and locally queued shell commands (via wake_waiters) wake this
+        // task immediately, with no idle wakeups while hidden. App launches
+        // run on the Tokio runtime, so this never re-enters the App borrow
+        // during ShellExecuteW.
         cx.spawn(async move |shell, cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(40))
-                    .await;
+                pirsa_activation::subscribe().notified().await;
 
                 shell
                     .update(cx, |shell, cx| {
@@ -101,6 +97,15 @@ impl Shell {
                         shell.handle_requests(cx);
                     })
                     .ok();
+            }
+        })
+        .detach();
+
+        // Safety net: if a notification is ever lost, still drain regularly.
+        cx.spawn(async move |_shell, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(5)).await;
+                pirsa_activation::wake_waiters();
             }
         })
         .detach();
@@ -163,22 +168,22 @@ impl Shell {
     }
 
     fn show(&mut self, cx: &mut Context<'_, Self>) {
-        if self.launcher_hwnd != 0 {
-            nudger::show(self.launcher_hwnd);
+        // Mirror the native result into visible state (a zero handle in
+        // tests counts as shown: there is no native window to fail).
+        let shown = self.launcher_hwnd == 0 || nudger::show(self.launcher_hwnd);
+        if shown && self.launcher_hwnd != 0 {
             nudger::focus(self.launcher_hwnd);
         }
 
         self.launcher_view
-            .update(cx, |view, cx| view.set_visible(true, cx));
+            .update(cx, |view, cx| view.set_visible(shown, cx));
     }
 
     fn hide(&mut self, cx: &mut Context<'_, Self>) {
-        if self.launcher_hwnd != 0 {
-            nudger::hide(self.launcher_hwnd);
-        }
+        let hidden = self.launcher_hwnd == 0 || nudger::hide(self.launcher_hwnd);
 
         self.launcher_view
-            .update(cx, |view, cx| view.set_visible(false, cx));
+            .update(cx, |view, cx| view.set_visible(!hidden, cx));
     }
 
     fn open_calculator(&mut self, cx: &mut Context<'_, Self>) {
@@ -201,19 +206,40 @@ impl Shell {
             return;
         }
 
-        let (settings, scope) = {
+        // Seed the settings view's fallback launcher with the live index
+        // wiring (shared handles, not copies of state) so even a frame
+        // rendered before attach_launcher forwards actions shows the
+        // real index status and usage.
+        let (settings, scope, file_index, usage, index_status, apps) = {
             let launcher = &self.launcher_view.read(cx).launcher;
-            (launcher.settings.clone(), launcher.scope.clone())
+            (
+                launcher.settings.clone(),
+                launcher.scope.clone(),
+                launcher.file_index.clone(),
+                launcher.usage.clone(),
+                launcher.index_status,
+                launcher.apps.clone(),
+            )
         };
         let opened = open_window(settings_options(cx), cx, |window, cx| {
-            cx.new(|cx| SettingsView::new(settings, scope, window, cx))
+            cx.new(|cx| {
+                let mut view = SettingsView::new(settings, scope, window, cx);
+                view.launcher.file_index = file_index;
+                view.launcher.usage = usage;
+                view.launcher.index_status = index_status;
+                view.launcher.apps = apps;
+                view
+            })
         });
 
         match opened {
             Ok((handle, view)) => {
                 let weak = self.launcher_view.downgrade();
                 view.update(cx, |view, _cx| view.attach_launcher(weak));
-                let handle = handle.downcast::<Root>().expect("Base Root");
+                let Some(handle) = handle.downcast::<Root>() else {
+                    pirsa_config::util::log("settings window root view has unexpected type");
+                    return;
+                };
                 self.settings_window = Some(handle);
                 self.settings_hwnd = window_hwnd(handle, cx).unwrap_or_default();
             }
@@ -240,11 +266,11 @@ impl Render for Shell {
     }
 }
 
-pub fn run_app(settings: Settings, start_visible: bool) {
+pub fn run_app(settings: Settings, scope: SearchScope, start_visible: bool) {
     let theme = settings.theme;
     let font = settings.font;
     let key_settings = settings.clone();
-    let (state, boot) = Launcher::boot(settings);
+    let (state, boot) = Launcher::boot_with_scope(settings, scope);
 
     application().with_assets(assets::Assets).run(move |cx| {
         init(cx);
@@ -253,6 +279,14 @@ pub fn run_app(settings: Settings, start_visible: bool) {
         super::register_font(font, cx);
         super::apply_font(font, cx);
 
+        // Warm the font-family cache off-thread so the first Settings open
+        // does not stall the UI thread parsing every local font file.
+        let _ = std::thread::Builder::new()
+            .name("pirsa-fonts".to_owned())
+            .spawn(|| {
+                let _ = pirsa::app::available_fonts();
+            });
+
         let opened = open_window(launcher_options(start_visible, cx), cx, |window, cx| {
             let launcher_view = cx.new(|cx| LauncherView::with_launcher(state, window, cx));
             cx.new(|_| Shell::new(launcher_view, start_visible))
@@ -260,8 +294,12 @@ pub fn run_app(settings: Settings, start_visible: bool) {
 
         match opened {
             Ok((handle, shell)) => {
-                let handle = handle.downcast::<Root>().expect("Base Root");
-                shell.update(cx, |shell, cx| shell.attach(handle, boot, cx));
+                if let Some(handle) = handle.downcast::<Root>() {
+                    shell.update(cx, |shell, cx| shell.attach(handle, boot, cx));
+                } else {
+                    eprintln!("pirsa: launcher root view has unexpected type");
+                    cx.quit();
+                }
             }
             Err(error) => {
                 eprintln!("pirsa: could not open launcher window: {error}");
@@ -318,19 +356,19 @@ fn window_options(width: f32, height: f32, visible: bool, focus: bool, cx: &App)
 }
 
 mod nudger {
-    pub fn show(hwnd: isize) {
-        let _ = pirsa_platform::window::show(hwnd);
+    pub fn show(hwnd: isize) -> bool {
+        pirsa_platform::window::show(hwnd)
     }
 
-    pub fn hide(hwnd: isize) {
-        let _ = pirsa_platform::window::hide(hwnd);
+    pub fn hide(hwnd: isize) -> bool {
+        pirsa_platform::window::hide(hwnd)
     }
 
     pub fn hide_from_taskbar(hwnd: isize) {
         pirsa_platform::window::hide_from_taskbar(hwnd);
     }
 
-    pub fn focus(hwnd: isize) {
-        let _ = pirsa_platform::window::focus(hwnd);
+    pub fn focus(hwnd: isize) -> bool {
+        pirsa_platform::window::focus(hwnd)
     }
 }

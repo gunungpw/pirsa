@@ -17,6 +17,9 @@ use crate::com::ComApartment;
 pub fn pick() -> Option<PathBuf> {
     let _com = ComApartment::new();
 
+    // SAFETY (whole block): COM initialized above on this thread; the
+    // dialog/item are COM objects owned by locals; the GetDisplayName
+    // PWSTR is freed below on all paths.
     unsafe {
         let dialog: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -31,10 +34,13 @@ pub fn pick() -> Option<PathBuf> {
         dialog.Show(None).ok()?;
 
         let item = dialog.GetResult().ok()?;
+        // SAFETY: GetDisplayName returns a CoTaskMem PWSTR owned by the
+        // caller; it is freed below on every path after conversion,
+        // including when to_string fails.
         let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
-        let text = name.to_string().ok()?;
-
+        let text = name.to_string();
         CoTaskMemFree(Some(name.0 as *const core::ffi::c_void));
+        let text = text.ok()?;
 
         Some(PathBuf::from(text))
     }

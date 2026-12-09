@@ -14,16 +14,40 @@ pub struct KeyChord {
 }
 
 impl KeyChord {
-    #[allow(clippy::fn_params_excessive_bools)]
+    /// A chord with no modifiers; add them with the `with_*` builders.
     #[must_use]
-    pub fn new(key: impl Into<String>, ctrl: bool, alt: bool, shift: bool, logo: bool) -> Self {
+    pub fn new(key: impl Into<String>) -> Self {
         Self {
-            ctrl,
-            alt,
-            shift,
-            logo,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            logo: false,
             key: canonical_key(&key.into()),
         }
+    }
+
+    #[must_use]
+    pub fn with_ctrl(mut self) -> Self {
+        self.ctrl = true;
+        self
+    }
+
+    #[must_use]
+    pub fn with_alt(mut self) -> Self {
+        self.alt = true;
+        self
+    }
+
+    #[must_use]
+    pub fn with_shift(mut self) -> Self {
+        self.shift = true;
+        self
+    }
+
+    #[must_use]
+    pub fn with_logo(mut self) -> Self {
+        self.logo = true;
+        self
     }
 
     #[must_use]

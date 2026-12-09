@@ -11,3 +11,4 @@ pub use service::{
 };
 
 pub use pirsa_core::FileEntry;
+pub use search::Snapshot;

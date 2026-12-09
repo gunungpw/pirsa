@@ -1,57 +1,19 @@
 //! Headless tests for the launcher state machine.
 
 use super::*;
-use std::sync::{Arc, RwLock};
-
 use pirsa_core::LaunchTarget;
-use pirsa_rank::frecency::FrecencyConfig;
 
 fn launcher_with_results(count: usize) -> Launcher {
-    Launcher {
-        apps: Vec::new(),
-        rows: (0..count).map(ResultRow::App).collect(),
-        mode: Mode::Search,
-        calc: None,
-        calc_error: None,
-        calculator: None,
-        calculator_failed: None,
-        calculator_history: Vec::new(),
-        usage: Arc::new(RwLock::new(HashMap::new())),
-        frecency: FrecencyConfig::default(),
-        files: Vec::new(),
-        file_filter: FileFilter::All,
-        file_index: None,
-        index_fingerprint: SearchScope::default().fingerprint(),
-        scope: SearchScope::default(),
-        trigger_draft: SearchScope::default().trigger.clone(),
-        exclude_draft: String::new(),
-        dot_name_draft: String::new(),
-        index_status: IndexStatus::default(),
-        settings: Settings::default(),
-        theme: ThemeChoice::Dark,
-        query: String::new(),
-        selected: 0,
-        visible: true,
-        focused: false,
-        window_id: None,
-        settings_window: None,
-        settings_opening: false,
-        hwnd: None,
-        hotkey: HotkeyStatus::Pending,
-        hotkey_pending: None,
-        recording: None,
-        settings_notice: None,
-        settings_category: SettingsCategory::default(),
-        usage_rows: Vec::new(),
-        confirm_reset_usage: false,
-        usage_generation: 0,
-        error: None,
-        warning: None,
-        indexing: false,
-        rescan_queued: false,
-        file_generation: 0,
-        scan_generation: 0,
-    }
+    let mut launcher = Launcher::bare(
+        Settings::default(),
+        SearchScope::default(),
+        BareIndex::detached(),
+        true,
+        HotkeyStatus::Pending,
+        false,
+    );
+    launcher.rows = (0..count).map(ResultRow::App).collect();
+    launcher
 }
 
 fn key_pressed(key: AppKey, modifiers: Modifiers) -> AppEvent {
@@ -145,7 +107,7 @@ fn rejected_hotkey_keeps_the_previous_choice() {
     let mut launcher = launcher_with_results(0);
     let _ = launcher.update(Message::HotkeyChangeFinished {
         action: BindingAction::ToggleLauncher,
-        chord: KeyChord::new("Space", false, true, false, false),
+        chord: KeyChord::new("Space").with_alt(),
         status: HotkeyStatus::Unavailable,
     });
 
@@ -165,7 +127,7 @@ fn accepted_hotkey_updates_the_choice() {
     let mut launcher = launcher_with_results(0);
     let _ = launcher.update(Message::HotkeyChangeFinished {
         action: BindingAction::ToggleLauncher,
-        chord: KeyChord::new("Space", true, false, false, false),
+        chord: KeyChord::new("Space").with_ctrl(),
         status: HotkeyStatus::Ready,
     });
 
@@ -216,7 +178,7 @@ fn the_calculator_hotkey_toggles_modes() {
 fn calculator_mode_uses_native_fend_results() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
-    launcher.calculator = Some(Calculator::new().unwrap());
+    launcher.calculator = Some(Calculator::new());
 
     let _ = launcher.change_query("2 + 2".to_owned());
     assert_eq!(launcher.calc.as_ref().unwrap().primary, "4");
@@ -237,7 +199,7 @@ fn calculator_binding_controls_the_shortcut() {
     let mut launcher = launcher_with_results(0);
     launcher.settings.set_binding(
         BindingAction::Calculator,
-        KeyChord::new("C", true, true, false, false),
+        KeyChord::new("C").with_ctrl().with_alt(),
     );
 
     let _ = launcher.handle_key(
@@ -268,7 +230,7 @@ fn recording_a_binding_updates_settings() {
     confirm_hotkey(
         &mut launcher,
         BindingAction::Calculator,
-        KeyChord::new("K", false, true, false, false),
+        KeyChord::new("K").with_alt(),
     );
 
     assert_eq!(
@@ -296,7 +258,7 @@ fn hiding_resets_calculator_mode() {
 fn typing_does_not_fill_calculator_history() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
-    launcher.calculator = Some(Calculator::new().unwrap());
+    launcher.calculator = Some(Calculator::new());
 
     let _ = launcher.change_query("2".to_owned());
     let _ = launcher.change_query("2 +".to_owned());
@@ -312,7 +274,7 @@ fn typing_does_not_fill_calculator_history() {
 fn calculator_uses_the_typed_expression() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
-    launcher.calculator = Some(Calculator::new().unwrap());
+    launcher.calculator = Some(Calculator::new());
 
     let _ = launcher.change_query("2 inch + 3 ft".to_owned());
 
@@ -330,7 +292,7 @@ fn calculator_uses_the_typed_expression() {
 fn history_stores_the_typed_expression() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
-    launcher.calculator = Some(Calculator::new().unwrap());
+    launcher.calculator = Some(Calculator::new());
 
     let _ = launcher.change_query("2 inch + 3 ft".to_owned());
     let _ = launcher.copy_calc();
@@ -349,7 +311,7 @@ fn history_stores_the_typed_expression() {
 fn copying_a_calculation_adds_it_to_history() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
-    launcher.calculator = Some(Calculator::new().unwrap());
+    launcher.calculator = Some(Calculator::new());
 
     let _ = launcher.change_query("2 + 2".to_owned());
     let _ = launcher.copy_calc();
@@ -368,7 +330,7 @@ fn copying_a_calculation_adds_it_to_history() {
 fn closing_calculator_mode_remembers_the_last_result() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
-    launcher.calculator = Some(Calculator::new().unwrap());
+    launcher.calculator = Some(Calculator::new());
 
     let _ = launcher.change_query("1 inch to cm".to_owned());
     let _ = launcher.handle_key(
@@ -390,7 +352,7 @@ fn closing_calculator_mode_remembers_the_last_result() {
 fn the_same_calculation_is_not_duplicated() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
-    launcher.calculator = Some(Calculator::new().unwrap());
+    launcher.calculator = Some(Calculator::new());
 
     let _ = launcher.change_query("2 + 2".to_owned());
     let _ = launcher.copy_calc();
@@ -630,13 +592,10 @@ fn maintenance_usage_rows_resolve_apps_and_files_then_reset() {
         "Start Menu".to_owned(),
         LaunchTarget::Shell("test:notepad".to_owned()),
     ));
-    let now = now_secs();
+    let now = util::now_secs();
 
     {
-        let mut usage = launcher
-            .usage
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut usage = util::write_recover(&launcher.usage);
         usage.insert(
             "app:notepad".to_owned(),
             UsageStats {
@@ -773,7 +732,7 @@ fn calculator_binding_change_keeps_the_launcher_hotkey_status() {
 
     let _ = launcher.update(Message::HotkeyChangeFinished {
         action: BindingAction::Calculator,
-        chord: KeyChord::new("C", false, true, false, false),
+        chord: KeyChord::new("C").with_alt(),
         status: HotkeyStatus::Ready,
     });
 
@@ -804,7 +763,7 @@ fn recording_a_binding_in_settings_captures_the_combination() {
     confirm_hotkey(
         &mut launcher,
         BindingAction::Calculator,
-        KeyChord::new("K", false, true, false, false),
+        KeyChord::new("K").with_alt(),
     );
 
     assert_eq!(
@@ -851,7 +810,7 @@ fn modifier_press_does_not_finish_recording() {
     confirm_hotkey(
         &mut launcher,
         BindingAction::Calculator,
-        KeyChord::new("K", false, true, false, false),
+        KeyChord::new("K").with_alt(),
     );
 
     assert_eq!(
@@ -903,7 +862,7 @@ fn escape_while_recording_cancels_without_closing_settings() {
 #[test]
 fn rejected_global_binding_keeps_the_previous_choice() {
     let mut launcher = launcher_with_results(0);
-    let next = KeyChord::new("Space", true, false, false, false);
+    let next = KeyChord::new("Space").with_ctrl();
 
     let _ = launcher.apply_recorded_binding(BindingAction::ToggleLauncher, next.clone());
     let _ = launcher.update(Message::HotkeyChangeFinished {

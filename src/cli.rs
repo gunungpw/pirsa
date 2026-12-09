@@ -132,7 +132,7 @@ fn top_usage(limit: usize) -> Result<()> {
     let usage = pirsa_index::load_usage(&db)?;
     let entries = pirsa_index::load_entries(&db)?;
     let config = FrecencyConfig::from_scope(&SearchScope::load());
-    let now = now_secs();
+    let now = util::now_secs();
 
     let names: std::collections::HashMap<String, String> = entries
         .into_iter()
@@ -228,12 +228,6 @@ fn confirm(question: &str) -> bool {
 
     let mut answer = String::new();
     std::io::stdin().read_line(&mut answer).is_ok() && answer.trim().eq_ignore_ascii_case("y")
-}
-
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs() as i64)
 }
 
 #[cfg(test)]

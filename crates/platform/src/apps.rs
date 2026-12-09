@@ -75,6 +75,9 @@ pub fn launch(app: &AppEntry) -> Result<(), crate::PlatformError> {
     let operation = crate::wide("open");
     let file = crate::wide(&target);
 
+    // SAFETY: `operation`/`file` buffers outlive the call; parameters are
+    // null as ShellExecuteW expects; the result is a status code, not a
+    // handle the caller must free.
     let result = unsafe {
         windows::Win32::UI::Shell::ShellExecuteW(
             None,
@@ -218,6 +221,10 @@ fn collect_apps_folder(
     seen: &mut HashSet<String>,
     warnings: &mut Vec<String>,
 ) {
+    // SAFETY (whole fn): the COM apartment is initialized above; folder
+    // and enumerator are COM objects owned by locals for the loop; Next
+    // writes into the initialized `buffer` slot and `fetched` is checked
+    // before the item is taken.
     let _com = ComApartment::new();
 
     let folder: IShellItem =
@@ -273,6 +280,8 @@ fn collect_apps_folder(
 }
 
 fn shell_item_name(item: &IShellItem, kind: SIGDN) -> Option<String> {
+    // SAFETY: GetDisplayName returns a CoTaskMem PWSTR owned by the
+    // caller; it is converted to a String and freed below on all paths.
     let name = unsafe { item.GetDisplayName(kind) }.ok()?;
     let text = unsafe { name.to_string() }.ok();
     unsafe { CoTaskMemFree(Some(name.0 as *const c_void)) };

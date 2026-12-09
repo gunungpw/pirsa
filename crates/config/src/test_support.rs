@@ -17,9 +17,7 @@ pub struct ConfigTestGuard {
 
 impl ConfigTestGuard {
     pub fn new() -> Self {
-        let lock = CONFIG_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lock = crate::util::lock_recover(&CONFIG_TEST_LOCK);
         let path = temp_path("pirsa-test-settings");
         let _ = std::fs::remove_file(&path);
         crate::config::set_test_config_path(Some(path.clone()));

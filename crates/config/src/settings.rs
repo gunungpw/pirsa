@@ -214,28 +214,13 @@ fn default_bindings() -> Bindings {
     [
         (
             BindingAction::ToggleLauncher,
-            KeyChord::new("Space", false, true, false, false),
+            KeyChord::new("Space").with_alt(),
         ),
-        (
-            BindingAction::Calculator,
-            KeyChord::new("K", false, true, false, false),
-        ),
-        (
-            BindingAction::FileSearch,
-            KeyChord::new("L", false, true, false, false),
-        ),
-        (
-            BindingAction::Settings,
-            KeyChord::new(",", false, true, false, false),
-        ),
-        (
-            BindingAction::Quit,
-            KeyChord::new("Q", true, false, false, false),
-        ),
-        (
-            BindingAction::Refresh,
-            KeyChord::new("F5", false, false, false, false),
-        ),
+        (BindingAction::Calculator, KeyChord::new("K").with_alt()),
+        (BindingAction::FileSearch, KeyChord::new("L").with_alt()),
+        (BindingAction::Settings, KeyChord::new(",").with_alt()),
+        (BindingAction::Quit, KeyChord::new("Q").with_ctrl()),
+        (BindingAction::Refresh, KeyChord::new("F5")),
     ]
     .into_iter()
     .collect()
@@ -302,37 +287,53 @@ impl Settings {
         let mut category_font = None;
 
         if let Some(Value::Table(appearance)) = table.get("appearance") {
-            if let Some(Value::String(value)) = appearance.get("font")
-                && let Some(font) = FontChoice::from_key(value)
-            {
+            // Present-but-invalid values fall back to defaults; log them so
+            // a hand-edited file does not silently change appearance.
+            let font_field = |key: &str| match appearance.get(key) {
+                Some(Value::String(value)) => {
+                    if let Some(font) = FontChoice::from_key(value) {
+                        Some(font)
+                    } else {
+                        crate::util::log(format!("ignoring invalid {key} {value:?} in settings"));
+                        None
+                    }
+                }
+                Some(_) => {
+                    crate::util::log(format!("ignoring non-string {key} in settings"));
+                    None
+                }
+                None => None,
+            };
+
+            if let Some(font) = font_field("font") {
                 settings.font = font;
             }
+            app_name_font = font_field("app-name-font");
+            category_font = font_field("category-font");
 
-            if let Some(Value::String(value)) = appearance.get("app-name-font")
-                && let Some(font) = FontChoice::from_key(value)
-            {
-                app_name_font = Some(font);
-            }
-
-            if let Some(Value::String(value)) = appearance.get("category-font")
-                && let Some(font) = FontChoice::from_key(value)
-            {
-                category_font = Some(font);
-            }
-
-            if let Some(Value::String(value)) = appearance.get("theme")
-                && let Some(theme) = ThemeChoice::from_key(value)
-            {
-                settings.theme = theme;
+            match appearance.get("theme") {
+                Some(Value::String(value)) => match ThemeChoice::from_key(value) {
+                    Some(theme) => settings.theme = theme,
+                    None => {
+                        crate::util::log(format!("ignoring invalid theme {value:?} in settings"));
+                    }
+                },
+                Some(_) => crate::util::log("ignoring non-string theme in settings"),
+                None => {}
             }
         }
 
         if let Some(Value::Table(bindings_table)) = table.get("bindings") {
             for action in BindingAction::ALL {
-                if let Some(Value::String(value)) = bindings_table.get(action.key())
-                    && let Ok(chord) = value.parse::<KeyChord>()
-                {
-                    settings.bindings.insert(*action, chord);
+                if let Some(Value::String(value)) = bindings_table.get(action.key()) {
+                    if let Ok(chord) = value.parse::<KeyChord>() {
+                        settings.bindings.insert(*action, chord);
+                    } else {
+                        crate::util::log(format!(
+                            "ignoring invalid binding {}={value:?} in settings",
+                            action.key()
+                        ));
+                    }
                 }
             }
         }
@@ -517,10 +518,7 @@ mod tests {
         let chord = settings.binding(BindingAction::Calculator).unwrap().clone();
 
         assert!(!settings.set_binding(BindingAction::Settings, chord));
-        assert!(settings.set_binding(
-            BindingAction::Refresh,
-            KeyChord::new("K", true, false, false, false)
-        ));
+        assert!(settings.set_binding(BindingAction::Refresh, KeyChord::new("K").with_ctrl()));
         settings.clear_binding(BindingAction::Refresh);
         assert!(settings.binding(BindingAction::Refresh).is_none());
     }

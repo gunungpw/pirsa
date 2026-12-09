@@ -10,11 +10,12 @@ use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use pirsa::app::{Effect, Launcher, Message, SettingsAction, SettingsCategory, Task};
+use pirsa::app::{Launcher, Message, SettingsAction, SettingsCategory, Task, UsageRow};
 use pirsa_config::keybind::{BindingAction, KeyChord};
+use pirsa_config::search_scope::{IndexPhase, IndexStatus, SearchScope};
 use pirsa_config::settings::{Settings, ThemeChoice};
 
-use super::{LauncherView, Palette, runtime};
+use super::{LauncherView, Palette};
 
 const ICON_SEARCH: &[u8] = include_bytes!("../../../../assets/material/search.svg");
 const ICON_PALETTE: &[u8] = include_bytes!("../../../../assets/material/palette.svg");
@@ -24,6 +25,41 @@ const ICON_BUILD: &[u8] = include_bytes!("../../../../assets/material/build.svg"
 const ICON_BACK: &[u8] = include_bytes!("../../../../assets/material/chevron_left.svg");
 const ICON_FORWARD: &[u8] = include_bytes!("../../../../assets/material/chevron_right.svg");
 const ICON_CLOSE: &[u8] = include_bytes!("../../../../assets/material/close.svg");
+
+/// Owned copy of the launcher state the settings render reads. Built per
+/// render from the attached main launcher when present (production), else
+/// from the local fallback launcher (tests/previews without attach).
+struct SettingsSnapshot {
+    settings: Settings,
+    scope: SearchScope,
+    settings_category: SettingsCategory,
+    settings_notice: Option<String>,
+    recording: Option<BindingAction>,
+    index_status: IndexStatus,
+    usage_rows: Vec<UsageRow>,
+    confirm_reset_usage: bool,
+    trigger_draft: String,
+    exclude_draft: String,
+    dot_name_draft: String,
+}
+
+impl SettingsSnapshot {
+    fn of(launcher: &Launcher) -> Self {
+        Self {
+            settings: launcher.settings.clone(),
+            scope: launcher.scope.clone(),
+            settings_category: launcher.settings_category,
+            settings_notice: launcher.settings_notice.clone(),
+            recording: launcher.recording,
+            index_status: launcher.index_status,
+            usage_rows: launcher.usage_rows.clone(),
+            confirm_reset_usage: launcher.confirm_reset_usage,
+            trigger_draft: launcher.trigger_draft.clone(),
+            exclude_draft: launcher.exclude_draft.clone(),
+            dot_name_draft: launcher.dot_name_draft.clone(),
+        }
+    }
+}
 
 #[allow(missing_debug_implementations)]
 pub struct SettingsView {
@@ -46,7 +82,7 @@ pub struct SettingsView {
 impl SettingsView {
     pub fn new(
         settings: Settings,
-        scope: pirsa_config::SearchScope,
+        scope: SearchScope,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
@@ -272,6 +308,15 @@ impl SettingsView {
         }
     }
 
+    /// The effective launcher state: the attached main launcher in
+    /// production, the local fallback launcher in tests/previews.
+    fn snapshot(&self, cx: &App) -> SettingsSnapshot {
+        match self.launcher_view.as_ref().and_then(WeakEntity::upgrade) {
+            Some(view) => SettingsSnapshot::of(&view.read(cx).launcher),
+            None => SettingsSnapshot::of(&self.launcher),
+        }
+    }
+
     pub fn apply_action(
         &mut self,
         action: SettingsAction,
@@ -288,6 +333,30 @@ impl SettingsView {
             SettingsAction::FontChanged(font) => Some(*font),
             _ => None,
         };
+        if let Some(main) = self.launcher_view.as_ref().and_then(WeakEntity::upgrade) {
+            // Production path: the main launcher owns the state, including
+            // the file index the maintenance pane acts on. Forward the
+            // action and let its executor run the effects.
+            main.update(cx, |view, cx| {
+                view.apply_settings_action(action, window, cx);
+            });
+            if let Some(theme) = theme {
+                super::apply_theme(theme, cx);
+            }
+            if close {
+                super::shell::request(super::shell::ShellCommand::CloseSettings);
+            }
+            if request_capture {
+                self.focus_capture = true;
+            }
+            if let Some(font) = font {
+                super::apply_font(font, cx);
+            }
+            self.sync_inputs(window, cx);
+            cx.notify();
+            return;
+        }
+
         let task = self.launcher.update(Message::Settings(action));
 
         if let Some(theme) = theme {
@@ -334,66 +403,34 @@ impl SettingsView {
     }
 
     fn sync_inputs(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let trigger = self.trigger_input.read(cx).value().to_string();
-        if trigger != self.launcher.trigger_draft {
-            let value = self.launcher.trigger_draft.clone();
+        let snapshot = self.snapshot(cx);
+
+        if &*self.trigger_input.read(cx).value() != snapshot.trigger_draft.as_str() {
+            let value = snapshot.trigger_draft.clone();
             self.trigger_input
                 .update(cx, |input, cx| input.set_value(value, window, cx));
         }
 
-        let exclude = self.exclude_input.read(cx).value().to_string();
-        if exclude != self.launcher.exclude_draft {
-            let value = self.launcher.exclude_draft.clone();
+        if &*self.exclude_input.read(cx).value() != snapshot.exclude_draft.as_str() {
+            let value = snapshot.exclude_draft.clone();
             self.exclude_input
                 .update(cx, |input, cx| input.set_value(value, window, cx));
         }
 
-        let dot = self.dot_input.read(cx).value().to_string();
-        if dot != self.launcher.dot_name_draft {
-            let value = self.launcher.dot_name_draft.clone();
+        if &*self.dot_input.read(cx).value() != snapshot.dot_name_draft.as_str() {
+            let value = snapshot.dot_name_draft.clone();
             self.dot_input
                 .update(cx, |input, cx| input.set_value(value, window, cx));
         }
     }
 
     fn run_task(&mut self, task: Task, cx: &mut Context<'_, Self>) {
-        for effect in task.into_effects() {
-            self.run_effect(effect, cx);
-        }
-    }
-
-    fn run_effect(&mut self, effect: Effect, cx: &mut Context<'_, Self>) {
-        match effect {
-            Effect::Exit => cx.quit(),
-            Effect::Clipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-            Effect::FocusInput | Effect::EnsureFocusLater => self.focus_capture = true,
-            Effect::LoadFont(choice) => super::register_font(choice, cx),
-            Effect::Perform(future) => {
-                let handle = runtime().clone();
-                cx.spawn(async move |this, cx| {
-                    let message = handle.spawn(future).await.expect("app task panicked");
-                    this.update(cx, |this, cx| this.apply_message(message, cx))
-                        .ok();
-                })
-                .detach();
-            }
-            Effect::OpenLauncherWindow { .. } | Effect::FocusWindow(_) => {
-                super::shell::request(super::shell::ShellCommand::FocusLauncher);
-            }
-            Effect::OpenSettingsWindow { .. } | Effect::SetWindowMode(_, true) => {}
-            Effect::CloseWindow(_) | Effect::SetWindowMode(_, false) => {
-                super::shell::request(super::shell::ShellCommand::CloseSettings);
-            }
-        }
+        super::execute_task(self, task, cx);
     }
 
     fn apply_message(&mut self, message: Message, cx: &mut Context<'_, Self>) {
         let task = self.launcher.update(message);
-
-        for effect in task.into_effects() {
-            self.run_effect(effect, cx);
-        }
-
+        self.run_task(task, cx);
         self.sync_launcher(cx);
         cx.notify();
     }
@@ -404,7 +441,7 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(action) = self.launcher.recording else {
+        let Some(action) = self.snapshot(cx).recording else {
             return;
         };
 
@@ -426,7 +463,12 @@ impl SettingsView {
         }
     }
 
-    fn nav(&self, palette: Palette, cx: &mut Context<'_, Self>) -> AnyElement {
+    fn nav(
+        &self,
+        snapshot: &SettingsSnapshot,
+        palette: Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
         let query = self.nav_query.trim().to_lowercase();
         let mut rows = div().flex().flex_col().gap_1();
 
@@ -435,7 +477,7 @@ impl SettingsView {
                 continue;
             }
 
-            let selected = self.launcher.settings_category == *category;
+            let selected = snapshot.settings_category == *category;
             let category = *category;
             rows = rows.child(
                 div()
@@ -509,12 +551,17 @@ impl SettingsView {
             .into_any_element()
     }
 
-    fn detail(&self, palette: Palette, cx: &mut Context<'_, Self>) -> AnyElement {
-        match self.launcher.settings_category {
+    fn detail(
+        &self,
+        snapshot: &SettingsSnapshot,
+        palette: Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        match snapshot.settings_category {
             SettingsCategory::Appearance => self.appearance(palette, cx),
-            SettingsCategory::Keybindings => self.keybindings(palette, cx),
-            SettingsCategory::FileSearch => self.file_search(palette, cx),
-            SettingsCategory::Maintenance => self.maintenance(palette, cx),
+            SettingsCategory::Keybindings => self.keybindings(snapshot, palette, cx),
+            SettingsCategory::FileSearch => self.file_search(snapshot, palette, cx),
+            SettingsCategory::Maintenance => self.maintenance(snapshot, palette, cx),
         }
     }
 }
@@ -524,6 +571,33 @@ mod file_search;
 mod keybindings;
 mod maintenance;
 
+impl super::EffectHost for SettingsView {
+    fn focus_for_effect(&mut self) {
+        self.focus_capture = true;
+    }
+
+    fn window_command(&mut self, command: super::WindowCommand) {
+        use super::WindowCommand;
+
+        match command {
+            WindowCommand::FocusLauncher => {
+                super::shell::request(super::shell::ShellCommand::FocusLauncher);
+            }
+            // Settings has no launcher window to hide; its close is the
+            // settings window itself (legacy CloseWindow/SetWindowMode-off).
+            WindowCommand::HideLauncher => {
+                super::shell::request(super::shell::ShellCommand::CloseSettings);
+            }
+            // Already open; opening again is a no-op here.
+            WindowCommand::OpenSettings => {}
+        }
+    }
+
+    fn apply_task_message(&mut self, message: Message, cx: &mut Context<'_, Self>) {
+        self.apply_message(message, cx);
+    }
+}
+
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         if self.focus_capture {
@@ -532,15 +606,17 @@ impl Render for SettingsView {
         }
 
         let palette = Palette::new(cx);
-        let notice = self.launcher.settings_notice.clone();
+        let snapshot = self.snapshot(cx);
+        let recording = snapshot.recording;
+        let notice = snapshot.settings_notice.clone();
 
         div()
             .id("settings-root")
             .track_focus(&self.capture)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 // Escape cancels a binding recording, otherwise it closes Settings.
                 if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
-                    let action = if this.launcher.recording.is_some() {
+                    let action = if recording.is_some() {
                         SettingsAction::BindingRecordCancelled
                     } else {
                         SettingsAction::Close
@@ -554,7 +630,7 @@ impl Render for SettingsView {
             .flex()
             .bg(palette.background)
             .text_color(palette.foreground)
-            .child(self.nav(palette, cx))
+            .child(self.nav(&snapshot, palette, cx))
             .child(div().w(px(1.)).h_full().bg(palette.border))
             .child(
                 div()
@@ -571,11 +647,7 @@ impl Render for SettingsView {
                             .gap_3()
                             .child(material_icon(ICON_BACK, palette.muted, 18.))
                             .child(material_icon(ICON_FORWARD, palette.muted, 18.))
-                            .child(
-                                div()
-                                    .text_lg()
-                                    .child(self.launcher.settings_category.label()),
-                            )
+                            .child(div().text_lg().child(snapshot.settings_category.label()))
                             .child(div().flex_1())
                             .child(
                                 div()
@@ -593,12 +665,12 @@ impl Render for SettingsView {
                     .child(
                         // File search manages its own scrolling area so its three
                         // lists can fill the window equally; other pages scroll.
-                        if self.launcher.settings_category == SettingsCategory::FileSearch {
+                        if snapshot.settings_category == SettingsCategory::FileSearch {
                             div()
                                 .flex_1()
                                 .min_h_0()
                                 .p_5()
-                                .child(self.detail(palette, cx))
+                                .child(self.detail(&snapshot, palette, cx))
                                 .into_any_element()
                         } else {
                             div()
@@ -613,7 +685,7 @@ impl Render for SettingsView {
                                         .bg(palette.secondary)
                                         .border_1()
                                         .border_color(palette.border)
-                                        .child(self.detail(palette, cx)),
+                                        .child(self.detail(&snapshot, palette, cx)),
                                 )
                                 .into_any_element()
                         },
@@ -713,11 +785,18 @@ fn chord_from_keystroke(keystroke: &Keystroke) -> Option<KeyChord> {
         return None;
     }
 
-    Some(KeyChord::new(
-        &keystroke.key,
-        keystroke.modifiers.control,
-        keystroke.modifiers.alt,
-        keystroke.modifiers.shift,
-        keystroke.modifiers.platform,
-    ))
+    let mut chord = KeyChord::new(&keystroke.key);
+    if keystroke.modifiers.control {
+        chord = chord.with_ctrl();
+    }
+    if keystroke.modifiers.alt {
+        chord = chord.with_alt();
+    }
+    if keystroke.modifiers.shift {
+        chord = chord.with_shift();
+    }
+    if keystroke.modifiers.platform {
+        chord = chord.with_logo();
+    }
+    Some(chord)
 }

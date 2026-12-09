@@ -24,9 +24,7 @@ static TEST_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// Points all configuration reads and writes at `path`. Pass `None` to restore
 /// the normal per-user location. Intended for tests only.
 pub fn set_test_config_path(path: Option<PathBuf>) {
-    let mut guard = TEST_PATH
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut guard = util::lock_recover(&TEST_PATH);
     *guard = path;
 }
 
@@ -56,6 +54,17 @@ pub(crate) fn load_settings() -> Settings {
 
 pub(crate) fn load_scope() -> SearchScope {
     SearchScope::from_table(&load_table())
+}
+
+/// Loads settings and search scope with a single read of `settings.toml`,
+/// instead of parsing the same file twice at startup.
+#[must_use]
+pub fn load_settings_and_scope() -> (Settings, SearchScope) {
+    let table = load_table();
+    (
+        Settings::from_table(&table),
+        SearchScope::from_table(&table),
+    )
 }
 
 pub(crate) fn save_settings(settings: &Settings) -> Result<(), ConfigError> {
@@ -132,10 +141,39 @@ impl ConfigLock {
 fn update_table(path: &Path, update: impl FnOnce(&mut Table)) -> Result<(), ConfigError> {
     let _lock = ConfigLock::acquire(path)?;
 
-    let mut table = read_table(path)?;
+    let mut table = match read_table(path) {
+        Ok(table) => table,
+        Err(ConfigError::Parse(error)) => {
+            // A hand-edited corrupt file must not brick saving forever:
+            // preserve it next to the original for inspection, then start
+            // from an empty table so the write below repairs the file.
+            let backup = backup_path(path);
+            match std::fs::rename(path, &backup) {
+                Ok(()) => util::log(format!(
+                    "{error}; backed up corrupt settings to {}",
+                    backup.display()
+                )),
+                Err(rename_error) => util::log(format!(
+                    "{error}; could not back up corrupt settings to {}: {rename_error}",
+                    backup.display()
+                )),
+            }
+            Table::new()
+        }
+        Err(error) => return Err(error),
+    };
     update(&mut table);
     table.insert("version".to_owned(), Value::Integer(VERSION));
     write_table(path, &table)
+}
+
+/// `settings.bad-<unix-secs>-<pid>.toml` next to `path`.
+fn backup_path(path: &Path) -> PathBuf {
+    path.with_extension(format!(
+        "bad-{}-{}.toml",
+        util::now_secs(),
+        std::process::id()
+    ))
 }
 
 fn read_table(path: &Path) -> Result<Table, ConfigError> {
@@ -166,11 +204,7 @@ fn write_table(path: &Path, table: &Table) -> Result<(), ConfigError> {
 }
 
 fn config_path() -> PathBuf {
-    if let Some(path) = TEST_PATH
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-    {
+    if let Some(path) = util::lock_recover(&TEST_PATH).clone() {
         return path;
     }
 
@@ -262,6 +296,37 @@ mod tests {
         assert!(read_table(&path).is_err());
         assert_eq!(load_settings_from(&path), Settings::default());
         assert_eq!(load_scope_from(&path), SearchScope::default());
+
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn corrupt_file_is_backed_up_and_repaired_by_save() {
+        let directory = temp_dir();
+        let path = directory.join(FILE_NAME);
+        std::fs::write(&path, "this is not [toml").unwrap();
+
+        let changed = Settings {
+            theme: crate::settings::ThemeChoice::Light,
+            ..Settings::default()
+        };
+        save_settings_to(&path, &changed).unwrap();
+
+        assert_eq!(
+            load_settings_from(&path).theme,
+            crate::settings::ThemeChoice::Light
+        );
+        let backup = std::fs::read_dir(&directory)
+            .unwrap()
+            .flatten()
+            .find_map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                name.contains(".bad-").then_some(name)
+            });
+        assert!(
+            backup.is_some(),
+            "corrupt file should be preserved as a .bad- backup"
+        );
 
         let _ = std::fs::remove_dir_all(directory);
     }

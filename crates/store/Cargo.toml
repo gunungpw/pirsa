@@ -11,6 +11,7 @@ name = "pirsa_store"
 path = "src/lib.rs"
 
 [dependencies]
+pirsa-config.workspace = true
 pirsa-rank.workspace = true
 anyhow.workspace = true
 bincode.workspace = true

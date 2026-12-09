@@ -3,8 +3,8 @@
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Log files larger than this are rotated (deleted and reopened).
@@ -99,22 +99,22 @@ impl SearchText {
 }
 
 /// Start Menu entries that are support material rather than applications.
-const NOISE_WORDS: &[&str] = &[
-    "uninstall",
-    "readme",
-    "help",
-    "documentation",
-    "manual",
-    "release notes",
-    "changelog",
-    "license",
-    "website",
-    "support",
-    "repair",
-    "modify",
-    "remove",
-    "faq",
-    "wiki",
+const NOISE_WORDS: &[&[&str]] = &[
+    &["uninstall"],
+    &["readme"],
+    &["help"],
+    &["documentation"],
+    &["manual"],
+    &["release", "notes"],
+    &["changelog"],
+    &["license"],
+    &["website"],
+    &["support"],
+    &["repair"],
+    &["modify"],
+    &["remove"],
+    &["faq"],
+    &["wiki"],
 ];
 
 /// Whether a normalized shortcut name is shell noise rather than an app.
@@ -126,13 +126,50 @@ const NOISE_WORDS: &[&str] = &[
 pub fn is_noise_name(normalized: &str) -> bool {
     let words: Vec<&str> = normalized.split(' ').collect();
 
-    NOISE_WORDS.iter().any(|noise| {
-        let noise: Vec<&str> = noise.split(' ').collect();
+    NOISE_WORDS
+        .iter()
+        .any(|noise| words.windows(noise.len()).any(|window| window == *noise))
+}
 
-        words
-            .windows(noise.len())
-            .any(|window| window == noise.as_slice())
-    })
+/// Case-insensitive key used for path comparisons and the index
+/// fingerprint: lower case, backslash separators, no trailing slash.
+/// This is the single implementation shared by the config scope and the
+/// rank item-id builders, whose agreement correctness depends on.
+#[must_use]
+pub fn path_key(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
+}
+
+/// Locks `mutex`, recovering from poisoning instead of propagating it.
+///
+/// The data behind these locks is simple state (flags, queues, maps,
+/// cached indexes) whose invariants a panicking holder does not corrupt,
+/// so continuing is preferable to cascading failures. This is the one
+/// lock policy for the launcher; `pirsa-store`'s `Database::lock` is the
+/// deliberate exception because its callers work in `Result`.
+pub fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Reads `lock`, recovering from poisoning (see [`lock_recover`]).
+pub fn read_recover<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Writes `lock`, recovering from poisoning (see [`lock_recover`]).
+pub fn write_recover<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Current Unix time in seconds; 0 if the clock is before the epoch.
+#[must_use]
+pub fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs() as i64)
 }
 
 /// Appends a line to the launcher log. Logging is best-effort and must never
@@ -156,14 +193,10 @@ pub fn log(message: impl AsRef<str>) {
     let _ = std::fs::create_dir_all(&directory);
     let path = directory.join("launcher.log");
 
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or_default(|duration| duration.as_secs());
+    let timestamp = now_secs();
     let line = format!("[{timestamp}] {message}\n");
 
-    let mut file = LOG_FILE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut file = lock_recover(&LOG_FILE);
 
     let rotate =
         file.is_some() && LOG_SIZE.load(Ordering::Relaxed) + line.len() as u64 > MAX_LOG_BYTES;

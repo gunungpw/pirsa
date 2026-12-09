@@ -1,7 +1,5 @@
 //! Drive models and the persistent index status.
 
-use std::path::PathBuf;
-
 /// How a drive is classified by Windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DriveKind {
@@ -30,13 +28,6 @@ pub struct DriveInfo {
     pub kind: DriveKind,
 }
 
-impl DriveInfo {
-    #[must_use]
-    pub fn root(&self) -> PathBuf {
-        PathBuf::from(format!("{letter}:\\", letter = self.letter))
-    }
-}
-
 /// A drive with the details the settings window shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DriveDetails {
@@ -46,42 +37,36 @@ pub struct DriveDetails {
     pub total_bytes: u64,
 }
 
-impl DriveDetails {
-    /// `"C: · Local Disk · 123 GB free"`, used by the settings checkboxes.
-    #[must_use]
-    pub fn summary(&self) -> String {
-        let mut summary = format!("{}:", self.info.letter);
-
-        if !self.label.is_empty() {
-            summary.push_str(" · ");
-            summary.push_str(&self.label);
-        }
-
-        if self.total_bytes > 0 {
-            summary.push_str(&format!(" · {} free", format_bytes(self.free_bytes)));
-        }
-
-        summary
-    }
-}
-
-fn format_bytes(bytes: u64) -> String {
-    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
-    const MIB: f64 = 1024.0 * 1024.0;
-
-    let bytes = bytes as f64;
-
-    if bytes >= GIB {
-        format!("{:.0} GB", bytes / GIB)
-    } else {
-        format!("{:.0} MB", (bytes / MIB).max(1.0))
-    }
+/// Build state of the persistent file index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IndexPhase {
+    /// Never built (fresh start, or the index worker is not running).
+    #[default]
+    Idle,
+    /// A scan is running (initial build or rebuild).
+    Building,
+    /// Built and serving searches.
+    Ready,
+    /// The last build attempt failed; `entries` counts whatever partial
+    /// snapshot remains loaded.
+    Failed,
 }
 
 /// Build state of the persistent file index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct IndexStatus {
-    pub ready: bool,
-    pub building: bool,
+    pub phase: IndexPhase,
     pub entries: u64,
+}
+
+impl IndexStatus {
+    #[must_use]
+    pub const fn is_building(self) -> bool {
+        matches!(self.phase, IndexPhase::Building)
+    }
+
+    #[must_use]
+    pub const fn is_ready(self) -> bool {
+        matches!(self.phase, IndexPhase::Ready)
+    }
 }

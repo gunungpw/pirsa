@@ -8,4 +8,4 @@ pub mod walker;
 pub mod watcher;
 
 pub use walker::{is_excluded_tree, walk, walk_one};
-pub use watcher::{path_is_ignored, start as watch};
+pub use watcher::start as watch;

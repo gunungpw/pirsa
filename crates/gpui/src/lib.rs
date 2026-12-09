@@ -14,8 +14,9 @@ use gpui_kit::component::kbd::Kbd;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use pirsa::app::{AppAction, Effect, FileFilter, Launcher, LauncherMode, Message, Task};
-use pirsa_calc::CalcSpanKind;
+use pirsa::app::{
+    AppAction, Effect, FileFilter, Launcher, LauncherMode, Message, SettingsAction, Task,
+};
 use pirsa_config::settings::{FontChoice, Settings, ThemeChoice};
 use pirsa_config::{BindingAction, KeyChord};
 use pirsa_core::{AppEntry, LaunchTarget, ResultRow};
@@ -83,7 +84,6 @@ actions!(
 mod theme;
 use theme::{apply_font, apply_theme};
 mod rows;
-use rows::{app_row, expression_element, file_row, footer_hint, value_with_tag_element};
 mod settings;
 mod shell;
 
@@ -165,6 +165,82 @@ pub struct LauncherView {
     hint_generation: u64,
 }
 
+/// Window-level commands an effect can request, mapped per host view:
+/// the launcher hides itself where settings closes its own window.
+pub(crate) enum WindowCommand {
+    FocusLauncher,
+    HideLauncher,
+    OpenSettings,
+}
+
+/// A GPUI view that executes launcher `Effect`s. Shared by the launcher
+/// and settings views so effect handling cannot diverge between them.
+pub(crate) trait EffectHost {
+    fn focus_for_effect(&mut self);
+    fn window_command(&mut self, command: WindowCommand);
+    fn apply_task_message(&mut self, message: Message, cx: &mut Context<'_, Self>)
+    where
+        Self: Sized;
+}
+
+pub(crate) fn execute_task<T: EffectHost + Render>(
+    host: &mut T,
+    task: Task,
+    cx: &mut Context<'_, T>,
+) {
+    for effect in task.into_effects() {
+        match effect {
+            Effect::Exit => cx.quit(),
+            Effect::Clipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Effect::FocusInput | Effect::EnsureFocusLater => host.focus_for_effect(),
+            Effect::LoadFont(choice) => load_font(choice, cx),
+            Effect::Perform(future) => {
+                let handle = runtime().clone();
+                cx.spawn(async move |this, cx| match handle.spawn(future).await {
+                    Ok(message) => {
+                        this.update(cx, |host, cx| host.apply_task_message(message, cx))
+                            .ok();
+                    }
+                    Err(error) => {
+                        pirsa_config::util::log(format!("app task failed: {error}"));
+                    }
+                })
+                .detach();
+            }
+            Effect::OpenLauncherWindow { visible, .. } => {
+                if visible {
+                    host.window_command(WindowCommand::FocusLauncher);
+                }
+            }
+            Effect::FocusWindow(_) => host.window_command(WindowCommand::FocusLauncher),
+            Effect::OpenSettingsWindow { .. } => host.window_command(WindowCommand::OpenSettings),
+            Effect::CloseWindow(_) => host.window_command(WindowCommand::HideLauncher),
+            Effect::SetWindowMode(_, visible) => host.window_command(if visible {
+                WindowCommand::FocusLauncher
+            } else {
+                WindowCommand::HideLauncher
+            }),
+        }
+    }
+}
+
+impl EffectHost for LauncherView {
+    fn focus_for_effect(&mut self) {
+        self.focus_input = true;
+    }
+
+    fn window_command(&mut self, command: WindowCommand) {
+        shell::request(match command {
+            WindowCommand::FocusLauncher => shell::ShellCommand::FocusLauncher,
+            WindowCommand::HideLauncher => shell::ShellCommand::HideLauncher,
+            WindowCommand::OpenSettings => shell::ShellCommand::OpenSettings,
+        });
+    }
+
+    fn apply_task_message(&mut self, message: Message, cx: &mut Context<'_, Self>) {
+        self.apply_message(message, cx);
+    }
+}
 impl LauncherView {
     pub fn new(settings: Settings, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         Self::with_launcher(Launcher::empty(settings), window, cx)
@@ -370,9 +446,7 @@ impl LauncherView {
     }
 
     fn sync_input(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let value = self.input.read(cx).value().to_string();
-
-        if value != self.launcher.query {
+        if &*self.input.read(cx).value() != self.launcher.query.as_str() {
             let query = self.launcher.query.clone();
             self.input
                 .update(cx, |input, cx| input.set_value(query, window, cx));
@@ -380,534 +454,29 @@ impl LauncherView {
     }
 
     fn run_task(&mut self, task: Task, cx: &mut Context<'_, Self>) {
-        for effect in task.into_effects() {
-            self.run_effect(effect, cx);
-        }
-    }
-
-    fn run_effect(&mut self, effect: Effect, cx: &mut Context<'_, Self>) {
-        match effect {
-            Effect::Exit => cx.quit(),
-            Effect::Clipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-            Effect::FocusInput | Effect::EnsureFocusLater => self.focus_input = true,
-            Effect::LoadFont(choice) => load_font(choice, cx),
-            Effect::Perform(future) => {
-                let handle = runtime().clone();
-                cx.spawn(async move |this, cx| {
-                    let message = handle.spawn(future).await.expect("app task panicked");
-                    this.update(cx, |this, cx| this.apply_message(message, cx))
-                        .ok();
-                })
-                .detach();
-            }
-            Effect::OpenLauncherWindow { visible, .. } => {
-                if visible {
-                    shell::request(shell::ShellCommand::FocusLauncher);
-                }
-            }
-            Effect::FocusWindow(_) => {
-                shell::request(shell::ShellCommand::FocusLauncher);
-            }
-            Effect::OpenSettingsWindow { .. } => {
-                shell::request(shell::ShellCommand::OpenSettings);
-            }
-            Effect::CloseWindow(_) => {
-                shell::request(shell::ShellCommand::HideLauncher);
-            }
-            Effect::SetWindowMode(_, visible) => {
-                shell::request(if visible {
-                    shell::ShellCommand::FocusLauncher
-                } else {
-                    shell::ShellCommand::HideLauncher
-                });
-            }
-        }
+        execute_task(self, task, cx);
     }
 
     fn apply_message(&mut self, message: Message, cx: &mut Context<'_, Self>) {
         let task = self.launcher.update(message);
         self.scroll_selected_into_view();
-
-        for effect in task.into_effects() {
-            self.run_effect(effect, cx);
-        }
-
+        execute_task(self, task, cx);
         cx.notify();
     }
 
-    fn palette(cx: &App) -> Palette {
-        Palette::new(cx)
-    }
-
-    fn search_row(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let palette = Self::palette(cx);
-        let clear = (!self.launcher.query.is_empty()).then(|| {
-            div()
-                .id("clear")
-                .test_support()
-                .p_1()
-                .rounded_md()
-                .cursor_pointer()
-                .hover(|style| style.bg(palette.secondary))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.apply_action(AppAction::ClearQuery, window, cx);
-                }))
-                .child(settings::material_icon(ICON_CLOSE, palette.muted, 16.))
-        });
-
-        let row = div()
-            .id("search-row")
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_6()
-            .py_4()
-            .child(
-                Input::new(&self.input)
-                    .id("search")
-                    .appearance(false)
-                    .bordered(false)
-                    .focus_bordered(false)
-                    .italic()
-                    .text_xl()
-                    // The default 32px input is too short for 20px italic
-                    // text, which clips the descenders (the "y" in "Type").
-                    .h_10()
-                    .flex_1(),
-            );
-
-        match clear {
-            Some(button) => row.child(button).into_any_element(),
-            None => row.into_any_element(),
-        }
-    }
-
-    fn section_label(&self, cx: &App) -> AnyElement {
-        let palette = Self::palette(cx);
-        let title = if self.launcher.indexing && self.launcher.apps.is_empty() {
-            "Indexing…".to_owned()
-        } else if self.launcher.query.trim().is_empty() {
-            format!("Applications ({})", self.launcher.apps.len())
-        } else {
-            format!("Results ({})", self.launcher.rows.len())
-        };
-
-        div()
-            .id("section-label")
-            .test_support()
-            .flex()
-            .items_center()
-            .px_4()
-            .py_1()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(palette.muted)
-                    .font_family(self.launcher.settings.category_font.name().to_owned())
-                    .child(title),
-            )
-            .into_any_element()
-    }
-
-    fn file_filter_bar(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let palette = Self::palette(cx);
-        let mut bar = div().flex().items_center().gap_1().px_4().pb_2();
-
-        for filter in FileFilter::ALL {
-            let filter = *filter;
-            let selected = self.launcher.file_filter == filter;
-
-            bar = bar.child(
-                div()
-                    .id(format!("file-filter-{}", filter.label()))
-                    .test_support()
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .rounded_sm()
-                    .bg(if selected {
-                        palette.foreground
-                    } else {
-                        palette.background
-                    })
-                    .text_color(if selected {
-                        palette.background
-                    } else {
-                        palette.muted
-                    })
-                    .cursor_pointer()
-                    .hover(|style| {
-                        if selected {
-                            style
-                        } else {
-                            style.bg(palette.secondary).text_color(palette.foreground)
-                        }
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.apply_action(AppAction::FileFilterChanged(filter), window, cx);
-                    }))
-                    .child(filter.label()),
-            );
-        }
-
-        bar.into_any_element()
-    }
-
-    fn body(&self, _window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
-        if self.launcher.mode == LauncherMode::Calculator {
-            return self.calculator_history(cx);
-        }
-
-        if self.launcher.rows.is_empty() {
-            return self.empty_state(cx);
-        }
-
-        self.result_list(cx)
-    }
-
-    fn result_list(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let palette = Self::palette(cx);
-        let mut list = div().flex().flex_col().gap(px(RESULT_ROW_GAP));
-
-        for (position, row) in self
-            .launcher
-            .rows
-            .iter()
-            .take(self.launcher.result_limit())
-            .enumerate()
-        {
-            let selected = position == self.launcher.selected;
-
-            let row = match *row {
-                ResultRow::App(index) => self.launcher.apps.get(index).map(|app| {
-                    app_row(
-                        app,
-                        position,
-                        selected,
-                        palette,
-                        self.launcher.settings.app_name_font.name().to_owned(),
-                        cx,
-                    )
-                }),
-                ResultRow::File(index) => self
-                    .launcher
-                    .files
-                    .get(index)
-                    .map(|file| file_row(file, position, selected, palette, cx)),
-            };
-
-            if let Some(row) = row {
-                list = list.child(row);
-            }
-        }
-
-        list.into_any_element()
-    }
-
-    fn empty_state(&self, cx: &App) -> AnyElement {
-        let palette = Self::palette(cx);
-        let (title, subtitle) = if self.launcher.mode == LauncherMode::Files {
-            if self.launcher.indexing && self.launcher.files.is_empty() {
-                (
-                    "Indexing files…".to_owned(),
-                    "Results will appear in a moment.".to_owned(),
-                )
-            } else if self.launcher.query.trim().is_empty() {
-                (
-                    "Search files and folders".to_owned(),
-                    "Type a name to search your indexed files.".to_owned(),
-                )
-            } else if !self.hint_ready {
-                // Still within the debounce window: show nothing rather than
-                // flashing a no-match message before results arrive.
-                return div()
-                    .id("empty-files-waiting")
-                    .test_support()
-                    .h(px(320.))
-                    .into_any_element();
-            } else {
-                (
-                    format!("No files match “{}”", self.launcher.query.trim()),
-                    "Try a different name or filter.".to_owned(),
-                )
-            }
-        } else if self.launcher.indexing {
-            (
-                "Indexing Start Menu…".to_owned(),
-                "Apps will appear in a moment.".to_owned(),
-            )
-        } else if self.launcher.apps.is_empty() {
-            (
-                "No apps indexed".to_owned(),
-                "Press F5 to scan the Start Menu again.".to_owned(),
-            )
-        } else {
-            (
-                format!("No matches for “{}”", self.launcher.query.trim()),
-                "Try a different name, or press Esc to close.".to_owned(),
-            )
-        };
-
-        let id = if self.launcher.mode == LauncherMode::Files {
-            if self.launcher.query.trim().is_empty() {
-                "empty-files-idle"
-            } else {
-                "empty-files-no-match"
-            }
-        } else {
-            "empty-apps"
-        };
-
-        div()
-            .id(id)
-            .test_support()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .h(px(320.))
-            .gap_2()
-            .child(div().text_lg().child(title))
-            .child(div().text_sm().text_color(palette.muted).child(subtitle))
-            .into_any_element()
-    }
-    /// Fixed calculator card: expression and result with badges, edge to edge.
-    fn calculator_card(&self, window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
-        let palette = Self::palette(cx);
-        let card_id = if self.launcher.calc.is_some() {
-            "calc-result"
-        } else {
-            "calc-placeholder"
-        };
-
-        let mut card = div()
-            .id(card_id)
-            .test_support()
-            .flex()
-            .items_center()
-            .justify_between()
-            .py_4()
-            .px_4()
-            .bg(palette.secondary)
-            .border_1()
-            .border_color(palette.border);
-
-        if let Some(calc) = &self.launcher.calc {
-            card = card
-                .aria_label(calc.primary.clone())
-                .child(div().flex_1().child(value_with_tag_element(
-                    "Expression",
-                    expression_element(calc, palette, window).into_any_element(),
-                    palette.warning,
-                )))
-                .child(div().text_xl().text_color(palette.muted).child("→"))
-                .child(
-                    div().flex_1().justify_end().child(value_with_tag_element(
-                        "Result",
-                        div()
-                            .text_2xl()
-                            .child(calc.primary.clone())
-                            .into_any_element(),
-                        palette.foreground,
-                    )),
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.apply_action(AppAction::CopyCalc, window, cx);
-                }));
-        } else {
-            card = card
-                .child(
-                    div().flex_1().child(value_with_tag_element(
-                        "Expression",
-                        div()
-                            .text_2xl()
-                            .text_color(palette.muted)
-                            .child("...")
-                            .into_any_element(),
-                        palette.muted,
-                    )),
-                )
-                .child(div().text_xl().text_color(palette.muted).child("→"))
-                .child(
-                    div().flex_1().justify_end().child(value_with_tag_element(
-                        "Result",
-                        div()
-                            .text_2xl()
-                            .text_color(palette.muted)
-                            .child("...")
-                            .into_any_element(),
-                        palette.muted,
-                    )),
-                );
-        }
-
-        card.into_any_element()
-    }
-
-    /// Fixed label above the scrolling history list.
-    fn history_header(cx: &App) -> AnyElement {
-        let palette = Self::palette(cx);
-
-        div()
-            .px_4()
-            .pt_2()
-            .pb_2()
-            .text_sm()
-            .text_color(palette.muted)
-            .child("History")
-            .into_any_element()
-    }
-
-    /// Scrollable calculator history with the same row rhythm as the lists.
-    fn calculator_history(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let palette = Self::palette(cx);
-        let mut body = div().flex().flex_col();
-
-        if !self.launcher.calculator_history.is_empty() {
-            for (index, entry) in self
-                .launcher
-                .calculator_history
-                .iter()
-                .take(self.launcher.result_limit())
-                .enumerate()
-            {
-                body = body.child(
-                    div()
-                        .id(format!("history-{index}"))
-                        .test_support()
-                        .aria_label(entry.expression.clone())
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_4()
-                        .h(px(RESULT_ROW_HEIGHT))
-                        .px_4()
-                        .text_color(palette.foreground)
-                        .when(index % 2 == 1, |row| {
-                            row.bg(palette.secondary.opacity(0.35))
-                        })
-                        .hover(|style| style.bg(palette.secondary))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.apply_action(AppAction::CopyCalcHistory(index), window, cx);
-                        }))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_sm()
-                                .child(entry.expression.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_sm()
-                                .text_color(palette.muted)
-                                .child(entry.primary.clone()),
-                        ),
-                );
-            }
-        }
-
-        body.into_any_element()
-    }
-    fn footer(mode: LauncherMode, cx: &mut Context<'_, Self>) -> AnyElement {
-        let palette = Self::palette(cx);
-
-        let mut actions = div().flex().items_center().gap_3();
-
-        match mode {
-            LauncherMode::Files => {
-                actions = actions
-                    .child(footer_hint(
-                        "footer-primary",
-                        "Open",
-                        palette.foreground,
-                        Some("↩".to_owned()),
-                        palette,
-                        AppAction::ActivateSelected,
-                        cx,
-                    ))
-                    .child(footer_hint(
-                        "footer-reveal",
-                        "Reveal",
-                        palette.muted,
-                        Some("Ctrl+↩".to_owned()),
-                        palette,
-                        AppAction::RevealSelected,
-                        cx,
-                    ));
-            }
-            LauncherMode::Calculator => {
-                actions = actions.child(footer_hint(
-                    "footer-primary",
-                    "Copy Answer",
-                    palette.foreground,
-                    Some("↩".to_owned()),
-                    palette,
-                    AppAction::CopyCalc,
-                    cx,
-                ));
-            }
-            LauncherMode::Search => {
-                actions = actions.child(footer_hint(
-                    "footer-primary",
-                    "Open",
-                    palette.foreground,
-                    Some("↩".to_owned()),
-                    palette,
-                    AppAction::ActivateSelected,
-                    cx,
-                ));
-            }
-        }
-
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .px_5()
-            .py_2()
-            .text_xs()
-            .text_color(palette.muted)
-            .child(actions)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .id("footer-settings")
-                            .test_support()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .p_1()
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .hover(|style| style.bg(palette.secondary))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.apply_action(AppAction::OpenSettings, window, cx);
-                            }))
-                            .child(settings::material_icon(ICON_SETTINGS, palette.muted, 14.)),
-                    )
-                    .child(
-                        div()
-                            .id("footer-quit")
-                            .test_support()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .p_1()
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .hover(|style| style.bg(palette.secondary))
-                            .on_click(cx.listener(|_, _, _, cx| cx.quit()))
-                            .child(settings::material_icon(ICON_QUIT, palette.muted, 14.)),
-                    ),
-            )
-            .into_any_element()
+    /// Settings actions forwarded from the settings window (see
+    /// `SettingsView::apply_action`): the main launcher owns the state,
+    /// including the file index the maintenance pane acts on.
+    pub(crate) fn apply_settings_action(
+        &mut self,
+        action: SettingsAction,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let task = self.launcher.update(Message::Settings(action));
+        self.run_task(task, cx);
+        self.sync_input(window, cx);
+        cx.notify();
     }
 }
 
@@ -919,8 +488,33 @@ fn entry_kind(target: &LaunchTarget) -> &'static str {
     }
 }
 
-pub(crate) fn load_font(choice: FontChoice, cx: &mut Context<'_, LauncherView>) {
-    register_font(choice, cx);
+pub(crate) fn load_font<T: Render>(choice: FontChoice, cx: &mut Context<'_, T>) {
+    if !matches!(choice, FontChoice::Custom { .. }) {
+        return;
+    }
+
+    // Reading font files is disk I/O; keep it off the UI thread and hand
+    // the bytes to the text system only when they are ready.
+    let name = choice.name();
+    cx.spawn(async move |this, cx| {
+        let files = tokio::task::spawn_blocking(move || {
+            pirsa_platform::local_fonts().files_for_family(name)
+        })
+        .await
+        .unwrap_or_default();
+
+        if files.is_empty() {
+            return;
+        }
+
+        this.update(cx, move |_, cx| {
+            let _ = cx
+                .text_system()
+                .add_fonts(files.into_iter().map(Cow::Owned).collect());
+        })
+        .ok();
+    })
+    .detach();
 }
 
 pub(crate) fn register_font(choice: FontChoice, cx: &mut App) {

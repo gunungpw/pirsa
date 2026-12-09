@@ -4,7 +4,10 @@
 //! just enough matching to replace a full search engine: tokenization, exact,
 //! prefix and one-edit fuzzy lookups, and multi-word intersection.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, Bound, HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A stable slot in the caller's item array.
 pub type Slot = u32;
@@ -28,10 +31,11 @@ pub struct Candidate {
 /// An inverted index over item names or paths.
 #[derive(Debug, Default)]
 pub struct TextIndex {
-    tokens: Vec<Box<str>>,
-    token_ids: BTreeMap<Box<str>, u32>,
-    postings: Vec<Vec<Slot>>,
+    tokens: Vec<Arc<str>>,
+    token_ids: BTreeMap<Arc<str>, u32>,
+    postings: Vec<Vec<(Slot, u32)>>,
     item_tokens: Vec<Option<Box<[u32]>>>,
+    generations: Vec<u32>,
     live: usize,
 }
 
@@ -55,7 +59,12 @@ impl TextIndex {
         let needed = slot as usize + 1;
         if self.item_tokens.len() < needed {
             self.item_tokens.resize(needed, None);
+            self.generations.resize(needed, 0);
         }
+    }
+
+    fn generation(&self, slot: Slot) -> u32 {
+        self.generations.get(slot as usize).copied().unwrap_or(0)
     }
 
     /// Indexes one item. Replacing an existing slot removes its old tokens.
@@ -69,13 +78,16 @@ impl TextIndex {
         let mut ids: Vec<u32> = Vec::new();
         let lowered = text.to_lowercase();
 
-        for word in words(&lowered) {
+        for word in lowered
+            .split(|character: char| !character.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+        {
             let id = if let Some(&id) = self.token_ids.get(word) {
                 id
             } else {
                 let id = self.tokens.len() as u32;
-                let token: Box<str> = word.into();
-                self.tokens.push(token.clone());
+                let token: Arc<str> = Arc::from(word);
+                self.tokens.push(Arc::clone(&token));
                 self.token_ids.insert(token, id);
                 self.postings.push(Vec::new());
                 id
@@ -86,8 +98,9 @@ impl TextIndex {
             }
         }
 
+        let generation = self.generation(slot);
         for &id in &ids {
-            self.postings[id as usize].push(slot);
+            self.postings[id as usize].push((slot, generation));
         }
 
         self.item_tokens[slot as usize] = Some(ids.into_boxed_slice());
@@ -95,36 +108,64 @@ impl TextIndex {
     }
 
     /// Removes one item from the index.
+    ///
+    /// Removal is lazy: the slot's generation is bumped so its stale
+    /// postings stop matching, instead of scanning every posting list to
+    /// excise the slot. Stale entries are dropped when the caller rebuilds
+    /// the index (snapshot compaction does this periodically).
     pub fn remove(&mut self, slot: Slot) {
-        let Some(tokens) = self
+        let was_present = self
             .item_tokens
             .get_mut(slot as usize)
             .and_then(Option::take)
-        else {
-            return;
-        };
+            .is_some();
 
-        for id in &tokens {
-            let postings = &mut self.postings[*id as usize];
-            if let Some(position) = postings.iter().position(|candidate| *candidate == slot) {
-                let _ = postings.swap_remove(position);
-            }
+        if !was_present {
+            return;
         }
 
+        if let Some(generation) = self.generations.get_mut(slot as usize) {
+            *generation = generation.wrapping_add(1);
+        }
         self.live = self.live.saturating_sub(1);
     }
 
-    fn is_live(&self, slot: Slot) -> bool {
-        self.item_tokens
-            .get(slot as usize)
-            .is_some_and(Option::is_some)
+    fn is_live(&self, slot: Slot, generation: u32) -> bool {
+        self.generation(slot) == generation
+            && self
+                .item_tokens
+                .get(slot as usize)
+                .is_some_and(Option::is_some)
+    }
+
+    fn cancelled(cancel: Option<&AtomicBool>) -> bool {
+        cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
     }
 
     /// Finds items where every query word matches. A word matches an exact
     /// token, a token prefix, or a token within one edit.
     #[must_use]
     pub fn search(&self, needle: &str, max_candidates: usize) -> Vec<Candidate> {
-        let lowered = needle.to_lowercase();
+        self.search_with_cancel(needle, max_candidates, None)
+    }
+
+    /// Like [`Self::search`], but returns promptly (with no candidates) when
+    /// `cancel` is set, so a superseded keystroke stops paying for the
+    /// exact/prefix/fuzzy phases.
+    #[must_use]
+    pub fn search_with_cancel(
+        &self,
+        needle: &str,
+        max_candidates: usize,
+        cancel: Option<&AtomicBool>,
+    ) -> Vec<Candidate> {
+        // Callers often pass an already-lowercased needle; avoid allocating
+        // a second copy in that common case.
+        let lowered: Cow<'_, str> = if needle.chars().any(char::is_uppercase) {
+            Cow::Owned(needle.to_lowercase())
+        } else {
+            Cow::Borrowed(needle)
+        };
         let words = words(&lowered);
 
         if words.is_empty() || max_candidates == 0 {
@@ -134,10 +175,17 @@ impl TextIndex {
         let mut accumulated: Option<HashMap<Slot, u32>> = None;
 
         for word in words {
+            if Self::cancelled(cancel) {
+                return Vec::new();
+            }
+
             let mut scores: HashMap<Slot, u32> = HashMap::new();
-            self.score_exact(word, &mut scores);
-            self.score_prefix(word, &mut scores, max_candidates);
-            self.score_fuzzy(word, &mut scores);
+            if self.score_exact(word, &mut scores, cancel)
+                || self.score_prefix(word, &mut scores, max_candidates, cancel)
+                || self.score_fuzzy(word, &mut scores, cancel)
+            {
+                return Vec::new();
+            }
 
             if scores.is_empty() {
                 return Vec::new();
@@ -167,33 +215,56 @@ impl TextIndex {
             .map(|(slot, score)| Candidate { slot, score })
             .collect();
 
-        candidates.sort_unstable_by(|left, right| {
+        let order = |left: &Candidate, right: &Candidate| {
             right
                 .score
                 .cmp(&left.score)
                 .then_with(|| left.slot.cmp(&right.slot))
-        });
-        candidates.truncate(max_candidates);
+        };
+        if candidates.len() > max_candidates {
+            // Keep only the top `max_candidates` before sorting them;
+            // common tokens can accumulate far more candidates than needed.
+            candidates.select_nth_unstable_by(max_candidates, order);
+            candidates.truncate(max_candidates);
+        }
+        candidates.sort_unstable_by(order);
 
         candidates
     }
 
-    fn score_exact(&self, word: &str, scores: &mut HashMap<Slot, u32>) {
+    /// Scores exact matches. Returns true when the search was cancelled.
+    fn score_exact(
+        &self,
+        word: &str,
+        scores: &mut HashMap<Slot, u32>,
+        cancel: Option<&AtomicBool>,
+    ) -> bool {
         let Some(&id) = self.token_ids.get(word) else {
-            return;
+            return false;
         };
 
-        for &slot in &self.postings[id as usize] {
-            if self.is_live(slot) {
+        for (position, &(slot, generation)) in self.postings[id as usize].iter().enumerate() {
+            if position % 1024 == 0 && Self::cancelled(cancel) {
+                return true;
+            }
+            if self.is_live(slot, generation) {
                 scores
                     .entry(slot)
                     .and_modify(|score| *score = (*score).max(3))
                     .or_insert(3);
             }
         }
+        false
     }
 
-    fn score_prefix(&self, word: &str, scores: &mut HashMap<Slot, u32>, limit: usize) {
+    /// Scores prefix matches. Returns true when the search was cancelled.
+    fn score_prefix(
+        &self,
+        word: &str,
+        scores: &mut HashMap<Slot, u32>,
+        limit: usize,
+        cancel: Option<&AtomicBool>,
+    ) -> bool {
         for (token, &id) in self
             .token_ids
             .range::<str, _>((Bound::Included(word), Bound::Unbounded))
@@ -201,9 +272,12 @@ impl TextIndex {
             if !token.starts_with(word) {
                 break;
             }
+            if Self::cancelled(cancel) {
+                return true;
+            }
 
-            for &slot in &self.postings[id as usize] {
-                if self.is_live(slot) {
+            for &(slot, generation) in &self.postings[id as usize] {
+                if self.is_live(slot, generation) {
                     scores
                         .entry(slot)
                         .and_modify(|score| *score = (*score).max(2))
@@ -215,19 +289,58 @@ impl TextIndex {
                 break;
             }
         }
+        false
     }
 
-    fn score_fuzzy(&self, word: &str, scores: &mut HashMap<Slot, u32>) {
-        let mut looked_up = HashSet::new();
-
-        for variant in fuzzy_variants(word) {
-            if !looked_up.insert(variant.clone()) {
-                continue;
+    /// Scores one-edit matches. Returns true when the search was cancelled.
+    fn score_fuzzy(
+        &self,
+        word: &str,
+        scores: &mut HashMap<Slot, u32>,
+        cancel: Option<&AtomicBool>,
+    ) -> bool {
+        if word.is_ascii() {
+            if word.len() > 32 {
+                return false;
             }
 
-            if let Some(&id) = self.token_ids.get(variant.as_str()) {
-                for &slot in &self.postings[id as usize] {
-                    if self.is_live(slot) {
+            // Variants are generated into one reused buffer and looked up by
+            // token id, so a keystroke allocates no variant strings. Token
+            // ids are deduped instead of the (far more numerous) variants.
+            let mut seen_ids: HashSet<u32> = HashSet::new();
+            let mut cancelled = false;
+            for_each_ascii_variant(word.as_bytes(), &mut |variant| {
+                if Self::cancelled(cancel) {
+                    cancelled = true;
+                    return false;
+                }
+                if let Some(&id) = self.token_ids.get(variant)
+                    && seen_ids.insert(id)
+                {
+                    for &(slot, generation) in &self.postings[id as usize] {
+                        if self.is_live(slot, generation) {
+                            scores
+                                .entry(slot)
+                                .and_modify(|score| *score = (*score).max(1))
+                                .or_insert(1);
+                        }
+                    }
+                }
+                true
+            });
+            return cancelled;
+        }
+
+        // Non-ASCII words get no variant expansion; compare against the
+        // vocabulary directly, without allocating per token.
+        let query: Vec<char> = word.chars().collect();
+        for (token, &id) in &self.token_ids {
+            if Self::cancelled(cancel) {
+                return true;
+            }
+            if token.len().abs_diff(word.len()) <= 1 && within_one_edit(&query, token) {
+                for &(slot, generation) in &self.postings[id as usize] {
+                    if self.is_live(slot, generation) {
                         scores
                             .entry(slot)
                             .and_modify(|score| *score = (*score).max(1))
@@ -236,91 +349,108 @@ impl TextIndex {
                 }
             }
         }
+        false
+    }
+}
 
-        if !word.is_ascii() {
-            for (token, &id) in &self.token_ids {
-                if token.len().abs_diff(word.len()) <= 1 && within_one_edit(word, token) {
-                    for &slot in &self.postings[id as usize] {
-                        if self.is_live(slot) {
-                            scores
-                                .entry(slot)
-                                .and_modify(|score| *score = (*score).max(1))
-                                .or_insert(1);
-                        }
-                    }
+const EXTRA_BYTES: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+
+/// Calls visit for every one-edit variant of an ASCII word (deletions,
+/// swaps, substitutions, insertions, appends), reusing one buffer instead
+/// of allocating a String per variant. Stops early when visit returns
+/// false. The word and alphabet are ASCII, so every buffer is valid UTF-8.
+fn for_each_ascii_variant(word: &[u8], visit: &mut dyn FnMut(&str) -> bool) {
+    let mut buffer: Vec<u8> = Vec::with_capacity(word.len() + 1);
+
+    for index in 0..word.len() {
+        buffer.clear();
+        buffer.extend_from_slice(&word[..index]);
+        buffer.extend_from_slice(&word[index + 1..]);
+        if !visit(std::str::from_utf8(&buffer).unwrap_or_default()) {
+            return;
+        }
+
+        if index + 1 < word.len() {
+            buffer.clear();
+            buffer.extend_from_slice(&word[..index]);
+            buffer.push(word[index + 1]);
+            buffer.push(word[index]);
+            buffer.extend_from_slice(&word[index + 2..]);
+            if !visit(std::str::from_utf8(&buffer).unwrap_or_default()) {
+                return;
+            }
+        }
+
+        for &extra in EXTRA_BYTES {
+            // Substituting a character with itself reproduces the word,
+            // which the exact phase already scored higher.
+            if extra != word[index] {
+                buffer.clear();
+                buffer.extend_from_slice(&word[..index]);
+                buffer.push(extra);
+                buffer.extend_from_slice(&word[index + 1..]);
+                if !visit(std::str::from_utf8(&buffer).unwrap_or_default()) {
+                    return;
                 }
+            }
+
+            buffer.clear();
+            buffer.extend_from_slice(&word[..index]);
+            buffer.push(extra);
+            buffer.extend_from_slice(&word[index..]);
+            if !visit(std::str::from_utf8(&buffer).unwrap_or_default()) {
+                return;
             }
         }
     }
-}
 
-fn fuzzy_variants(word: &str) -> Vec<String> {
-    const EXTRA: &str = "abcdefghijklmnopqrstuvwxyz0123456789";
-
-    if word.len() > 32 || !word.is_ascii() {
-        return Vec::new();
-    }
-
-    let characters: Vec<char> = word.chars().collect();
-    let mut variants = Vec::new();
-
-    for index in 0..characters.len() {
-        let mut deletion = characters.clone();
-        let _ = deletion.remove(index);
-        variants.push(deletion.iter().collect());
-
-        if index + 1 < characters.len() {
-            let mut swapped = characters.clone();
-            swapped.swap(index, index + 1);
-            variants.push(swapped.iter().collect());
-        }
-
-        for extra in EXTRA.chars() {
-            let mut substitution = characters.clone();
-            substitution[index] = extra;
-            variants.push(substitution.iter().collect());
-
-            let mut insertion = characters.clone();
-            insertion.insert(index, extra);
-            variants.push(insertion.iter().collect());
+    for &extra in EXTRA_BYTES {
+        buffer.clear();
+        buffer.extend_from_slice(word);
+        buffer.push(extra);
+        if !visit(std::str::from_utf8(&buffer).unwrap_or_default()) {
+            return;
         }
     }
-
-    for extra in EXTRA.chars() {
-        let mut appended = characters.clone();
-        appended.push(extra);
-        variants.push(appended.iter().collect());
-    }
-
-    variants
 }
 
-fn within_one_edit(left: &str, right: &str) -> bool {
-    let left: Vec<char> = left.chars().collect();
-    let right: Vec<char> = right.chars().collect();
+fn within_one_edit(query: &[char], token: &str) -> bool {
+    let token_len = token.chars().count();
 
-    match left.len().cmp(&right.len()) {
-        std::cmp::Ordering::Equal => left.iter().zip(&right).filter(|(a, b)| a != b).count() <= 1,
-        std::cmp::Ordering::Greater => equal_with_one_insertion(&left, &right),
-        std::cmp::Ordering::Less => equal_with_one_insertion(&right, &left),
+    match query.len().cmp(&token_len) {
+        std::cmp::Ordering::Equal => {
+            query
+                .iter()
+                .zip(token.chars())
+                .filter(|(a, b)| *a != b)
+                .count()
+                <= 1
+        }
+        std::cmp::Ordering::Greater => {
+            equal_with_one_insertion(query.iter().copied(), token.chars())
+        }
+        std::cmp::Ordering::Less => equal_with_one_insertion(token.chars(), query.iter().copied()),
     }
 }
 
-// Whether removing one character from the longer slice yields the shorter one.
-fn equal_with_one_insertion(longer: &[char], shorter: &[char]) -> bool {
-    let mut left = 0;
-    let mut right = 0;
+// Whether removing one character from the longer sequence yields the shorter one.
+fn equal_with_one_insertion(
+    longer: impl Iterator<Item = char>,
+    shorter: impl Iterator<Item = char>,
+) -> bool {
+    let mut longer = longer.peekable();
+    let mut shorter = shorter.peekable();
     let mut skipped = false;
 
-    while left < longer.len() && right < shorter.len() {
-        if longer[left] == shorter[right] {
-            left += 1;
-            right += 1;
+    while longer.peek().is_some() && shorter.peek().is_some() {
+        if longer.peek() == shorter.peek() {
+            longer.next();
+            shorter.next();
         } else if skipped {
             return false;
         } else {
             skipped = true;
-            left += 1;
+            longer.next();
         }
     }
 
@@ -372,6 +502,20 @@ mod tests {
         index.remove(0);
         assert!(index.search("notes", 10).is_empty());
         assert_eq!(index.live_len(), 0);
+    }
+
+    #[test]
+    fn cancelled_search_returns_no_candidates() {
+        let mut index = TextIndex::new();
+        index.insert(0, "reports 2025");
+
+        let cancel = AtomicBool::new(true);
+        assert!(
+            index
+                .search_with_cancel("reports", 10, Some(&cancel))
+                .is_empty()
+        );
+        assert!(!index.search("reports", 10).is_empty());
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! re-stats them, so platform-specific Create/Modify/Remove/Rename variants do
 //! not need separate database handlers.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use notify::{RecursiveMode, Watcher};
@@ -58,10 +58,4 @@ pub fn start(
     }
 
     Ok(watcher)
-}
-
-/// Whether a path is filtered by the scope, for callers that only need the rule.
-#[must_use]
-pub fn path_is_ignored(path: &Path, scope: &CompiledScope) -> bool {
-    is_excluded_tree(path, scope)
 }

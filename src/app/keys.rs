@@ -45,13 +45,20 @@ impl Launcher {
             AppKey::Unidentified => return None,
         };
 
-        Some(KeyChord::new(
-            name,
-            modifiers.control(),
-            modifiers.alt(),
-            modifiers.shift(),
-            modifiers.logo(),
-        ))
+        let mut chord = KeyChord::new(name);
+        if modifiers.control() {
+            chord = chord.with_ctrl();
+        }
+        if modifiers.alt() {
+            chord = chord.with_alt();
+        }
+        if modifiers.shift() {
+            chord = chord.with_shift();
+        }
+        if modifiers.logo() {
+            chord = chord.with_logo();
+        }
+        Some(chord)
     }
 
     pub(super) fn binding_matches(

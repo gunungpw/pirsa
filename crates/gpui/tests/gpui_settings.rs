@@ -9,7 +9,7 @@ use pirsa_config::SearchScope;
 use pirsa_config::keybind::{BindingAction, KeyChord};
 use pirsa_config::settings::{Settings, ThemeChoice};
 use pirsa_config::test_support::ConfigTestGuard;
-use pirsa_gpui::{SettingsView, init};
+use pirsa_gpui::{LauncherView, SettingsView, init};
 
 fn settings_view(
     cx: &mut TestAppContext,
@@ -64,7 +64,7 @@ fn recording_a_non_global_binding_updates_settings(cx: &mut TestAppContext) {
                 .launcher
                 .settings
                 .binding(BindingAction::Settings),
-            Some(&KeyChord::new("J", false, true, false, false))
+            Some(&KeyChord::new("J").with_alt())
         );
     })
     .unwrap();
@@ -75,10 +75,9 @@ fn duplicate_binding_shows_a_notice(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
     let mut launcher = Launcher::empty(Settings::default());
-    launcher.settings.set_binding(
-        BindingAction::Settings,
-        KeyChord::new("K", true, false, false, false),
-    );
+    launcher
+        .settings
+        .set_binding(BindingAction::Settings, KeyChord::new("K").with_ctrl());
 
     let (handle, view) = open_window(cx, Some(size(px(780.), px(600.))), |window, cx| {
         cx.new(|cx| SettingsView::with_launcher(launcher, window, cx))
@@ -285,4 +284,43 @@ fn keybinding_rows_put_controls_on_the_right(cx: &mut TestAppContext) {
         );
     })
     .unwrap();
+}
+
+/// Production wiring: the settings window owns no launcher state. Actions
+/// forward to the attached main launcher view, and rendering reads from
+/// it — the settings-local fallback launcher must stay untouched.
+#[gpui_kit::test]
+fn settings_actions_forward_to_the_attached_launcher(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
+    cx.update(init);
+
+    let (_main_handle, main_view) =
+        open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
+            cx.new(|cx| {
+                LauncherView::with_launcher(Launcher::empty(Settings::default()), window, cx)
+            })
+        });
+    let (handle, view) = settings_view(cx);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        view.update(cx, |view, _cx| view.attach_launcher(main_view.downgrade()));
+        window.click("category-Keybindings", cx);
+        window.render_frame(cx);
+
+        // Rendering follows the main launcher (now on Keybindings), while
+        // the settings-local fallback launcher was never updated.
+        assert!(window.try_find("binding-Settings").is_some());
+        assert_eq!(
+            view.read(cx).launcher.settings_category,
+            SettingsCategory::Appearance
+        );
+    })
+    .unwrap();
+
+    cx.update(|cx| {
+        assert_eq!(
+            main_view.read(cx).launcher.settings_category,
+            SettingsCategory::Keybindings
+        );
+    });
 }

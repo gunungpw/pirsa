@@ -9,6 +9,7 @@
 //! and registers the new one. If the new chord is already taken, the old one
 //! is restored so the launcher stays reachable.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Mutex, MutexGuard};
@@ -41,10 +42,16 @@ const FILES_HOTKEY_ID: i32 = 0x4C57;
 const CHANGE_HOTKEY_MESSAGE: u32 = WM_APP + 1;
 const CHANGE_TIMEOUT: Duration = Duration::from_millis(1_500);
 
+// Relaxed: STATUS has a single writer (the hotkey thread) and polling
+// readers; a stale read is corrected by the next poll/event. THREAD_ID
+// is published once at thread start and read by would-be posters.
 static STATUS: AtomicU8 = AtomicU8::new(HotkeyStatus::Pending as u8);
 static THREAD_ID: AtomicU32 = AtomicU32::new(0);
-static PENDING: Mutex<Option<(BindingAction, KeyChord, oneshot::Sender<HotkeyStatus>)>> =
-    Mutex::new(None);
+/// Change requests waiting for the hotkey thread, in arrival order. A
+/// queue (not a single slot) so a second change can never overwrite and
+/// silently drop the first request's reply.
+static PENDING: Mutex<VecDeque<(BindingAction, KeyChord, oneshot::Sender<HotkeyStatus>)>> =
+    Mutex::new(VecDeque::new());
 
 /// System-wide chords owned by the hotkey thread.
 #[derive(Debug, Clone)]
@@ -55,11 +62,7 @@ pub struct GlobalBindings {
 }
 
 pub fn status() -> HotkeyStatus {
-    match STATUS.load(Ordering::Relaxed) {
-        1 => HotkeyStatus::Ready,
-        2 => HotkeyStatus::Unavailable,
-        _ => HotkeyStatus::Pending,
-    }
+    HotkeyStatus::try_from(STATUS.load(Ordering::Relaxed)).unwrap_or(HotkeyStatus::Pending)
 }
 
 /// Starts the hotkey thread with `initial` and waits briefly for readiness.
@@ -94,13 +97,18 @@ pub async fn set(action: BindingAction, chord: KeyChord) -> HotkeyStatus {
     }
 
     let (sender, receiver) = oneshot::channel();
-    *pending() = Some((action, chord, sender));
+    pending().push_back((action, chord, sender));
 
+    // SAFETY: `thread_id` is the hotkey thread's id published in
+    // THREAD_ID; the message carries no pointers (chord data travels
+    // via the PENDING queue).
     let posted =
         unsafe { PostThreadMessageW(thread_id, CHANGE_HOTKEY_MESSAGE, WPARAM(0), LPARAM(0)) };
 
     if let Err(error) = posted {
-        let _ = pending().take();
+        // The queued request stays: the next successful post wakes the
+        // thread, which drains the queue (its reply goes nowhere if this
+        // caller already returned).
         log(format!(
             "could not ask the hotkey thread to change: {error}"
         ));
@@ -120,22 +128,24 @@ pub async fn set(action: BindingAction, chord: KeyChord) -> HotkeyStatus {
     }
 }
 
-fn pending() -> MutexGuard<'static, Option<(BindingAction, KeyChord, oneshot::Sender<HotkeyStatus>)>>
-{
-    PENDING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+fn pending()
+-> MutexGuard<'static, VecDeque<(BindingAction, KeyChord, oneshot::Sender<HotkeyStatus>)>> {
+    pirsa_config::util::lock_recover(&PENDING)
 }
 
 fn hotkey_thread(initial: GlobalBindings, sender: mpsc::Sender<HotkeyStatus>) {
     let mut queue_message = MSG::default();
+    // SAFETY: PeekMessageW with PM_NOREMOVE primes this thread's queue
+    // so PostThreadMessageW can reach it; buffer is a local MSG.
     unsafe {
         let _ = PeekMessageW(&raw mut queue_message, None, 0, 0, PM_NOREMOVE);
     }
+    // SAFETY: GetCurrentThreadId takes no arguments and cannot fail.
     THREAD_ID.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
 
     let mut bindings = initial.clone();
-    let (toggle_ok, calculator_ok, files_ok) = register_all(&bindings);
+    let mut registrar = WinHotkeyRegistrar;
+    let (toggle_ok, calculator_ok, files_ok) = register_all(&mut registrar, &bindings);
     let status = if toggle_ok {
         HotkeyStatus::Ready
     } else {
@@ -163,6 +173,7 @@ fn hotkey_thread(initial: GlobalBindings, sender: mpsc::Sender<HotkeyStatus>) {
     let mut message = MSG::default();
 
     loop {
+        // SAFETY: `message` is a local MSG that outlives dispatch below.
         let result = unsafe { GetMessageW(&raw mut message, None, 0, 0) };
 
         if result.0 <= 0 {
@@ -178,15 +189,17 @@ fn hotkey_thread(initial: GlobalBindings, sender: mpsc::Sender<HotkeyStatus>) {
                     _ => {}
                 }
             } else if message.message == CHANGE_HOTKEY_MESSAGE {
-                let request = pending().take();
+                let request = pending().pop_front();
 
                 if let Some((action, chord, reply)) = request {
-                    let status = change(&mut bindings, action, chord);
+                    let status = change(&mut bindings, action, chord, &mut registrar);
                     STATUS.store(status as u8, Ordering::Relaxed);
                     let _ = reply.send(status);
                 }
             }
 
+            // SAFETY: `message` is the local MSG from GetMessageW above,
+            // still alive for this dispatch.
             unsafe {
                 let _ = TranslateMessage(&raw const message);
                 DispatchMessageW(&raw const message);
@@ -198,33 +211,33 @@ fn hotkey_thread(initial: GlobalBindings, sender: mpsc::Sender<HotkeyStatus>) {
         }
     }
 
-    unregister_all();
+    registrar.unregister_all();
     THREAD_ID.store(0, Ordering::Relaxed);
 }
 
-fn register_all(bindings: &GlobalBindings) -> (bool, bool, bool) {
-    let toggle = register(&bindings.toggle, TOGGLE_HOTKEY_ID);
+fn register_all(
+    registrar: &mut dyn HotkeyRegistrar,
+    bindings: &GlobalBindings,
+) -> (bool, bool, bool) {
+    let toggle = registrar.register(&bindings.toggle, TOGGLE_HOTKEY_ID);
     let calculator = bindings
         .calculator
         .as_ref()
-        .is_some_and(|chord| register(chord, CALCULATOR_HOTKEY_ID));
+        .is_some_and(|chord| registrar.register(chord, CALCULATOR_HOTKEY_ID));
     let files = bindings
         .files
         .as_ref()
-        .is_some_and(|chord| register(chord, FILES_HOTKEY_ID));
+        .is_some_and(|chord| registrar.register(chord, FILES_HOTKEY_ID));
 
     (toggle, calculator, files)
 }
 
-fn unregister_all() {
-    unsafe {
-        let _ = UnregisterHotKey(None, TOGGLE_HOTKEY_ID);
-        let _ = UnregisterHotKey(None, CALCULATOR_HOTKEY_ID);
-        let _ = UnregisterHotKey(None, FILES_HOTKEY_ID);
-    }
-}
-
-fn change(bindings: &mut GlobalBindings, action: BindingAction, next: KeyChord) -> HotkeyStatus {
+fn change(
+    bindings: &mut GlobalBindings,
+    action: BindingAction,
+    next: KeyChord,
+    registrar: &mut dyn HotkeyRegistrar,
+) -> HotkeyStatus {
     let target = match action {
         BindingAction::ToggleLauncher => Some(&bindings.toggle),
         BindingAction::Calculator => bindings.calculator.as_ref(),
@@ -237,19 +250,19 @@ fn change(bindings: &mut GlobalBindings, action: BindingAction, next: KeyChord) 
     }
 
     let previous = bindings.clone();
-    unregister_all();
+    registrar.unregister_all();
 
     match action {
         BindingAction::ToggleLauncher => bindings.toggle = next.clone(),
         BindingAction::Calculator => bindings.calculator = Some(next.clone()),
         BindingAction::FileSearch => bindings.files = Some(next.clone()),
         _ => {
-            let _ = register_all(bindings);
+            let _ = register_all(registrar, bindings);
             return HotkeyStatus::Unavailable;
         }
     }
 
-    let (toggle_ok, calculator_ok, files_ok) = register_all(bindings);
+    let (toggle_ok, calculator_ok, files_ok) = register_all(registrar, bindings);
     let ready = match action {
         BindingAction::ToggleLauncher => toggle_ok,
         BindingAction::Calculator => calculator_ok,
@@ -268,22 +281,46 @@ fn change(bindings: &mut GlobalBindings, action: BindingAction, next: KeyChord) 
         std::io::Error::last_os_error()
     ));
 
-    unregister_all();
+    registrar.unregister_all();
     *bindings = previous;
-    let _ = register_all(bindings);
+    let _ = register_all(registrar, bindings);
     HotkeyStatus::Unavailable
 }
 
-fn register(chord: &KeyChord, id: i32) -> bool {
-    let Some((modifiers, key)) = binding(chord) else {
-        log(format!(
-            "{} has no Windows virtual-key mapping",
-            chord.label()
-        ));
-        return false;
-    };
+/// Registration backend for the hotkey thread. Faked in tests so the
+/// change/rollback decision logic in `change` runs without Win32.
+trait HotkeyRegistrar {
+    fn register(&mut self, chord: &KeyChord, id: i32) -> bool;
+    fn unregister_all(&mut self);
+}
 
-    unsafe { RegisterHotKey(None, id, modifiers | MOD_NOREPEAT, key).is_ok() }
+struct WinHotkeyRegistrar;
+
+impl HotkeyRegistrar for WinHotkeyRegistrar {
+    fn register(&mut self, chord: &KeyChord, id: i32) -> bool {
+        let Some((modifiers, key)) = binding(chord) else {
+            log(format!(
+                "{} has no Windows virtual-key mapping",
+                chord.label()
+            ));
+            return false;
+        };
+
+        // SAFETY: RegisterHotKey with HWND_NONE registers the chord on
+        // the current thread, which pumps the message loop receiving
+        // WM_HOTKEY. No pointers escape.
+        unsafe { RegisterHotKey(None, id, modifiers | MOD_NOREPEAT, key).is_ok() }
+    }
+
+    fn unregister_all(&mut self) {
+        // SAFETY: plain UnregisterHotKey calls for ids this thread owns;
+        // a not-registered id fails harmlessly and is ignored.
+        unsafe {
+            let _ = UnregisterHotKey(None, TOGGLE_HOTKEY_ID);
+            let _ = UnregisterHotKey(None, CALCULATOR_HOTKEY_ID);
+            let _ = UnregisterHotKey(None, FILES_HOTKEY_ID);
+        }
+    }
 }
 
 fn binding(chord: &KeyChord) -> Option<(HOT_KEY_MODIFIERS, u32)> {
@@ -351,6 +388,130 @@ fn virtual_key(key: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct FakeRegistrar {
+        calls: Vec<String>,
+        fail_once: std::collections::HashSet<i32>,
+    }
+
+    impl HotkeyRegistrar for FakeRegistrar {
+        fn register(&mut self, chord: &KeyChord, id: i32) -> bool {
+            self.calls.push(format!("register:{id}:{}", chord.label()));
+            !self.fail_once.remove(&id)
+        }
+
+        fn unregister_all(&mut self) {
+            self.calls.push("unregister_all".to_owned());
+        }
+    }
+
+    fn test_bindings() -> GlobalBindings {
+        GlobalBindings {
+            toggle: KeyChord::new("Space").with_alt(),
+            calculator: None,
+            files: None,
+        }
+    }
+
+    #[test]
+    fn change_to_same_chord_is_ready_without_touching_registration() {
+        let mut bindings = test_bindings();
+        let mut registrar = FakeRegistrar {
+            calls: Vec::new(),
+            fail_once: std::collections::HashSet::new(),
+        };
+
+        let status = change(
+            &mut bindings,
+            BindingAction::ToggleLauncher,
+            KeyChord::new("Space").with_alt(),
+            &mut registrar,
+        );
+
+        assert_eq!(status, HotkeyStatus::Ready);
+        assert!(registrar.calls.is_empty());
+    }
+
+    #[test]
+    fn successful_change_registers_the_new_chord() {
+        let mut bindings = test_bindings();
+        let mut registrar = FakeRegistrar {
+            calls: Vec::new(),
+            fail_once: std::collections::HashSet::new(),
+        };
+        let next = KeyChord::new("K").with_ctrl();
+
+        let status = change(
+            &mut bindings,
+            BindingAction::ToggleLauncher,
+            next.clone(),
+            &mut registrar,
+        );
+
+        assert_eq!(status, HotkeyStatus::Ready);
+        assert_eq!(bindings.toggle, next);
+        assert_eq!(
+            registrar.calls,
+            vec![
+                "unregister_all".to_owned(),
+                format!("register:{TOGGLE_HOTKEY_ID}:Ctrl+K"),
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_change_rolls_back_to_the_previous_chord() {
+        let mut bindings = test_bindings();
+        let previous = bindings.toggle.clone();
+        let mut registrar = FakeRegistrar {
+            calls: Vec::new(),
+            fail_once: std::collections::HashSet::from([TOGGLE_HOTKEY_ID]),
+        };
+
+        let status = change(
+            &mut bindings,
+            BindingAction::ToggleLauncher,
+            KeyChord::new("K").with_ctrl(),
+            &mut registrar,
+        );
+
+        assert_eq!(status, HotkeyStatus::Unavailable);
+        assert_eq!(bindings.toggle, previous);
+        assert_eq!(
+            registrar.calls,
+            vec![
+                "unregister_all".to_owned(),
+                format!("register:{TOGGLE_HOTKEY_ID}:Ctrl+K"),
+                "unregister_all".to_owned(),
+                format!("register:{TOGGLE_HOTKEY_ID}:Alt+Space"),
+            ]
+        );
+    }
+
+    #[test]
+    fn pending_requests_queue_in_arrival_order() {
+        pending().clear();
+        let (first_sender, _first_receiver) = oneshot::channel();
+        let (second_sender, _second_receiver) = oneshot::channel();
+        pending().push_back((
+            BindingAction::ToggleLauncher,
+            KeyChord::new("K").with_ctrl(),
+            first_sender,
+        ));
+        pending().push_back((
+            BindingAction::Calculator,
+            KeyChord::new("C").with_ctrl(),
+            second_sender,
+        ));
+
+        let first = pending().pop_front().expect("first queued request");
+        let second = pending().pop_front().expect("second queued request");
+        assert_eq!(first.0, BindingAction::ToggleLauncher);
+        assert_eq!(first.1, KeyChord::new("K").with_ctrl());
+        assert_eq!(second.0, BindingAction::Calculator);
+        assert_eq!(second.1, KeyChord::new("C").with_ctrl());
+        assert!(pending().is_empty());
+    }
 
     #[test]
     fn alt_space_maps_to_windows_binding() {

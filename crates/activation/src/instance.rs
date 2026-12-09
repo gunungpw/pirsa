@@ -19,6 +19,8 @@ use pirsa_config::util::log;
 pub fn claim() -> bool {
     // Clear the thread's last error so ERROR_ALREADY_EXISTS can only come from
     // this call.
+    // SAFETY: none of these calls take pointers that must outlive the call
+    // (the mutex name is a static wide literal).
     unsafe { SetLastError(ERROR_SUCCESS) };
     let mutex = unsafe { CreateMutexW(None, false, w!("Local\\Pirsa.SingleInstance.v1")) };
     let last_error = unsafe { GetLastError() };
@@ -63,6 +65,9 @@ pub fn watch(raw: Option<isize>, label: &'static str, on_signal: fn()) {
         .spawn(move || {
             let event = HANDLE(raw as *mut c_void);
 
+            // SAFETY: `event` is the handle created by `create_event` in
+            // this process, moved to this thread as a raw isize; it is
+            // never closed while this loop waits on it.
             loop {
                 let wait = unsafe { WaitForSingleObject(event, INFINITE) };
 
@@ -81,6 +86,9 @@ pub fn watch(raw: Option<isize>, label: &'static str, on_signal: fn()) {
 }
 
 fn create_event(name: PCWSTR, label: &str) -> Option<isize> {
+    // SAFETY: `name` is a static wide literal at every call site; the
+    // returned handle is passed to `watch`, which owns it for the
+    // process lifetime.
     match unsafe { CreateEventW(None, false, false, name) } {
         Ok(handle) => {
             log(format!("created single-instance {label}"));
@@ -94,9 +102,12 @@ fn create_event(name: PCWSTR, label: &str) -> Option<isize> {
 }
 
 fn signal_event(name: PCWSTR, label: &str) {
+    // SAFETY: the handle from OpenEventW is ours to signal and close;
+    // `name` is a static literal at every call site.
     match unsafe { OpenEventW(EVENT_MODIFY_STATE, false, name) } {
         Ok(handle) => {
             let _ = unsafe { SetEvent(handle) };
+            // SAFETY: closes the handle opened just above, exactly once.
             let _ = unsafe { CloseHandle(handle) };
             log(format!("signalled the running launcher's {label}"));
         }

@@ -5,6 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::Notify;
 
+// SeqCst throughout: these flags cross thread/process boundaries at
+// human rates, so contention is irrelevant and subtle ordering choices
+// would buy nothing.
 static TOGGLE_REQUESTED: AtomicBool = AtomicBool::new(false);
 static CALC_REQUESTED: AtomicBool = AtomicBool::new(false);
 static FILES_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -59,6 +62,12 @@ pub fn request_quit() {
 #[must_use]
 pub fn subscribe() -> &'static Notify {
     signal_notifier()
+}
+
+/// Wakes anyone waiting on [`subscribe`] without setting a request flag.
+/// Used by the UI shell to signal locally queued window commands.
+pub fn wake_waiters() {
+    signal();
 }
 
 /// Returns every pending request and clears the flags.

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use pirsa_core::FileEntry;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
-use pirsa_rank::matching::match_tier;
+use pirsa_rank::matching::{combined_score, match_tier};
 use pirsa_search::TextIndex;
 
 use pirsa_store::EntryMeta;
@@ -22,10 +22,23 @@ type HeapEntry = Reverse<(u32, Reverse<Arc<str>>, usize)>;
 /// renumber the text indexes. Tombstones are compacted when they grow.
 pub struct Snapshot {
     entries: Vec<Option<Arc<EntryMeta>>>,
+    /// Slot-aligned lowercase names for match-tier scoring, computed once
+    /// at insert time instead of per candidate per keystroke.
+    names_lower: Vec<Option<Box<str>>>,
     index: HashMap<Arc<str>, u32>,
     names: TextIndex,
     paths: TextIndex,
     live: usize,
+}
+
+impl std::fmt::Debug for Snapshot {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Snapshot")
+            .field("live", &self.live)
+            .field("slots", &self.entries.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for Snapshot {
@@ -39,6 +52,7 @@ impl Snapshot {
     pub fn new(entries: Vec<Arc<EntryMeta>>) -> Self {
         let mut snapshot = Self {
             entries: Vec::with_capacity(entries.len()),
+            names_lower: Vec::with_capacity(entries.len()),
             index: HashMap::with_capacity(entries.len()),
             names: TextIndex::new(),
             paths: TextIndex::new(),
@@ -50,6 +64,9 @@ impl Snapshot {
             snapshot.names.insert(slot, &entry.name);
             snapshot.paths.insert(slot, entry.path_key());
             snapshot.index.insert(Arc::clone(&entry.item_id), slot);
+            snapshot
+                .names_lower
+                .push(Some(entry.name.to_lowercase().into_boxed_str()));
             snapshot.entries.push(Some(entry));
             snapshot.live += 1;
         }
@@ -67,6 +84,7 @@ impl Snapshot {
         self.live == 0
     }
 
+    #[must_use]
     pub fn contains(&self, item_id: &str) -> bool {
         self.index.contains_key(item_id)
     }
@@ -100,6 +118,8 @@ impl Snapshot {
             self.names.insert(slot, &meta.name);
             self.paths.insert(slot, meta.path_key());
             self.index.insert(Arc::clone(&meta.item_id), slot);
+            self.names_lower
+                .push(Some(meta.name.to_lowercase().into_boxed_str()));
             self.entries.push(Some(Arc::clone(meta)));
             self.live += 1;
         }
@@ -131,6 +151,9 @@ impl Snapshot {
     fn remove_slot(&mut self, item_id: &str) -> Option<Arc<EntryMeta>> {
         let slot = self.index.remove(item_id)?;
         let entry = self.entries.get_mut(slot as usize)?.take()?;
+        if let Some(lower) = self.names_lower.get_mut(slot as usize) {
+            *lower = None;
+        }
         self.names.remove(slot);
         self.paths.remove(slot);
         self.live = self.live.saturating_sub(1);
@@ -192,13 +215,17 @@ impl Snapshot {
         let candidates = limit.saturating_mul(100).max(2_000).min(self.entries.len());
         let mut merged: HashMap<u32, u32> = HashMap::new();
 
-        for candidate in self.names.search(&needle, candidates) {
+        for candidate in self.names.search_with_cancel(&needle, candidates, cancel) {
             merged
                 .entry(candidate.slot)
                 .and_modify(|score| *score = (*score).max(candidate.score))
                 .or_insert(candidate.score);
         }
-        for candidate in self.paths.search(&needle, candidates) {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return None;
+        }
+
+        for candidate in self.paths.search_with_cancel(&needle, candidates, cancel) {
             merged
                 .entry(candidate.slot)
                 .and_modify(|score| *score = (*score).max(candidate.score))
@@ -210,6 +237,7 @@ impl Snapshot {
         }
 
         let mut heap: BinaryHeap<HeapEntry> = BinaryHeap::with_capacity(limit + 1);
+        let max_boost = frecency::boost_points(1.0, config);
 
         for (slot, text_score) in merged {
             if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
@@ -220,11 +248,38 @@ impl Snapshot {
                 continue;
             };
 
+            let fallback;
+            let name_lower: &str = if let Some(lower) = self
+                .names_lower
+                .get(slot as usize)
+                .and_then(Option::as_deref)
+            {
+                lower
+            } else {
+                fallback = entry.name.to_lowercase();
+                &fallback
+            };
+            let tier = match_tier(name_lower, &needle);
+            let tier_score = tier * 1_000_000;
+            let text_points = text_score.saturating_mul(10_000).min(999_999);
+
+            // Skip candidates that cannot enter the bounded heap even with
+            // the maximum frecency boost, before paying for their usage
+            // lookup and frecency computation.
+            if heap.len() >= limit
+                && let Some(minimum) = heap.peek()
+                && tier_score
+                    .saturating_add(text_points)
+                    .saturating_add(max_boost)
+                    < minimum.0.0
+            {
+                continue;
+            }
+
             let stats = usage.get(&*entry.item_id).copied().unwrap_or_default();
             let normalized = frecency::normalized(&stats, now, config);
-            let score = match_tier(&entry.name.to_lowercase(), &needle) * 1_000_000
-                + text_score.saturating_mul(10_000).min(999_999)
-                + frecency::boost_points(normalized, config);
+            let score =
+                combined_score(tier, text_score, frecency::boost_points(normalized, config));
 
             heap.push(Reverse((
                 score,

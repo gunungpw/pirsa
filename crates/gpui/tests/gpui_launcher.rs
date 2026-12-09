@@ -48,7 +48,6 @@ fn calc_result() -> CalcResult {
     CalcResult {
         kind: CalcKind::Math,
         expression: "2 + 2".to_owned(),
-        expression_spans: Vec::new(),
         primary: "4".to_owned(),
         copy_text: "4".to_owned(),
     }
@@ -282,43 +281,13 @@ fn clicking_history_copies_and_hides(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn highlighted_expression_spans_render(cx: &mut TestAppContext) {
+fn calculator_expression_renders(cx: &mut TestAppContext) {
     cx.update(init);
 
     let mut launcher = launcher_with_apps();
     launcher.mode = LauncherMode::Calculator;
     let mut result = calc_result();
     result.expression = "2 inch + 3 foot".to_owned();
-    result.expression_spans = vec![
-        pirsa_calc::CalcSpan {
-            kind: pirsa_calc::CalcSpanKind::Value,
-            text: "2".to_owned(),
-        },
-        pirsa_calc::CalcSpan {
-            kind: pirsa_calc::CalcSpanKind::Text,
-            text: " ".to_owned(),
-        },
-        pirsa_calc::CalcSpan {
-            kind: pirsa_calc::CalcSpanKind::Unit,
-            text: "inch".to_owned(),
-        },
-        pirsa_calc::CalcSpan {
-            kind: pirsa_calc::CalcSpanKind::Operator,
-            text: " + ".to_owned(),
-        },
-        pirsa_calc::CalcSpan {
-            kind: pirsa_calc::CalcSpanKind::Value,
-            text: "3".to_owned(),
-        },
-        pirsa_calc::CalcSpan {
-            kind: pirsa_calc::CalcSpanKind::Text,
-            text: " ".to_owned(),
-        },
-        pirsa_calc::CalcSpan {
-            kind: pirsa_calc::CalcSpanKind::Unit,
-            text: "foot".to_owned(),
-        },
-    ];
     launcher.calc = Some(result);
 
     let (handle, _view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {

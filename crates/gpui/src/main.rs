@@ -4,7 +4,6 @@
 compile_error!("Pirsa only supports Windows.");
 
 use pirsa::cli;
-use pirsa_config::settings::Settings;
 use pirsa_config::util;
 use pirsa_platform as platform;
 
@@ -38,12 +37,20 @@ fn main() {
         util::log(format!("data directory: {}", directory.display()));
     }
 
-    let settings = Settings::load();
+    let (settings, scope) = pirsa_config::load_settings_and_scope();
+    // A hand-edited settings file could drop the toggle binding;
+    // fall back to the built-in default (present by construction).
+    let toggle_binding = settings
+        .binding(pirsa_config::BindingAction::ToggleLauncher)
+        .cloned()
+        .or_else(|| {
+            pirsa_config::settings::Settings::default()
+                .binding(pirsa_config::BindingAction::ToggleLauncher)
+                .cloned()
+        })
+        .expect("built-in default toggle binding");
     let hotkey = platform::init(
-        settings
-            .binding(pirsa_config::BindingAction::ToggleLauncher)
-            .cloned()
-            .expect("default launcher binding is always present"),
+        toggle_binding,
         settings
             .binding(pirsa_config::BindingAction::Calculator)
             .cloned(),
@@ -55,5 +62,5 @@ fn main() {
         std::env::args().any(|argument| argument == "--show") || !hotkey.available();
     platform::set_start_visible(show_on_start);
 
-    pirsa_gpui::run_app(settings, show_on_start);
+    pirsa_gpui::run_app(settings, scope, show_on_start);
 }

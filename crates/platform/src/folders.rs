@@ -13,6 +13,9 @@ pub fn open_path(path: &Path) -> Result<(), crate::PlatformError> {
     let target = path.to_string_lossy();
     let path = crate::wide(&target);
 
+    // SAFETY: `path` buffer outlives the call; verb and parameters are
+    // static literals or null as ShellExecuteW expects; the result is a
+    // status code, not a handle the caller must free.
     let result = unsafe {
         ShellExecuteW(
             None,

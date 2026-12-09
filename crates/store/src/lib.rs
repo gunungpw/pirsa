@@ -16,10 +16,18 @@ use fs2::FileExt;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use pirsa_config::util;
 use pirsa_rank::frecency::UsageStats;
-use pirsa_rank::ids::{file_item_id as item_id, path_key};
+use pirsa_rank::ids::file_item_id_from_display;
 
 pub const SCHEMA_VERSION: u64 = 2;
+
+/// Metadata keys persisted in `meta.bin`.
+pub const META_SCHEMA_VERSION: &str = "schema_version";
+pub const META_INDEX_COMPLETE: &str = "index_complete";
+pub const META_FINGERPRINT: &str = "fingerprint";
+pub const META_LAST_FULL_SCAN: &str = "last_full_scan";
+pub const META_ROOTS: &str = "roots";
 
 const MAGIC: [u8; 4] = *b"PRSA";
 const FORMAT_VERSION: u32 = 2;
@@ -43,7 +51,6 @@ impl EntryMeta {
     #[must_use]
     pub fn from_path(path: &Path, metadata: &fs::Metadata, now: i64) -> Self {
         let display = path.to_string_lossy().into_owned();
-        let path_key = path_key(path);
         let name = path.file_name().map_or_else(
             || display.clone(),
             |name| name.to_string_lossy().into_owned(),
@@ -55,7 +62,7 @@ impl EntryMeta {
             .map_or(0, |duration| duration.as_secs() as i64);
 
         Self {
-            item_id: std::sync::Arc::from(item_id(&path_key)),
+            item_id: std::sync::Arc::from(file_item_id_from_display(&display)),
             display,
             name,
             is_dir: metadata.is_dir(),
@@ -96,9 +103,36 @@ struct MetaFile {
     meta: HashMap<String, String>,
 }
 
+// Borrowed serialize-only views of the file structs above. Bincode encodes
+// references transparently, so these produce byte-identical files without
+// cloning every entry and usage key first.
+#[derive(Serialize)]
+struct EntriesRef<'a> {
+    magic: [u8; 4],
+    format: u32,
+    generation: u64,
+    entries: &'a [&'a EntryMeta],
+}
+
+#[derive(Serialize)]
+struct UsageRef<'a> {
+    magic: [u8; 4],
+    format: u32,
+    generation: u64,
+    usage: &'a [(&'a String, &'a UsageStats)],
+}
+
+#[derive(Serialize)]
+struct MetaRef<'a> {
+    magic: [u8; 4],
+    format: u32,
+    generation: u64,
+    meta: &'a HashMap<String, String>,
+}
+
 #[derive(Serialize, Deserialize)]
 enum JournalRecord {
-    Insert(Vec<EntryMeta>),
+    Insert(Vec<std::sync::Arc<EntryMeta>>),
     Remove(Vec<String>),
     Usage(Vec<(String, UsageStats)>),
     RemoveUsage(Vec<String>),
@@ -139,34 +173,32 @@ impl Database {
     fn persist_generation(&self, state: &mut Store) -> Result<()> {
         let next = state.generation + 1;
 
-        let entries: Vec<EntryMeta> = state
-            .entries
-            .values()
-            .map(|entry| (**entry).clone())
-            .collect();
-        let entries_bytes = bincode::serialize(&EntriesFile {
-            magic: MAGIC,
-            format: FORMAT_VERSION,
-            generation: next,
-            entries,
-        })?;
-
-        let usage: Vec<(String, UsageStats)> = state
-            .usage
-            .iter()
-            .map(|(key, stats)| (key.clone(), *stats))
-            .collect();
-        let usage_bytes = bincode::serialize(&UsageFile {
-            magic: MAGIC,
-            format: FORMAT_VERSION,
-            generation: next,
-            usage,
-        })?;
+        // Borrowed views serialize the in-memory entries directly instead
+        // of deep-cloning every string first; the encoded form is
+        // identical to the owned file structs used for reading.
+        let entries: Vec<&EntryMeta> = state.entries.values().map(|entry| &**entry).collect();
+        let usage: Vec<(&String, &UsageStats)> = state.usage.iter().collect();
 
         let entries_path = self.directory.join(format!("entries-{next}.bin"));
         let usage_path = self.directory.join(format!("usage-{next}.bin"));
-        write_atomic(&entries_path, &entries_bytes)?;
-        write_atomic(&usage_path, &usage_bytes)?;
+        write_bincode_atomic(
+            &entries_path,
+            &EntriesRef {
+                magic: MAGIC,
+                format: FORMAT_VERSION,
+                generation: next,
+                entries: &entries,
+            },
+        )?;
+        write_bincode_atomic(
+            &usage_path,
+            &UsageRef {
+                magic: MAGIC,
+                format: FORMAT_VERSION,
+                generation: next,
+                usage: &usage,
+            },
+        )?;
 
         let journal_path = self.directory.join(format!("journal-{next}.bin"));
         let journal = OpenOptions::new()
@@ -175,13 +207,15 @@ impl Database {
             .append(true)
             .open(&journal_path)?;
 
-        let meta_bytes = bincode::serialize(&MetaFile {
-            magic: MAGIC,
-            format: FORMAT_VERSION,
-            generation: next,
-            meta: state.meta.clone(),
-        })?;
-        write_atomic(&self.directory.join("meta.bin"), &meta_bytes)?;
+        write_bincode_atomic(
+            &self.directory.join("meta.bin"),
+            &MetaRef {
+                magic: MAGIC,
+                format: FORMAT_VERSION,
+                generation: next,
+                meta: &state.meta,
+            },
+        )?;
 
         let old = state.generation;
         state.generation = next;
@@ -231,11 +265,13 @@ impl Database {
     }
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+/// Streams a bincode value to a temporary file, syncs it, and renames it
+/// over `path`, so a crash never leaves a torn snapshot at `path`.
+fn write_bincode_atomic(path: &Path, value: &impl Serialize) -> Result<()> {
     let temporary = path.with_extension("tmp");
     {
-        let mut file = File::create(&temporary)?;
-        file.write_all(bytes)?;
+        let file = File::create(&temporary)?;
+        bincode::serialize_into(&file, value)?;
         file.sync_all()?;
     }
     fs::rename(&temporary, path)?;
@@ -286,8 +322,20 @@ fn replay(path: &Path, store: &mut Store) -> Result<u64> {
     let mut position = 0;
 
     while position + 8 <= bytes.len() {
-        let len = u32::from_le_bytes(bytes[position..position + 4].try_into().unwrap()) as usize;
-        let crc = u32::from_le_bytes(bytes[position + 4..position + 8].try_into().unwrap());
+        let Some(len_bytes) = bytes
+            .get(position..position + 4)
+            .and_then(|slice| slice.try_into().ok())
+        else {
+            break;
+        };
+        let Some(crc_bytes) = bytes
+            .get(position + 4..position + 8)
+            .and_then(|slice| slice.try_into().ok())
+        else {
+            break;
+        };
+        let len = u32::from_le_bytes(len_bytes) as usize;
+        let crc = u32::from_le_bytes(crc_bytes);
         let start = position + 8;
         let end = start + len;
 
@@ -315,10 +363,9 @@ fn apply(store: &mut Store, record: JournalRecord) {
     match record {
         JournalRecord::Insert(entries) => {
             for entry in entries {
-                store.entries.insert(
-                    std::sync::Arc::clone(&entry.item_id),
-                    std::sync::Arc::new(entry),
-                );
+                store
+                    .entries
+                    .insert(std::sync::Arc::clone(&entry.item_id), entry);
             }
         }
         JournalRecord::Remove(ids) => {
@@ -356,8 +403,8 @@ fn fresh_store(directory: &Path) -> Result<Store> {
         entries: HashMap::new(),
         usage: HashMap::new(),
         meta: HashMap::from([
-            ("schema_version".to_owned(), SCHEMA_VERSION.to_string()),
-            ("index_complete".to_owned(), "0".to_owned()),
+            (META_SCHEMA_VERSION.to_owned(), SCHEMA_VERSION.to_string()),
+            (META_INDEX_COMPLETE.to_owned(), "0".to_owned()),
         ]),
         journal,
         journal_len: 0,
@@ -381,6 +428,8 @@ fn load_state(directory: &Path) -> Result<Store> {
         if meta_file.magic == MAGIC
             && let Ok(Some(usage)) =
                 read_bincode::<UsageFile>(&directory.join(format!("usage-{generation}.bin")))
+            && usage.magic == MAGIC
+            && usage.format == FORMAT_VERSION
         {
             store.usage = usage.usage.into_iter().collect();
         }
@@ -389,11 +438,26 @@ fn load_state(directory: &Path) -> Result<Store> {
         return Ok(store);
     }
 
-    let entries =
-        read_bincode::<EntriesFile>(&directory.join(format!("entries-{generation}.bin")))?
-            .filter(|file| file.magic == MAGIC && file.format == FORMAT_VERSION)
-            .map_or_else(Vec::new, |file| file.entries);
-    let usage = read_bincode::<UsageFile>(&directory.join(format!("usage-{generation}.bin")))?
+    let entries_file =
+        read_bincode::<EntriesFile>(&directory.join(format!("entries-{generation}.bin")))?;
+    let entries_valid = entries_file
+        .as_ref()
+        .is_some_and(|file| file.magic == MAGIC && file.format == FORMAT_VERSION);
+    if !entries_valid {
+        util::log("file index snapshot is missing or unsupported; forcing a rescan");
+    }
+    let entries = entries_file
+        .filter(|file| file.magic == MAGIC && file.format == FORMAT_VERSION)
+        .map_or_else(Vec::new, |file| file.entries);
+
+    let usage_file = read_bincode::<UsageFile>(&directory.join(format!("usage-{generation}.bin")))?;
+    if usage_file
+        .as_ref()
+        .is_some_and(|file| file.magic != MAGIC || file.format != FORMAT_VERSION)
+    {
+        util::log("file index usage snapshot is unsupported; discarding it");
+    }
+    let usage = usage_file
         .filter(|file| file.magic == MAGIC && file.format == FORMAT_VERSION)
         .map_or_else(Vec::new, |file| file.usage);
 
@@ -407,6 +471,12 @@ fn load_state(directory: &Path) -> Result<Store> {
         .map_or(0, |metadata| metadata.len());
 
     let actual = journal.metadata().map_or(0, |metadata| metadata.len());
+    let mut meta = meta_file.meta;
+    if !entries_valid {
+        // Never report a usable index when its snapshot could not be read;
+        // the caller keying off `index_complete` will rescan instead.
+        meta.insert(META_INDEX_COMPLETE.to_owned(), "0".to_owned());
+    }
     let mut store = Store {
         generation,
         entries: entries
@@ -419,7 +489,7 @@ fn load_state(directory: &Path) -> Result<Store> {
             })
             .collect(),
         usage: usage.into_iter().collect(),
-        meta: meta_file.meta,
+        meta,
         journal,
         journal_len: 0,
         snapshot_len,
@@ -428,8 +498,11 @@ fn load_state(directory: &Path) -> Result<Store> {
     let valid = replay(&journal_path, &mut store)?;
 
     if valid < actual {
-        // Ignore a torn tail left by a crash.
-        store.journal.set_len(valid)?;
+        // Ignore a torn tail left by a crash. Truncate through a fresh
+        // write handle: SetEndOfFile via the append-mode journal handle
+        // is denied on Windows, which would fail every recovery open.
+        let truncating = OpenOptions::new().write(true).open(&journal_path)?;
+        truncating.set_len(valid)?;
     }
     store.journal_len = valid;
 
@@ -476,7 +549,7 @@ pub fn ensure_schema(db: &Database) -> Result<()> {
     let mut state = db.lock()?;
     let current = state
         .meta
-        .get("schema_version")
+        .get(META_SCHEMA_VERSION)
         .and_then(|value| value.parse::<u64>().ok());
 
     if current == Some(SCHEMA_VERSION) {
@@ -488,10 +561,10 @@ pub fn ensure_schema(db: &Database) -> Result<()> {
     state.entries.clear();
     state
         .meta
-        .insert("schema_version".to_owned(), SCHEMA_VERSION.to_string());
+        .insert(META_SCHEMA_VERSION.to_owned(), SCHEMA_VERSION.to_string());
     state
         .meta
-        .insert("index_complete".to_owned(), "0".to_owned());
+        .insert(META_INDEX_COMPLETE.to_owned(), "0".to_owned());
     db.persist_generation(&mut state)?;
 
     Ok(())
@@ -630,20 +703,20 @@ pub fn replace_entries(
         .collect();
     state
         .meta
-        .insert("index_complete".to_owned(), "1".to_owned());
+        .insert(META_INDEX_COMPLETE.to_owned(), "1".to_owned());
     state
         .meta
-        .insert("fingerprint".to_owned(), fingerprint.to_owned());
+        .insert(META_FINGERPRINT.to_owned(), fingerprint.to_owned());
     state
         .meta
-        .insert("last_full_scan".to_owned(), now.to_string());
+        .insert(META_LAST_FULL_SCAN.to_owned(), now.to_string());
 
     let mut stored_roots = String::new();
     for root in roots {
         stored_roots.push_str(&root.to_string_lossy());
         stored_roots.push('\n');
     }
-    state.meta.insert("roots".to_owned(), stored_roots);
+    state.meta.insert(META_ROOTS.to_owned(), stored_roots);
 
     db.persist_generation(&mut state)?;
     Ok(())
@@ -664,8 +737,7 @@ pub fn insert_entries(db: &Database, entries: &[std::sync::Arc<EntryMeta>]) -> R
         );
     }
 
-    let records: Vec<EntryMeta> = entries.iter().map(|entry| (**entry).clone()).collect();
-    append(&mut state, &JournalRecord::Insert(records))?;
+    append(&mut state, &JournalRecord::Insert(entries.to_vec()))?;
     db.maybe_compact(&mut state)?;
     Ok(())
 }
@@ -673,7 +745,7 @@ pub fn insert_entries(db: &Database, entries: &[std::sync::Arc<EntryMeta>]) -> R
 /// Reads roots stored in the metadata, if present.
 #[cfg(test)]
 pub fn load_roots(db: &Database) -> Result<Vec<PathBuf>> {
-    let Some(bytes) = get_meta(db, "roots")? else {
+    let Some(bytes) = get_meta(db, META_ROOTS)? else {
         return Ok(Vec::new());
     };
 
@@ -682,31 +754,19 @@ pub fn load_roots(db: &Database) -> Result<Vec<PathBuf>> {
     Ok(bytes.lines().map(PathBuf::from).collect())
 }
 
-#[cfg(test)] // replace_entries stores roots in its commit
-pub fn store_roots(db: &Database, roots: &[PathBuf]) -> Result<()> {
-    let mut value = String::new();
-    for root in roots {
-        value.push_str(&root.to_string_lossy());
-        value.push('\n');
-    }
-    set_meta(db, "roots", &value)
-}
-
 #[must_use]
 pub fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs() as i64)
+    util::now_secs()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pirsa_rank::ids::app_item_id;
+    use pirsa_rank::ids::{app_item_id, file_item_id as item_id, path_key};
 
     fn temp_db() -> (tempfile::TempDir, Database) {
         let directory = tempfile::tempdir().unwrap();
-        let db = open(&directory.path().join("index")).unwrap();
+        let db = reopen_with_retry(&directory.path().join("index"));
         ensure_schema(&db).unwrap();
         (directory, db)
     }
@@ -743,7 +803,7 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "new.txt");
         assert_eq!(
-            get_meta(&db, "fingerprint").unwrap().as_deref(),
+            get_meta(&db, META_FINGERPRINT).unwrap().as_deref(),
             Some("fingerprint-2")
         );
         assert_eq!(load_roots(&db).unwrap(), vec![root]);
@@ -842,11 +902,136 @@ mod tests {
             last_used: 1,
         };
         store_usage(&db, &[("file:c:\\work\\report.txt".to_owned(), stats)]).unwrap();
-        set_meta(&db, "schema_version", "1").unwrap();
+        set_meta(&db, META_SCHEMA_VERSION, "1").unwrap();
 
         ensure_schema(&db).unwrap();
 
         assert!(load_entries(&db).unwrap().is_empty());
         assert_eq!(load_usage(&db).unwrap().len(), 1);
+    }
+
+    /// Writes to a freshly-created journal file can transiently fail with
+    /// access-denied on Windows while AV/indexing holds it; retry briefly.
+    fn retry_write(path: &Path, bytes: &[u8]) {
+        for _ in 0..200 {
+            if fs::write(path, bytes).is_ok() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        fs::write(path, bytes).unwrap();
+    }
+
+    /// Reopening right after modifying journal files can transiently fail
+    /// with access-denied on Windows (AV scanning the touched file).
+    fn reopen_with_retry(path: &Path) -> Database {
+        for _ in 0..200 {
+            if let Ok(db) = open(path) {
+                return db;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("could not reopen store");
+    }
+
+    fn retry_append(path: &Path, bytes: &[u8]) {
+        use std::io::Write as _;
+        for _ in 0..200 {
+            let attempt = (|| -> std::io::Result<()> {
+                let mut file = OpenOptions::new().append(true).open(path)?;
+                file.write_all(bytes)
+            })();
+            if attempt.is_ok() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("could not append to journal file");
+    }
+
+    #[test]
+    fn corrupt_snapshot_is_discarded_and_index_marked_incomplete() {
+        let (directory, db) = temp_db();
+        replace_entries(&db, &[entry("report.txt")], &[], "fp", 1).unwrap();
+        let store_dir = db.directory.clone();
+        drop(db);
+
+        let entries_path = fs::read_dir(&store_dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with("entries-"))
+            })
+            .expect("persisted entries snapshot");
+        let mut bytes = fs::read(&entries_path).unwrap();
+        bytes[0] = 0;
+        retry_write(&entries_path, &bytes);
+
+        let db = reopen_with_retry(&directory.path().join("index"));
+        assert!(load_entries(&db).unwrap().is_empty());
+        assert_eq!(
+            get_meta(&db, META_INDEX_COMPLETE).unwrap().as_deref(),
+            Some("0")
+        );
+    }
+
+    #[test]
+    fn torn_journal_tail_is_ignored_and_valid_records_keep_loading() {
+        let (directory, db) = temp_db();
+        insert_entries(&db, &[entry("report.txt")]).unwrap();
+        let store_dir = db.directory.clone();
+        drop(db);
+
+        let journal_path = fs::read_dir(&store_dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with("journal-"))
+            })
+            .max_by_key(|path| path.metadata().map_or(0, |meta| meta.len()))
+            .expect("journal file");
+        retry_append(&journal_path, b"garbage-tail-not-a-frame");
+
+        let db = reopen_with_retry(&directory.path().join("index"));
+        assert_eq!(load_entries(&db).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn corrupt_journal_record_stops_replay_at_the_bad_record() {
+        let (directory, db) = temp_db();
+        insert_entries(&db, &[entry("report.txt")]).unwrap();
+        let store_dir = db.directory.clone();
+        drop(db);
+
+        let journal_path = fs::read_dir(&store_dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with("journal-"))
+            })
+            .max_by_key(|path| path.metadata().map_or(0, |meta| meta.len()))
+            .expect("journal file");
+        let mut bytes = fs::read(&journal_path).unwrap();
+        // Offset 10 sits inside the first record's payload (after the
+        // 4-byte length and 4-byte checksum header): checksum mismatch.
+        bytes[10] ^= 0xFF;
+        retry_write(&journal_path, &bytes);
+
+        let db = reopen_with_retry(&directory.path().join("index"));
+        assert!(load_entries(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn second_open_while_locked_fails() {
+        let (directory, db) = temp_db();
+        assert!(open(&directory.path().join("index")).is_err());
+        drop(db);
+        assert!(open(&directory.path().join("index")).is_ok());
     }
 }

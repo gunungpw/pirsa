@@ -49,10 +49,7 @@ impl Launcher {
         if let Some(index) = &self.file_index {
             index.reset_usage();
         } else {
-            self.usage
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clear();
+            util::write_recover(&self.usage).clear();
         }
 
         self.confirm_reset_usage = false;
@@ -63,51 +60,54 @@ impl Launcher {
 
     /// Builds the most-used rows, using resolved paths for files when available.
     pub(super) fn apply_usage_rows(&mut self, labels: &HashMap<String, String>) {
-        let now = now_secs();
-        let mut rows: Vec<(f64, String, u32)> = {
-            let usage = self
-                .usage
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = util::now_secs();
+        let usage = util::read_recover(&self.usage);
 
-            usage
-                .iter()
-                .map(|(item_id, stats)| {
-                    (
-                        frecency::raw(stats, now, &self.frecency),
-                        item_id.clone(),
-                        stats.launch_count,
-                    )
-                })
-                .collect()
-        };
+        // Borrow ids and select the top rows before cloning anything;
+        // the full usage map can be far larger than the displayed list.
+        let mut rows: Vec<(f64, &String, u32)> = usage
+            .iter()
+            .map(|(item_id, stats)| {
+                (
+                    frecency::raw(stats, now, &self.frecency),
+                    item_id,
+                    stats.launch_count,
+                )
+            })
+            .collect();
 
-        rows.sort_by(|left, right| right.0.total_cmp(&left.0));
-        rows.truncate(SETTINGS_USAGE_LIMIT);
+        let order =
+            |left: &(f64, &String, u32), right: &(f64, &String, u32)| right.0.total_cmp(&left.0);
+        if rows.len() > SETTINGS_USAGE_LIMIT {
+            rows.select_nth_unstable_by(SETTINGS_USAGE_LIMIT, &order);
+            rows.truncate(SETTINGS_USAGE_LIMIT);
+        }
+        rows.sort_by(&order);
 
         self.usage_rows = rows
             .into_iter()
             .map(|(_, item_id, launches)| UsageRow {
-                label: usage_label(&item_id, labels, &self.apps),
+                label: usage_label(item_id, labels, &self.apps),
                 launches,
             })
             .collect();
     }
 
     pub(super) fn top_usage_ids(&self) -> Vec<String> {
-        let now = now_secs();
-        let usage = self
-            .usage
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = util::now_secs();
+        let usage = util::read_recover(&self.usage);
         let mut rows: Vec<(f64, &String)> = usage
             .iter()
             .map(|(item_id, stats)| (frecency::raw(stats, now, &self.frecency), item_id))
             .collect();
 
-        rows.sort_by(|left, right| right.0.total_cmp(&left.0));
+        let order = |left: &(f64, &String), right: &(f64, &String)| right.0.total_cmp(&left.0);
+        if rows.len() > SETTINGS_USAGE_LIMIT {
+            rows.select_nth_unstable_by(SETTINGS_USAGE_LIMIT, &order);
+            rows.truncate(SETTINGS_USAGE_LIMIT);
+        }
+        rows.sort_by(&order);
         rows.into_iter()
-            .take(SETTINGS_USAGE_LIMIT)
             .map(|(_, item_id)| item_id.clone())
             .collect()
     }

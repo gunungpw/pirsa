@@ -5,6 +5,7 @@ use super::*;
 impl Launcher {
     /// Drops file/folder rows and invalidates any in-flight index search.
     pub(super) fn cancel_file_search(&mut self) {
+        self.file_search_cancel.store(true, Ordering::Relaxed);
         self.files.clear();
         self.rows.clear();
         self.file_generation = self.file_generation.wrapping_add(1);
@@ -15,6 +16,12 @@ impl Launcher {
             return Task::none();
         };
         let generation = self.file_generation;
+
+        // The token is registered with the launcher immediately, so a
+        // newer keystroke cancels this search during its debounce sleep
+        // instead of after it (which never coalesced anything).
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.file_search_cancel = Arc::clone(&cancel);
 
         // A filtered mode throws away non-matching hits, so ask for a few
         // extra; unfiltered mode only needs the rows that can be displayed.
@@ -28,14 +35,17 @@ impl Launcher {
             async move {
                 // Short debounce; the in-memory snapshot answers without disk I/O.
                 tokio::time::sleep(Duration::from_millis(40)).await;
-                index.search(term, limit).await
+                if cancel.load(Ordering::Relaxed) {
+                    return Vec::new();
+                }
+                index.search_with_token(term, limit, cancel).await
             },
             move |files| Message::FileSearchComplete { generation, files },
         )
     }
 
     pub(super) fn start_index_tick(&self) -> Task<Message> {
-        if !self.index_status.building {
+        if !self.index_status.is_building() {
             return Task::none();
         }
 
@@ -61,9 +71,20 @@ impl Launcher {
         let path = path.to_path_buf();
         let open = path.clone();
 
-        Task::perform(async move { platform::open_path(&open) }, move |result| {
-            Message::OpenPathComplete { path, result }
-        })
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || platform::open_path(&open))
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(platform::PlatformError::Shell {
+                            operation: "open",
+                            code: -1,
+                            message: "the open task failed unexpectedly".to_owned(),
+                        })
+                    })
+            },
+            move |result| Message::OpenPathComplete { path, result },
+        )
     }
 
     /// Builds file and folder rows from the index snapshot, preserving its

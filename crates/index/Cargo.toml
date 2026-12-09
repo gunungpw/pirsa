@@ -26,6 +26,11 @@ windows.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
+criterion.workspace = true
+
+[[bench]]
+name = "snapshot_search"
+harness = false
 
 [lints]
 workspace = true

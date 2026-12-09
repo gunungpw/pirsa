@@ -59,15 +59,15 @@ pub fn set_tooltip(tooltip: &str) {
 
     copy_text(&mut data.szTip, tooltip);
 
+    // SAFETY: `data` is fully initialized above and lives for the call;
+    // its HWND is the tray window this process created (0 checked above).
     if !unsafe { Shell_NotifyIconW(NIM_MODIFY, &raw const data) }.as_bool() {
         log("tray could not update its tooltip");
     }
 }
 
 fn tooltip_text() -> MutexGuard<'static, String> {
-    TRAY_TOOLTIP
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    pirsa_config::util::lock_recover(&TRAY_TOOLTIP)
 }
 
 /// Starts the tray thread. Safe to call once during startup.
@@ -82,6 +82,10 @@ pub fn start() {
 }
 
 fn run() {
+    // SAFETY (whole fn): the module handle from GetModuleHandleW(null) is
+    // process-global; the WNDCLASSW is initialized literals/statics; the
+    // window is parentless; the message loop only dispatches messages
+    // retrieved into the local MSG below.
     let instance = match unsafe { GetModuleHandleW(PCWSTR::null()) } {
         Ok(module) => HINSTANCE(module.0),
         Err(error) => {
@@ -158,6 +162,9 @@ fn run() {
     log("tray icon stopped");
 }
 
+// SAFETY: Windows calls this with the tray window's valid HWND and
+// message parameters for this thread's window; it only forwards them to
+// DefWindowProcW / show_menu with that same HWND.
 unsafe extern "system" fn window_proc(
     hwnd: HWND,
     message: u32,
@@ -191,6 +198,8 @@ unsafe extern "system" fn window_proc(
     }
 }
 
+// SAFETY: the caller (window_proc) passes the tray window HWND created
+// in `run`; the menu handle created here is destroyed on every path.
 unsafe fn show_menu(hwnd: HWND) {
     let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
         return;
@@ -251,6 +260,8 @@ fn add_icon(hwnd: HWND, instance: HINSTANCE) {
 
     copy_text(&mut data.szTip, tooltip);
 
+    // SAFETY: `data` is fully initialized above and lives for the call;
+    // `hwnd` is the tray window created in `run`.
     if unsafe { Shell_NotifyIconW(NIM_ADD, &raw const data) }.as_bool() {
         log("tray icon added");
     } else {
@@ -266,10 +277,13 @@ fn remove_icon(hwnd: HWND) {
         ..Default::default()
     };
 
+    // SAFETY: `data` is initialized above and lives for the call.
     let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &raw const data) };
 }
 
 fn load_icon(instance: HINSTANCE) -> HICON {
+    // SAFETY: `instance` is this process's module handle; resource id 1
+    // with LR_SHARED is borrowed, so the HICON is not owned/freed here.
     match unsafe {
         LoadImageW(
             Some(instance),

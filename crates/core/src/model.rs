@@ -28,7 +28,6 @@ pub struct AppEntry {
     /// Lowercased display name for cheap match-tier checks.
     name_lower: String,
     name_search: SearchText,
-    detail_search: SearchText,
 }
 
 impl AppEntry {
@@ -36,7 +35,6 @@ impl AppEntry {
     #[must_use]
     pub fn new(name: String, detail: String, target: LaunchTarget) -> Self {
         let name_search = SearchText::new(&name);
-        let detail_search = SearchText::new(&detail);
         let item_id = Arc::from(app_item_id(name_search.normalized()).as_str());
         let name_lower = name.to_lowercase();
 
@@ -47,7 +45,6 @@ impl AppEntry {
             item_id,
             name_lower,
             name_search,
-            detail_search,
         }
     }
 
@@ -82,18 +79,6 @@ impl AppEntry {
     #[must_use]
     pub fn search_key(&self) -> &str {
         self.name_search.normalized()
-    }
-
-    /// Precomputed text for the display name.
-    #[must_use]
-    pub fn name_search(&self) -> &SearchText {
-        &self.name_search
-    }
-
-    /// Precomputed text for the category/kind detail.
-    #[must_use]
-    pub fn detail_search(&self) -> &SearchText {
-        &self.detail_search
     }
 }
 
@@ -336,6 +321,19 @@ impl HotkeyStatus {
     #[must_use]
     pub fn available(self) -> bool {
         self == Self::Ready
+    }
+}
+
+impl TryFrom<u8> for HotkeyStatus {
+    type Error = ();
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            x if x == Self::Pending as u8 => Ok(Self::Pending),
+            x if x == Self::Ready as u8 => Ok(Self::Ready),
+            x if x == Self::Unavailable as u8 => Ok(Self::Unavailable),
+            _ => Err(()),
+        }
     }
 }
 

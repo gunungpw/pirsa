@@ -14,8 +14,8 @@ pub mod util;
 
 pub mod test_support;
 
-pub use config::ConfigError;
-pub use drives::{DriveDetails, DriveInfo, DriveKind, IndexStatus};
+pub use config::{ConfigError, load_settings_and_scope};
+pub use drives::{DriveDetails, DriveInfo, DriveKind, IndexPhase, IndexStatus};
 pub use keybind::{BindingAction, KeyChord};
 pub use search_scope::{CompiledScope, SearchScope};
 pub use settings::{FontChoice, Settings, ThemeChoice};

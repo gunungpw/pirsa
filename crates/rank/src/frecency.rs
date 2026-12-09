@@ -65,6 +65,12 @@ impl FrecencyConfig {
 /// Raw frecency: log-scaled launch count with exponential recency decay.
 #[must_use]
 pub fn raw(stats: &UsageStats, now: i64, config: &FrecencyConfig) -> f64 {
+    // ln(1 + 0) == 0, so never-launched items are always exactly zero.
+    // This is the common case during ranking, so skip the transcendentals.
+    if stats.launch_count == 0 {
+        return 0.0;
+    }
+
     let age_secs = (now - stats.last_used).max(0) as f64;
     let decay = if config.half_life_secs > 0.0 {
         0.5_f64.powf(age_secs / config.half_life_secs)
@@ -141,6 +147,14 @@ mod tests {
 
         let ratio = raw(&half_life_old, now, &config) / raw(&fresh, now, &config);
         assert!((ratio - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn never_launched_is_always_zero() {
+        let config = FrecencyConfig::default();
+
+        assert_eq!(raw(&UsageStats::default(), 10_000_000, &config), 0.0);
+        assert_eq!(normalized(&UsageStats::default(), 10_000_000, &config), 0.0);
     }
 
     #[test]

@@ -15,6 +15,9 @@ pub(crate) struct ComApartment {
 
 impl ComApartment {
     pub(crate) fn new() -> Self {
+        // SAFETY: CoInitializeEx must run on the calling thread (the
+        // documented contract); None outer + STA are valid arguments.
+        // Balanced by CoUninitialize in Drop when status >= 0.
         let status = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.0;
         Self { status }
     }
@@ -35,6 +38,8 @@ impl Default for ComApartment {
 impl Drop for ComApartment {
     fn drop(&mut self) {
         if self.is_initialized() {
+            // SAFETY: this thread initialized (or joined) COM in `new`,
+            // so the balancing uninitialize is required and valid here.
             unsafe { CoUninitialize() };
         }
     }

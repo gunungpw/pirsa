@@ -6,32 +6,15 @@ impl Launcher {
     /// Creates the Fend engine on first use, so leaving calculator mode
     /// untouched keeps launcher startup cheap.
     pub(super) fn ensure_calculator(&mut self) -> bool {
-        if self.calculator.is_some() {
-            return true;
+        if self.calculator.is_none() {
+            self.calculator = Some(Calculator::new());
         }
-
-        if let Some(error) = &self.calculator_failed {
-            self.calc_error = Some(error.clone());
-            return false;
-        }
-
-        match Calculator::new() {
-            Ok(calculator) => {
-                self.calculator = Some(calculator);
-                true
-            }
-            Err(error) => {
-                util::log(format!("could not start the calculator: {error}"));
-                self.calculator_failed = Some(error);
-                self.calc_error = self.calculator_failed.clone();
-                false
-            }
-        }
+        true
     }
 
     pub(super) fn evaluate_calculator(&mut self) -> Task<Message> {
         self.calc = None;
-        self.calc_error = self.calculator_failed.clone();
+        self.calc_error = None;
         self.selected = 0;
 
         if self.query.trim().is_empty() {

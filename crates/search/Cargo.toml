@@ -10,5 +10,12 @@ description = "In-memory text indexing and matching for Pirsa"
 name = "pirsa_search"
 path = "src/lib.rs"
 
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "text_index"
+harness = false
+
 [lints]
 workspace = true

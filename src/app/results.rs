@@ -52,7 +52,7 @@ impl Launcher {
 
         if self.mode == Mode::Calculator {
             self.calc = None;
-            self.calc_error = self.calculator_failed.clone();
+            self.calc_error = None;
             self.selected = 0;
             return Task::none();
         }
@@ -88,9 +88,20 @@ impl Launcher {
         let key = key.to_owned();
         let name = app.name().to_owned();
 
-        Task::perform(async move { platform::launch(&app) }, move |result| {
-            Message::LaunchComplete { key, name, result }
-        })
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || platform::launch(&app))
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(platform::PlatformError::Shell {
+                            operation: "start",
+                            code: -1,
+                            message: "the launch task failed unexpectedly".to_owned(),
+                        })
+                    })
+            },
+            move |result| Message::LaunchComplete { key, name, result },
+        )
     }
 
     pub(super) fn activate_selected(&mut self) -> Task<Message> {
@@ -213,15 +224,13 @@ impl Launcher {
             return;
         }
 
-        let usage = self
-            .usage
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let usage = util::read_recover(&self.usage);
         let hits = search::rank_apps(
             &self.apps,
             &self.query,
             &usage,
             &self.frecency,
+            self.scan_generation,
             self.result_limit(),
         );
         drop(usage);

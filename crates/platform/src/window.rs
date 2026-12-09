@@ -18,11 +18,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, GWL_EXSTYLE, GetClientRect, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowRect, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, IsWindowVisible,
-    MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW, SW_HIDE, SW_SHOWNORMAL, SWP_HIDEWINDOW,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, SwitchToThisWindow, WS_EX_APPWINDOW,
-    WS_EX_TOOLWINDOW,
+    GetWindowRect, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, IsWindow,
+    IsWindowVisible, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW, SW_HIDE, SW_SHOWNORMAL,
+    SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, SwitchToThisWindow,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::HSTRING;
 
@@ -40,10 +40,13 @@ fn hwnd(raw: isize) -> HWND {
 pub fn hide_from_taskbar(raw: isize) {
     let hwnd = hwnd(raw);
 
-    if hwnd.0.is_null() {
+    // SAFETY: IsWindow only inspects the handle value; no dereference.
+    if hwnd.0.is_null() || !unsafe { IsWindow(Some(hwnd)).as_bool() } {
         return;
     }
 
+    // SAFETY: `hwnd` was validated with IsWindow above; the style value
+    // is read and written back during this call only.
     unsafe {
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let style = (style | WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_APPWINDOW.0 as isize);
@@ -75,10 +78,13 @@ pub fn show_fatal_error(message: &str) {
 pub fn show(raw: isize) -> bool {
     let hwnd = hwnd(raw);
 
-    if hwnd.0.is_null() {
+    // SAFETY: IsWindow only inspects the handle value; no dereference.
+    if hwnd.0.is_null() || !unsafe { IsWindow(Some(hwnd)).as_bool() } {
         return false;
     }
 
+    // SAFETY: `hwnd` was validated with IsWindow above; every call here
+    // passes plain handle/value arguments only.
     unsafe {
         let previous = GetForegroundWindow();
         if !previous.0.is_null() && previous != hwnd {
@@ -112,9 +118,11 @@ pub fn show(raw: isize) -> bool {
 
         let _ = BringWindowToTop(hwnd);
         activate(hwnd);
-    }
 
-    true
+        // Report what actually happened instead of unconditional success:
+        // callers mirror this into their visible state.
+        IsWindowVisible(hwnd).as_bool()
+    }
 }
 
 /// Reasserts foreground focus for an already visible launcher.
@@ -122,7 +130,8 @@ pub fn show(raw: isize) -> bool {
 pub fn focus(raw: isize) -> bool {
     let hwnd = hwnd(raw);
 
-    if hwnd.0.is_null() {
+    // SAFETY: IsWindow only inspects the handle value; no dereference.
+    if hwnd.0.is_null() || !unsafe { IsWindow(Some(hwnd)).as_bool() } {
         return false;
     }
 
@@ -130,6 +139,9 @@ pub fn focus(raw: isize) -> bool {
 }
 
 fn activate(hwnd: HWND) -> bool {
+    // SAFETY: handles from GetForegroundWindow/GetWindowThreadProcessId
+    // are system-owned values compared and passed back to Win32, never
+    // dereferenced; AttachThreadInput pairs are balanced below.
     unsafe {
         let first_try = SetForegroundWindow(hwnd).as_bool();
 
@@ -163,10 +175,12 @@ fn activate(hwnd: HWND) -> bool {
 pub fn hide(raw: isize) -> bool {
     let hwnd = hwnd(raw);
 
-    if hwnd.0.is_null() {
+    // SAFETY: IsWindow only inspects the handle value; no dereference.
+    if hwnd.0.is_null() || !unsafe { IsWindow(Some(hwnd)).as_bool() } {
         return false;
     }
 
+    // SAFETY: `hwnd` was validated with IsWindow above.
     unsafe {
         let before = IsWindowVisible(hwnd).as_bool();
         let was_foreground = GetForegroundWindow() == hwnd;
@@ -210,12 +224,15 @@ pub fn hide(raw: isize) -> bool {
 #[must_use]
 pub fn is_visible(raw: isize) -> bool {
     let hwnd = hwnd(raw);
+    // SAFETY: IsWindowVisible only reads state for a handle value.
     !hwnd.0.is_null() && unsafe { IsWindowVisible(hwnd).as_bool() }
 }
 
 #[must_use]
 pub fn is_foreground(raw: isize) -> bool {
     let hwnd = hwnd(raw);
+    // SAFETY: GetForegroundWindow returns a handle value; comparing it
+    // to `hwnd` does not dereference either.
     !hwnd.0.is_null() && unsafe { GetForegroundWindow() == hwnd }
 }
 
@@ -261,6 +278,8 @@ pub fn resize_content_centered(raw: isize, desired: (f32, f32), scale_factor: f3
     };
     let mut client = RECT::default();
 
+    // SAFETY: `client` is a local RECT; `hwnd` was null-checked by caller
+    // contract (resize_content_centered returns false on null first).
     if unsafe { GetClientRect(hwnd, &raw mut client) }.is_err() {
         return false;
     }
@@ -277,6 +296,7 @@ pub fn resize_content_centered(raw: isize, desired: (f32, f32), scale_factor: f3
     let x = rect.left - (width - outer_width) / 2;
     let y = rect.top - (height - outer_height) / 2;
 
+    // SAFETY: plain handle/value arguments to SetWindowPos.
     unsafe {
         SetWindowPos(
             hwnd,
@@ -292,6 +312,7 @@ pub fn resize_content_centered(raw: isize, desired: (f32, f32), scale_factor: f3
 }
 
 fn move_to(hwnd: HWND, x: i32, y: i32) {
+    // SAFETY: plain handle/value arguments to SetWindowPos.
     unsafe {
         let _ = SetWindowPos(
             hwnd,
@@ -307,16 +328,20 @@ fn move_to(hwnd: HWND, x: i32, y: i32) {
 
 fn window_rect(hwnd: HWND) -> Option<RECT> {
     let mut rect = RECT::default();
+    // SAFETY: `rect` is a local out-parameter initialized to zero.
     unsafe { GetWindowRect(hwnd, &raw mut rect).ok()? };
     Some(rect)
 }
 
 fn window_area(hwnd: HWND) -> Option<WorkArea> {
+    // SAFETY: handle-value queries only; results are passed back to
+    // Win32 or checked for null, never dereferenced.
     let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
     monitor_area(monitor)
 }
 
 fn foreground_area() -> Option<WorkArea> {
+    // SAFETY: handle-value queries only; null-checked before use below.
     let foreground = unsafe { GetForegroundWindow() };
 
     if foreground.0.is_null() {
@@ -332,6 +357,8 @@ fn monitor_area(monitor: HMONITOR) -> Option<WorkArea> {
     let mut info = MONITORINFOEXW::default();
     info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
 
+    // SAFETY: `info.monitorInfo` is a local zeroed struct with cbSize set
+    // before the call, as GetMonitorInfoW requires.
     let ok = unsafe { GetMonitorInfoW(monitor, &raw mut info.monitorInfo) };
 
     if !ok.as_bool() {
@@ -347,6 +374,8 @@ fn monitor_area(monitor: HMONITOR) -> Option<WorkArea> {
 }
 
 fn force_foreground(hwnd: HWND) {
+    // SAFETY: thread ids come from Win32 queries on live windows;
+    // AttachThreadInput is detached again on every path that attaches.
     unsafe {
         let foreground = GetForegroundWindow();
 
@@ -381,6 +410,8 @@ fn force_foreground(hwnd: HWND) {
 /// Alt press is enough to satisfy the lock; if even that fails the window stays
 /// visible and the periodic re-focus retry takes over.
 fn alt_focus(hwnd: HWND) {
+    // SAFETY: keybd_event takes plain scan/virtual-key values; the
+    // foreground call uses our own window handle.
     unsafe {
         keybd_event(VK_MENU.0 as u8, 0, KEYBD_EVENT_FLAGS(0), 0);
         let _ = SetForegroundWindow(hwnd);

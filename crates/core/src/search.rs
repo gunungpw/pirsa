@@ -2,11 +2,11 @@
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, OnceLock};
 
+use pirsa_config::util;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
-use pirsa_rank::matching::match_tier;
+use pirsa_rank::matching::{combined_score, match_tier};
 use pirsa_search::TextIndex;
 
 use crate::model::AppEntry;
@@ -28,22 +28,26 @@ struct AppSearch {
     fingerprint: u64,
 }
 
-static APP_SEARCH: OnceLock<Mutex<Option<AppSearch>>> = OnceLock::new();
+static APP_SEARCH: OnceLock<Mutex<Option<Arc<AppSearch>>>> = OnceLock::new();
 
-fn cache() -> MutexGuard<'static, Option<AppSearch>> {
-    APP_SEARCH
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+fn cache() -> std::sync::MutexGuard<'static, Option<Arc<AppSearch>>> {
+    util::lock_recover(APP_SEARCH.get_or_init(|| Mutex::new(None)))
 }
 
-fn fingerprint(apps: &[AppEntry]) -> u64 {
+/// Cheap identity of the app list for cache purposes. The caller passes a
+/// generation that changes whenever the list is replaced, so the full
+/// per-app hash on every keystroke is unnecessary; slice identity plus a
+/// few sampled ids guard against unrelated lists sharing a generation.
+fn fingerprint(apps: &[AppEntry], generation: u64) -> u64 {
     let mut hasher = DefaultHasher::new();
 
-    for (position, app) in apps.iter().enumerate() {
-        position.hash(&mut hasher);
-        app.search_key().hash(&mut hasher);
-        app.name().hash(&mut hasher);
+    generation.hash(&mut hasher);
+    apps.len().hash(&mut hasher);
+    (apps.as_ptr() as usize).hash(&mut hasher);
+    for position in [0, apps.len() / 2, apps.len().saturating_sub(1)] {
+        if let Some(app) = apps.get(position) {
+            app.item_id().hash(&mut hasher);
+        }
     }
 
     hasher.finish()
@@ -59,20 +63,20 @@ fn build(apps: &[AppEntry], fingerprint: u64) -> AppSearch {
     AppSearch { index, fingerprint }
 }
 
-/// Runs `search` against the cached index, rebuilding it when the app list
-/// changed.
-fn with_search<R>(apps: &[AppEntry], search: impl FnOnce(&AppSearch) -> R) -> R {
+/// Returns the cached index for this app list, rebuilding it when the list
+/// changed. The returned `Arc` is used after the lock is released, so
+/// searching never blocks on the cache mutex.
+fn cached_index(apps: &[AppEntry], generation: u64) -> Arc<AppSearch> {
+    let current = fingerprint(apps, generation);
     let mut guard = cache();
-    let current = fingerprint(apps);
 
-    if guard
-        .as_ref()
-        .is_none_or(|index| index.fingerprint != current)
-    {
-        *guard = Some(build(apps, current));
+    if let Some(cached) = guard.as_ref().filter(|index| index.fingerprint == current) {
+        return Arc::clone(cached);
     }
 
-    guard.as_ref().map(search).unwrap()
+    let built = Arc::new(build(apps, current));
+    *guard = Some(Arc::clone(&built));
+    built
 }
 
 /// Ranks applications for a query.
@@ -88,55 +92,61 @@ pub fn rank_apps<S: std::hash::BuildHasher>(
     query_text: &str,
     usage: &HashMap<String, UsageStats, S>,
     config: &FrecencyConfig,
+    generation: u64,
     limit: usize,
 ) -> Vec<AppHit> {
     if apps.is_empty() {
         return Vec::new();
     }
 
-    let now = now_secs();
+    let now = util::now_secs();
     let term = query_text.trim();
     let limit = limit.max(1);
 
     if term.is_empty() {
         let limit = limit.min(config.empty_query_top_n);
-        let mut hits: Vec<(f64, usize)> = apps
+        // (raw, normalized, position): one usage lookup per app, then
+        // top-K selection instead of sorting the whole list.
+        let mut hits: Vec<(f64, f64, usize)> = apps
             .iter()
             .enumerate()
             .map(|(position, app)| {
                 let stats = usage.get(app.item_id()).copied().unwrap_or_default();
-                (frecency::raw(&stats, now, config), position)
+                (
+                    frecency::raw(&stats, now, config),
+                    frecency::normalized(&stats, now, config),
+                    position,
+                )
             })
             .collect();
 
-        hits.sort_by(|left, right| {
+        let order = |left: &(f64, f64, usize), right: &(f64, f64, usize)| {
             right
                 .0
                 .total_cmp(&left.0)
-                .then_with(|| left.1.cmp(&right.1))
-        });
-        hits.truncate(limit);
+                .then_with(|| left.2.cmp(&right.2))
+        };
+        if limit > 0 && hits.len() > limit {
+            hits.select_nth_unstable_by(limit, &order);
+            hits.truncate(limit);
+        }
+        hits.sort_by(&order);
 
         return hits
             .into_iter()
-            .map(|(_, position)| {
-                let stats = usage
-                    .get(apps[position].item_id())
-                    .copied()
-                    .unwrap_or_default();
-                AppHit {
-                    index: position,
-                    score: u32::try_from(position).unwrap_or(u32::MAX),
-                    frecency: frecency::normalized(&stats, now, config),
-                }
+            .map(|(_, normalized, position)| AppHit {
+                index: position,
+                score: u32::try_from(position).unwrap_or(u32::MAX),
+                frecency: normalized,
             })
             .collect();
     }
 
     let needle = term.to_lowercase();
 
-    let mut hits = with_search(apps, |index| {
-        let candidates = index.index.search(&needle, 4_000);
+    let mut hits = {
+        let search = cached_index(apps, generation);
+        let candidates = search.index.search(&needle, 4_000);
         let mut hits = Vec::with_capacity(candidates.len());
 
         for candidate in candidates {
@@ -147,10 +157,11 @@ pub fn rank_apps<S: std::hash::BuildHasher>(
 
             let stats = usage.get(app.item_id()).copied().unwrap_or_default();
             let frecency_norm = frecency::normalized(&stats, now, config);
-            let text_score = candidate.score.saturating_mul(10_000).min(999_999);
-            let combined = match_tier(app.name_lower(), &needle) * 1_000_000
-                + text_score
-                + frecency::boost_points(frecency_norm, config);
+            let combined = combined_score(
+                match_tier(app.name_lower(), &needle),
+                candidate.score,
+                frecency::boost_points(frecency_norm, config),
+            );
 
             hits.push(AppHit {
                 index: position,
@@ -160,24 +171,23 @@ pub fn rank_apps<S: std::hash::BuildHasher>(
         }
 
         hits
-    });
+    };
 
-    hits.sort_by(|left, right| {
+    let order = |left: &AppHit, right: &AppHit| {
         right.score.cmp(&left.score).then_with(|| {
             apps[left.index]
                 .search_key()
                 .cmp(apps[right.index].search_key())
         })
-    });
-    hits.truncate(limit);
+    };
+    if hits.len() > limit {
+        hits.select_nth_unstable_by(limit, &order);
+        hits.truncate(limit);
+    }
+    hits.sort_by(&order);
     hits
 }
 
-fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs() as i64)
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,12 +213,12 @@ mod tests {
     #[test]
     fn empty_query_orders_by_frecency_then_app_order() {
         let apps = [app("Alpha"), app("Bravo"), app("Charlie")];
-        let now = now_secs();
+        let now = util::now_secs();
         let mut stats = HashMap::new();
         stats.insert(app_item_id("alpha"), usage(3, now));
         stats.insert(app_item_id("bravo"), usage(30, now));
 
-        let hits = rank_apps(&apps, "", &stats, &FrecencyConfig::default(), usize::MAX);
+        let hits = rank_apps(&apps, "", &stats, &FrecencyConfig::default(), 1, usize::MAX);
 
         assert_eq!(
             hits.iter()
@@ -221,11 +231,11 @@ mod tests {
     #[test]
     fn exact_match_beats_a_heavily_used_prefix() {
         let apps = [app("Reports"), app("Reports 2025")];
-        let now = now_secs();
+        let now = util::now_secs();
         let mut stats = HashMap::new();
         stats.insert(app_item_id("reports 2025"), usage(1_000_000, now));
 
-        let hits = rank_apps(&apps, "reports", &stats, &FrecencyConfig::default(), 10);
+        let hits = rank_apps(&apps, "reports", &stats, &FrecencyConfig::default(), 2, 10);
 
         assert_eq!(apps[hits[0].index].search_key(), "reports");
     }
@@ -233,11 +243,11 @@ mod tests {
     #[test]
     fn frecency_breaks_ties_within_a_tier() {
         let apps = [app("Alpha A"), app("Alpha B")];
-        let now = now_secs();
+        let now = util::now_secs();
         let mut stats = HashMap::new();
         stats.insert(app_item_id("alpha b"), usage(50, now));
 
-        let hits = rank_apps(&apps, "alpha", &stats, &FrecencyConfig::default(), 10);
+        let hits = rank_apps(&apps, "alpha", &stats, &FrecencyConfig::default(), 3, 10);
 
         assert_eq!(apps[hits[0].index].search_key(), "alpha b");
     }
@@ -251,6 +261,7 @@ mod tests {
             "zzz",
             &HashMap::new(),
             &FrecencyConfig::default(),
+            4,
             10,
         );
 

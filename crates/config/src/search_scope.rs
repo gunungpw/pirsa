@@ -7,7 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::ConfigError;
-pub use crate::drives::IndexStatus;
+pub use crate::drives::{IndexPhase, IndexStatus};
+use crate::util::path_key;
 use toml::{Table, Value};
 
 pub const MIN_DEPTH: usize = 1;
@@ -115,24 +116,6 @@ impl SearchScope {
         self.exclude.retain(|existing| existing != rule);
     }
 
-    /// Whether `path` is excluded by name or by a `*\suffix` rule.
-    #[must_use]
-    pub fn is_excluded(&self, path: &Path) -> bool {
-        let name = path
-            .file_name()
-            .map_or_default(|name| name.to_string_lossy().to_lowercase());
-        let lower_path = path.to_string_lossy().to_lowercase();
-
-        self.exclude.iter().any(|rule| {
-            if let Some(suffix) = rule.strip_prefix("*\\") {
-                let suffix = format!("\\{suffix}");
-                lower_path.ends_with(&suffix)
-            } else {
-                glob_match(rule, &name)
-            }
-        })
-    }
-
     /// Whether a dot/tool artifact name should be skipped.
     #[must_use]
     pub fn is_dot_name_skipped(&self, name: &str) -> bool {
@@ -238,10 +221,13 @@ impl SearchScope {
         let mut legacy_drives = false;
 
         if let Some(Value::Table(search)) = table.get("file-search") {
-            if let Some(Value::String(value)) = search.get("trigger")
-                && let Some(trigger) = normalize_trigger(value)
-            {
-                scope.trigger = trigger;
+            if let Some(Value::String(value)) = search.get("trigger") {
+                match normalize_trigger(value) {
+                    Some(trigger) => scope.trigger = trigger,
+                    None => crate::util::log(format!(
+                        "ignoring invalid file-search trigger {value:?} in settings"
+                    )),
+                }
             }
 
             // Old files selected drives; the only explicit root we seed is
@@ -500,14 +486,6 @@ fn default_excludes() -> Vec<String> {
     excludes
 }
 
-/// Case-insensitive key used for comparisons and the index fingerprint.
-fn path_key(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace('/', "\\")
-        .trim_end_matches('\\')
-        .to_lowercase()
-}
-
 fn dedupe_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
     let keyed: Vec<(String, PathBuf)> = roots
         .into_iter()
@@ -544,37 +522,6 @@ fn is_within(parent: &str, child: &str) -> bool {
     }
 
     child.starts_with(parent) && child.as_bytes().get(parent.len()) == Some(&b'\\')
-}
-
-/// Glob match with `*` as the only wildcard.
-fn glob_match(pattern: &str, text: &str) -> bool {
-    let pattern: Vec<char> = pattern.chars().collect();
-    let text: Vec<char> = text.chars().collect();
-
-    let (mut pattern_index, mut text_index) = (0_usize, 0_usize);
-    let mut star: Option<(usize, usize)> = None;
-
-    while text_index < text.len() {
-        if pattern_index < pattern.len() && pattern[pattern_index] == text[text_index] {
-            pattern_index += 1;
-            text_index += 1;
-        } else if pattern_index < pattern.len() && pattern[pattern_index] == '*' {
-            star = Some((pattern_index, text_index));
-            pattern_index += 1;
-        } else if let Some((star_index, star_text)) = star {
-            pattern_index = star_index + 1;
-            text_index = star_text + 1;
-            star = Some((star_index, star_text + 1));
-        } else {
-            return false;
-        }
-    }
-
-    while pattern_index < pattern.len() && pattern[pattern_index] == '*' {
-        pattern_index += 1;
-    }
-
-    pattern_index == pattern.len()
 }
 
 /// One exclusion rule with its case folding and matching done up front.
@@ -680,15 +627,13 @@ impl CompiledScope {
 
                 bytes.len() >= needed
                     && bytes[bytes.len() - needed] == b'\\'
+                    && path_text.is_char_boundary(path_text.len() - suffix.len())
                     && path_text[path_text.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
             }
-            CompiledRule::Glob(pattern) => {
-                if name.is_ascii() {
-                    glob_match_ascii(pattern.as_bytes(), name.as_bytes())
-                } else {
-                    glob_match(pattern, name)
-                }
-            }
+            // Byte-wise matching is exact for `*` wildcards on UTF-8:
+            // 0x2A never occurs inside a multibyte sequence, so byte
+            // boundaries here are always character boundaries.
+            CompiledRule::Glob(pattern) => glob_match_ascii(pattern.as_bytes(), name.as_bytes()),
         })
     }
 }
@@ -730,7 +675,7 @@ mod tests {
     }
 
     #[test]
-    fn compiled_scope_matches_raw_exclusions() {
+    fn compiled_scope_exclusion_rules() {
         let scope = SearchScope {
             exclude: vec![
                 "node_modules".to_owned(),
@@ -743,18 +688,19 @@ mod tests {
         };
         let compiled = CompiledScope::new(&scope);
 
-        for text in [
-            "C:\\work\\node_modules",
-            "C:\\work\\node_modules\\a.txt",
-            "C:\\work\\temp",
-            "C:\\work\\sub\\temp\\a.txt",
-            "C:\\work\\a.tmp",
-            "C:\\work\\notes.txt",
+        // Name rules match the file name only; suffix rules match the end
+        // of the full path. (Ancestor pruning is the walker's job.)
+        for (text, expected) in [
+            ("C:\\work\\node_modules", true),
+            ("C:\\work\\node_modules\\a.txt", false),
+            ("C:\\work\\temp", true),
+            ("C:\\work\\sub\\temp\\a.txt", false),
+            ("C:\\work\\a.tmp", true),
+            ("C:\\work\\notes.txt", false),
         ] {
-            let path = Path::new(text);
             assert_eq!(
-                compiled.is_excluded(path),
-                scope.is_excluded(path),
+                compiled.is_excluded(Path::new(text)),
+                expected,
                 "exclusion mismatch for {text}"
             );
         }
@@ -770,8 +716,9 @@ mod tests {
         assert_eq!(scope.trigger, DEFAULT_TRIGGER);
         assert_eq!(scope.depth, DEFAULT_DEPTH);
         assert_eq!(scope.include, vec![profile_dir()]);
-        assert!(scope.is_excluded(Path::new("C:\\Users\\me\\node_modules")));
-        assert!(!scope.is_excluded(Path::new("C:\\Users\\me\\my.git")));
+        let compiled = CompiledScope::new(&scope);
+        assert!(compiled.is_excluded(Path::new("C:\\Users\\me\\node_modules")));
+        assert!(!compiled.is_excluded(Path::new("C:\\Users\\me\\my.git")));
     }
 
     #[test]
@@ -820,12 +767,13 @@ mod tests {
         scope.add_exclude("node_modules");
         scope.add_exclude("temp*");
         scope.add_exclude("*\\bin");
+        let compiled = CompiledScope::new(&scope);
 
-        assert!(scope.is_excluded(Path::new("C:\\work\\node_modules")));
-        assert!(scope.is_excluded(Path::new("C:\\work\\temporary")));
-        assert!(scope.is_excluded(Path::new("D:\\repo\\bin")));
-        assert!(!scope.is_excluded(Path::new("D:\\repo\\binary")));
-        assert!(!scope.is_excluded(Path::new("D:\\repo\\src")));
+        assert!(compiled.is_excluded(Path::new("C:\\work\\node_modules")));
+        assert!(compiled.is_excluded(Path::new("C:\\work\\temporary")));
+        assert!(compiled.is_excluded(Path::new("D:\\repo\\bin")));
+        assert!(!compiled.is_excluded(Path::new("D:\\repo\\binary")));
+        assert!(!compiled.is_excluded(Path::new("D:\\repo\\src")));
     }
 
     #[test]
@@ -952,10 +900,10 @@ mod tests {
 
     #[test]
     fn glob_matching_handles_stars() {
-        assert!(glob_match("temp*", "temporary"));
-        assert!(glob_match("*cache*", "mycacheold"));
-        assert!(glob_match("a*b*c", "axxbyyc"));
-        assert!(!glob_match("temp*", "attempt"));
-        assert!(!glob_match("a*b", "abx"));
+        assert!(glob_match_ascii(b"temp*", b"temporary"));
+        assert!(glob_match_ascii(b"*cache*", b"mycacheold"));
+        assert!(glob_match_ascii(b"a*b*c", b"axxbyyc"));
+        assert!(!glob_match_ascii(b"temp*", b"attempt"));
+        assert!(!glob_match_ascii(b"a*b", b"abx"));
     }
 }

@@ -5,7 +5,7 @@ use std::future::Future;
 use std::marker::PhantomData;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
@@ -129,16 +129,6 @@ impl WindowId {
     #[must_use]
     pub fn next() -> Self {
         Self(NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed))
-    }
-
-    #[must_use]
-    pub fn new(value: u64) -> Self {
-        Self(value)
-    }
-
-    #[must_use]
-    pub fn get(self) -> u64 {
-        self.0
     }
 }
 
@@ -366,8 +356,6 @@ pub struct Launcher {
     pub calc_error: Option<String>,
     /// Fend calculator, created lazily on the first calculator entry.
     pub calculator: Option<Calculator>,
-    /// Store a calculator startup failure instead of retrying every keystroke.
-    pub calculator_failed: Option<String>,
     /// Completed calculations, newest first, shown under the live result.
     pub calculator_history: Vec<CalcResult>,
     /// Shared launch history for apps and files. The index persists it.
@@ -422,6 +410,8 @@ pub struct Launcher {
     pub rescan_queued: bool,
     /// Monotonic token for the newest file-index search; older results are discarded.
     pub file_generation: u64,
+    /// Cancellation token for the newest debounced/in-flight file search.
+    pub file_search_cancel: Arc<AtomicBool>,
     /// Monotonic token for the newest scan; older results are discarded.
     pub scan_generation: u64,
 }
@@ -471,6 +461,23 @@ pub enum Message {
     Event(WindowId, AppEvent),
 }
 
+/// Index/usage wiring shared by every `Launcher` construction path.
+struct BareIndex {
+    usage: Arc<RwLock<HashMap<String, UsageStats>>>,
+    file_index: Option<IndexHandle>,
+    index_status: IndexStatus,
+}
+
+impl BareIndex {
+    fn detached() -> Self {
+        Self {
+            usage: Arc::new(RwLock::new(HashMap::new())),
+            file_index: None,
+            index_status: IndexStatus::default(),
+        }
+    }
+}
+
 impl Launcher {
     /// Builds a lightweight launcher for UI tests and previews: no file index,
     /// no background work, and no persisted state.
@@ -482,8 +489,35 @@ impl Launcher {
     /// Like [`Self::empty`], but shows `scope` instead of the default one.
     #[must_use]
     pub fn empty_with_scope(settings: Settings, scope: SearchScope) -> Self {
+        Self::bare(
+            settings,
+            scope,
+            BareIndex::detached(),
+            true,
+            HotkeyStatus::Ready,
+            false,
+        )
+    }
+
+    /// The one construction path for every `Launcher`: `empty_with_scope`
+    /// for tests/previews, `boot_with_scope` for production.
+    fn bare(
+        settings: Settings,
+        scope: SearchScope,
+        index: BareIndex,
+        visible: bool,
+        hotkey: HotkeyStatus,
+        indexing: bool,
+    ) -> Self {
+        let BareIndex {
+            usage,
+            file_index,
+            index_status,
+        } = index;
         let frecency = FrecencyConfig::from_scope(&scope);
         let trigger_draft = scope.trigger.clone();
+        let index_fingerprint = scope.fingerprint();
+        let theme = settings.theme;
 
         Self {
             apps: Vec::new(),
@@ -492,72 +526,6 @@ impl Launcher {
             calc: None,
             calc_error: None,
             calculator: None,
-            calculator_failed: None,
-            calculator_history: Vec::new(),
-            usage: Arc::new(RwLock::new(HashMap::new())),
-            frecency,
-            files: Vec::new(),
-            file_filter: FileFilter::All,
-            file_index: None,
-            index_fingerprint: scope.fingerprint(),
-            scope,
-            trigger_draft,
-            exclude_draft: String::new(),
-            dot_name_draft: String::new(),
-            index_status: IndexStatus::default(),
-            theme: settings.theme,
-            settings,
-            query: String::new(),
-            selected: 0,
-            visible: true,
-            focused: false,
-            window_id: None,
-            settings_window: None,
-            settings_opening: false,
-            hwnd: None,
-            hotkey: HotkeyStatus::Ready,
-            hotkey_pending: None,
-            recording: None,
-            settings_notice: None,
-            settings_category: SettingsCategory::default(),
-            usage_rows: Vec::new(),
-            confirm_reset_usage: false,
-            usage_generation: 0,
-            error: None,
-            warning: None,
-            indexing: false,
-            rescan_queued: false,
-            file_generation: 0,
-            scan_generation: 0,
-        }
-    }
-
-    pub fn boot(settings: Settings) -> (Self, Task<Message>) {
-        let theme = settings.theme;
-        let scope = SearchScope::load();
-        let trigger_draft = scope.trigger.clone();
-        let index_config = pirsa_index::IndexConfig::from_scope(&scope);
-        let index_fingerprint = index_config.fingerprint;
-        // Keep the index out of the install directory at all costs: without
-        // LOCALAPPDATA there is no durable per-user location to write to.
-        let file_index = util::data_directory()
-            .map(|directory| pirsa_index::start(directory.join("index"), index_config));
-        let usage = file_index.as_ref().map_or_else(
-            || Arc::new(RwLock::new(HashMap::new())),
-            IndexHandle::usage_map,
-        );
-        let frecency = FrecencyConfig::from_scope(&scope);
-        let index_status = file_index
-            .as_ref()
-            .map_or_else(IndexStatus::default, IndexHandle::status);
-        let mut launcher = Self {
-            apps: Vec::new(),
-            rows: Vec::new(),
-            mode: Mode::Search,
-            calc: None,
-            calc_error: None,
-            calculator: None,
-            calculator_failed: None,
             calculator_history: Vec::new(),
             usage,
             frecency,
@@ -570,17 +538,17 @@ impl Launcher {
             exclude_draft: String::new(),
             dot_name_draft: String::new(),
             index_status,
-            settings,
             theme,
+            settings,
             query: String::new(),
             selected: 0,
-            visible: platform::start_visible(),
+            visible,
             focused: false,
             window_id: None,
             settings_window: None,
             settings_opening: false,
             hwnd: None,
-            hotkey: pirsa_activation::hotkey_status(),
+            hotkey,
             hotkey_pending: None,
             recording: None,
             settings_notice: None,
@@ -590,11 +558,47 @@ impl Launcher {
             usage_generation: 0,
             error: None,
             warning: None,
-            indexing: true,
+            indexing,
             rescan_queued: false,
             file_generation: 0,
+            file_search_cancel: Arc::new(AtomicBool::new(false)),
             scan_generation: 0,
-        };
+        }
+    }
+
+    #[must_use]
+    pub fn boot(settings: Settings) -> (Self, Task<Message>) {
+        Self::boot_with_scope(settings, SearchScope::load())
+    }
+
+    /// Like [`Self::boot`], with an already-loaded scope. Lets the caller
+    /// parse the shared `settings.toml` once for both settings and scope.
+    #[must_use]
+    pub fn boot_with_scope(settings: Settings, scope: SearchScope) -> (Self, Task<Message>) {
+        let index_config = pirsa_index::IndexConfig::from_scope(&scope);
+        // Keep the index out of the install directory at all costs: without
+        // LOCALAPPDATA there is no durable per-user location to write to.
+        let file_index = util::data_directory()
+            .map(|directory| pirsa_index::start(directory.join("index"), index_config));
+        let usage = file_index.as_ref().map_or_else(
+            || Arc::new(RwLock::new(HashMap::new())),
+            IndexHandle::usage_map,
+        );
+        let index_status = file_index
+            .as_ref()
+            .map_or_else(IndexStatus::default, IndexHandle::status);
+        let mut launcher = Self::bare(
+            settings,
+            scope,
+            BareIndex {
+                usage,
+                file_index,
+                index_status,
+            },
+            platform::start_visible(),
+            pirsa_activation::hotkey_status(),
+            true,
+        );
 
         let window_id = WindowId::next();
         launcher.window_id = Some(window_id);
@@ -707,9 +711,9 @@ impl Launcher {
                 // Only re-run the search when the build finished (or the entry
                 // count changed while idle); re-searching on every 400 ms tick
                 // while the index grows is wasted work.
-                let building = self.index_status.building;
+                let building = self.index_status.is_building();
                 let entries_changed = previous.entries != self.index_status.entries;
-                let should_refresh = (entries_changed || previous.building) && !building;
+                let should_refresh = (entries_changed || previous.is_building()) && !building;
 
                 let refresh = if !should_refresh {
                     Task::none()
@@ -837,12 +841,6 @@ fn usage_label(item_id: &str, labels: &HashMap<String, String>, apps: &[AppEntry
     } else {
         item_id.to_owned()
     }
-}
-
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs() as i64)
 }
 
 mod calculator;

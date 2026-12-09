@@ -6,8 +6,13 @@ use super::*;
 const ICON_DELETE: &[u8] = include_bytes!("../../../../assets/material/delete.svg");
 
 impl SettingsView {
-    pub(super) fn file_search(&self, palette: Palette, cx: &mut Context<'_, Self>) -> AnyElement {
-        let scope = self.launcher.scope.clone();
+    pub(super) fn file_search(
+        &self,
+        snapshot: &SettingsSnapshot,
+        palette: Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let scope = &snapshot.scope;
 
         let mut include_rows = Vec::new();
         for path in &scope.include {

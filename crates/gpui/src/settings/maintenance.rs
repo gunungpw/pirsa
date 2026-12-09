@@ -1,16 +1,21 @@
 use super::*;
 
 impl SettingsView {
-    pub(super) fn maintenance(&self, palette: Palette, cx: &mut Context<'_, Self>) -> AnyElement {
+    #[allow(clippy::unused_self)]
+    pub(super) fn maintenance(
+        &self,
+        snapshot: &SettingsSnapshot,
+        palette: Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
         let mut pane = div().flex().flex_col().gap_4().flex_1();
 
         pane = pane.child(section_title("File index", palette));
-        let status = if self.launcher.index_status.building {
-            "Building…".to_owned()
-        } else if self.launcher.index_status.ready {
-            format!("{} entries", self.launcher.index_status.entries)
-        } else {
-            "Not built".to_owned()
+        let status = match snapshot.index_status.phase {
+            IndexPhase::Building => "Building…".to_owned(),
+            IndexPhase::Ready => format!("{} entries", snapshot.index_status.entries),
+            IndexPhase::Failed => "Build failed".to_owned(),
+            IndexPhase::Idle => "Not built".to_owned(),
         };
         pane = pane.child(div().child(status));
         pane = pane.child(
@@ -35,7 +40,7 @@ impl SettingsView {
 
         pane = pane.child(section_title("Most used", palette));
         let mut usage = div().flex().flex_col().gap_1();
-        if self.launcher.usage_rows.is_empty() {
+        if snapshot.usage_rows.is_empty() {
             usage = usage.child(
                 div()
                     .text_sm()
@@ -43,7 +48,7 @@ impl SettingsView {
                     .child("No usage yet."),
             );
         } else {
-            for row in &self.launcher.usage_rows {
+            for row in &snapshot.usage_rows {
                 usage = usage.child(
                     div()
                         .flex()
@@ -60,7 +65,7 @@ impl SettingsView {
         }
         pane = pane.child(usage);
 
-        if self.launcher.confirm_reset_usage {
+        if snapshot.confirm_reset_usage {
             pane = pane.child(
                 div()
                     .flex()
