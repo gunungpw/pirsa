@@ -476,7 +476,12 @@ impl Launcher {
     /// no background work, and no persisted state.
     #[must_use]
     pub fn empty(settings: Settings) -> Self {
-        let scope = SearchScope::default();
+        Self::empty_with_scope(settings, SearchScope::default())
+    }
+
+    /// Like [`Self::empty`], but shows `scope` instead of the default one.
+    #[must_use]
+    pub fn empty_with_scope(settings: Settings, scope: SearchScope) -> Self {
         let frecency = FrecencyConfig::from_scope(&scope);
         let trigger_draft = scope.trigger.clone();
 

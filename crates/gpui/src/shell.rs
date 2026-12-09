@@ -202,9 +202,12 @@ impl Shell {
             return;
         }
 
-        let settings = self.launcher_view.read(cx).launcher.settings.clone();
+        let (settings, scope) = {
+            let launcher = &self.launcher_view.read(cx).launcher;
+            (launcher.settings.clone(), launcher.scope.clone())
+        };
         let opened = open_window(settings_options(cx), cx, |window, cx| {
-            cx.new(|cx| SettingsView::new(settings, window, cx))
+            cx.new(|cx| SettingsView::new(settings, scope, window, cx))
         });
 
         match opened {

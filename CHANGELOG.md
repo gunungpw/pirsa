@@ -12,8 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - File search now indexes only folders you add explicitly instead of drive
   presets. Existing drive-mode settings are migrated to the user profile as a
   single root.
-- Settings → File search gained a toggle for dot/tool artifacts with an
-  editable name list, replacing the old Hidden files checkbox.
+- Settings → File search was rebuilt as three equal, scrollable lists
+  (included folders, excluded names, and dot/tool artifacts) with inline add
+  controls and a toggle for the artifact list, replacing the old drive chips
+  and Hidden files checkbox.
 - Index memory reduced: entries are shared between the store and search
   snapshot via `Arc`, path keys are derived from item ids, store keys are
   `Arc<str>`, and startup no longer deserializes the whole index on the UI

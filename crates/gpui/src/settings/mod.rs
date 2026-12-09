@@ -44,8 +44,13 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
-    pub fn new(settings: Settings, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        Self::with_launcher(Launcher::empty(settings), window, cx)
+    pub fn new(
+        settings: Settings,
+        scope: pirsa_config::SearchScope,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        Self::with_launcher(Launcher::empty_with_scope(settings, scope), window, cx)
     }
 
     pub fn with_launcher(
@@ -118,9 +123,21 @@ impl SettingsView {
         let exclude = launcher.exclude_draft.clone();
         let dot = launcher.dot_name_draft.clone();
         let nav_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search…"));
-        let trigger_input = cx.new(|cx| InputState::new(window, cx).default_value(trigger));
-        let exclude_input = cx.new(|cx| InputState::new(window, cx).default_value(exclude));
-        let dot_input = cx.new(|cx| InputState::new(window, cx).default_value(dot));
+        let trigger_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(":")
+                .default_value(trigger)
+        });
+        let exclude_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Enter a file or folder name…")
+                .default_value(exclude)
+        });
+        let dot_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Enter an artifact name…")
+                .default_value(dot)
+        });
         let capture = cx.focus_handle();
 
         let trigger_subscription = cx.subscribe_in(
@@ -574,20 +591,32 @@ impl Render for SettingsView {
                     )
                     .child(div().h(px(1.)).w_full().bg(palette.border))
                     .child(
-                        div()
-                            .id("settings-scroll")
-                            .flex_1()
-                            .overflow_y_scroll()
-                            .p_5()
-                            .child(
-                                div()
-                                    .p_4()
-                                    .rounded_lg()
-                                    .bg(palette.secondary)
-                                    .border_1()
-                                    .border_color(palette.border)
-                                    .child(self.detail(palette, cx)),
-                            ),
+                        // File search manages its own scrolling area so its three
+                        // lists can fill the window equally; other pages scroll.
+                        if self.launcher.settings_category == SettingsCategory::FileSearch {
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .p_5()
+                                .child(self.detail(palette, cx))
+                                .into_any_element()
+                        } else {
+                            div()
+                                .id("settings-scroll")
+                                .flex_1()
+                                .overflow_y_scroll()
+                                .p_5()
+                                .child(
+                                    div()
+                                        .p_4()
+                                        .rounded_lg()
+                                        .bg(palette.secondary)
+                                        .border_1()
+                                        .border_color(palette.border)
+                                        .child(self.detail(palette, cx)),
+                                )
+                                .into_any_element()
+                        },
                     )
                     .when_some(notice, |root, notice| {
                         root.child(

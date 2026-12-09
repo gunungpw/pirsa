@@ -5,6 +5,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, TestAppContext, px, size};
 
 use pirsa::app::{Launcher, SettingsAction, SettingsCategory};
+use pirsa_config::SearchScope;
 use pirsa_config::keybind::{BindingAction, KeyChord};
 use pirsa_config::settings::{Settings, ThemeChoice};
 use pirsa_config::test_support::ConfigTestGuard;
@@ -159,6 +160,32 @@ fn maintenance_reset_flow_updates_state(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn settings_view_starts_from_the_given_scope(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
+    cx.update(init);
+
+    let mut scope = SearchScope::default();
+    scope.include.clear();
+    scope.add_include(std::path::PathBuf::from("D:\\Work"));
+    scope.add_exclude("scratch");
+    let expected = scope.clone();
+
+    let (handle, view) = open_window(cx, Some(size(px(780.), px(600.))), |window, cx| {
+        cx.new(|cx| SettingsView::new(Settings::default(), scope, window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("category-File search", cx);
+        window.render_frame(cx);
+
+        assert_eq!(view.read(cx).launcher.scope, expected);
+        assert!(window.try_find("include-D:\\Work").is_some());
+        assert!(window.try_find("exclude-scratch").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn file_search_actions_update_scope(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -166,6 +193,12 @@ fn file_search_actions_update_scope(cx: &mut TestAppContext) {
 
     cx.update_window(handle.into(), |_, window, cx| {
         window.click("category-File search", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("include-list").is_some());
+        assert!(window.try_find("exclude-list").is_some());
+        assert!(window.try_find("dot-list").is_some());
+        assert!(window.try_find("dotfiles-toggle").is_some());
+
         let depth = view.read(cx).launcher.scope.depth;
         view.update(cx, |view, cx| {
             view.apply_action(SettingsAction::DepthChanged((depth + 1) as u8), window, cx);
