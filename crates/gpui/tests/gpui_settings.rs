@@ -30,6 +30,9 @@ fn categories_switch_the_detail_pane(cx: &mut TestAppContext) {
 
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
+        // No sidebar search box; the page itself is the scroll area.
+        assert!(window.try_find("settings-search").is_none());
+        assert!(window.try_find("settings-scroll").is_some());
         assert!(window.try_find("category-Keybindings").is_some());
 
         window.click("category-Keybindings", cx);

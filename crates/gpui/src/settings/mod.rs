@@ -5,6 +5,7 @@ use gpui_kit::component::IndexPath;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::kbd::Kbd;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::searchable_list::SearchableVec;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -17,13 +18,10 @@ use pirsa_config::settings::{Settings, ThemeChoice};
 
 use super::{LauncherView, Palette};
 
-const ICON_SEARCH: &[u8] = include_bytes!("../../../../assets/material/search.svg");
 const ICON_PALETTE: &[u8] = include_bytes!("../../../../assets/material/palette.svg");
 const ICON_KEYBOARD: &[u8] = include_bytes!("../../../../assets/material/keyboard.svg");
 const ICON_FOLDER: &[u8] = include_bytes!("../../../../assets/material/folder.svg");
 const ICON_BUILD: &[u8] = include_bytes!("../../../../assets/material/build.svg");
-const ICON_BACK: &[u8] = include_bytes!("../../../../assets/material/chevron_left.svg");
-const ICON_FORWARD: &[u8] = include_bytes!("../../../../assets/material/chevron_right.svg");
 const ICON_CLOSE: &[u8] = include_bytes!("../../../../assets/material/close.svg");
 
 /// Owned copy of the launcher state the settings render reads. Built per
@@ -68,8 +66,6 @@ pub struct SettingsView {
     trigger_input: Entity<InputState>,
     exclude_input: Entity<InputState>,
     dot_input: Entity<InputState>,
-    nav_input: Entity<InputState>,
-    nav_query: String,
     font_select: Entity<SelectState<SearchableVec<String>>>,
     app_name_font_select: Entity<SelectState<SearchableVec<String>>>,
     category_font_select: Entity<SelectState<SearchableVec<String>>>,
@@ -142,7 +138,6 @@ impl SettingsView {
         let trigger = launcher.trigger_draft.clone();
         let exclude = launcher.exclude_draft.clone();
         let dot = launcher.dot_name_draft.clone();
-        let nav_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search…"));
         let trigger_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(":")
@@ -204,14 +199,6 @@ impl SettingsView {
             },
         );
 
-        let nav_subscription =
-            cx.subscribe_in(&nav_input, window, |this, state, event, _window, cx| {
-                if let InputEvent::Change = event {
-                    this.nav_query = state.read(cx).value().to_string();
-                    cx.notify();
-                }
-            });
-
         let font_subscription = cx.subscribe_in(
             &font_select,
             window,
@@ -258,8 +245,6 @@ impl SettingsView {
             trigger_input,
             exclude_input,
             dot_input,
-            nav_input,
-            nav_query: String::new(),
             font_select,
             app_name_font_select,
             category_font_select,
@@ -268,7 +253,6 @@ impl SettingsView {
                 trigger_subscription,
                 exclude_subscription,
                 dot_subscription,
-                nav_subscription,
                 font_subscription,
                 app_name_font_subscription,
                 category_font_subscription,
@@ -433,19 +417,13 @@ impl SettingsView {
     }
 
     fn nav(
-        &self,
         snapshot: &SettingsSnapshot,
         palette: Palette,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
-        let query = self.nav_query.trim().to_lowercase();
         let mut rows = div().flex().flex_col().gap_1();
 
         for category in SettingsCategory::ALL {
-            if !query.is_empty() && !category.label().to_lowercase().contains(&query) {
-                continue;
-            }
-
             let selected = snapshot.settings_category == *category;
             let category = *category;
             rows = rows.child(
@@ -487,28 +465,6 @@ impl SettingsView {
             .flex()
             .flex_col()
             .bg(palette.background)
-            .child(
-                div().p_3().child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .bg(palette.secondary)
-                        .child(material_icon(ICON_SEARCH, palette.muted, 16.))
-                        .child(
-                            Input::new(&self.nav_input)
-                                .id("settings-search")
-                                .appearance(false)
-                                .bordered(false)
-                                .focus_bordered(false)
-                                .flex_1(),
-                        ),
-                ),
-            )
-            .child(div().h(px(1.)).w_full().bg(palette.border))
             .child(div().flex_1().p_2().child(rows))
             .child(
                 div()
@@ -599,7 +555,7 @@ impl Render for SettingsView {
             .flex()
             .bg(palette.background)
             .text_color(palette.foreground)
-            .child(self.nav(&snapshot, palette, cx))
+            .child(Self::nav(&snapshot, palette, cx))
             .child(div().w(px(1.)).h_full().bg(palette.border))
             .child(
                 div()
@@ -614,8 +570,6 @@ impl Render for SettingsView {
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(material_icon(ICON_BACK, palette.muted, 18.))
-                            .child(material_icon(ICON_FORWARD, palette.muted, 18.))
                             .child(div().text_lg().child(snapshot.settings_category.label()))
                             .child(div().flex_1())
                             .child(
@@ -633,7 +587,8 @@ impl Render for SettingsView {
                     .child(div().h(px(1.)).w_full().bg(palette.border))
                     .child(
                         // File search manages its own scrolling area so its three
-                        // lists can fill the window equally; other pages scroll.
+                        // lists can fill the window equally; other pages scroll
+                        // as a whole, with a visible scrollbar.
                         if snapshot.settings_category == SettingsCategory::FileSearch {
                             div()
                                 .flex_1()
@@ -644,16 +599,15 @@ impl Render for SettingsView {
                         } else {
                             div()
                                 .id("settings-scroll")
+                                .test_support()
                                 .flex_1()
-                                .overflow_y_scroll()
-                                .p_5()
+                                .min_h_0()
+                                .overflow_hidden()
                                 .child(
                                     div()
-                                        .p_4()
-                                        .rounded_lg()
-                                        .bg(palette.secondary)
-                                        .border_1()
-                                        .border_color(palette.border)
+                                        .size_full()
+                                        .overflow_y_scrollbar()
+                                        .p_5()
                                         .child(self.detail(&snapshot, palette, cx)),
                                 )
                                 .into_any_element()

@@ -1,5 +1,3 @@
-use gpui_kit::component::scroll::ScrollableElement as _;
-
 use super::*;
 
 impl SettingsView {

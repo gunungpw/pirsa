@@ -1,5 +1,4 @@
 use gpui_kit::component::button::ButtonVariants as _;
-use gpui_kit::component::scroll::ScrollableElement as _;
 
 use super::*;
 

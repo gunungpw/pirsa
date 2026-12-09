@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Settings sidebar no longer has a category search box, the header's
+  decorative back/forward chevrons are gone, and the detail pane is no
+  longer wrapped in a bordered container box; the settings page scrolls
+  as a whole with a visible scrollbar.
 - Calculator mode now uses the dependency-free `fend-core` library instead of
   a vendored Numbat. Expressions use fend's native unit handling, `log` is base
   10 (`ln` is natural), and `x = 5` defines variables. The vendored Numbat tree
