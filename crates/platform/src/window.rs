@@ -17,11 +17,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_MENU, keybd_event,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
-    GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, IsWindowVisible, MB_ICONERROR, MB_OK,
-    MB_SETFOREGROUND, MessageBoxW, SW_HIDE, SW_SHOWNORMAL, SWP_HIDEWINDOW, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, SwitchToThisWindow, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    BringWindowToTop, GWL_EXSTYLE, GetClientRect, GetForegroundWindow, GetWindowLongPtrW,
+    GetWindowRect, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, IsWindowVisible,
+    MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW, SW_HIDE, SW_SHOWNORMAL, SWP_HIDEWINDOW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, SwitchToThisWindow, WS_EX_APPWINDOW,
+    WS_EX_TOOLWINDOW,
 };
 use windows::core::HSTRING;
 
@@ -237,6 +238,56 @@ fn place(hwnd: HWND) {
     if let Some(area) = area {
         let (x, y) = window_placement::centered(&area, size);
         move_to(hwnd, x, y);
+    }
+}
+
+/// Resizes the window so its content area becomes `desired` logical pixels,
+/// keeping the window centered on its current position.
+///
+/// The current geometry is read from the native window instead of trusted
+/// caller state, so repeated mode switches cannot accumulate rounding drift.
+///
+/// Returns false when the window has no native handle.
+#[must_use]
+pub fn resize_content_centered(raw: isize, desired: (f32, f32), scale_factor: f32) -> bool {
+    let hwnd = hwnd(raw);
+
+    if hwnd.0.is_null() {
+        return false;
+    }
+
+    let Some(rect) = window_rect(hwnd) else {
+        return false;
+    };
+    let mut client = RECT::default();
+
+    if unsafe { GetClientRect(hwnd, &raw mut client) }.is_err() {
+        return false;
+    }
+
+    let outer_width = rect.right - rect.left;
+    let outer_height = rect.bottom - rect.top;
+    let client_width = client.right - client.left;
+    let client_height = client.bottom - client.top;
+    let desired_width = (desired.0 * scale_factor).round() as i32;
+    let desired_height = (desired.1 * scale_factor).round() as i32;
+
+    let width = (outer_width - client_width + desired_width).max(1);
+    let height = (outer_height - client_height + desired_height).max(1);
+    let x = rect.left - (width - outer_width) / 2;
+    let y = rect.top - (height - outer_height) / 2;
+
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            x,
+            y,
+            width,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        .is_ok()
     }
 }
 

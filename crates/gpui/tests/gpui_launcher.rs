@@ -377,11 +377,16 @@ fn calculator_action_toggles_calculator(cx: &mut TestAppContext) {
             view.apply_action(AppAction::ToggleCalculator, window, cx);
         });
         assert_eq!(view.read(cx).launcher.mode, LauncherMode::Calculator);
+        window.bounds_changed(cx);
+        assert_eq!(window.viewport_size(), size(px(780.), px(560.)));
+        window.render_frame(cx);
 
         view.update(cx, |view, cx| {
             view.apply_action(AppAction::ToggleCalculator, window, cx);
         });
         assert_eq!(view.read(cx).launcher.mode, LauncherMode::Search);
+        window.bounds_changed(cx);
+        assert_eq!(window.viewport_size(), size(px(780.), px(480.)));
     })
     .unwrap();
 }
@@ -476,6 +481,8 @@ fn files_mode_shows_chips_columns_and_footer(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
 
+        // The name shares the width instead of staying at a fixed 260px.
+        assert!(window.find("file-name-0").bounds().size.width > px(260.));
         assert!(window.try_find("file-filter-All").is_some());
         assert!(window.try_find("file-filter-Images").is_some());
         assert!(window.try_find("file-0").is_some());
@@ -500,9 +507,15 @@ fn alt_l_toggles_file_mode(cx: &mut TestAppContext) {
 
         window.press("alt-l", cx);
         assert_eq!(view.read(cx).launcher.mode, LauncherMode::Files);
+        window.render_frame(cx);
+        window.bounds_changed(cx);
+        assert_eq!(window.viewport_size(), size(px(1024.), px(600.)));
 
         window.press("alt-l", cx);
         assert_eq!(view.read(cx).launcher.mode, LauncherMode::Search);
+        window.render_frame(cx);
+        window.bounds_changed(cx);
+        assert_eq!(window.viewport_size(), size(px(780.), px(480.)));
     })
     .unwrap();
 }

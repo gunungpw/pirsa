@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use gpui_kit::base::Root;
 use gpui_kit::*;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use pirsa::app::{AppAction, Launcher, Task};
 use pirsa_config::settings::Settings;
@@ -184,7 +183,7 @@ impl Shell {
 
     fn open_calculator(&mut self, cx: &mut Context<'_, Self>) {
         self.show(cx);
-        self.launcher_view.update(cx, LauncherView::open_calculator);
+        self.dispatch(AppAction::OpenCalculator, cx);
     }
 
     fn open_files(&mut self, cx: &mut Context<'_, Self>) {
@@ -274,18 +273,9 @@ pub fn run_app(settings: Settings, start_visible: bool) {
 
 fn window_hwnd(handle: WindowHandle<Root>, cx: &mut App) -> Option<isize> {
     handle
-        .update(cx, |_, window, _| window_hwnd_raw(window))
+        .update(cx, |_, window, _| super::window_hwnd_raw(window))
         .ok()
         .flatten()
-}
-
-fn window_hwnd_raw(window: &Window) -> Option<isize> {
-    let handle = HasWindowHandle::window_handle(window).ok()?;
-
-    match handle.as_raw() {
-        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
-        _ => None,
-    }
 }
 
 fn launcher_options(_visible: bool, cx: &App) -> WindowOptions {
@@ -293,7 +283,13 @@ fn launcher_options(_visible: bool, cx: &App) -> WindowOptions {
     // With `show: false` the bounds are skipped and Win32 keeps GPUI's
     // default size (1440x753 here); `Shell::attach` hides it via the native
     // hwnd when the launcher should start in the background.
-    window_options(780.0, 480.0, true, false, cx)
+    window_options(
+        super::LAUNCHER_WINDOW_SIZE.0,
+        super::LAUNCHER_WINDOW_SIZE.1,
+        true,
+        false,
+        cx,
+    )
 }
 
 fn settings_options(cx: &App) -> WindowOptions {

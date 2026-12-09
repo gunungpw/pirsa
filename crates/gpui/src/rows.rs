@@ -246,8 +246,9 @@ pub(super) fn file_row(
         }))
         .child(
             div()
-                .w(px(FILE_NAME_WIDTH))
-                .flex_shrink_0()
+                .id(format!("file-name-{position}"))
+                .test_support()
+                .flex_1()
                 .min_w_0()
                 .truncate()
                 .text_sm()
@@ -255,6 +256,8 @@ pub(super) fn file_row(
         )
         .child(
             div()
+                .id(format!("file-path-{position}"))
+                .test_support()
                 .flex_1()
                 .min_w_0()
                 .truncate()

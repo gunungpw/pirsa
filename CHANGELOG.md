@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - File search now indexes only folders you add explicitly instead of drive
   presets. Existing drive-mode settings are migrated to the user profile as a
   single root.
+- Each launcher mode has its own window size: file search is larger,
+  calculator is taller, and search keeps the original size. The window stays
+  centered and resizes before the next frame, so switching modes does not
+  reflow visibly. File names also share the row width with the path instead of
+  a fixed column.
 - Settings → File search was rebuilt as three equal, scrollable lists
   (included folders, excluded names, and dot/tool artifacts) with inline add
   controls and a toggle for the artifact list, replacing the old drive chips

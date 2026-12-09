@@ -27,8 +27,26 @@ const ICON_CLOSE: &[u8] = include_bytes!("../../../assets/material/close.svg");
 
 const RESULT_ROW_HEIGHT: f32 = 32.0;
 const RESULT_ROW_GAP: f32 = 1.0;
-const FILE_NAME_WIDTH: f32 = 260.0;
 const FILE_TYPE_WIDTH: f32 = 110.0;
+
+/// Content size of the launcher in search mode.
+const LAUNCHER_WINDOW_SIZE: (f32, f32) = (780.0, 480.0);
+/// File search lists long names and paths, so it gets a wider, taller window.
+const FILES_WINDOW_SIZE: (f32, f32) = (1024.0, 600.0);
+/// The calculator keeps the search width but is taller for its history.
+const CALCULATOR_WINDOW_SIZE: (f32, f32) = (780.0, 560.0);
+
+/// Native window handle, when the platform window has one.
+pub(crate) fn window_hwnd_raw(window: &Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+
+    match handle.as_raw() {
+        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
+        _ => None,
+    }
+}
 
 pub(crate) fn runtime() -> &'static tokio::runtime::Handle {
     RUNTIME
@@ -203,16 +221,38 @@ impl LauncherView {
         self.apply_action(AppAction::OpenFiles, window, cx);
     }
 
-    pub fn open_calculator(&mut self, cx: &mut Context<'_, Self>) {
-        let task = self.launcher.update(Message::Ui(AppAction::OpenCalculator));
+    /// Gives each mode its own window size: file search is larger, the
+    /// calculator is smaller, and search keeps the original size.
+    ///
+    /// The native resize is deferred until the window borrow is released and
+    /// keeps the window centered. GPUI is then told about the new bounds
+    /// explicitly, so the next frame is laid out at the final size even if the
+    /// platform's own resize callback was skipped while a window was borrowed.
+    /// The test window has no native handle, so it falls back to GPUI's resize.
+    fn resize_for_mode(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let (width, height) = match self.launcher.mode {
+            LauncherMode::Files => FILES_WINDOW_SIZE,
+            LauncherMode::Calculator => CALCULATOR_WINDOW_SIZE,
+            LauncherMode::Search => LAUNCHER_WINDOW_SIZE,
+        };
 
-        for effect in task.into_effects() {
-            if matches!(effect, Effect::FocusInput | Effect::EnsureFocusLater) {
-                self.focus_input = true;
+        let Some(hwnd) = window_hwnd_raw(window) else {
+            let desired = size(px(width), px(height));
+
+            if window.viewport_size() != desired {
+                window.resize(desired);
             }
-        }
 
-        cx.notify();
+            return;
+        };
+
+        let handle = window.window_handle();
+        let scale = window.scale_factor();
+
+        cx.defer(move |cx| {
+            let _ = pirsa_platform::window::resize_content_centered(hwnd, (width, height), scale);
+            let _ = handle.update(cx, |_, window, cx| window.bounds_changed(cx));
+        });
     }
 
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<'_, Self>) {
@@ -241,10 +281,16 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        let was_mode = self.launcher.mode;
         let task = self.launcher.update(Message::Ui(action));
         self.scroll_selected_into_view();
         self.run_task(task, cx);
         self.sync_input(window, cx);
+
+        if was_mode != self.launcher.mode {
+            self.resize_for_mode(window, cx);
+        }
+
         cx.notify();
     }
 
