@@ -19,7 +19,8 @@ const SYSTEM_DIRECTORIES: &[&str] = &[
     "perflogs",
 ];
 
-/// Whether a path or any ancestor is hidden, excluded, or a system directory.
+/// Whether a path or any ancestor is a skipped dot/artifact name, excluded,
+/// or a system directory.
 #[must_use]
 pub fn is_excluded_tree(path: &Path, scope: &CompiledScope) -> bool {
     path.ancestors().any(|ancestor| {
@@ -28,7 +29,7 @@ pub fn is_excluded_tree(path: &Path, scope: &CompiledScope) -> bool {
             .map_or_default(|name| name.to_string_lossy());
 
         !name.is_empty()
-            && (scope.is_hidden_skipped(&name)
+            && (scope.is_dot_name_skipped(&name)
                 || SYSTEM_DIRECTORIES
                     .iter()
                     .any(|dir| name.eq_ignore_ascii_case(dir))
@@ -38,9 +39,9 @@ pub fn is_excluded_tree(path: &Path, scope: &CompiledScope) -> bool {
 
 /// Walks every configured root, yielding file and directory metadata.
 ///
-/// The ignore crate supplies .gitignore handling and hidden-file filtering.
-/// Explicit exclusions and Windows system directories are applied through
-/// filter_entry, and symlinks/junctions are not followed.
+/// The ignore crate supplies .gitignore handling. Dot/tool artifacts, explicit
+/// exclusions, and Windows system directories are applied through filter_entry,
+/// and symlinks/junctions are not followed.
 pub fn walk(roots: &[PathBuf], scope: &Arc<CompiledScope>, mut sink: impl FnMut(EntryMeta)) {
     for root in roots {
         if !root.exists() {
@@ -55,7 +56,9 @@ pub fn walk(roots: &[PathBuf], scope: &Arc<CompiledScope>, mut sink: impl FnMut(
 /// renamed directory.
 pub fn walk_one(root: &Path, scope: &Arc<CompiledScope>, sink: &mut impl FnMut(EntryMeta)) {
     let mut builder = WalkBuilder::new(root);
-    builder.hidden(!scope.include_hidden());
+    // Dot/tool artifacts are filtered by CompiledScope, so let the walker
+    // see them and apply the user's toggle/list ourselves.
+    builder.hidden(false);
     builder.git_ignore(true);
     builder.git_global(true);
     builder.git_exclude(true);
@@ -109,7 +112,7 @@ mod tests {
     fn scope() -> Arc<CompiledScope> {
         let scope = SearchScope {
             exclude: vec!["node_modules".to_owned()],
-            include_hidden: true,
+            skip_dotfiles: false,
             depth: 8,
             ..SearchScope::default()
         };
@@ -139,7 +142,7 @@ mod tests {
     #[test]
     fn excluded_ancestors_are_recognized() {
         let scope = Arc::new(CompiledScope::new(&SearchScope {
-            include_hidden: true,
+            skip_dotfiles: false,
             ..SearchScope::default()
         }));
 

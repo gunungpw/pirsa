@@ -81,10 +81,11 @@ name:
 A bare `:` shows recent and frequently used files, which is a quick way to open
 something you were working on recently.
 
-File search uses the scope in **Settings → File search**. By default it searches
-fixed drives. You can add extra folders, choose drives, exclude folders such as
-`node_modules`, and set how deep Pirsa should look. Windows system folders and
-recycle bins are always skipped.
+File search uses the scope in **Settings → File search**. Only folders you add
+explicitly are indexed; on first run your user profile is added for you. You
+can exclude names such as `node_modules`, toggle a built-in list of dot/tool
+artifacts (and add your own names to it), and set how deep Pirsa should look.
+Windows system folders and recycle bins are always skipped.
 
 The index builds in the background. Press **F5** to refresh it.
 
@@ -158,8 +159,8 @@ Changes apply immediately.
   Settings, Quit, and Refresh index. Toggle launcher and Calculator work
   globally; the rest apply while Pirsa is open. Escape cancels, Backspace
   clears local bindings.
-- **File search** — trigger, drives, extra folders, exclusions, search depth,
-  hidden files, and index rebuild.
+- **File search** — trigger, search folders, excluded names, dot/tool artifact
+  list, search depth, and index rebuild.
 - **Maintenance** — index status, the most-used apps and files, and resetting
   launch history.
 

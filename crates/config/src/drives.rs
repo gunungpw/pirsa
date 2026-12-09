@@ -1,4 +1,4 @@
-//! Drive models shared by the scope and the settings window.
+//! Drive models and the persistent index status.
 
 use std::path::PathBuf;
 

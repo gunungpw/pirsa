@@ -49,6 +49,7 @@ impl LocalFonts {
                         .any(|family| family.eq_ignore_ascii_case(choice.name()))
                 })
             })
+            .filter(|file| is_needed_weight(&file.path))
             .filter_map(|file| read_font(&file.path))
             .collect()
     }
@@ -63,9 +64,33 @@ impl LocalFonts {
                     .iter()
                     .any(|candidate| candidate.eq_ignore_ascii_case(family))
             })
+            .filter(|file| is_needed_weight(&file.path))
             .filter_map(|file| read_font(&file.path))
             .collect()
     }
+}
+
+/// Only the weights the launcher paints are worth keeping in memory. Variable
+/// and unlabelled files are kept, but Medium/SemiBold/Light/Thin/etc. are not.
+fn is_needed_weight(path: &Path) -> bool {
+    let name = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+
+    ![
+        "medium",
+        "semibold",
+        "demibold",
+        "light",
+        "thin",
+        "extrabold",
+        "black",
+        "semilight",
+    ]
+    .iter()
+    .any(|weight| name.contains(weight))
 }
 
 fn read_font(path: &Path) -> Option<Vec<u8>> {

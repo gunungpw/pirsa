@@ -22,7 +22,7 @@ use pirsa_rank::ids::{file_item_id as item_id, path_key};
 pub const SCHEMA_VERSION: u64 = 2;
 
 const MAGIC: [u8; 4] = *b"PRSA";
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 const JOURNAL_COMPACT_BYTES: u64 = 1024 * 1024;
 
 /// One indexed file or directory.
@@ -32,7 +32,6 @@ pub struct EntryMeta {
     pub item_id: std::sync::Arc<str>,
     pub display: String,
     pub name: String,
-    pub path_key: String,
     pub is_dir: bool,
     pub mtime: i64,
     pub size: u64,
@@ -59,12 +58,17 @@ impl EntryMeta {
             item_id: std::sync::Arc::from(item_id(&path_key)),
             display,
             name,
-            path_key,
             is_dir: metadata.is_dir(),
             mtime,
             size: metadata.len(),
             indexed_at: now,
         }
+    }
+
+    /// Normalized path key, derived from the stable item id.
+    #[must_use]
+    pub fn path_key(&self) -> &str {
+        self.item_id.strip_prefix("file:").unwrap_or(&self.item_id)
     }
 }
 
@@ -104,7 +108,7 @@ enum JournalRecord {
 
 struct Store {
     generation: u64,
-    entries: HashMap<String, EntryMeta>,
+    entries: HashMap<std::sync::Arc<str>, std::sync::Arc<EntryMeta>>,
     usage: HashMap<String, UsageStats>,
     meta: HashMap<String, String>,
     journal: File,
@@ -135,7 +139,11 @@ impl Database {
     fn persist_generation(&self, state: &mut Store) -> Result<()> {
         let next = state.generation + 1;
 
-        let entries: Vec<EntryMeta> = state.entries.values().cloned().collect();
+        let entries: Vec<EntryMeta> = state
+            .entries
+            .values()
+            .map(|entry| (**entry).clone())
+            .collect();
         let entries_bytes = bincode::serialize(&EntriesFile {
             magic: MAGIC,
             format: FORMAT_VERSION,
@@ -307,12 +315,15 @@ fn apply(store: &mut Store, record: JournalRecord) {
     match record {
         JournalRecord::Insert(entries) => {
             for entry in entries {
-                store.entries.insert(entry.item_id.to_string(), entry);
+                store.entries.insert(
+                    std::sync::Arc::clone(&entry.item_id),
+                    std::sync::Arc::new(entry),
+                );
             }
         }
         JournalRecord::Remove(ids) => {
             for id in ids {
-                store.entries.remove(&id);
+                store.entries.remove(id.as_str());
             }
         }
         JournalRecord::Usage(rows) => {
@@ -359,11 +370,25 @@ fn load_state(directory: &Path) -> Result<Store> {
         return fresh_store(directory);
     };
 
+    let generation = meta_file.generation;
+
     if meta_file.magic != MAGIC || meta_file.format != FORMAT_VERSION {
-        anyhow::bail!("unsupported index format");
+        // A changed on-disk record layout makes old entries unreadable. Start
+        // a fresh generation so the next scan rebuilds them, but keep any
+        // usage rows, which have their own stable encoding.
+        let mut store = fresh_store(directory)?;
+
+        if meta_file.magic == MAGIC
+            && let Ok(Some(usage)) =
+                read_bincode::<UsageFile>(&directory.join(format!("usage-{generation}.bin")))
+        {
+            store.usage = usage.usage.into_iter().collect();
+        }
+
+        store.generation = generation.wrapping_add(1);
+        return Ok(store);
     }
 
-    let generation = meta_file.generation;
     let entries =
         read_bincode::<EntriesFile>(&directory.join(format!("entries-{generation}.bin")))?
             .filter(|file| file.magic == MAGIC && file.format == FORMAT_VERSION)
@@ -386,7 +411,12 @@ fn load_state(directory: &Path) -> Result<Store> {
         generation,
         entries: entries
             .into_iter()
-            .map(|entry| (entry.item_id.to_string(), entry))
+            .map(|entry| {
+                (
+                    std::sync::Arc::clone(&entry.item_id),
+                    std::sync::Arc::new(entry),
+                )
+            })
             .collect(),
         usage: usage.into_iter().collect(),
         meta: meta_file.meta,
@@ -484,9 +514,10 @@ pub fn set_meta(db: &Database, key: &str, value: &str) -> Result<()> {
 }
 
 /// Loads every file entry.
-pub fn load_entries(db: &Database) -> Result<Vec<EntryMeta>> {
+pub fn load_entries(db: &Database) -> Result<Vec<std::sync::Arc<EntryMeta>>> {
     let state = db.lock()?;
-    let mut entries: Vec<EntryMeta> = state.entries.values().cloned().collect();
+    let mut entries: Vec<std::sync::Arc<EntryMeta>> =
+        state.entries.values().map(std::sync::Arc::clone).collect();
     entries.sort_by(|left, right| left.item_id.cmp(&right.item_id));
     Ok(entries)
 }
@@ -549,8 +580,12 @@ pub fn remove_paths(db: &Database, roots: &[String]) -> Result<Vec<String>> {
     let removed: Vec<String> = state
         .entries
         .keys()
-        .filter(|id| roots.contains(*id) || prefixes.iter().any(|prefix| id.starts_with(prefix)))
-        .cloned()
+        .filter(|id| {
+            let text = id.as_ref();
+            roots.iter().any(|root| root == text)
+                || prefixes.iter().any(|prefix| text.starts_with(prefix))
+        })
+        .map(ToString::to_string)
         .collect();
 
     if removed.is_empty() {
@@ -558,7 +593,7 @@ pub fn remove_paths(db: &Database, roots: &[String]) -> Result<Vec<String>> {
     }
 
     for id in &removed {
-        state.entries.remove(id);
+        state.entries.remove(id.as_str());
     }
 
     append(&mut state, &JournalRecord::Remove(removed.clone()))?;
@@ -578,7 +613,7 @@ pub fn remove_path(db: &Database, root: &str) -> Result<Vec<String>> {
 /// exist.
 pub fn replace_entries(
     db: &Database,
-    entries: &[EntryMeta],
+    entries: &[std::sync::Arc<EntryMeta>],
     roots: &[PathBuf],
     fingerprint: &str,
     now: i64,
@@ -586,7 +621,12 @@ pub fn replace_entries(
     let mut state = db.lock()?;
     state.entries = entries
         .iter()
-        .map(|entry| (entry.item_id.to_string(), entry.clone()))
+        .map(|entry| {
+            (
+                std::sync::Arc::clone(&entry.item_id),
+                std::sync::Arc::clone(entry),
+            )
+        })
         .collect();
     state
         .meta
@@ -610,7 +650,7 @@ pub fn replace_entries(
 }
 
 /// Inserts entries in one commit.
-pub fn insert_entries(db: &Database, entries: &[EntryMeta]) -> Result<()> {
+pub fn insert_entries(db: &Database, entries: &[std::sync::Arc<EntryMeta>]) -> Result<()> {
     if entries.is_empty() {
         return Ok(());
     }
@@ -618,12 +658,14 @@ pub fn insert_entries(db: &Database, entries: &[EntryMeta]) -> Result<()> {
     let mut state = db.lock()?;
 
     for entry in entries {
-        state
-            .entries
-            .insert(entry.item_id.to_string(), entry.clone());
+        state.entries.insert(
+            std::sync::Arc::clone(&entry.item_id),
+            std::sync::Arc::clone(entry),
+        );
     }
 
-    append(&mut state, &JournalRecord::Insert(entries.to_vec()))?;
+    let records: Vec<EntryMeta> = entries.iter().map(|entry| (**entry).clone()).collect();
+    append(&mut state, &JournalRecord::Insert(records))?;
     db.maybe_compact(&mut state)?;
     Ok(())
 }
@@ -669,18 +711,17 @@ mod tests {
         (directory, db)
     }
 
-    fn entry(name: &str) -> EntryMeta {
+    fn entry(name: &str) -> std::sync::Arc<EntryMeta> {
         let path = PathBuf::from(format!("C:\\work\\{name}"));
-        EntryMeta {
+        std::sync::Arc::new(EntryMeta {
             item_id: item_id(&path_key(&path)).into(),
             display: path.to_string_lossy().into_owned(),
             name: name.to_owned(),
-            path_key: path_key(&path),
             is_dir: false,
             mtime: 1,
             size: 2,
             indexed_at: 3,
-        }
+        })
     }
 
     #[test]

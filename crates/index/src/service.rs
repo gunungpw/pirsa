@@ -33,13 +33,9 @@ pub struct IndexConfig {
 impl IndexConfig {
     /// Builds the configuration from the user's file-search scope.
     #[must_use]
-    pub fn from_scope(
-        scope: &SearchScope,
-        profile: &std::path::Path,
-        drives: &[pirsa_config::DriveInfo],
-    ) -> Self {
+    pub fn from_scope(scope: &SearchScope) -> Self {
         Self {
-            roots: scope.roots(profile, drives),
+            roots: scope.roots(),
             compiled: Arc::new(CompiledScope::new(scope)),
             fingerprint: scope.fingerprint(),
             frecency: FrecencyConfig::from_scope(scope),
@@ -199,12 +195,10 @@ pub fn start(db_path: PathBuf, config: IndexConfig) -> IndexHandle {
         building: true,
         ..IndexStatus::default()
     }));
-    // Seed usage synchronously so the first app search already sees history.
-    let initial_usage = schema::open(&db_path)
-        .ok()
-        .and_then(|db| schema::load_usage(&db).ok())
-        .unwrap_or_default();
-    let usage = Arc::new(RwLock::new(initial_usage));
+    // The worker seeds usage once it has opened the store. Opening it here
+    // would deserialize the whole entries snapshot on the UI thread just to
+    // read usage, and then immediately throw it away.
+    let usage = Arc::new(RwLock::new(HashMap::new()));
     let search = Arc::new(Mutex::new(SearchState::default()));
     let (tx, rx) = mpsc::unbounded_channel();
     let handle = IndexHandle {
@@ -568,11 +562,11 @@ fn scan_entries(
     snapshot: &RwLock<Snapshot>,
     status: &RwLock<IndexStatus>,
 ) -> Result<()> {
-    let mut entries = Vec::new();
+    let mut entries: Vec<Arc<EntryMeta>> = Vec::new();
     let mut total = 0_u64;
 
     walker::walk(&config.roots, &config.compiled, |entry| {
-        entries.push(entry);
+        entries.push(Arc::new(entry));
         total += 1;
 
         if total.is_multiple_of(4_096) {
@@ -636,7 +630,7 @@ fn apply_paths(
     usage: &RwLock<HashMap<String, UsageStats>>,
     status: &RwLock<IndexStatus>,
 ) {
-    let mut inserts = Vec::new();
+    let mut inserts: Vec<Arc<EntryMeta>> = Vec::new();
     let mut removes = Vec::new();
 
     for path in paths {
@@ -652,13 +646,23 @@ fn apply_paths(
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .contains(&item);
 
-                inserts.push(EntryMeta::from_path(path, &metadata, schema::now_secs()));
+                inserts.push(Arc::new(EntryMeta::from_path(
+                    path,
+                    &metadata,
+                    schema::now_secs(),
+                )));
 
                 if !known {
-                    walker::walk_one(path, &config.compiled, &mut |entry| inserts.push(entry));
+                    walker::walk_one(path, &config.compiled, &mut |entry| {
+                        inserts.push(Arc::new(entry));
+                    });
                 }
             }
-            Ok(metadata) => inserts.push(EntryMeta::from_path(path, &metadata, schema::now_secs())),
+            Ok(metadata) => inserts.push(Arc::new(EntryMeta::from_path(
+                path,
+                &metadata,
+                schema::now_secs(),
+            ))),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 removes.push(item_id(&path_key(path)));
             }
@@ -808,7 +812,7 @@ pub fn load_usage(db: &Database) -> Result<HashMap<String, UsageStats>> {
     schema::load_usage(db)
 }
 
-pub fn load_entries(db: &Database) -> Result<Vec<EntryMeta>> {
+pub fn load_entries(db: &Database) -> Result<Vec<Arc<EntryMeta>>> {
     schema::load_entries(db)
 }
 
@@ -831,7 +835,7 @@ mod tests {
 
         let scope = SearchScope {
             exclude: Vec::new(),
-            include_hidden: true,
+            skip_dotfiles: false,
             depth: 8,
             ..SearchScope::default()
         };
@@ -893,7 +897,7 @@ mod tests {
 
         let scope = SearchScope {
             exclude: Vec::new(),
-            include_hidden: true,
+            skip_dotfiles: false,
             depth: 8,
             ..SearchScope::default()
         };

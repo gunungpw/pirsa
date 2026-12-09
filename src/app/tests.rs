@@ -23,9 +23,9 @@ fn launcher_with_results(count: usize) -> Launcher {
         file_index: None,
         index_fingerprint: SearchScope::default().fingerprint(),
         scope: SearchScope::default(),
-        drives: Vec::new(),
         trigger_draft: SearchScope::default().trigger.clone(),
         exclude_draft: String::new(),
+        dot_name_draft: String::new(),
         index_status: IndexStatus::default(),
         settings: Settings::default(),
         theme: ThemeChoice::Dark,
@@ -533,16 +533,20 @@ fn an_invalid_trigger_is_rejected() {
 }
 
 #[test]
-fn toggling_a_drive_switches_to_selected_drives() {
+fn dot_file_settings_toggle_and_list() {
     let mut launcher = launcher_with_results(0);
 
-    let _ = launcher.update(Message::Settings(SettingsAction::DriveToggled('D', true)));
+    let _ = launcher.update(Message::Settings(SettingsAction::DotFilesToggled(false)));
+    assert!(!launcher.scope.skip_dotfiles);
 
-    assert_eq!(launcher.scope.drives, DriveMode::Selected(vec!['D']));
+    launcher.dot_name_draft = ".scratch".to_owned();
+    let _ = launcher.update(Message::Settings(SettingsAction::DotNameAdded));
+    assert!(launcher.scope.dot_names.contains(&".scratch".to_owned()));
 
-    let _ = launcher.update(Message::Settings(SettingsAction::DriveToggled('D', false)));
-
-    assert_eq!(launcher.scope.drives, DriveMode::Profile);
+    let _ = launcher.update(Message::Settings(SettingsAction::DotNameRemoved(
+        "scratch".to_owned(),
+    )));
+    assert!(!launcher.scope.dot_names.contains(&".scratch".to_owned()));
 }
 
 #[test]

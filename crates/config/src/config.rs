@@ -215,8 +215,7 @@ mod tests {
             theme: crate::settings::ThemeChoice::Nord,
             ..Settings::default()
         };
-        let mut scope = SearchScope::default()
-            .with_drives(crate::search_scope::DriveMode::Selected(vec!['C', 'D']));
+        let mut scope = SearchScope::default();
         scope.include.push(PathBuf::from(r"D:\Work"));
         scope.add_exclude("*.bak");
         scope.depth = 9;

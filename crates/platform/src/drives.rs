@@ -1,11 +1,11 @@
-//! Drive enumeration for the file search scope.
+//! Drive enumeration for callers that need attached volumes.
 
 use windows::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
 };
 use windows::core::PCWSTR;
 
-use pirsa_config::search_scope::{DriveDetails, DriveInfo, DriveKind};
+use pirsa_config::{DriveDetails, DriveInfo, DriveKind};
 
 // The Win32 drive-type values returned by GetDriveTypeW.
 const DRIVE_REMOVABLE: u32 = 2;

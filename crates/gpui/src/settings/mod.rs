@@ -10,9 +10,8 @@ use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use pirsa::app::{Effect, Launcher, Message, ScopePreset, SettingsAction, SettingsCategory, Task};
+use pirsa::app::{Effect, Launcher, Message, SettingsAction, SettingsCategory, Task};
 use pirsa_config::keybind::{BindingAction, KeyChord};
-use pirsa_config::search_scope::DriveMode;
 use pirsa_config::settings::{Settings, ThemeChoice};
 
 use super::{LauncherView, Palette, runtime};
@@ -32,6 +31,7 @@ pub struct SettingsView {
     capture: FocusHandle,
     trigger_input: Entity<InputState>,
     exclude_input: Entity<InputState>,
+    dot_input: Entity<InputState>,
     nav_input: Entity<InputState>,
     nav_query: String,
     theme_select: Entity<SelectState<SearchableVec<String>>>,
@@ -116,9 +116,11 @@ impl SettingsView {
 
         let trigger = launcher.trigger_draft.clone();
         let exclude = launcher.exclude_draft.clone();
+        let dot = launcher.dot_name_draft.clone();
         let nav_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search…"));
         let trigger_input = cx.new(|cx| InputState::new(window, cx).default_value(trigger));
         let exclude_input = cx.new(|cx| InputState::new(window, cx).default_value(exclude));
+        let dot_input = cx.new(|cx| InputState::new(window, cx).default_value(dot));
         let capture = cx.focus_handle();
 
         let trigger_subscription = cx.subscribe_in(
@@ -145,6 +147,21 @@ impl SettingsView {
                 }
                 InputEvent::PressEnter { .. } => {
                     this.apply_action(SettingsAction::ExcludeAdded, window, cx);
+                }
+                InputEvent::Focus | InputEvent::Blur => {}
+            },
+        );
+
+        let dot_subscription = cx.subscribe_in(
+            &dot_input,
+            window,
+            |this, state, event, window, cx| match event {
+                InputEvent::Change => {
+                    let text = state.read(cx).value().to_string();
+                    this.apply_action(SettingsAction::DotNameDraftChanged(text), window, cx);
+                }
+                InputEvent::PressEnter { .. } => {
+                    this.apply_action(SettingsAction::DotNameAdded, window, cx);
                 }
                 InputEvent::Focus | InputEvent::Blur => {}
             },
@@ -216,6 +233,7 @@ impl SettingsView {
             capture,
             trigger_input,
             exclude_input,
+            dot_input,
             nav_input,
             nav_query: String::new(),
             theme_select,
@@ -226,6 +244,7 @@ impl SettingsView {
             _subscriptions: vec![
                 trigger_subscription,
                 exclude_subscription,
+                dot_subscription,
                 nav_subscription,
                 theme_subscription,
                 font_subscription,
@@ -309,6 +328,13 @@ impl SettingsView {
         if exclude != self.launcher.exclude_draft {
             let value = self.launcher.exclude_draft.clone();
             self.exclude_input
+                .update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+
+        let dot = self.dot_input.read(cx).value().to_string();
+        if dot != self.launcher.dot_name_draft {
+            let value = self.launcher.dot_name_draft.clone();
+            self.dot_input
                 .update(cx, |input, cx| input.set_value(value, window, cx));
         }
     }
@@ -646,22 +672,6 @@ fn section_title(title: &'static str, palette: Palette) -> AnyElement {
         .text_color(palette.muted)
         .child(title.to_uppercase())
         .into_any_element()
-}
-
-fn preset_of(mode: &DriveMode) -> ScopePreset {
-    match mode {
-        DriveMode::Profile => ScopePreset::Profile,
-        DriveMode::Fixed => ScopePreset::Fixed,
-        DriveMode::All => ScopePreset::All,
-        DriveMode::Selected(_) => ScopePreset::Selected,
-    }
-}
-
-fn selected_letters(mode: &DriveMode) -> Vec<char> {
-    match mode {
-        DriveMode::Selected(letters) => letters.clone(),
-        _ => Vec::new(),
-    }
 }
 
 fn chord_from_keystroke(keystroke: &Keystroke) -> Option<KeyChord> {

@@ -111,23 +111,13 @@ fn database_path() -> Result<PathBuf> {
 
 fn scope_and_roots() -> (SearchScope, Vec<PathBuf>) {
     let scope = SearchScope::load();
-    let profile = std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("."), PathBuf::from);
-    let drives: Vec<pirsa_config::DriveInfo> = pirsa_platform::drives::list()
-        .iter()
-        .map(|drive| drive.info.clone())
-        .collect();
-    let roots = scope.roots(&profile, &drives);
+    let roots = scope.roots();
     (scope, roots)
 }
 
 fn reindex() -> Result<()> {
     let (scope, _) = scope_and_roots();
-    let profile = std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("."), PathBuf::from);
-    let drives: Vec<pirsa_config::DriveInfo> = pirsa_platform::drives::list()
-        .iter()
-        .map(|drive| drive.info.clone())
-        .collect();
-    let config = pirsa_index::IndexConfig::from_scope(&scope, &profile, &drives);
+    let config = pirsa_index::IndexConfig::from_scope(&scope);
 
     pirsa_index::reindex(database_path()?, config)
         .context("rebuilding the index; close Pirsa first if it is running")?;
@@ -146,7 +136,7 @@ fn top_usage(limit: usize) -> Result<()> {
 
     let names: std::collections::HashMap<String, String> = entries
         .into_iter()
-        .map(|entry| (entry.item_id.to_string(), entry.display))
+        .map(|entry| (entry.item_id.to_string(), entry.display.clone()))
         .collect();
 
     let mut rows: Vec<(f64, String, u32, i64)> = usage

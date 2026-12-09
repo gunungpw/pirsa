@@ -21,7 +21,7 @@ type HeapEntry = Reverse<(u32, Reverse<Arc<str>>, usize)>;
 /// Entries use stable slots with tombstones, so removing an entry does not
 /// renumber the text indexes. Tombstones are compacted when they grow.
 pub struct Snapshot {
-    entries: Vec<Option<EntryMeta>>,
+    entries: Vec<Option<Arc<EntryMeta>>>,
     index: HashMap<Arc<str>, u32>,
     names: TextIndex,
     paths: TextIndex,
@@ -36,7 +36,7 @@ impl Default for Snapshot {
 
 impl Snapshot {
     #[must_use]
-    pub fn new(entries: Vec<EntryMeta>) -> Self {
+    pub fn new(entries: Vec<Arc<EntryMeta>>) -> Self {
         let mut snapshot = Self {
             entries: Vec::with_capacity(entries.len()),
             index: HashMap::with_capacity(entries.len()),
@@ -48,7 +48,7 @@ impl Snapshot {
         for entry in entries {
             let slot = snapshot.entries.len() as u32;
             snapshot.names.insert(slot, &entry.name);
-            snapshot.paths.insert(slot, &entry.path_key);
+            snapshot.paths.insert(slot, entry.path_key());
             snapshot.index.insert(Arc::clone(&entry.item_id), slot);
             snapshot.entries.push(Some(entry));
             snapshot.live += 1;
@@ -83,12 +83,12 @@ impl Snapshot {
 
     /// Inserts or replaces one entry.
     #[cfg(test)]
-    pub fn insert(&mut self, meta: EntryMeta) {
+    pub fn insert(&mut self, meta: Arc<EntryMeta>) {
         self.insert_batch(std::slice::from_ref(&meta));
     }
 
     /// Inserts or replaces a batch of entries.
-    pub fn insert_batch(&mut self, batch: &[EntryMeta]) {
+    pub fn insert_batch(&mut self, batch: &[Arc<EntryMeta>]) {
         if batch.is_empty() {
             return;
         }
@@ -98,9 +98,9 @@ impl Snapshot {
 
             let slot = self.entries.len() as u32;
             self.names.insert(slot, &meta.name);
-            self.paths.insert(slot, &meta.path_key);
+            self.paths.insert(slot, meta.path_key());
             self.index.insert(Arc::clone(&meta.item_id), slot);
-            self.entries.push(Some(meta.clone()));
+            self.entries.push(Some(Arc::clone(meta)));
             self.live += 1;
         }
 
@@ -109,7 +109,7 @@ impl Snapshot {
 
     /// Removes one entry by id.
     #[cfg(test)]
-    pub fn remove(&mut self, item_id: &str) -> Option<EntryMeta> {
+    pub fn remove(&mut self, item_id: &str) -> Option<Arc<EntryMeta>> {
         let removed = self.remove_slot(item_id);
         self.maybe_compact();
         removed
@@ -128,7 +128,7 @@ impl Snapshot {
         self.maybe_compact();
     }
 
-    fn remove_slot(&mut self, item_id: &str) -> Option<EntryMeta> {
+    fn remove_slot(&mut self, item_id: &str) -> Option<Arc<EntryMeta>> {
         let slot = self.index.remove(item_id)?;
         let entry = self.entries.get_mut(slot as usize)?.take()?;
         self.names.remove(slot);
@@ -141,7 +141,8 @@ impl Snapshot {
         let tombstones = self.entries.len().saturating_sub(self.live);
 
         if tombstones > self.live / 4 + 1024 {
-            let live: Vec<EntryMeta> = self.entries.iter_mut().filter_map(Option::take).collect();
+            let live: Vec<Arc<EntryMeta>> =
+                self.entries.iter_mut().filter_map(Option::take).collect();
             *self = Self::new(live);
         }
     }
@@ -247,7 +248,7 @@ impl Snapshot {
                     self.entries
                         .get(position)
                         .and_then(Option::as_ref)
-                        .map(file_entry)
+                        .map(|entry| file_entry(entry.as_ref()))
                 })
                 .collect(),
         )
@@ -268,7 +269,7 @@ impl Snapshot {
             .filter_map(|entry| {
                 usage
                     .get(&*entry.item_id)
-                    .map(|stats| (frecency::raw(stats, now, config), entry))
+                    .map(|stats| (frecency::raw(stats, now, config), entry.as_ref()))
             })
             .collect();
 
@@ -297,6 +298,7 @@ impl Snapshot {
             .iter()
             .flatten()
             .filter(|entry| !seen.contains(&*entry.item_id))
+            .map(AsRef::as_ref)
             .collect();
 
         let remaining = top - result.len();
@@ -348,20 +350,18 @@ mod tests {
     use super::*;
     use pirsa_rank::ids::{file_item_id as item_id, path_key};
 
-    fn entry(name: &str, path: &str, mtime: i64) -> EntryMeta {
+    fn entry(name: &str, path: &str, mtime: i64) -> Arc<EntryMeta> {
         let path = PathBuf::from(path);
-        EntryMeta {
+        Arc::new(EntryMeta {
             item_id: item_id(&path_key(&path)).into(),
             display: path.to_string_lossy().into_owned(),
             name: name.to_owned(),
-            path_key: path_key(&path),
             is_dir: false,
             mtime,
             size: 0,
             indexed_at: 0,
-        }
+        })
     }
-
     fn usage(count: u32, now: i64) -> UsageStats {
         UsageStats {
             launch_count: count,

@@ -148,14 +148,6 @@ impl Launcher {
         term.map_or_else(Task::none, |term| self.search_files(term))
     }
 
-    /// Drive letters currently selected, defaulting to the attached drives.
-    pub(super) fn selected_letters(&self) -> Vec<char> {
-        match &self.scope.drives {
-            DriveMode::Selected(letters) => letters.clone(),
-            _ => self.drives.iter().map(|drive| drive.info.letter).collect(),
-        }
-    }
-
     /// Persists settings only in the real app. The root test binary links
     /// pirsa-core without cfg(test), so calling Settings::save directly from a
     /// test would overwrite the installed launcher's settings.
@@ -230,44 +222,26 @@ impl Launcher {
                 Task::none()
             }
             SettingsAction::Close => self.close_settings(),
-            SettingsAction::ScopePresetChanged(preset) => {
-                self.scope.drives = match preset {
-                    ScopePreset::Profile => DriveMode::Profile,
-                    ScopePreset::Fixed => DriveMode::Fixed,
-                    ScopePreset::All => DriveMode::All,
-                    ScopePreset::Selected => {
-                        let letters = self.selected_letters();
-
-                        if letters.is_empty() {
-                            DriveMode::Profile
-                        } else {
-                            DriveMode::Selected(letters)
-                        }
-                    }
-                };
-
+            SettingsAction::DotFilesToggled(enabled) => {
+                self.scope.set_skip_dotfiles(enabled);
                 self.scope_changed()
             }
-            SettingsAction::DriveToggled(letter, checked) => {
-                let mut letters = self.selected_letters();
-
-                if checked {
-                    if !letters.contains(&letter) {
-                        letters.push(letter);
-                    }
-                } else {
-                    letters.retain(|existing| *existing != letter);
+            SettingsAction::DotNameAdded => {
+                if self.scope.add_dot_name(&self.dot_name_draft) {
+                    self.dot_name_draft.clear();
+                    return self.scope_changed();
                 }
 
-                letters.sort_unstable();
-
-                self.scope.drives = if letters.is_empty() {
-                    DriveMode::Profile
-                } else {
-                    DriveMode::Selected(letters)
-                };
-
+                self.dot_name_draft.clear();
+                Task::none()
+            }
+            SettingsAction::DotNameRemoved(name) => {
+                self.scope.remove_dot_name(&name);
                 self.scope_changed()
+            }
+            SettingsAction::DotNameDraftChanged(draft) => {
+                self.dot_name_draft = draft;
+                Task::none()
             }
             SettingsAction::AddFolderRequested => {
                 Task::perform(platform::pick_folder(), Message::FolderPicked)
@@ -301,10 +275,6 @@ impl Launcher {
                 Task::none()
             }
             SettingsAction::ScopeCommitted => self.scope_changed(),
-            SettingsAction::HiddenToggled(hidden) => {
-                self.scope.include_hidden = hidden;
-                self.scope_changed()
-            }
             SettingsAction::TriggerDraftChanged(draft) => {
                 self.trigger_draft = draft;
                 Task::none()
@@ -357,8 +327,6 @@ impl Launcher {
             util::log("configured fonts are not installed; using available fonts");
         }
 
-        // Drive details arrive from the background refresh started at boot;
-        // keep the last known list until then.
         self.confirm_reset_usage = false;
 
         let task = if let Some(id) = self.settings_window {
@@ -381,10 +349,5 @@ impl Launcher {
         // The open task runs first, so the settings window appears right away;
         // usage labels resolve in the background. The launcher is not hidden.
         Task::batch([task, usage])
-    }
-
-    /// Loads drive labels and free space without blocking the UI thread.
-    pub(super) fn refresh_drives() -> Task<Message> {
-        Task::perform(async { platform::drives::list() }, Message::DrivesLoaded)
     }
 }

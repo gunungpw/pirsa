@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
 use pirsa_calc::{CalcOutcome, CalcResult, Calculator};
-use pirsa_config::search_scope::{DriveDetails, DriveMode, IndexStatus, SearchScope};
+use pirsa_config::search_scope::{IndexStatus, SearchScope};
 use pirsa_config::settings::{FontChoice, Settings, ThemeChoice};
 use pirsa_config::util;
 use pirsa_config::{BindingAction, KeyChord};
@@ -101,35 +101,6 @@ impl SettingsCategory {
             Self::FileSearch => "File search",
             Self::Maintenance => "Maintenance",
         }
-    }
-}
-
-/// The scope choices offered by the settings window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScopePreset {
-    Profile,
-    Fixed,
-    All,
-    Selected,
-}
-
-impl ScopePreset {
-    pub const ALL: &'static [Self] = &[Self::Profile, Self::Fixed, Self::All, Self::Selected];
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Profile => "Profile only",
-            Self::Fixed => "Fixed drives",
-            Self::All => "All drives",
-            Self::Selected => "Selected drives",
-        }
-    }
-}
-
-impl std::fmt::Display for ScopePreset {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.label())
     }
 }
 
@@ -280,15 +251,17 @@ pub enum SettingsAction {
     BindingRecordCancelled,
     BindingCleared(BindingAction),
     Close,
-    ScopePresetChanged(ScopePreset),
-    DriveToggled(char, bool),
+
     AddFolderRequested,
     IncludeRemoved(PathBuf),
     ExcludeDraftChanged(String),
     ExcludeAdded,
     ExcludeRemoved(String),
     DepthChanged(u8),
-    HiddenToggled(bool),
+    DotFilesToggled(bool),
+    DotNameDraftChanged(String),
+    DotNameAdded,
+    DotNameRemoved(String),
     TriggerDraftChanged(String),
     TriggerCommitted,
     ScopeCommitted,
@@ -411,9 +384,9 @@ pub struct Launcher {
     pub index_fingerprint: u64,
     /// File-search trigger, roots, exclusions, and index settings.
     pub scope: SearchScope,
-    pub drives: Vec<DriveDetails>,
     pub trigger_draft: String,
     pub exclude_draft: String,
+    pub dot_name_draft: String,
     pub index_status: IndexStatus,
     pub settings: Settings,
     pub theme: ThemeChoice,
@@ -475,8 +448,6 @@ pub enum Message {
         generation: u64,
         files: Vec<FileEntry>,
     },
-    /// Drive labels and free space loaded off the UI thread.
-    DrivesLoaded(Vec<DriveDetails>),
     /// Result of the native folder picker.
     FolderPicked(Option<PathBuf>),
     /// Result of launching an app off the UI thread.
@@ -525,9 +496,9 @@ impl Launcher {
             file_index: None,
             index_fingerprint: scope.fingerprint(),
             scope,
-            drives: Vec::new(),
             trigger_draft,
             exclude_draft: String::new(),
+            dot_name_draft: String::new(),
             index_status: IndexStatus::default(),
             theme: settings.theme,
             settings,
@@ -560,12 +531,7 @@ impl Launcher {
         let theme = settings.theme;
         let scope = SearchScope::load();
         let trigger_draft = scope.trigger.clone();
-        // Only the drive mask and type are needed to expand roots; volume
-        // labels and free space are loaded off the UI thread below.
-        let drive_infos = platform::drives::infos();
-        let profile =
-            std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("."), PathBuf::from);
-        let index_config = pirsa_index::IndexConfig::from_scope(&scope, &profile, &drive_infos);
+        let index_config = pirsa_index::IndexConfig::from_scope(&scope);
         let index_fingerprint = index_config.fingerprint;
         // Keep the index out of the install directory at all costs: without
         // LOCALAPPDATA there is no durable per-user location to write to.
@@ -595,9 +561,9 @@ impl Launcher {
             file_index,
             index_fingerprint,
             scope,
-            drives: Vec::new(),
             trigger_draft,
             exclude_draft: String::new(),
+            dot_name_draft: String::new(),
             index_status,
             settings,
             theme,
@@ -636,7 +602,7 @@ impl Launcher {
         // appears immediately while the shell worker indexes in the background.
         let scan = launcher.begin_scan();
         let ticks = launcher.start_index_tick();
-        let task = Task::batch([open, scan, ticks, Self::refresh_drives()]);
+        let task = Task::batch([open, scan, ticks]);
 
         (launcher, task)
     }
@@ -688,10 +654,6 @@ impl Launcher {
                     self.apply_usage_rows(&labels);
                 }
 
-                Task::none()
-            }
-            Message::DrivesLoaded(drives) => {
-                self.drives = drives;
                 Task::none()
             }
             Message::FolderPicked(picked) => match picked {

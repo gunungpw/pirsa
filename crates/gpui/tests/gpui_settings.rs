@@ -173,9 +173,9 @@ fn file_search_actions_update_scope(cx: &mut TestAppContext) {
         assert_eq!(view.read(cx).launcher.scope.depth, depth + 1);
 
         view.update(cx, |view, cx| {
-            view.apply_action(SettingsAction::HiddenToggled(true), window, cx);
+            view.apply_action(SettingsAction::DotFilesToggled(false), window, cx);
         });
-        assert!(view.read(cx).launcher.scope.include_hidden);
+        assert!(!view.read(cx).launcher.scope.skip_dotfiles);
     })
     .unwrap();
 }

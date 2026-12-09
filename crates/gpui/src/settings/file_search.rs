@@ -4,64 +4,6 @@ impl SettingsView {
     pub(super) fn file_search(&self, palette: Palette, cx: &mut Context<'_, Self>) -> AnyElement {
         let mut pane = div().flex().flex_col().gap_4().flex_1();
 
-        pane = pane.child(section_title("Scope", palette));
-        let mut presets = div().flex().flex_wrap().gap_2();
-        for preset in ScopePreset::ALL {
-            let preset = *preset;
-            let selected = preset_of(&self.launcher.scope.drives) == preset;
-            presets = presets.child(
-                div()
-                    .id(format!("preset-{}", preset.label()))
-                    .test_support()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .bg(if selected {
-                        palette.accent
-                    } else {
-                        palette.background
-                    })
-                    .hover(|style| style.bg(palette.border))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.apply_action(SettingsAction::ScopePresetChanged(preset), window, cx);
-                    }))
-                    .child(preset.label()),
-            );
-        }
-        pane = pane.child(presets);
-
-        if !self.launcher.drives.is_empty() {
-            pane = pane.child(section_title("Drives", palette));
-            let mut drives = div().flex().flex_wrap().gap_1();
-            for drive in &self.launcher.drives {
-                let letter = drive.info.letter;
-                let checked = selected_letters(&self.launcher.scope.drives).contains(&letter);
-                drives = drives.child(
-                    div()
-                        .id(format!("drive-{letter}"))
-                        .test_support()
-                        .px_2()
-                        .py_1()
-                        .rounded_sm()
-                        .bg(if checked {
-                            palette.accent
-                        } else {
-                            palette.background
-                        })
-                        .hover(|style| style.bg(palette.border))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.apply_action(
-                                SettingsAction::DriveToggled(letter, !checked),
-                                window,
-                                cx,
-                            );
-                        }))
-                        .child(drive.summary()),
-                );
-            }
-            pane = pane.child(drives);
-        }
-
         pane = pane.child(section_title("Included folders", palette));
         pane = pane.child(
             Button::new("add-folder")
@@ -70,6 +12,7 @@ impl SettingsView {
                     this.apply_action(SettingsAction::AddFolderRequested, window, cx);
                 })),
         );
+
         let mut includes = div().flex().flex_col().gap_1();
         for path in &self.launcher.scope.include {
             let path = path.clone();
@@ -138,6 +81,64 @@ impl SettingsView {
         }
         pane = pane.child(excludes);
 
+        pane = pane.child(section_title("Dot and tool artifacts", palette));
+        pane = pane.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Button::new("dotfiles-toggle")
+                        .label(if self.launcher.scope.skip_dotfiles {
+                            "Skip dot files: on"
+                        } else {
+                            "Skip dot files: off"
+                        })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let enabled = !this.launcher.scope.skip_dotfiles;
+                            this.apply_action(SettingsAction::DotFilesToggled(enabled), window, cx);
+                        })),
+                )
+                .child(Input::new(&self.dot_input).id("dot-input").w(px(200.)))
+                .child(Button::new("dot-add").label("Add").on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.apply_action(SettingsAction::DotNameAdded, window, cx);
+                    },
+                ))),
+        );
+        pane = pane.child(
+            div()
+                .text_xs()
+                .text_color(palette.muted)
+                .child("Names match with or without the leading dot."),
+        );
+        let mut dots = div().flex().flex_wrap().gap_1();
+        for name in &self.launcher.scope.dot_names {
+            let name = name.clone();
+            dots = dots.child(
+                div()
+                    .id(format!("dot-{name}"))
+                    .test_support()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(palette.secondary)
+                    .child(name.clone())
+                    .child(
+                        Button::new(format!("remove-dot-{name}"))
+                            .label("Remove")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.apply_action(
+                                    SettingsAction::DotNameRemoved(name.clone()),
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    ),
+            );
+        }
+        pane = pane.child(dots);
+
         pane = pane.child(section_title("Depth", palette));
         pane = pane.child(
             div()
@@ -156,19 +157,7 @@ impl SettingsView {
                         let depth = this.launcher.scope.depth.saturating_add(1);
                         this.apply_action(SettingsAction::DepthChanged(depth as u8), window, cx);
                     },
-                )))
-                .child(
-                    Button::new("hidden-toggle")
-                        .label(if self.launcher.scope.include_hidden {
-                            "Hidden: on"
-                        } else {
-                            "Hidden: off"
-                        })
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            let hidden = !this.launcher.scope.include_hidden;
-                            this.apply_action(SettingsAction::HiddenToggled(hidden), window, cx);
-                        })),
-                ),
+                ))),
         );
 
         pane = pane.child(section_title("File-search trigger", palette));

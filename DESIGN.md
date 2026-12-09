@@ -117,8 +117,8 @@ flowchart TD
 3. Local custom fonts are discovered, but only the families already selected in
    settings are read and loaded into GPUI.
 4. The GPUI shell opens the launcher window and calls `Launcher::boot`.
-5. `Launcher::boot` loads the search scope and drives, starts the file-index
-   worker, and opens the window before the Start Menu scan finishes.
+5. `Launcher::boot` loads the search scope, starts the file-index worker, and
+   opens the window before the Start Menu scan finishes.
 6. Background work proceeds independently:
    - the shell worker scans both Start Menu roots and `shell:AppsFolder`;
    - the index worker loads the file snapshot or starts a full scan;
@@ -238,6 +238,10 @@ A full scan:
 If a scan fails or is interrupted, the completion flag remains false and the
 next start rescans instead of trusting a partial table.
 
+Only folders added explicitly are indexed; the first run seeds the user profile
+as the single root. Drive presets no longer exist, and legacy drive-mode
+settings are migrated to that profile root.
+
 Scope changes are saved immediately but require a restart because the running
 index keeps the roots it loaded. **F5** and **Rebuild** rescan with the current
 running scope. A disconnected drive does not wipe a usable index.
@@ -247,7 +251,7 @@ running scope. A disconnected drive does not wipe a usable index.
 The index uses the `ignore` crate so that:
 
 - `.gitignore`, global git ignore, and git exclude files are honoured;
-- hidden entries can be skipped;
+- dot/tool artifact names can be skipped through an editable list;
 - explicit exclusions win over includes;
 - Windows system directories are skipped;
 - symlinks and junctions are not followed.
@@ -416,8 +420,8 @@ holds a writer lock, so index and usage commands require Pirsa to be closed. Roo
 
 The same operations are exposed in Settings:
 
-- **File search** — scope, drives, extra folders, exclusions, depth, hidden
-  entries, index state, and rebuild.
+- **File search** — search folders, excluded names, dot/tool artifact list,
+  depth, index state, and rebuild.
 - **Maintenance** — index state, most-used apps/files, refresh, and a confirmed
   launch-history reset.
 
@@ -461,7 +465,7 @@ crates/
     src/
       lib.rs           public config models and re-exports
       config.rs        one settings.toml reader/writer and window state
-      search_scope.rs  drives/includes/excludes/depth/frecency, [file-search]
+      search_scope.rs  includes/excludes/dot names/depth/frecency, [file-search]
       keybind.rs       recordable key chords and bindable commands
       settings.rs      font/theme choices and [bindings] in settings.toml
       util.rs          normalization, SearchText, noise filter, logging

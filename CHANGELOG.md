@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- File search now indexes only folders you add explicitly instead of drive
+  presets. Existing drive-mode settings are migrated to the user profile as a
+  single root.
+- Settings → File search gained a toggle for dot/tool artifacts with an
+  editable name list, replacing the old Hidden files checkbox.
+- Index memory reduced: entries are shared between the store and search
+  snapshot via `Arc`, path keys are derived from item ids, store keys are
+  `Arc<str>`, and startup no longer deserializes the whole index on the UI
+  thread. Only needed font weights are loaded.
 - Settings-changing tests now redirect configuration I/O to a unique temp
   file, so no test can overwrite the installed launcher's settings.toml.
 - The installer now refuses to run from an elevated PowerShell. An elevated
@@ -18,9 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Default bindings changed: Calculator is Alt+K and Settings is Alt+,.
 - Calculator mode removes the gap above the result card, tightens the space
   to the History label, and centres the arrow between the expression and
+  result, which now align to the window edges.
 - The scrollbar is hidden when there are no results or no calculator history,
   and the empty-state hint is fixed instead of living inside the scroll area.
-  result, which now align to the window edges.
 - Replaced `nucleo-matcher`, `redb`, and Tantivy with a custom in-memory
   index and store. The new `pirsa-search` crate handles tokenization,
   exact/prefix/fuzzy matching, and multi-word queries; `pirsa-store` persists

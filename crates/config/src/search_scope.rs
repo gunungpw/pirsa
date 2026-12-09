@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::ConfigError;
-pub use crate::drives::{DriveDetails, DriveInfo, DriveKind, IndexStatus};
+pub use crate::drives::IndexStatus;
 use toml::{Table, Value};
 
 pub const MIN_DEPTH: usize = 1;
@@ -18,78 +18,20 @@ pub const DEFAULT_TRIGGER: &str = ":";
 /// Longest accepted trigger, in characters.
 pub const MAX_TRIGGER_LEN: usize = 8;
 
-/// Which drives participate in the search.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DriveMode {
-    /// The user profile only: the launcher's original behaviour.
-    Profile,
-    /// Every attached drive.
-    All,
-    /// Local fixed drives only.
-    Fixed,
-    /// The listed drive letters, in the order the user chose them.
-    Selected(Vec<char>),
-}
-
-impl DriveMode {
-    #[must_use]
-    pub const fn label(&self) -> &'static str {
-        match self {
-            Self::Profile => "Profile only",
-            Self::All => "All drives",
-            Self::Fixed => "Fixed drives",
-            Self::Selected(_) => "Selected drives",
-        }
-    }
-
-    pub fn key(&self) -> String {
-        match self {
-            Self::Profile => "profile".to_owned(),
-            Self::All => "all".to_owned(),
-            Self::Fixed => "fixed".to_owned(),
-            Self::Selected(letters) => {
-                let list: Vec<String> = letters.iter().map(char::to_string).collect();
-                format!("selected:{}", list.join(","))
-            }
-        }
-    }
-
-    pub(crate) fn from_key(value: &str) -> Option<Self> {
-        match value.trim() {
-            "profile" => Some(Self::Profile),
-            "all" => Some(Self::All),
-            "fixed" => Some(Self::Fixed),
-            other => {
-                let letters = other.strip_prefix("selected:")?;
-                let letters: Vec<char> = letters
-                    .split(',')
-                    .filter_map(|letter| letter.trim().chars().next())
-                    .map(|letter| letter.to_ascii_uppercase())
-                    .filter(char::is_ascii_uppercase)
-                    .collect();
-
-                if letters.is_empty() {
-                    None
-                } else {
-                    Some(Self::Selected(letters))
-                }
-            }
-        }
-    }
-}
-
 /// A configured file-search scope.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchScope {
     /// Prefix that makes a query search files and folders instead of apps.
     pub trigger: String,
-    pub drives: DriveMode,
-    /// Extra roots searched in addition to the drive selection.
+    /// Only these explicitly added roots are searched.
     pub include: Vec<PathBuf>,
     /// Name globs (`node_modules`, `temp*`) and path suffixes (`*\bin`).
     pub exclude: Vec<String>,
     pub depth: usize,
-    pub include_hidden: bool,
+    /// Skip the dot/tool artifact names below when enabled.
+    pub skip_dotfiles: bool,
+    /// Dot-prefixed tool and artifact names to skip when `skip_dotfiles` is on.
+    pub dot_names: Vec<String>,
     /// Frecency half-life in days. Ranking-only; changing it does not rebuild.
     pub frecency_half_life_days: f64,
     /// Scale for the additive frecency boost (0.5 means up to 5,000 points).
@@ -102,11 +44,11 @@ impl Default for SearchScope {
     fn default() -> Self {
         Self {
             trigger: DEFAULT_TRIGGER.to_owned(),
-            drives: DriveMode::Fixed,
-            include: Vec::new(),
+            include: vec![profile_dir()],
             exclude: default_excludes(),
             depth: DEFAULT_DEPTH,
-            include_hidden: false,
+            skip_dotfiles: true,
+            dot_names: default_dot_names(),
             frecency_half_life_days: 30.0,
             frecency_boost: 0.5,
             empty_query_top_n: 20,
@@ -115,13 +57,6 @@ impl Default for SearchScope {
 }
 
 impl SearchScope {
-    /// Replaces the drive selection, keeping every other rule.
-    #[must_use]
-    pub fn with_drives(mut self, drives: DriveMode) -> Self {
-        self.drives = drives;
-        self
-    }
-
     pub fn set_depth(&mut self, depth: usize) {
         self.depth = depth.clamp(MIN_DEPTH, MAX_DEPTH);
     }
@@ -198,37 +133,52 @@ impl SearchScope {
         })
     }
 
-    /// Whether a hidden entry should be skipped.
+    /// Whether a dot/tool artifact name should be skipped.
     #[must_use]
-    pub fn is_hidden_skipped(&self, name: &str) -> bool {
-        !self.include_hidden && name.starts_with('.')
+    pub fn is_dot_name_skipped(&self, name: &str) -> bool {
+        let name = name.trim_start_matches('.');
+
+        self.skip_dotfiles
+            && self
+                .dot_names
+                .iter()
+                .any(|dot| dot.trim_start_matches('.').eq_ignore_ascii_case(name))
     }
 
-    /// Expands the selection into concrete roots, dropping nested duplicates
-    /// and preserving a stable order.
-    pub fn roots(&self, profile: &Path, drives: &[DriveInfo]) -> Vec<PathBuf> {
-        let mut roots = Vec::new();
+    pub fn set_skip_dotfiles(&mut self, enabled: bool) {
+        self.skip_dotfiles = enabled;
+    }
 
-        match &self.drives {
-            DriveMode::Profile => roots.push(profile.to_path_buf()),
-            DriveMode::All => roots.extend(drives.iter().map(DriveInfo::root)),
-            DriveMode::Fixed => roots.extend(
-                drives
-                    .iter()
-                    .filter(|drive| drive.kind == DriveKind::Fixed)
-                    .map(DriveInfo::root),
-            ),
-            DriveMode::Selected(letters) => roots.extend(
-                drives
-                    .iter()
-                    .filter(|drive| letters.contains(&drive.letter))
-                    .map(DriveInfo::root),
-            ),
+    /// Adds a dot/artifact name; returns false if it was already present.
+    pub fn add_dot_name(&mut self, name: &str) -> bool {
+        let name = name.trim().to_ascii_lowercase();
+        let key = name.trim_start_matches('.');
+
+        if key.is_empty()
+            || self
+                .dot_names
+                .iter()
+                .any(|dot| dot.trim_start_matches('.').eq_ignore_ascii_case(key))
+        {
+            return false;
         }
 
-        roots.extend(self.include.iter().cloned());
+        self.dot_names.push(name);
+        self.dot_names.sort();
+        true
+    }
 
-        dedupe_roots(roots)
+    pub fn remove_dot_name(&mut self, name: &str) {
+        let key = name.trim_start_matches('.');
+
+        self.dot_names
+            .retain(|dot| !dot.trim_start_matches('.').eq_ignore_ascii_case(key));
+    }
+
+    /// Returns the explicit roots, dropping nested duplicates and keeping order.
+    #[must_use]
+    pub fn roots(&self) -> Vec<PathBuf> {
+        dedupe_roots(self.include.clone())
     }
 
     /// Stable hash of everything that changes what the index contains.
@@ -240,30 +190,29 @@ impl SearchScope {
                 hash ^= u64::from(byte);
                 hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
             }
-            // Separator so adjacent fields cannot collide.
             hash ^= 0xff;
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         };
 
-        feed(&self.drives.key());
         feed(&self.depth.to_string());
-        feed(if self.include_hidden {
-            "hidden"
+        feed(if self.skip_dotfiles {
+            "dotfiles"
         } else {
-            "visible"
+            "all"
         });
 
         for path in &self.include {
             feed(&path_key(path));
         }
-
         for rule in &self.exclude {
             feed(rule);
+        }
+        for name in &self.dot_names {
+            feed(name);
         }
 
         hash
     }
-
     /// Loads the scope from the shared TOML configuration file.
     #[must_use]
     pub fn load() -> Self {
@@ -284,6 +233,9 @@ impl SearchScope {
             ..Self::default()
         };
         let mut saw_exclude = false;
+        let mut saw_dot_names = false;
+        let mut saw_include = false;
+        let mut legacy_drives = false;
 
         if let Some(Value::Table(search)) = table.get("file-search") {
             if let Some(Value::String(value)) = search.get("trigger")
@@ -292,13 +244,14 @@ impl SearchScope {
                 scope.trigger = trigger;
             }
 
-            if let Some(Value::String(value)) = search.get("drives")
-                && let Some(mode) = DriveMode::from_key(value)
-            {
-                scope.drives = mode;
-            }
+            // Old files selected drives; the only explicit root we seed is
+            // the user profile. Their expanded drive roots are discarded.
+            legacy_drives = search.contains_key("drives");
 
             if let Some(Value::Array(values)) = search.get("include") {
+                saw_include = true;
+                scope.include.clear();
+
                 for value in values {
                     if let Value::String(path) = value
                         && !path.is_empty()
@@ -328,8 +281,19 @@ impl SearchScope {
                 scope.set_depth(depth);
             }
 
-            if let Some(Value::Boolean(hidden)) = search.get("include-hidden") {
-                scope.include_hidden = *hidden;
+            if let Some(Value::Boolean(enabled)) = search.get("skip-dotfiles") {
+                scope.skip_dotfiles = *enabled;
+            }
+
+            if let Some(Value::Array(values)) = search.get("dot-names") {
+                saw_dot_names = true;
+                scope.dot_names.clear();
+
+                for value in values {
+                    if let Value::String(name) = value {
+                        scope.add_dot_name(name);
+                    }
+                }
             }
 
             let days = match search.get("frecency-half-life-days") {
@@ -364,9 +328,16 @@ impl SearchScope {
         if !saw_exclude {
             scope.exclude = default_excludes();
         }
+        if !saw_dot_names {
+            scope.dot_names = default_dot_names();
+        }
+        if legacy_drives || !saw_include {
+            scope.include = vec![profile_dir()];
+        }
 
         scope.include.sort_by_key(|path| path_key(path));
         scope.exclude.sort();
+        scope.dot_names.sort();
 
         scope
     }
@@ -374,7 +345,6 @@ impl SearchScope {
     pub(crate) fn write_table(&self, table: &mut Table) {
         let mut search = Table::new();
         let _ = search.insert("trigger".to_owned(), Value::String(self.trigger.clone()));
-        let _ = search.insert("drives".to_owned(), Value::String(self.drives.key()));
         let _ = search.insert(
             "include".to_owned(),
             Value::Array(
@@ -395,8 +365,17 @@ impl SearchScope {
         );
         let _ = search.insert("depth".to_owned(), Value::Integer(self.depth as i64));
         let _ = search.insert(
-            "include-hidden".to_owned(),
-            Value::Boolean(self.include_hidden),
+            "skip-dotfiles".to_owned(),
+            Value::Boolean(self.skip_dotfiles),
+        );
+        let _ = search.insert(
+            "dot-names".to_owned(),
+            Value::Array(
+                self.dot_names
+                    .iter()
+                    .map(|name| Value::String(name.clone()))
+                    .collect(),
+            ),
         );
         let _ = search.insert(
             "frecency-half-life-days".to_owned(),
@@ -446,6 +425,54 @@ fn normalize_trigger(value: &str) -> Option<String> {
     }
 
     Some(value.to_owned())
+}
+
+/// The user profile, used as the default single explicit search root.
+fn profile_dir() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map_or_else(|| PathBuf::from("."), PathBuf::from)
+}
+
+/// Dot and tool/build artifact names shipped with Pirsa. All names are
+/// editable by the user in Settings.
+fn default_dot_names() -> Vec<String> {
+    let mut names: Vec<String> = [
+        "local",
+        "bun",
+        "git",
+        "cargo",
+        "rustup",
+        "nuget",
+        "gradle",
+        "idea",
+        "vscode",
+        "venv",
+        "next",
+        "nuxt",
+        "turbo",
+        "cache",
+        "config",
+        "vs",
+        "sass-cache",
+        "pytest_cache",
+        "mypy_cache",
+        "tox",
+        "terraform",
+        "stack-work",
+        "parcel-cache",
+        "yarn",
+        "pnpm-store",
+        "build",
+        "dist",
+        "coverage",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect::<Vec<_>>();
+
+    names.sort();
+    names
 }
 
 fn default_excludes() -> Vec<String> {
@@ -566,7 +593,8 @@ enum CompiledRule {
 /// of the hot loop.
 #[derive(Debug, Clone)]
 pub struct CompiledScope {
-    include_hidden: bool,
+    skip_dotfiles: bool,
+    dot_names: Vec<String>,
     depth: usize,
     rules: Vec<CompiledRule>,
 }
@@ -587,15 +615,20 @@ impl CompiledScope {
         }
 
         Self {
-            include_hidden: scope.include_hidden,
+            skip_dotfiles: scope.skip_dotfiles,
+            dot_names: scope
+                .dot_names
+                .iter()
+                .map(|name| name.trim_start_matches('.').to_ascii_lowercase())
+                .collect(),
             depth: scope.depth,
             rules,
         }
     }
 
     #[must_use]
-    pub const fn include_hidden(&self) -> bool {
-        self.include_hidden
+    pub const fn skip_dotfiles(&self) -> bool {
+        self.skip_dotfiles
     }
 
     #[must_use]
@@ -604,8 +637,14 @@ impl CompiledScope {
     }
 
     #[must_use]
-    pub fn is_hidden_skipped(&self, name: &str) -> bool {
-        !self.include_hidden && name.starts_with('.')
+    pub fn is_dot_name_skipped(&self, name: &str) -> bool {
+        let name = name.trim_start_matches('.');
+
+        self.skip_dotfiles
+            && self
+                .dot_names
+                .iter()
+                .any(|dot| name.eq_ignore_ascii_case(dot))
     }
 
     /// Whether path is excluded by one of the precompiled rules.
@@ -685,28 +724,6 @@ fn glob_match_ascii(pattern: &[u8], text: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drives::DriveDetails;
-
-    fn drives() -> Vec<DriveInfo> {
-        vec![
-            DriveInfo {
-                letter: 'C',
-                kind: DriveKind::Fixed,
-            },
-            DriveInfo {
-                letter: 'D',
-                kind: DriveKind::Fixed,
-            },
-            DriveInfo {
-                letter: 'E',
-                kind: DriveKind::Removable,
-            },
-        ]
-    }
-
-    fn profile() -> PathBuf {
-        PathBuf::from("C:\\Users\\me")
-    }
 
     fn temp_path() -> PathBuf {
         crate::test_support::temp_path("pirsa-scope")
@@ -720,7 +737,7 @@ mod tests {
                 "*\\temp".to_owned(),
                 "*.tmp".to_owned(),
             ],
-            include_hidden: false,
+            skip_dotfiles: false,
             depth: 8,
             ..SearchScope::default()
         };
@@ -743,84 +760,47 @@ mod tests {
         }
 
         assert_eq!(compiled.depth(), scope.depth);
-        assert_eq!(compiled.include_hidden(), scope.include_hidden);
+        assert_eq!(compiled.skip_dotfiles(), scope.skip_dotfiles);
     }
+
     #[test]
-    fn defaults_cover_fixed_drives() {
+    fn default_scope_seeds_profile_only() {
         let scope = SearchScope::default();
 
         assert_eq!(scope.trigger, DEFAULT_TRIGGER);
-        assert_eq!(scope.drives, DriveMode::Fixed);
         assert_eq!(scope.depth, DEFAULT_DEPTH);
-        assert_eq!(
-            scope.roots(&profile(), &drives()),
-            vec![PathBuf::from("C:\\"), PathBuf::from("D:\\")]
-        );
+        assert_eq!(scope.include, vec![profile_dir()]);
         assert!(scope.is_excluded(Path::new("C:\\Users\\me\\node_modules")));
         assert!(!scope.is_excluded(Path::new("C:\\Users\\me\\my.git")));
     }
 
     #[test]
-    fn drive_modes_expand_to_roots() {
-        let profile = profile();
+    fn only_explicit_roots_are_searched() {
+        let scope = SearchScope {
+            include: vec![PathBuf::from("D:\\Work"), PathBuf::from("E:\\Projects")],
+            ..SearchScope::default()
+        };
 
-        assert_eq!(
-            SearchScope {
-                drives: DriveMode::Profile,
-                ..SearchScope::default()
-            }
-            .roots(&profile, &drives()),
-            vec![profile.clone()]
-        );
-
-        let fixed = SearchScope::default().with_drives(DriveMode::Fixed);
-        assert_eq!(
-            fixed.roots(&profile, &drives()),
-            vec![PathBuf::from("C:\\"), PathBuf::from("D:\\")]
-        );
-
-        let all = SearchScope::default().with_drives(DriveMode::All);
-        assert_eq!(all.roots(&profile, &drives()).len(), 3);
-
-        let selected = SearchScope::default().with_drives(DriveMode::Selected(vec!['D', 'E']));
-        assert_eq!(
-            selected.roots(&profile, &drives()),
-            vec![PathBuf::from("D:\\"), PathBuf::from("E:\\")]
-        );
+        assert_eq!(scope.roots(), scope.include);
     }
 
     #[test]
     fn nested_roots_are_deduplicated() {
         let scope = SearchScope {
-            drives: DriveMode::Fixed,
-            include: vec![PathBuf::from("C:\\Users\\me\\Projects")],
+            include: vec![
+                PathBuf::from("D:\\Work"),
+                PathBuf::from("d:\\work\\projects"),
+            ],
             ..SearchScope::default()
         };
 
-        // C:\ already covers the include.
-        assert_eq!(
-            scope.roots(&profile(), &drives()),
-            vec![PathBuf::from("C:\\"), PathBuf::from("D:\\")]
-        );
-    }
-
-    #[test]
-    fn includes_are_added_after_drive_roots() {
-        let scope = SearchScope {
-            drives: DriveMode::Profile,
-            include: vec![PathBuf::from("D:\\Work")],
-            ..SearchScope::default()
-        };
-
-        assert_eq!(
-            scope.roots(&profile(), &drives()),
-            vec![profile(), PathBuf::from("D:\\Work")]
-        );
+        assert_eq!(scope.roots(), vec![PathBuf::from("D:\\Work")]);
     }
 
     #[test]
     fn include_add_ignores_duplicates() {
         let mut scope = SearchScope::default();
+        scope.include.clear();
         scope.add_include(PathBuf::from("D:\\Work"));
         scope.add_include(PathBuf::from("d:\\work\\"));
 
@@ -849,25 +829,34 @@ mod tests {
     }
 
     #[test]
-    fn hidden_entries_are_skipped_unless_requested() {
-        let scope = SearchScope::default();
-        assert!(scope.is_hidden_skipped(".config"));
+    fn dot_names_are_toggleable_and_editable() {
+        let mut scope = SearchScope::default();
+        assert!(scope.is_dot_name_skipped(".local"));
+        assert!(scope.is_dot_name_skipped(".bun"));
 
-        let scope = SearchScope {
-            include_hidden: true,
-            ..SearchScope::default()
-        };
-        assert!(!scope.is_hidden_skipped(".config"));
+        assert!(scope.add_dot_name(".cache-custom"));
+        assert!(scope.dot_names.contains(&".cache-custom".to_owned()));
+        assert!(!scope.add_dot_name("cache-custom"));
+        assert!(scope.is_dot_name_skipped(".cache-custom"));
+        scope.remove_dot_name("cache-custom");
+        assert!(!scope.is_dot_name_skipped(".cache-custom"));
+
+        scope.set_skip_dotfiles(false);
+        assert!(!scope.is_dot_name_skipped(".local"));
+        assert!(!CompiledScope::new(&scope).is_dot_name_skipped(".local"));
     }
 
     #[test]
     fn round_trip_preserves_every_field() {
-        let mut scope = SearchScope::default().with_drives(DriveMode::Selected(vec!['C', 'D']));
-        scope.trigger = ">>".to_owned();
+        let mut scope = SearchScope {
+            trigger: ">>".to_owned(),
+            ..SearchScope::default()
+        };
         scope.include.push(PathBuf::from("D:\\Work"));
         scope.add_exclude("*.bak");
         scope.set_depth(9);
-        scope.include_hidden = true;
+        scope.set_skip_dotfiles(false);
+        scope.add_dot_name("scratch");
         scope.frecency_half_life_days = 45.0;
         scope.frecency_boost = 0.75;
         scope.empty_query_top_n = 30;
@@ -877,6 +866,38 @@ mod tests {
         let parsed = SearchScope::load_from(&path);
 
         assert_eq!(parsed, scope);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_empty_dot_list_is_preserved() {
+        let mut scope = SearchScope::default();
+        scope.dot_names.clear();
+
+        let path = temp_path();
+        scope.save_to(&path).unwrap();
+        let parsed = SearchScope::load_from(&path);
+
+        assert!(parsed.dot_names.is_empty());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn legacy_drive_settings_seed_the_profile() {
+        let path = temp_path();
+        let mut table = Table::new();
+        let mut search = Table::new();
+        search.insert("drives".to_owned(), Value::String("all".to_owned()));
+        search.insert(
+            "include".to_owned(),
+            Value::Array(vec![Value::String("D:\\Work".to_owned())]),
+        );
+        table.insert("file-search".to_owned(), Value::Table(search));
+        std::fs::write(&path, toml::to_string(&table).unwrap()).unwrap();
+
+        let scope = SearchScope::load_from(&path);
+
+        assert_eq!(scope.include, vec![profile_dir()]);
         let _ = std::fs::remove_file(path);
     }
 
@@ -920,12 +941,12 @@ mod tests {
         let mut excluded = base.clone();
         excluded.add_exclude("scratch");
 
-        let mut driven = base.clone();
-        driven.drives = DriveMode::Profile;
+        let mut dotless = base.clone();
+        dotless.set_skip_dotfiles(false);
 
         assert_ne!(base.fingerprint(), deeper.fingerprint());
         assert_ne!(base.fingerprint(), excluded.fingerprint());
-        assert_ne!(base.fingerprint(), driven.fingerprint());
+        assert_ne!(base.fingerprint(), dotless.fingerprint());
         assert_eq!(base.fingerprint(), SearchScope::default().fingerprint());
     }
 
@@ -936,31 +957,5 @@ mod tests {
         assert!(glob_match("a*b*c", "axxbyyc"));
         assert!(!glob_match("temp*", "attempt"));
         assert!(!glob_match("a*b", "abx"));
-    }
-
-    #[test]
-    fn drive_summaries_are_human_readable() {
-        let details = DriveDetails {
-            info: DriveInfo {
-                letter: 'C',
-                kind: DriveKind::Fixed,
-            },
-            label: "System".to_owned(),
-            free_bytes: 100 * 1024 * 1024 * 1024,
-            total_bytes: 500 * 1024 * 1024 * 1024,
-        };
-
-        let summary = details.summary();
-
-        assert!(summary.starts_with("C:"));
-        assert!(summary.contains("System"));
-        assert!(summary.contains("100 GB free"));
-
-        let unlabelled = DriveDetails {
-            label: String::new(),
-            ..details
-        };
-
-        assert_eq!(unlabelled.summary(), "C: · 100 GB free");
     }
 }
