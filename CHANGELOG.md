@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Calculator mode now uses the dependency-free `fend-core` library instead of
+  a vendored Numbat. Expressions use fend's native unit handling, `log` is base
+  10 (`ln` is natural), and `x = 5` defines variables. The vendored Numbat tree
+  is removed.
 - File search now indexes only folders you add explicitly instead of drive
   presets. Existing drive-mode settings are migrated to the user profile as a
   single root.

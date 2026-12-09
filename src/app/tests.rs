@@ -213,7 +213,7 @@ fn the_calculator_hotkey_toggles_modes() {
 }
 
 #[test]
-fn calculator_mode_uses_native_numbat_results() {
+fn calculator_mode_uses_native_fend_results() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
     launcher.calculator = Some(Calculator::new().unwrap());
@@ -222,10 +222,10 @@ fn calculator_mode_uses_native_numbat_results() {
     assert_eq!(launcher.calc.as_ref().unwrap().primary, "4");
 
     let _ = launcher.change_query("1 inch".to_owned());
-    assert_eq!(launcher.calc.as_ref().unwrap().primary, "1 in");
+    assert_eq!(launcher.calc.as_ref().unwrap().primary, "1 inch");
 
     let _ = launcher.change_query("log(100)".to_owned());
-    assert_eq!(launcher.calc.as_ref().unwrap().primary, "4.60517");
+    assert_eq!(launcher.calc.as_ref().unwrap().primary, "approx. 2");
 
     let _ = launcher.change_query("2 / 0".to_owned());
     assert!(launcher.calc.is_none());
@@ -309,30 +309,30 @@ fn typing_does_not_fill_calculator_history() {
 }
 
 #[test]
-fn calculator_uses_the_pretty_printed_expression() {
+fn calculator_uses_the_typed_expression() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
     launcher.calculator = Some(Calculator::new().unwrap());
 
-    let _ = launcher.change_query("2in + 3ft".to_owned());
+    let _ = launcher.change_query("2 inch + 3 ft".to_owned());
 
     assert_eq!(
         launcher.calc.as_ref().map(|calc| calc.expression.as_str()),
-        Some("2 inch + 3 foot")
+        Some("2 inch + 3 ft")
     );
     assert_eq!(
         launcher.calc.as_ref().map(|calc| calc.primary.as_str()),
-        Some("38 in")
+        Some("38 inches")
     );
 }
 
 #[test]
-fn history_stores_the_pretty_printed_expression() {
+fn history_stores_the_typed_expression() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
     launcher.calculator = Some(Calculator::new().unwrap());
 
-    let _ = launcher.change_query("2in + 3ft".to_owned());
+    let _ = launcher.change_query("2 inch + 3 ft".to_owned());
     let _ = launcher.copy_calc();
 
     assert_eq!(
@@ -340,8 +340,8 @@ fn history_stores_the_pretty_printed_expression() {
             .calculator_history
             .first()
             .map(|calc| calc.expression.as_str()),
-        Some("2 inch + 3 foot"),
-        "history should not keep the raw input"
+        Some("2 inch + 3 ft"),
+        "history should keep the expression as typed"
     );
 }
 
@@ -382,7 +382,7 @@ fn closing_calculator_mode_remembers_the_last_result() {
             .calculator_history
             .first()
             .map(|calc| (calc.expression.as_str(), calc.primary.as_str())),
-        Some(("1 inch ➞ centimetre", "2.54 cm"))
+        Some(("1 inch to cm", "2.54 cm"))
     );
 }
 

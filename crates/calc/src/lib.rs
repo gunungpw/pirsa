@@ -1,15 +1,10 @@
-//! Numbat-backed calculator for Pirsa.
+//! Fend-backed calculator for Pirsa.
 //!
 //! The launcher's normal search never evaluates expressions. This crate is
-//! only used by the dedicated calculator mode, so Numbat's native syntax and
+//! only used by the dedicated calculator mode, so fend's native syntax and
 //! semantics are preserved exactly.
 
-use numbat::markup::FormatType;
-use numbat::module_importer::BuiltinModuleImporter;
-use numbat::pretty_print::PrettyPrint;
-use numbat::resolver::CodeSource;
-use numbat::value::Value;
-use numbat::{Context, InterpreterResult, InterpreterSettings, Statement};
+use fend_core::Context;
 
 /// What kind of result the calculator produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +35,7 @@ pub struct CalcSpan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalcResult {
     pub kind: CalcKind,
-    /// Numbat's pretty-printed form of the input, such as `2 inch + 3 foot`.
+    /// The expression as typed.
     pub expression: String,
     /// The same expression split into syntax-highlighted runs.
     pub expression_spans: Vec<CalcSpan>,
@@ -48,21 +43,34 @@ pub struct CalcResult {
     pub copy_text: String,
 }
 
+/// Numbers (including approximate and percentage output) are math; anything
+/// that keeps a unit is a unit result.
+fn kind_for(primary: &str) -> CalcKind {
+    let number = primary.strip_prefix("approx. ").unwrap_or(primary);
+    let number = number.strip_suffix('%').unwrap_or(number);
+
+    if number.trim().parse::<f64>().is_ok() {
+        CalcKind::Math
+    } else {
+        CalcKind::Unit
+    }
+}
+
 /// The outcome of one evaluation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CalcOutcome {
-    /// Empty input or a statement such as `let x = 5`, which changes the
-    /// persistent Numbat context but does not produce a display value.
+    /// Empty input or a statement that changes the context without producing
+    /// a display value.
     Empty,
     Result(CalcResult),
     Error(String),
 }
 
-/// A stateful Numbat calculator.
+/// A stateful fend calculator.
 ///
-/// The context is kept across evaluations so variables, functions, and units
-/// behave like a normal Numbat session. Pirsa creates one instance for the
-/// lifetime of the app.
+/// The context is kept across evaluations so variables and units behave like
+/// a normal fend session. Pirsa creates one instance for the lifetime of the
+/// app.
 pub struct Calculator {
     context: Context,
 }
@@ -74,21 +82,13 @@ impl std::fmt::Debug for Calculator {
 }
 
 impl Calculator {
-    /// Loads the built-in Numbat prelude. This takes about 100 ms in release.
     pub fn new() -> Result<Self, String> {
-        let mut context = Context::new(BuiltinModuleImporter::default());
-        let mut settings = InterpreterSettings {
-            print_fn: Box::new(|_| {}),
-        };
-
-        let _prelude = context
-            .interpret_with_settings(&mut settings, "use prelude", CodeSource::Internal)
-            .map_err(|error| error.to_string())?;
-
-        Ok(Self { context })
+        Ok(Self {
+            context: Context::new(),
+        })
     }
 
-    /// Evaluates one calculator expression using native Numbat behavior.
+    /// Evaluates one calculator expression using native fend behavior.
     pub fn evaluate(&mut self, input: &str) -> CalcOutcome {
         let input = input.trim();
 
@@ -96,75 +96,28 @@ impl Calculator {
             return CalcOutcome::Empty;
         }
 
-        let mut settings = InterpreterSettings {
-            print_fn: Box::new(|_| {}),
-        };
+        match fend_core::evaluate(input, &mut self.context) {
+            Ok(result) => {
+                let primary = result.get_main_result().trim().to_owned();
 
-        match self
-            .context
-            .interpret_with_settings(&mut settings, input, CodeSource::Text)
-        {
-            Ok((statements, result)) => {
-                let Some(primary) = result.value_as_string() else {
-                    return CalcOutcome::Empty;
-                };
-                let primary = primary.trim().to_owned();
-
-                if primary.is_empty() {
+                if primary.is_empty() || result.output_is_empty() {
                     return CalcOutcome::Empty;
                 }
 
-                let kind = match &result {
-                    InterpreterResult::Value(Value::Quantity(_))
-                        if primary.parse::<f64>().is_err() =>
-                    {
-                        CalcKind::Unit
-                    }
-                    _ => CalcKind::Math,
-                };
-
-                let pretty = statements
-                    .iter()
-                    .rev()
-                    .find(|statement| matches!(statement, Statement::Expression(_)))
-                    .map(|statement| {
-                        let markup = statement.pretty_print();
-                        (markup.to_string(), spans_from_markup(&markup))
-                    });
-                let (expression, expression_spans) =
-                    pretty.unwrap_or_else(|| (input.to_owned(), Vec::new()));
+                let kind = kind_for(&primary);
 
                 CalcOutcome::Result(CalcResult {
                     kind,
-                    expression,
-                    expression_spans,
+                    expression: input.to_owned(),
+                    expression_spans: Vec::new(),
                     primary: primary.clone(),
                     copy_text: primary,
                 })
             }
-            Err(error) => CalcOutcome::Error(error.to_string()),
+            Err(error) => CalcOutcome::Error(error),
         }
     }
 }
-
-fn spans_from_markup(markup: &numbat::markup::Markup) -> Vec<CalcSpan> {
-    markup
-        .0
-        .iter()
-        .map(|segment| CalcSpan {
-            kind: match segment.1 {
-                FormatType::Value => CalcSpanKind::Value,
-                FormatType::Unit => CalcSpanKind::Unit,
-                FormatType::Identifier | FormatType::TypeIdentifier => CalcSpanKind::Identifier,
-                FormatType::Operator => CalcSpanKind::Operator,
-                FormatType::Keyword => CalcSpanKind::Keyword,
-                _ => CalcSpanKind::Text,
-            },
-            text: segment.2.to_string(),
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,93 +130,59 @@ mod tests {
     }
 
     #[test]
-    fn evaluates_numbat_natively() {
+    fn evaluates_fend_natively() {
         let mut calculator = Calculator::new().unwrap();
 
         assert_eq!(value(&mut calculator, "2 + 2"), "4");
         assert_eq!(value(&mut calculator, "sqrt(16)"), "4");
-        assert_eq!(value(&mut calculator, "1 inch"), "1 in");
+        assert_eq!(value(&mut calculator, "1 inch"), "1 inch");
         assert_eq!(value(&mut calculator, "1 inch to cm"), "2.54 cm");
-        assert_eq!(value(&mut calculator, "1 m + 2 ft"), "5.28084 ft");
-        assert_eq!(value(&mut calculator, "100 km/h to mph"), "62.1371 mph");
-        assert_eq!(value(&mut calculator, "1 GiB to MB"), "1073.74 MB");
-        assert_eq!(value(&mut calculator, "1 kg to lb"), "2.20462 lb");
-        assert_eq!(value(&mut calculator, "1 cup to ml"), "236.588 mL");
-        assert_eq!(value(&mut calculator, "50% * 80"), "40");
-        assert_eq!(value(&mut calculator, "1 lightyear"), "1 ly");
+        assert_eq!(value(&mut calculator, "1 m + 2 ft"), "1.6096 m");
+        assert_eq!(
+            value(&mut calculator, "100 km/h to mph"),
+            "approx. 62.1371192237 mph"
+        );
+        assert_eq!(value(&mut calculator, "1 GiB to MB"), "1073.741824 MB");
+        assert_eq!(
+            value(&mut calculator, "1 kg to lb"),
+            "approx. 2.2046226218 lbs"
+        );
+        assert_eq!(value(&mut calculator, "1 cup to ml"), "236.5882365 ml");
+        assert_eq!(value(&mut calculator, "1 lightyear"), "1 lightyear");
         assert_eq!(value(&mut calculator, "4K"), "4 K");
-        assert_eq!(value(&mut calculator, "log(100)"), "4.60517");
-        assert_eq!(value(&mut calculator, "log10(100)"), "2");
-        assert_eq!(value(&mut calculator, "sin(pi)"), "1.22465e-16");
-        assert_eq!(value(&mut calculator, "sqrt(-1)"), "NaN");
-    }
-
-    fn result(calculator: &mut Calculator, input: &str) -> CalcResult {
-        match calculator.evaluate(input) {
-            CalcOutcome::Result(result) => result,
-            other => panic!("expected a result for {input:?}, got {other:?}"),
-        }
+        assert_eq!(value(&mut calculator, "log(100)"), "approx. 2");
+        assert_eq!(value(&mut calculator, "sin(pi)"), "0");
+        assert_eq!(value(&mut calculator, "2^3"), "8");
     }
 
     #[test]
-    fn pretty_prints_expressions_like_numbat() {
+    fn keeps_fend_state_between_evaluations() {
         let mut calculator = Calculator::new().unwrap();
 
-        let shorthand = result(&mut calculator, "2in + 3ft");
-        assert_eq!(shorthand.expression, "2 inch + 3 foot");
-        assert_eq!(shorthand.primary, "38 in");
-        assert!(
-            shorthand
-                .expression_spans
-                .iter()
-                .any(|span| span.kind == CalcSpanKind::Unit),
-            "units should be highlighted as units"
-        );
-
-        assert_eq!(result(&mut calculator, "2*3").expression, "2 × 3");
-        assert_eq!(result(&mut calculator, "2^3").expression, "2³");
-        assert_eq!(
-            result(&mut calculator, "2km+2cm -> in").expression,
-            "2 kilometre + 2 centimetre ➞ inch"
-        );
-    }
-
-    #[test]
-    fn formats_string_interpolations_like_numbat() {
-        let mut calculator = Calculator::new().unwrap();
-
-        assert_eq!(value(&mut calculator, "\"{0.2:0.5}\""), "\"0.20000\"");
-        assert_eq!(
-            value(&mut calculator, "\"pi ~= {pi:.3}\""),
-            "\"pi ~= 3.142\""
-        );
-        assert_eq!(
-            value(&mut calculator, "\"{1_000_300:+.3}\""),
-            "\"+1000300.000\""
-        );
-    }
-
-    #[test]
-    fn keeps_numbat_state_between_evaluations() {
-        let mut calculator = Calculator::new().unwrap();
-
-        assert_eq!(calculator.evaluate("let x = 5"), CalcOutcome::Empty);
+        let _ = calculator.evaluate("x = 5");
         assert_eq!(value(&mut calculator, "x + 1"), "6");
     }
 
     #[test]
-    fn reports_numbat_errors() {
+    fn reports_fend_errors() {
         let mut calculator = Calculator::new().unwrap();
 
         assert!(matches!(
             calculator.evaluate("2 / 0"),
-            CalcOutcome::Error(message) if message.contains("Division by zero")
+            CalcOutcome::Error(message) if message.contains("division by zero")
         ));
-        assert!(matches!(calculator.evaluate("1\""), CalcOutcome::Error(_)));
+        assert!(matches!(calculator.evaluate("1 +"), CalcOutcome::Error(_)));
         assert!(matches!(
             calculator.evaluate("1 inch to bananas"),
             CalcOutcome::Error(message) if message.contains("bananas")
         ));
+    }
+
+    #[test]
+    fn blank_input_produces_nothing() {
+        let mut calculator = Calculator::new().unwrap();
+
+        assert_eq!(calculator.evaluate("   "), CalcOutcome::Empty);
     }
 
     #[test]
@@ -282,5 +201,13 @@ mod tests {
             other => panic!("expected a math result, got {other:?}"),
         };
         assert_eq!(math.kind, CalcKind::Math);
+        assert_eq!(math.expression, "2 + 2");
+
+        // An approximate plain number is still math, not a unit.
+        let approximate = match calculator.evaluate("log(100)") {
+            CalcOutcome::Result(result) => result,
+            other => panic!("expected a math result, got {other:?}"),
+        };
+        assert_eq!(approximate.kind, CalcKind::Math);
     }
 }

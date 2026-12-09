@@ -3,7 +3,7 @@
 //! This crate owns the single `settings.toml` file: appearance, key
 //! bindings, file-search scope, and remembered window placement. It also
 //! holds the small shared utilities used to read and write that file. It has
-//! no Windows, GUI, or Numbat dependencies.
+//! no Windows, GUI, or calculator dependencies.
 
 pub mod config;
 mod drives;

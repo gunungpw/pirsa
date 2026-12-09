@@ -95,9 +95,9 @@ Press **Alt+K** anywhere to open Pirsa directly in calculator mode, or open
 Pirsa first and press **Alt+K** to switch modes. Type an expression and press
 **Enter** to copy the result. The live result is shown in a split card with the
 expression on the left and the result on the right; before you type, both halves
-show a `...` placeholder. The expression is shown in Numbat's pretty-printed
-form with number, unit, and operator colors, so `2in + 3ft` appears as
-`2 inch + 3 foot`. Copied calculations appear in a history list below it,
+show a `...` placeholder. The expression is shown as typed, and the result
+uses fend's normalized unit names (`2 inch` becomes `2 inches`). Copied
+calculations appear in a history list below it,
 newest first, with the formatted expression on the left and its result on the
 right. Click a history row to copy that result again.
 
@@ -108,19 +108,20 @@ sqrt(16)
 1 m + 2 ft
 100 km/h to mph
 1 GiB to MB
-50% * 80
+1 kg to lb
 ```
 
 You can define values while Pirsa is running:
 
 ```text
-let x = 5
+x = 5
 x + 1
 ```
 
-The calculator uses Numbat's native syntax. `log(100)` is the natural logarithm;
-use `log10(100)` for base 10. Currency conversion and plotting are turned off,
-so the calculator never uses the network.
+The calculator uses fend's native syntax. `log(100)` is base 10; `ln(100)` is
+the natural logarithm. `in` is the conversion keyword, so write `2 inch` rather
+than `2 in`. Currency conversion is not configured, so the calculator never
+uses the network.
 
 The calculator shortcut is recorded in **Settings → Keybindings →
 Calculator**. Click the command, press a combination, and it is stored under

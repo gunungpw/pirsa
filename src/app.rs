@@ -364,7 +364,7 @@ pub struct Launcher {
     pub calc: Option<CalcResult>,
     /// Error from the calculator engine.
     pub calc_error: Option<String>,
-    /// Numbat calculator, created lazily on the first calculator entry.
+    /// Fend calculator, created lazily on the first calculator entry.
     pub calculator: Option<Calculator>,
     /// Store a calculator startup failure instead of retrying every keystroke.
     pub calculator_failed: Option<String>,

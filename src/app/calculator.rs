@@ -1,11 +1,10 @@
-//! Calculator mode: Numbat evaluation, history, and mode switching.
+//! Calculator mode: Fend evaluation, history, and mode switching.
 
 use super::*;
 
 impl Launcher {
-    /// Creates the Numbat engine on first use. The prelude takes about 100 ms
-    /// in release, so leaving calculator mode untouched keeps launcher startup
-    /// cheap.
+    /// Creates the Fend engine on first use, so leaving calculator mode
+    /// untouched keeps launcher startup cheap.
     pub(super) fn ensure_calculator(&mut self) -> bool {
         if self.calculator.is_some() {
             return true;

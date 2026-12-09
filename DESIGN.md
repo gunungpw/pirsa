@@ -37,7 +37,7 @@ flowchart LR
     Shell --> Launcher["Launcher state"]
     Launcher --> Views["GPUI launcher / settings views"]
 
-    Launcher --> Calc["pirsa-calc<br/>Numbat"]
+    Launcher --> Calc["pirsa-calc<br/>fend-core"]
     Launcher --> Index["pirsa-index<br/>in-memory snapshot"]
     Index --> Store["pirsa-store<br/>snapshot + journal"]
     Index --> Fs["pirsa-fs<br/>walker + watcher"]
@@ -65,14 +65,14 @@ changes stay fast to compile.
 | `pirsa-fs` | Filesystem scan policy, exclusion rules, and watcher setup. Depends on `pirsa-config` and `pirsa-store`. |
 | `pirsa-index` | In-memory file snapshot and async index handle over `pirsa-store`, `pirsa-search`, and `pirsa-fs`. |
 | `pirsa-platform` | Windows integration: app discovery (Start Menu and `shell:AppsFolder`), drives, folder picker, fonts, scan worker, focus, and window placement. |
-| `pirsa-calc` | Calculator wrapper over a trimmed, vendored Numbat in `vendor/numbat`. |
+| `pirsa-calc` | Calculator wrapper over the dependency-free `fend-core` library. |
 
 Dependency direction is intentionally one-way: `pirsa-config` is the bottom
 layer, `pirsa-rank` and `pirsa-core` build on it, `pirsa-store` builds on
 `pirsa-rank`, `pirsa-fs` builds on `pirsa-config` and `pirsa-store`, and
 `pirsa-index` builds on both. `pirsa-activation` builds on `pirsa-config` and
 `pirsa-core`; `pirsa-platform` builds on both. `pirsa-core` has no Windows or GUI dependency, the `gpui` module has no direct
-Windows FFI of its own, and `pirsa-calc` does not pull Numbat into `pirsa-core`.
+Windows FFI of its own, and `pirsa-calc` does not pull Fend into `pirsa-core`.
 
 ### Crate dependency graph
 
@@ -310,29 +310,25 @@ Changing these values affects ranking only; it does not rebuild the index.
 
 ## Calculator architecture
 
-The calculator lives in `crates/calc` and depends on a trimmed copy of Numbat
-1.24 vendored at `vendor/numbat`. The vendor keeps the parser, typechecker,
-interpreter, quantity math, and pretty printer, but drops exchange rates,
-plotting, chemistry, randomness, datetime support (and `jiff`), codespan
-diagnostics, and REPL-only APIs.
-Small local helpers replace `heck`, `strsim`, `num-format`, and `strfmt`.
-Only the 14 `.nbt` modules needed by the prelude are embedded. Keeping Numbat out of `pirsa-core` means
-ordinary app and file search builds do not pay its compile cost.
+The calculator lives in `crates/calc` and wraps `fend-core`, a dependency-free
+unit-aware calculator library. Fend supplies units, arbitrary-precision
+arithmetic, trigonometric and logarithmic functions, variables, and complex
+numbers; Pirsa only adds the result model and the persistent context. Keeping
+Fend out of `pirsa-core` means ordinary app and file search builds do not pay
+its compile cost.
 
 The calculator is created lazily on the first calculator-mode entry. It keeps a
-persistent Numbat context for the lifetime of the launcher, so definitions such
-as `let x = 5` remain available across entries. The first use pays the prelude
-cost, roughly 100 ms in release builds.
+persistent Fend context for the lifetime of the launcher, so assignments such as
+`x = 5` remain available across entries.
 
-Numbat semantics are preserved:
+Fend semantics are preserved:
 
-- `log` is the natural logarithm; `log10` is base 10.
+- `log` is base 10; `ln` is the natural logarithm.
 - `4K` means 4 kelvin.
-- `1"` and `1'` are not aliases; use `1 in` and `1 ft`.
+- `in` is the conversion keyword, so write `2 inch` instead of `2 in`.
 - Errors are kept in state but not displayed while typing; the card stays in
   its placeholder state until a valid result is available.
-- Exchange-rate fetching, Plotly plotting, datetime expressions, and other
-  unused modules are removed from the vendor, so there is no network dependency.
+- Currency exchange rates are not configured, so there is no network dependency.
 
 Calculator mode is separate from app/file search. App names such as
 `1Password`, `7-Zip`, `4K`, and `5G` are never parsed as expressions.
@@ -340,15 +336,13 @@ Calculator mode is separate from app/file search. App names such as
 The result card sits at the top of calculator mode, split into equal
 `Expression` and `Result` halves around a centered arrow and hairline divider.
 With no live result, both halves show a `...` placeholder instead of a separate
-empty-state card. The expression comes from Numbat's `PrettyPrint` trait, so it
-uses the same normalized form as the official terminal (`2in + 3ft` becomes
-`2 inch + 3 foot`). `CalcResult` keeps the plain pretty-printed string for
-history and copied text, plus `CalcSpan` runs for syntax coloring in the card.
-Completed calculations are kept in a session history below it, newest first;
-copying a result or leaving the mode records it, while partial expressions
-typed along the way are never stored. Each history row shows the formatted
-expression and result and can be clicked to copy that result. History is not
-written to `settings.toml`.
+empty-state card. `CalcResult` keeps the typed expression and the plain result
+string for history and copied text; `CalcSpan` runs remain in the model for
+syntax coloring, but fend currently yields none. Completed calculations are
+kept in a session history below it, newest first; copying a result or leaving
+the mode records it, while partial expressions typed along the way are never
+stored. Each history row shows the expression and result and can be clicked to
+copy that result. History is not written to `settings.toml`.
 
 ## Platform integration
 
@@ -483,8 +477,8 @@ crates/
       results.rs       result row model
       search.rs        in-memory app search with the shared rank crate
       text.rs          re-exported query tokenizer
-  calc/                calculator wrapper over the vendored Numbat
-    src/lib.rs         Calculator, CalcResult, CalcKind, native Numbat output
+  calc/                calculator wrapper over fend-core
+    src/lib.rs         Calculator, CalcResult, CalcKind, native fend output
   search/              dependency-free in-memory text index
     src/lib.rs         tokenizer, inverted index, exact/prefix/fuzzy matching
   store/               durable snapshot + journal storage
@@ -555,9 +549,10 @@ build.rs                    embeds icon and version metadata
   compatibility surface.
 - **Frecency inside tiers.** Tiers are far enough apart that an exact match
   always wins, while usage still breaks ties among similar matches.
-- **Trimmed vendored Numbat.** Numbat is large; vendoring a reduced copy keeps
-  `pirsa-core` and normal search iteration fast while preserving the supported
-  calculator semantics. Windows-only fontconfig features are disabled as well.
+- **Fend instead of a full language.** `fend-core` is a dependency-free,
+  unit-aware calculator library, so the calculator keeps unit math and
+  variables without a vendored parser, typechecker, or module system, and
+  `pirsa-core` and normal search iteration stay fast.
 - **Lazy local fonts.** A font directory can contain gigabytes of files. Keeping
   only paths and family names avoids a multi-gigabyte startup cost.
 - **One binary, no CLI executable.** Maintenance commands live in `pirsa.exe`
