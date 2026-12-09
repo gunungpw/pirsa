@@ -64,6 +64,8 @@ fn renders_app_rows_and_filters_by_query(cx: &mut TestAppContext) {
         window.render_frame(cx);
 
         assert!(window.try_find("search").is_some());
+        // Tall enough for the large italic placeholder's descenders.
+        assert!(window.find("search").bounds().size.height >= px(40.));
         assert!(window.try_find("result-0").is_some());
         assert!(window.try_find("result-1").is_some());
 
@@ -402,6 +404,11 @@ fn footer_stays_visible_with_a_long_result_list(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
 
+        // At the top nothing is hidden above, so only the bottom fades.
+        assert!(window.try_find("scroll-fade-top").is_none());
+        window.render_frame(cx);
+        assert!(window.try_find("scroll-fade-bottom").is_some());
+
         let footer = window
             .try_find("footer-primary")
             .expect("footer is rendered");
@@ -434,6 +441,8 @@ fn arrow_keys_scroll_the_selected_row_into_view(cx: &mut TestAppContext) {
         }
 
         assert_eq!(view.read(cx).launcher.selected, 20);
+        // Scrolled down: content is now hidden above the viewport.
+        assert!(window.try_find("scroll-fade-top").is_some());
 
         let row = window.try_find("result-20").expect("selected row");
         assert!(

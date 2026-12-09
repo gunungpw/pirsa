@@ -113,19 +113,25 @@ const NOISE_WORDS: &[&str] = &[
     "repair",
     "modify",
     "remove",
+    "faq",
+    "wiki",
 ];
 
 /// Whether a normalized shortcut name is shell noise rather than an app.
 ///
-/// Only whole leading words count, so "Helper" and "Removeable Drive" survive
-/// while "Help", "Readme.txt" and "Uninstall Steam" are filtered out.
+/// Whole words count anywhere in the name, so "Help", "Readme.txt",
+/// "LINE Uninstall" and "Project Wiki" are filtered out while "Helper" and
+/// "Removeable Drive" survive.
 #[must_use]
 pub fn is_noise_name(normalized: &str) -> bool {
-    NOISE_WORDS.iter().any(|word| {
-        normalized == *word
-            || normalized
-                .strip_prefix(word)
-                .is_some_and(|rest| rest.starts_with(' '))
+    let words: Vec<&str> = normalized.split(' ').collect();
+
+    NOISE_WORDS.iter().any(|noise| {
+        let noise: Vec<&str> = noise.split(' ').collect();
+
+        words
+            .windows(noise.len())
+            .any(|window| window == noise.as_slice())
     })
 }
 
@@ -234,10 +240,15 @@ mod tests {
     #[test]
     fn shell_noise_is_filtered_by_whole_word() {
         assert!(is_noise_name("uninstall steam"));
+        assert!(is_noise_name("line uninstall"));
+        assert!(is_noise_name("mp navigator ex uninstall"));
         assert!(is_noise_name("help"));
         assert!(is_noise_name("readme txt"));
         assert!(is_noise_name("release notes"));
         assert!(is_noise_name("modify installation"));
+        assert!(is_noise_name("faq"));
+        assert!(is_noise_name("project wiki"));
+        assert!(is_noise_name("official website"));
 
         assert!(!is_noise_name("helper"));
         assert!(!is_noise_name("removeable drive"));

@@ -149,6 +149,9 @@ pub struct LauncherView {
     focus_input: bool,
     scroll: ScrollHandle,
     hiding: bool,
+    /// Whether the results viewport has content hidden above or below.
+    fade_top: bool,
+    fade_bottom: bool,
 }
 
 impl LauncherView {
@@ -208,6 +211,8 @@ impl LauncherView {
             focus_input: true,
             scroll: ScrollHandle::new(),
             hiding: false,
+            fade_top: false,
+            fade_bottom: false,
         }
     }
 
@@ -425,6 +430,9 @@ impl LauncherView {
                     .focus_bordered(false)
                     .italic()
                     .text_xl()
+                    // The default 32px input is too short for 20px italic
+                    // text, which clips the descenders (the "y" in "Type").
+                    .h_10()
                     .flex_1(),
             );
 

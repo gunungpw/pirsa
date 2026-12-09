@@ -45,6 +45,23 @@ impl Render for LauncherView {
         } else {
             !self.launcher.rows.is_empty()
         };
+        // Only fade an edge that actually hides content, so the first row is
+        // not dimmed while the list sits at the top.
+        let offset = self.scroll.offset().y;
+        let max_offset = self.scroll.max_offset().y;
+        self.fade_top = offset < px(-0.5);
+        self.fade_bottom = max_offset > px(0.5) && offset > -max_offset + px(0.5);
+        let (fade_top, fade_bottom) = (self.fade_top, self.fade_bottom);
+
+        if has_scroll && max_offset <= px(0.) {
+            // The handle has no layout yet on the first frame; check again once
+            // this frame's layout has run so the bottom fade can appear.
+            cx.defer_in(window, |this, _, cx| {
+                if this.scroll.max_offset().y > px(0.5) {
+                    cx.notify();
+                }
+            });
+        }
 
         div()
             .id("launcher-root")
@@ -119,10 +136,35 @@ impl Render for LauncherView {
                                         .overflow_y_scroll()
                                         .scrollbar_width(if has_scroll { px(8.) } else { px(0.) })
                                         .track_scroll(&self.scroll)
+                                        .on_scroll({
+                                            let view = cx.entity().downgrade();
+                                            move |_, _, cx| {
+                                                view.update(cx, |this, cx| {
+                                                    let offset = this.scroll.offset().y;
+                                                    let max = this.scroll.max_offset().y;
+                                                    let top = offset < px(-0.5);
+                                                    let bottom =
+                                                        max > px(0.5) && offset > -max + px(0.5);
+
+                                                    if top != this.fade_top
+                                                        || bottom != this.fade_bottom
+                                                    {
+                                                        cx.notify();
+                                                    }
+                                                })
+                                                .ok();
+                                            }
+                                        })
                                         .child(self.body(window, cx)),
                                 )
                                 .when(has_scroll, |area| {
-                                    area.child(
+                                    area.when(fade_top, |area| {
+                                        area.child(scroll_fade(palette, true))
+                                    })
+                                    .when(fade_bottom, |area| {
+                                        area.child(scroll_fade(palette, false))
+                                    })
+                                    .child(
                                         base::Scrollbar::vertical(&self.scroll)
                                             .mode(base::ScrollbarMode::Always)
                                             .styles(|styles| {
@@ -141,6 +183,32 @@ impl Render for LauncherView {
     }
 }
 
+/// A soft edge over the results viewport, so rows fade instead of clipping.
+fn scroll_fade(palette: Palette, top: bool) -> AnyElement {
+    // GPUI angles follow CSS: 0 points up and 180 points down. Both edges
+    // start solid at the window edge and fade into the list.
+    let angle = if top { 180. } else { 0. };
+    let from = linear_color_stop(palette.background, 0.);
+    let to = linear_color_stop(palette.background.opacity(0.), 1.);
+    let edge = div()
+        .id(if top {
+            "scroll-fade-top"
+        } else {
+            "scroll-fade-bottom"
+        })
+        .test_support()
+        .absolute()
+        .left_0()
+        .w_full()
+        .h(px(16.))
+        .bg(linear_gradient(angle, from, to));
+
+    if top {
+        edge.top_0().into_any_element()
+    } else {
+        edge.bottom_0().into_any_element()
+    }
+}
 pub(super) fn app_row(
     app: &AppEntry,
     position: usize,
