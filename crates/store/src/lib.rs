@@ -20,7 +20,7 @@ use pirsa_config::util;
 use pirsa_rank::frecency::UsageStats;
 use pirsa_rank::ids::file_item_id_from_display;
 
-pub const SCHEMA_VERSION: u64 = 2;
+pub const SCHEMA_VERSION: u64 = 3;
 
 /// Metadata keys persisted in `meta.bin`.
 pub const META_SCHEMA_VERSION: &str = "schema_version";
@@ -30,7 +30,11 @@ pub const META_LAST_FULL_SCAN: &str = "last_full_scan";
 pub const META_ROOTS: &str = "roots";
 
 const MAGIC: [u8; 4] = *b"PRSA";
-const FORMAT_VERSION: u32 = 2;
+/// On-disk record format v3: bincode 2 standard config. v2 files
+/// (bincode 1) fail the format check on load, entries are rescanned,
+/// and usage rows in the old encoding are discarded with a log line.
+const FORMAT_VERSION: u32 = 3;
+const MAX_READ_BYTES: usize = 1 << 30;
 const JOURNAL_COMPACT_BYTES: u64 = 1024 * 1024;
 
 /// One indexed file or directory.
@@ -270,8 +274,8 @@ impl Database {
 fn write_bincode_atomic(path: &Path, value: &impl Serialize) -> Result<()> {
     let temporary = path.with_extension("tmp");
     {
-        let file = File::create(&temporary)?;
-        bincode::serialize_into(&file, value)?;
+        let mut file = File::create(&temporary)?;
+        bincode::serde::encode_into_std_write(value, &mut file, bincode::config::standard())?;
         file.sync_all()?;
     }
     fs::rename(&temporary, path)?;
@@ -280,7 +284,13 @@ fn write_bincode_atomic(path: &Path, value: &impl Serialize) -> Result<()> {
 
 fn read_bincode<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     match fs::read(path) {
-        Ok(bytes) => Ok(Some(bincode::deserialize(&bytes)?)),
+        Ok(bytes) => Ok(Some(
+            bincode::serde::decode_from_slice(
+                &bytes,
+                bincode::config::standard().with_limit::<MAX_READ_BYTES>(),
+            )?
+            .0,
+        )),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
     }
@@ -298,7 +308,7 @@ fn checksum(bytes: &[u8]) -> u32 {
 }
 
 fn append(state: &mut Store, record: &JournalRecord) -> Result<()> {
-    let payload = bincode::serialize(record)?;
+    let payload = bincode::serde::encode_to_vec(record, bincode::config::standard())?;
     let mut frame = Vec::with_capacity(8 + payload.len());
     frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
     frame.extend_from_slice(&checksum(&payload).to_le_bytes());
@@ -348,7 +358,10 @@ fn replay(path: &Path, store: &mut Store) -> Result<u64> {
             break;
         }
 
-        let Ok(record) = bincode::deserialize::<JournalRecord>(payload) else {
+        let Ok((record, _)) = bincode::serde::decode_from_slice(
+            payload,
+            bincode::config::standard().with_limit::<MAX_READ_BYTES>(),
+        ) else {
             break;
         };
 
@@ -1025,6 +1038,31 @@ mod tests {
 
         let db = reopen_with_retry(&directory.path().join("index"));
         assert!(load_entries(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn older_format_meta_discards_entries_and_forces_rescan() {
+        let (directory, db) = temp_db();
+        insert_entries(&db, &[entry("report.txt")]).unwrap();
+        let store_dir = db.directory.clone();
+        drop(db);
+
+        // Simulate a pre-migration (format v2) meta file: same layout,
+        // old format number. The mismatch branch must discard the index
+        // and mark it incomplete instead of trusting it.
+        let mut meta = read_bincode::<MetaFile>(&store_dir.join("meta.bin"))
+            .unwrap()
+            .expect("persisted meta");
+        meta.format = 2;
+        let bytes = bincode::serde::encode_to_vec(&meta, bincode::config::standard()).unwrap();
+        retry_write(&store_dir.join("meta.bin"), &bytes);
+
+        let db = reopen_with_retry(&directory.path().join("index"));
+        assert!(load_entries(&db).unwrap().is_empty());
+        assert_eq!(
+            get_meta(&db, META_INDEX_COMPLETE).unwrap().as_deref(),
+            Some("0")
+        );
     }
 
     #[test]

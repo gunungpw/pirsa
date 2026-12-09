@@ -1,10 +1,12 @@
-﻿fn main() {
-    println!("cargo:rerun-if-changed=../../assets/icon.ico");
+fn main() {
+    let icon_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icon.ico");
+    println!("cargo:rerun-if-changed={}", icon_path.display());
 
     #[cfg(windows)]
     {
         let mut resources = winresource::WindowsResource::new();
-        resources.set_icon("../../assets/icon.ico");
+        let icon = icon_path.to_string_lossy().into_owned();
+        resources.set_icon(&icon);
         resources.set("ProductName", "Pirsa");
         resources.set("FileDescription", "Pirsa");
         resources.set("CompanyName", "Pirsa contributors");

@@ -16,7 +16,7 @@ Pirsa is a keyboard-first Windows launcher. The design optimizes for:
 - Running on Windows 10 and Windows 11.
 - Keeping the UI responsive while files and Start Menu entries are indexed.
 
-Rust 1.88 or newer and edition 2024 are required to build it. The release binary
+Rust 1.100.1 or newer and edition 2024 are required to build it. The release binary
 uses the Windows GUI subsystem and statically links the MSVC C runtime.
 
 ## High-level architecture
@@ -428,7 +428,7 @@ the `pirsa` binary.
 Release builds:
 
 - statically link the MSVC C runtime via `.cargo/config.toml` (`+crt-static`);
-- use `panic = "abort"`, thin LTO, one code-generation unit, and symbol
+- use `panic = "unwind"`, thin LTO, one code-generation unit, and symbol
   stripping;
 - have no dependency on `VCRUNTIME140.dll` or the UCRT;
 - use `wgpu` for rendering, with Direct3D 12 or Vulkan.
@@ -437,10 +437,13 @@ Tests run with cargo-nextest:
 
 ```powershell
 cargo nextest run --workspace
-cargo test --workspace --doc
 ```
 
-Nextest does not run doctests, so they are a separate step. GPUI tests use
+There are no doctests; nextest is the whole suite. Builds are
+incremental, but `target/` grows to tens of GB with the GPUI graph:
+run `cargo clean` when disk pressure matters, or set
+`RUSTC_WRAPPER=sccache` (with sccache installed) to share the
+dependency cache across checkouts. GPUI tests use
 `gpui-kit`'s headless `TestAppContext` to exercise the launcher and settings
 views. GUI tests
 must not launch the app, drive its windows, or take screenshots.
@@ -530,7 +533,8 @@ src/
   app.rs               launcher state, settings window, query modes, view state
   cli.rs               --reindex, usage, and root maintenance commands
 .config/nextest.toml        nextest timeout and failure-reporting policy
-.github/workflows/ci.yml     fmt, clippy, nextest, and doctests
+scripts/check.ps1             local quality gate: fmt, clippy, nextest
+                              (no CI by design; this script is canonical)
 assets/                     icons and generated image assets
 docs/                       screenshots
 scripts/install.ps1         release build/install/startup helper

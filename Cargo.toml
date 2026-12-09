@@ -58,14 +58,17 @@ pirsa-rank = { path = "crates/rank" }
 pirsa-search = { path = "crates/search" }
 pirsa-store = { path = "crates/store" }
 anyhow = "1"
-bincode = "1.3"
+bincode = { version = "2", features = ["serde"] }
 criterion = "0.5"
-fontdb = { version = "0.23", default-features = false, features = ["std", "fs", "memmap"] }
+fontdb = { version = "0.24", default-features = false, features = ["std", "fs", "memmap"] }
 fs2 = "0.4"
-gpui-kit = "=0.12.0"
+gpui-kit = { version = "0.12", default-features = false, features = ["gpui-pre", "component", "assets"] }
 raw-window-handle = "0.6"
 ignore = "0.4"
-fend-core = "=1.5.9"
+notify = "8"
+tempfile = "3"
+winresource = "0.1"
+fend-core = "1.5"
 serde = { version = "1", features = ["derive", "rc"] }
 toml = "1"
 tokio = { version = "1", default-features = false, features = [

@@ -11,7 +11,7 @@ param(
     # Verify against the declared MSRV toolchain (rust-version in Cargo.toml).
     [switch]$Msrv,
     # The MSRV toolchain to use with -Msrv.
-    [string]$MsrvToolchain = '1.88'
+    [string]$MsrvToolchain = '1.100.1'
 )
 
 Set-StrictMode -Version Latest
@@ -28,13 +28,13 @@ try {
     }
 
     Write-Host '== cargo clippy ==' -ForegroundColor Cyan
-    cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy --workspace --all-targets --locked -- -D warnings
     if ($LASTEXITCODE -ne 0) {
         throw 'Clippy reported warnings.'
     }
 
     Write-Host '== cargo nextest ==' -ForegroundColor Cyan
-    cargo nextest run --workspace
+    cargo nextest run --workspace --locked
     if ($LASTEXITCODE -ne 0) {
         throw 'Tests failed.'
     }

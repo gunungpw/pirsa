@@ -311,34 +311,38 @@ TODO/FIXME markers, and pedantic clippy + fmt + nextest is the gate.
 
 ## Dependencies & build guidelines
 
-- **Agree on one MSRV.** `Cargo.toml` declares `rust-version =
-  "1.100.1"` while `scripts/check.ps1` defaults to a 1.88 toolchain and
-  `DESIGN.md` says 1.88+; there is no `rust-toolchain.toml`. Pick the
-  real floor, sync all three places, add `clippy.toml msrv`.
-- **CI must exist or docs must not claim it.** `.github/` is absent
-  while `DESIGN.md` lists a workflow; the local gate skips doctests and
-  `--locked` (as does `install.ps1`). Restore a minimal Windows CI
-  running the same gate, or correct the docs; run `cargo audit`
-  (the graph is ~866 packages).
-- **`bincode` 1.3 is unmaintained (RUSTSEC-2025-0141) and owns the
-  on-disk format.** Add read limits now (`Options::with_limit` —
-  plain `deserialize` on a corrupt file can attempt huge allocations);
-  plan a format-versioned migration to bincode 2/postcard reusing the
-  existing rescan fallback.
-- **Avoid exact `=` pins** on pre-1.0 crates (`gpui-kit`, `fend-core`):
-  the tracked lockfile already guarantees reproducibility; relax to
-  caret-style minor pins or document an upgrade cadence.
-- **Trim default features deliberately.** `gpui-kit` currently enables
-  e.g. `x11` on Windows and pulls duplicate `windows`/`fontdb`/`toml`/
-  `notify` versions. Trial `default-features = false` with the features
-  actually used and diff `cargo tree -d`, build time, and exe size.
-- **Profiles must be wired or deleted.** `release-opt` is referenced
-  nowhere while docs describe release as using it. Either install from
-  it (and measure fat LTO on this graph) or remove it and fix the docs.
-- **Workspace dependencies stay centralized** in
-  `[workspace.dependencies]` (hoist the per-crate `notify`/`tempfile`/
-  `winresource` declarations); test-only tokio features belong in
-  `[dev-dependencies]`, not normal deps (feature unification leaks them
-  into production).
-- **Build scripts** derive paths from `CARGO_MANIFEST_DIR` and gate
-  platform-specific build deps with `cfg(windows)` target tables.
+Resolved in the dependencies pass (decisions recorded):
+
+- **MSRV:** kept `rust-version = "1.100.1"` everywhere (workspace
+  Cargo.toml, `scripts/check.ps1` default, DESIGN.md) and added
+  `clippy.toml` with the same `msrv`. No `rust-toolchain.toml` pin:
+  1.100.1 is the floor, newer toolchains remain welcome.
+- **CI:** none, by decision. DESIGN.md no longer claims a workflow or
+  a doctest step (there are no doctests); `scripts/check.ps1` is the
+  canonical gate and now passes `--locked` to clippy, nextest, the
+  MSRV check, and `install.ps1`'s release build. `cargo audit` was
+  skipped by decision (not installed; re-add deliberately if wanted).
+- **`bincode`:** migrated 1.3 → 2 (`serde` feature, standard config)
+  with `FORMAT_VERSION`/`SCHEMA_VERSION` bumped to 3 and a 1 GiB read
+  limit on snapshot/journal decoding. Pre-migration files fail the
+  format check and are rescanned (usage rows in the old encoding are
+  discarded with a log line — the accepted trade). A format-v2 meta
+  test pins the rejection path.
+- **Exact pins relaxed:** `gpui-kit = "0.12"`, `fend-core = "1.5"`
+  (lockfile still pins exact versions for reproducible builds).
+- **gpui-kit default features trimmed** (`default-features = false`,
+  features `gpui-pre`/`component`/`assets`): builds and GPUI tests
+  pass, but measured no Windows-target benefit — duplicate-version
+  count (68) and release size (31 MB) unchanged, since `x11`/
+  `web-threads` pull no Windows code. Kept as hygiene. Fontdb bumped
+  0.23 → 0.24, collapsing that duplicate.
+- **`release-opt`:** skipped by decision; profile and docs untouched
+  (except the now-accurate `panic = "unwind"` wording in DESIGN.md).
+- **Workspace dependencies centralized:** `notify`, `tempfile`, and
+  `winresource` hoisted into `[workspace.dependencies]`. Tokio's
+  `macros` stays a normal dependency of `pirsa-index` (its lib uses
+  `tokio::select!` and a multi-thread runtime builder; a dev-only move
+  was tried and reverted).
+- **Build script:** icon path derives from `CARGO_MANIFEST_DIR`;
+  `winresource` is a `cfg(windows)` target build-dependency.
+- **Build hygiene notes** (`cargo clean` / sccache) added to DESIGN.md.

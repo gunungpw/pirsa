@@ -191,7 +191,7 @@ try {
     # Build before touching the running app, so a failed build leaves the
     # existing installation and its process untouched.
     Write-Host 'Building Pirsa (release)...' -ForegroundColor Cyan
-    cargo build --release
+    cargo build --release --locked
     if ($LASTEXITCODE -ne 0) {
         throw "cargo build failed with exit code $LASTEXITCODE"
     }

@@ -14,11 +14,11 @@ path = "src/lib.rs"
 pirsa-config.workspace = true
 pirsa-store.workspace = true
 ignore.workspace = true
-notify = "8"
+notify.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
 criterion.workspace = true
 
 [[bench]]
