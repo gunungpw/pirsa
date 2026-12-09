@@ -38,6 +38,13 @@ impl Render for LauncherView {
         }
 
         let palette = Self::palette(cx);
+        let show_empty =
+            self.launcher.mode != LauncherMode::Calculator && self.launcher.rows.is_empty();
+        let has_scroll = if self.launcher.mode == LauncherMode::Calculator {
+            !self.launcher.calculator_history.is_empty()
+        } else {
+            !self.launcher.rows.is_empty()
+        };
 
         div()
             .id("launcher-root")
@@ -83,6 +90,9 @@ impl Render for LauncherView {
                     .min_h_0()
                     .gap_2()
                     .py_3()
+                    .when(self.launcher.mode == LauncherMode::Calculator, |body| {
+                        body.pt_0().gap_0()
+                    })
                     .when(
                         self.launcher.mode != LauncherMode::Files
                             && self.launcher.mode != LauncherMode::Calculator,
@@ -95,31 +105,36 @@ impl Render for LauncherView {
                         body.child(self.calculator_card(window, cx))
                             .child(Self::history_header(cx))
                     })
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_h_0()
-                            .child(
-                                div()
-                                    .id("results-scroll")
-                                    .absolute()
-                                    .inset_0()
-                                    .overflow_y_scroll()
-                                    .scrollbar_width(px(8.))
-                                    .track_scroll(&self.scroll)
-                                    .child(self.body(window, cx)),
-                            )
-                            .child(
-                                base::Scrollbar::vertical(&self.scroll)
-                                    .mode(base::ScrollbarMode::Always)
-                                    .styles(|styles| {
-                                        styles
-                                            .track(|style| style.bg(palette.background))
-                                            .thumb(|style| style.bg(palette.border))
-                                    }),
-                            ),
-                    ),
+                    .when(!show_empty, |body| {
+                        body.child(
+                            div()
+                                .relative()
+                                .flex_1()
+                                .min_h_0()
+                                .child(
+                                    div()
+                                        .id("results-scroll")
+                                        .absolute()
+                                        .inset_0()
+                                        .overflow_y_scroll()
+                                        .scrollbar_width(if has_scroll { px(8.) } else { px(0.) })
+                                        .track_scroll(&self.scroll)
+                                        .child(self.body(window, cx)),
+                                )
+                                .when(has_scroll, |area| {
+                                    area.child(
+                                        base::Scrollbar::vertical(&self.scroll)
+                                            .mode(base::ScrollbarMode::Always)
+                                            .styles(|styles| {
+                                                styles
+                                                    .track(|style| style.bg(palette.background))
+                                                    .thumb(|style| style.bg(palette.border))
+                                            }),
+                                    )
+                                }),
+                        )
+                    })
+                    .when(show_empty, |body| body.child(self.empty_state(cx))),
             )
             .child(div().h(px(1.)).w_full().bg(palette.border))
             .child(Self::footer(self.launcher.mode, cx))

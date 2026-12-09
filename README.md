@@ -90,8 +90,8 @@ The index builds in the background. Press **F5** to refresh it.
 
 ## Calculator
 
-Press **Alt+C** anywhere to open Pirsa directly in calculator mode, or open
-Pirsa first and press **Alt+C** to switch modes. Type an expression and press
+Press **Alt+K** anywhere to open Pirsa directly in calculator mode, or open
+Pirsa first and press **Alt+K** to switch modes. Type an expression and press
 **Enter** to copy the result. The live result is shown in a split card with the
 expression on the left and the result on the right; before you type, both halves
 show a `...` placeholder. The expression is shown in Numbat's pretty-printed
@@ -131,13 +131,13 @@ cancels recording and a new combination replaces the old one.
 | Key / action | What it does |
 | --- | --- |
 | `Alt+Space` (default) | Open or hide Pirsa; keybindable |
-| `Alt+C` (default) | Open Pirsa in calculator mode, or switch to it when open; keybindable |
+| `Alt+K` (default) | Open Pirsa in calculator mode, or switch to it when open; keybindable |
 | `:` at the start of a query | Search files and folders |
 | `↑` / `↓` | Move the selection |
 | `Enter` | Open the selected app, file, or folder; copy a calculator result |
 | `Ctrl+1` … `Ctrl+9` | Open result 1–9 directly |
 | `Ctrl+0`, `Ctrl+-`, `Ctrl+=` | Open result 10, 11, or 12 |
-| `Ctrl+,` (default) | Open Settings; keybindable |
+| `Alt+,` (default) | Open Settings; keybindable |
 | `Esc` | Hide Pirsa or close Settings |
 | `Ctrl+Q` (default) | Quit Pirsa; keybindable |
 | `F5` (default) | Refresh the Start Menu and rebuild the file index; keybindable |
@@ -149,7 +149,7 @@ cancels recording and a new combination replaces the old one.
 
 ## Settings
 
-Open Settings with **Ctrl+,**, the **Settings** button, or the tray menu.
+Open Settings with **Alt+,**, the **Settings** button, or the tray menu.
 The Settings window opens immediately over the launcher, which stays visible.
 Changes apply immediately.
 

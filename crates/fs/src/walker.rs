@@ -25,8 +25,7 @@ pub fn is_excluded_tree(path: &Path, scope: &CompiledScope) -> bool {
     path.ancestors().any(|ancestor| {
         let name = ancestor
             .file_name()
-            .map(|name| name.to_string_lossy())
-            .unwrap_or_default();
+            .map_or_default(|name| name.to_string_lossy());
 
         !name.is_empty()
             && (scope.is_hidden_skipped(&name)

@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Settings-changing tests now redirect configuration I/O to a unique temp
+  file, so no test can overwrite the installed launcher's settings.toml.
+- The installer now refuses to run from an elevated PowerShell. An elevated
+  install uses the administrator's LOCALAPPDATA, which makes the app read a
+  different settings.toml and appear to reset settings on reinstall. The
+  installer never touches the user's existing data directory.
+- Default bindings changed: Calculator is Alt+K and Settings is Alt+,.
+- Calculator mode removes the gap above the result card, tightens the space
+  to the History label, and centres the arrow between the expression and
+- The scrollbar is hidden when there are no results or no calculator history,
+  and the empty-state hint is fixed instead of living inside the scroll area.
+  result, which now align to the window edges.
 - Replaced `nucleo-matcher`, `redb`, and Tantivy with a custom in-memory
   index and store. The new `pirsa-search` crate handles tokenization,
   exact/prefix/fuzzy matching, and multi-word queries; `pirsa-store` persists

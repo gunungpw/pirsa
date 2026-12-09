@@ -7,6 +7,7 @@ use gpui_kit::{AppContext, TestAppContext, px, size};
 use pirsa::app::{Launcher, SettingsAction, SettingsCategory};
 use pirsa_config::keybind::{BindingAction, KeyChord};
 use pirsa_config::settings::{Settings, ThemeChoice};
+use pirsa_config::test_support::ConfigTestGuard;
 use pirsa_gpui::{SettingsView, init};
 
 fn settings_view(
@@ -22,6 +23,7 @@ fn settings_view(
 
 #[gpui_kit::test]
 fn categories_switch_the_detail_pane(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
     cx.update(init);
     let (handle, view) = settings_view(cx);
 
@@ -41,6 +43,7 @@ fn categories_switch_the_detail_pane(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn recording_a_non_global_binding_updates_settings(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
     cx.update(init);
     let (handle, view) = settings_view(cx);
 
@@ -48,7 +51,7 @@ fn recording_a_non_global_binding_updates_settings(cx: &mut TestAppContext) {
         window.click("category-Keybindings", cx);
         window.click("record-Settings", cx);
         window.render_frame(cx);
-        window.press("alt-k", cx);
+        window.press("alt-j", cx);
     })
     .unwrap();
 
@@ -60,7 +63,7 @@ fn recording_a_non_global_binding_updates_settings(cx: &mut TestAppContext) {
                 .launcher
                 .settings
                 .binding(BindingAction::Settings),
-            Some(&KeyChord::new("K", false, true, false, false))
+            Some(&KeyChord::new("J", false, true, false, false))
         );
     })
     .unwrap();
@@ -68,6 +71,7 @@ fn recording_a_non_global_binding_updates_settings(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn duplicate_binding_shows_a_notice(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
     cx.update(init);
     let mut launcher = Launcher::empty(Settings::default());
     launcher.settings.set_binding(
@@ -99,6 +103,7 @@ fn duplicate_binding_shows_a_notice(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn global_binding_cannot_be_cleared(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
     cx.update(init);
     let (handle, view) = settings_view(cx);
 
@@ -121,6 +126,7 @@ fn global_binding_cannot_be_cleared(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn theme_choice_updates_the_launcher(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
     cx.update(init);
     let (handle, view) = settings_view(cx);
 
@@ -137,6 +143,7 @@ fn theme_choice_updates_the_launcher(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn maintenance_reset_flow_updates_state(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
     cx.update(init);
     let (handle, view) = settings_view(cx);
 
@@ -153,6 +160,7 @@ fn maintenance_reset_flow_updates_state(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn file_search_actions_update_scope(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
     cx.update(init);
     let (handle, view) = settings_view(cx);
 
@@ -174,6 +182,7 @@ fn file_search_actions_update_scope(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn close_action_clears_recording(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
     cx.update(init);
     let (handle, view) = settings_view(cx);
 
@@ -195,6 +204,7 @@ fn close_action_clears_recording(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn appearance_dropdowns_align_right(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
     cx.update(init);
     let (handle, _view) = settings_view(cx);
 
@@ -226,6 +236,7 @@ fn appearance_dropdowns_align_right(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn keybinding_rows_put_controls_on_the_right(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
     cx.update(init);
     let (handle, _view) = settings_view(cx);
 

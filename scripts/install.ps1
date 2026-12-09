@@ -20,8 +20,13 @@ $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
 
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Warning "Pirsa is a per-user app. Run this script from a normal, non-elevated PowerShell so it uses your own LOCALAPPDATA. An elevated install belongs to the administrator profile and starts with a different Pirsa data folder."
+    throw 'Pirsa must be installed from a normal, non-elevated PowerShell. An elevated shell uses the administrator LOCALAPPDATA, so the app reads a different settings.toml and index and your settings appear reset. Close the elevated shell and run install.ps1 normally.'
 }
+
+# The installer only replaces the executable and shortcuts. It never creates,
+# edits, moves, or deletes %LOCALAPPDATA%\Pirsa, so an existing user's settings,
+# history, and index survive a reinstall.
+Write-Host "User data preserved: $localAppData\Pirsa" -ForegroundColor DarkGray
 
 $source = Join-Path $root 'target\release\pirsa.exe'
 $destination = Join-Path $localAppData 'Programs\Pirsa'

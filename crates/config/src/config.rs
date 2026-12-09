@@ -3,6 +3,7 @@
 use std::fmt;
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use fs2::FileExt;
 use toml::{Table, Value};
@@ -13,6 +14,21 @@ use crate::util;
 
 const FILE_NAME: &str = "settings.toml";
 const VERSION: i64 = 1;
+
+/// Test-only override for the configuration file path.
+///
+/// Integration tests compile this crate normally (`cfg(test)` is false), so
+/// they must opt into a temporary file explicitly before changing settings.
+static TEST_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Points all configuration reads and writes at `path`. Pass `None` to restore
+/// the normal per-user location. Intended for tests only.
+pub fn set_test_config_path(path: Option<PathBuf>) {
+    let mut guard = TEST_PATH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *guard = path;
+}
 
 /// A failure to read or write the shared configuration file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,6 +166,14 @@ fn write_table(path: &Path, table: &Table) -> Result<(), ConfigError> {
 }
 
 fn config_path() -> PathBuf {
+    if let Some(path) = TEST_PATH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+    {
+        return path;
+    }
+
     data_path(FILE_NAME).unwrap_or_else(|| PathBuf::from(FILE_NAME))
 }
 
@@ -164,6 +188,23 @@ mod tests {
 
     fn temp_dir() -> PathBuf {
         crate::test_support::temp_dir()
+    }
+
+    #[test]
+    fn test_path_override_redirects_saves() {
+        let guard = crate::test_support::ConfigTestGuard::new();
+        let settings = Settings {
+            theme: crate::settings::ThemeChoice::Nord,
+            ..Settings::default()
+        };
+
+        save_settings(&settings).unwrap();
+
+        assert!(
+            guard.path().is_file(),
+            "settings were written to a temp file"
+        );
+        assert_eq!(load_settings(), settings);
     }
 
     #[test]

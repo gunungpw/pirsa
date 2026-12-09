@@ -571,9 +571,8 @@ impl LauncherView {
             .test_support()
             .flex()
             .items_center()
-            .justify_center()
-            .gap_12()
-            .py_6()
+            .justify_between()
+            .py_4()
             .px_4()
             .bg(palette.secondary)
             .border_1()
@@ -582,44 +581,50 @@ impl LauncherView {
         if let Some(calc) = &self.launcher.calc {
             card = card
                 .aria_label(calc.primary.clone())
-                .child(value_with_tag_element(
+                .child(div().flex_1().child(value_with_tag_element(
                     "Expression",
                     expression_element(calc, palette, window).into_any_element(),
                     palette.warning,
-                ))
+                )))
                 .child(div().text_xl().text_color(palette.muted).child("→"))
-                .child(value_with_tag_element(
-                    "Result",
-                    div()
-                        .text_2xl()
-                        .child(calc.primary.clone())
-                        .into_any_element(),
-                    palette.foreground,
-                ))
+                .child(
+                    div().flex_1().justify_end().child(value_with_tag_element(
+                        "Result",
+                        div()
+                            .text_2xl()
+                            .child(calc.primary.clone())
+                            .into_any_element(),
+                        palette.foreground,
+                    )),
+                )
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.apply_action(AppAction::CopyCalc, window, cx);
                 }));
         } else {
             card = card
-                .child(value_with_tag_element(
-                    "Expression",
-                    div()
-                        .text_2xl()
-                        .text_color(palette.muted)
-                        .child("...")
-                        .into_any_element(),
-                    palette.muted,
-                ))
+                .child(
+                    div().flex_1().child(value_with_tag_element(
+                        "Expression",
+                        div()
+                            .text_2xl()
+                            .text_color(palette.muted)
+                            .child("...")
+                            .into_any_element(),
+                        palette.muted,
+                    )),
+                )
                 .child(div().text_xl().text_color(palette.muted).child("→"))
-                .child(value_with_tag_element(
-                    "Result",
-                    div()
-                        .text_2xl()
-                        .text_color(palette.muted)
-                        .child("...")
-                        .into_any_element(),
-                    palette.muted,
-                ));
+                .child(
+                    div().flex_1().justify_end().child(value_with_tag_element(
+                        "Result",
+                        div()
+                            .text_2xl()
+                            .text_color(palette.muted)
+                            .child("...")
+                            .into_any_element(),
+                        palette.muted,
+                    )),
+                );
         }
 
         card.into_any_element()
@@ -631,7 +636,7 @@ impl LauncherView {
 
         div()
             .px_4()
-            .pt_4()
+            .pt_2()
             .pb_2()
             .text_sm()
             .text_color(palette.muted)

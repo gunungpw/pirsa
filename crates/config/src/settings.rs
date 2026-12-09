@@ -218,7 +218,7 @@ fn default_bindings() -> Bindings {
         ),
         (
             BindingAction::Calculator,
-            KeyChord::new("C", false, true, false, false),
+            KeyChord::new("K", false, true, false, false),
         ),
         (
             BindingAction::FileSearch,
@@ -226,7 +226,7 @@ fn default_bindings() -> Bindings {
         ),
         (
             BindingAction::Settings,
-            KeyChord::new(",", true, false, false, false),
+            KeyChord::new(",", false, true, false, false),
         ),
         (
             BindingAction::Quit,

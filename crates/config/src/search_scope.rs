@@ -185,8 +185,7 @@ impl SearchScope {
     pub fn is_excluded(&self, path: &Path) -> bool {
         let name = path
             .file_name()
-            .map(|name| name.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
+            .map_or_default(|name| name.to_string_lossy().to_lowercase());
         let lower_path = path.to_string_lossy().to_lowercase();
 
         self.exclude.iter().any(|rule| {

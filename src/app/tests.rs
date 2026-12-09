@@ -195,7 +195,7 @@ fn the_calculator_hotkey_toggles_modes() {
     let mut launcher = launcher_with_results(0);
 
     let _ = launcher.handle_key(
-        AppKey::Character("c".to_owned()),
+        AppKey::Character("k".to_owned()),
         Modifiers::new(false, true, false, false),
         false,
     );
@@ -204,7 +204,7 @@ fn the_calculator_hotkey_toggles_modes() {
     assert!(launcher.calculator.is_some());
 
     let _ = launcher.handle_key(
-        AppKey::Character("c".to_owned()),
+        AppKey::Character("k".to_owned()),
         Modifiers::new(false, true, false, false),
         false,
     );
@@ -427,8 +427,7 @@ fn file_entry(path: &str, is_dir: bool) -> FileEntry {
     let path = PathBuf::from(path);
     let name = path
         .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .map_or_default(|name| name.to_string_lossy().into_owned());
     let key = path.to_string_lossy().to_lowercase();
 
     FileEntry::new(path, name, is_dir, 0, 0, format!("path:{key}"))
@@ -835,7 +834,7 @@ fn modifier_press_does_not_finish_recording() {
             .settings
             .binding(BindingAction::Calculator)
             .map(KeyChord::label),
-        Some("Alt+C".to_owned())
+        Some("Alt+K".to_owned())
     );
 
     let _ = launcher.handle_event(
