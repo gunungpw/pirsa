@@ -1,5 +1,7 @@
 mod common;
 
+use std::time::Duration;
+
 use common::open_window;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, TestAppContext, px, size};
@@ -497,6 +499,43 @@ fn files_mode_shows_chips_columns_and_footer(cx: &mut TestAppContext) {
         assert!(window.try_find("file-0").is_some());
         assert!(window.try_find("footer-reveal").is_some());
         assert!(window.try_find("footer-files").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn no_match_hint_waits_for_typing_to_settle(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let mut launcher = launcher_with_apps();
+    launcher.mode = LauncherMode::Files;
+    launcher.rows.clear();
+    launcher.files.clear();
+
+    let (handle, view) = open_window(cx, Some(size(px(1024.), px(600.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.apply_action(AppAction::QueryChanged("nothing".to_owned()), window, cx);
+        });
+        window.render_frame(cx);
+
+        assert!(window.try_find("empty-files-waiting").is_some());
+        assert!(window.try_find("empty-files-no-match").is_none());
+    })
+    .unwrap();
+
+    // Past the empty-hint delay; the virtual clock only moves on request.
+    cx.executor().advance_clock(Duration::from_millis(250));
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+
+        assert!(window.try_find("empty-files-waiting").is_none());
+        assert!(window.try_find("empty-files-no-match").is_some());
     })
     .unwrap();
 }

@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::ThemeMode;
@@ -35,6 +36,10 @@ const LAUNCHER_WINDOW_SIZE: (f32, f32) = (780.0, 480.0);
 const FILES_WINDOW_SIZE: (f32, f32) = (1024.0, 600.0);
 /// The calculator keeps the search width but is taller for its history.
 const CALCULATOR_WINDOW_SIZE: (f32, f32) = (780.0, 560.0);
+
+/// How long an empty file search waits before saying nothing matched, so the
+/// message does not flash between keystrokes.
+const EMPTY_HINT_DELAY: Duration = Duration::from_millis(250);
 
 /// Native window handle, when the platform window has one.
 pub(crate) fn window_hwnd_raw(window: &Window) -> Option<isize> {
@@ -152,6 +157,12 @@ pub struct LauncherView {
     /// Whether the results viewport has content hidden above or below.
     fade_top: bool,
     fade_bottom: bool,
+    /// Query the empty-state hint delay was last started for.
+    hint_query: String,
+    /// Whether the current query has waited long enough for its hint.
+    hint_ready: bool,
+    /// Guards old timers from marking a newer query ready.
+    hint_generation: u64,
 }
 
 impl LauncherView {
@@ -165,6 +176,7 @@ impl LauncherView {
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let query = launcher.query.clone();
+        let hint_query = query.clone();
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Type to search…")
@@ -213,6 +225,9 @@ impl LauncherView {
             hiding: false,
             fade_top: false,
             fade_bottom: false,
+            hint_query,
+            hint_ready: true,
+            hint_generation: 0,
         }
     }
 
@@ -291,6 +306,7 @@ impl LauncherView {
         self.scroll_selected_into_view();
         self.run_task(task, cx);
         self.sync_input(window, cx);
+        self.refresh_empty_hint(window, cx);
 
         if was_mode != self.launcher.mode {
             self.resize_for_mode(window, cx);
@@ -327,6 +343,30 @@ impl LauncherView {
         if (target - current).abs() > px(0.5) {
             self.scroll.set_offset(point(px(0.), -target));
         }
+    }
+
+    /// Restarts the empty-hint delay whenever the query changes.
+    fn refresh_empty_hint(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.launcher.query == self.hint_query {
+            return;
+        }
+
+        self.hint_query = self.launcher.query.clone();
+        self.hint_ready = false;
+        self.hint_generation = self.hint_generation.wrapping_add(1);
+        let generation = self.hint_generation;
+
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(EMPTY_HINT_DELAY).await;
+            this.update_in(cx, |this, _window, cx| {
+                if this.hint_generation == generation {
+                    this.hint_ready = true;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn sync_input(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -577,6 +617,14 @@ impl LauncherView {
                     "Search files and folders".to_owned(),
                     "Type a name to search your indexed files.".to_owned(),
                 )
+            } else if !self.hint_ready {
+                // Still within the debounce window: show nothing rather than
+                // flashing a no-match message before results arrive.
+                return div()
+                    .id("empty-files-waiting")
+                    .test_support()
+                    .h(px(320.))
+                    .into_any_element();
             } else {
                 (
                     format!("No files match “{}”", self.launcher.query.trim()),
@@ -600,7 +648,19 @@ impl LauncherView {
             )
         };
 
+        let id = if self.launcher.mode == LauncherMode::Files {
+            if self.launcher.query.trim().is_empty() {
+                "empty-files-idle"
+            } else {
+                "empty-files-no-match"
+            }
+        } else {
+            "empty-apps"
+        };
+
         div()
+            .id(id)
+            .test_support()
             .flex()
             .flex_col()
             .items_center()
