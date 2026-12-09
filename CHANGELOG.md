@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 33 popular VS Code themes: One Dark Pro, One Light, Night Owl, Light Owl,
+  Material Theme, Material Palenight, Material Ocean, Ayu Dark, Ayu Mirage,
+  Ayu Light, Cobalt2, GitHub Dark, GitHub Dark Dimmed, GitHub Light,
+  SynthWave '84, Shades of Purple, Winter Is Coming, Horizon, Everforest
+  Dark, Rosé Pine, Rosé Pine Moon, Rosé Pine Dawn, Kanagawa, Monokai,
+  Solarized Dark, Catppuccin Frappé, Catppuccin Macchiato, Tokyo Night
+  Storm, Dark Modern, Light Modern, Abyss, Tomorrow Night Blue, and Quiet
+  Light. Themes are picked from preview cards on the Appearance page —
+  one per theme, rendered in that theme's own palette with
+  accent/status swatches; clicking a card applies it. The grid is
+  exactly three columns inside a fixed-height scrollable area with a
+  visible scrollbar; wheeling over the grid scrolls only the grid, not
+  the settings page.
+
 ### Changed
 
 - Calculator mode now uses the dependency-free `fend-core` library instead of

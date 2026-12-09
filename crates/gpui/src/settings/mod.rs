@@ -70,7 +70,6 @@ pub struct SettingsView {
     dot_input: Entity<InputState>,
     nav_input: Entity<InputState>,
     nav_query: String,
-    theme_select: Entity<SelectState<SearchableVec<String>>>,
     font_select: Entity<SelectState<SearchableVec<String>>>,
     app_name_font_select: Entity<SelectState<SearchableVec<String>>>,
     category_font_select: Entity<SelectState<SearchableVec<String>>>,
@@ -94,24 +93,9 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let theme = launcher.theme;
         let font = launcher.settings.font;
         let app_name_font = launcher.settings.app_name_font;
         let category_font = launcher.settings.category_font;
-
-        let theme_items = ThemeChoice::ALL
-            .iter()
-            .map(|item| item.label().to_owned())
-            .collect::<Vec<_>>();
-        let theme_index = ThemeChoice::ALL.iter().position(|item| *item == theme);
-        let theme_select = cx.new(|cx| {
-            SelectState::new(
-                SearchableVec::new(theme_items),
-                theme_index.map(IndexPath::new),
-                window,
-                cx,
-            )
-        });
 
         let font_choices = pirsa::app::available_fonts();
         let font_items = font_choices
@@ -228,19 +212,6 @@ impl SettingsView {
                 }
             });
 
-        let theme_subscription = cx.subscribe_in(
-            &theme_select,
-            window,
-            |this, _, event: &SelectEvent<SearchableVec<String>>, window, cx| {
-                if let SelectEvent::Confirm(Some(label)) = event
-                    && let Some(theme) = ThemeChoice::ALL
-                        .iter()
-                        .find(|item| item.label() == label.as_str())
-                {
-                    this.apply_action(SettingsAction::ThemeChanged(*theme), window, cx);
-                }
-            },
-        );
         let font_subscription = cx.subscribe_in(
             &font_select,
             window,
@@ -289,7 +260,6 @@ impl SettingsView {
             dot_input,
             nav_input,
             nav_query: String::new(),
-            theme_select,
             font_select,
             app_name_font_select,
             category_font_select,
@@ -299,7 +269,6 @@ impl SettingsView {
                 exclude_subscription,
                 dot_subscription,
                 nav_subscription,
-                theme_subscription,
                 font_subscription,
                 app_name_font_subscription,
                 category_font_subscription,

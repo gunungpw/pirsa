@@ -2,7 +2,7 @@ mod common;
 
 use common::open_window;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext, TestAppContext, px, size};
+use gpui_kit::{AppContext, ScrollDelta, TestAppContext, point, px, size};
 
 use pirsa::app::{Launcher, SettingsAction, SettingsCategory};
 use pirsa_config::SearchScope;
@@ -142,6 +142,104 @@ fn theme_choice_updates_the_launcher(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn theme_preview_cards_apply_on_click(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
+    cx.update(init);
+    let (handle, view) = settings_view(cx);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+
+        assert!(window.try_find("theme-preview-grid").is_some());
+        // No old theme dropdown and no palette explanation strip: the
+        // preview cards are the only theme picker.
+        assert!(window.try_find("theme-select").is_none());
+        assert!(window.try_find("theme-palette-strip").is_none());
+        for choice in ThemeChoice::ALL {
+            let id = format!("theme-preview-{}", choice.key());
+            assert!(window.try_find(id.clone()).is_some(), "{id} is rendered");
+        }
+
+        // The grid scrolls in a fixed-height area instead of stretching
+        // the page to fit all 44 previews.
+        let scroll = window.find("theme-preview-scroll");
+        assert!(
+            scroll.bounds().size.height <= px(300.),
+            "preview scroll area stays compact, got {:?}",
+            scroll.bounds()
+        );
+
+        // Exactly three columns: the first three cards share a row and
+        // the fourth wraps to the next one.
+        let first_row_y = window.find("theme-preview-light").bounds().origin.y;
+        assert_eq!(
+            window.find("theme-preview-dark").bounds().origin.y,
+            first_row_y
+        );
+        assert_eq!(
+            window.find("theme-preview-nord").bounds().origin.y,
+            first_row_y
+        );
+        assert!(
+            window.find("theme-preview-dracula").bounds().origin.y > first_row_y,
+            "fourth card wraps to the second row"
+        );
+
+        // All three columns are the same width within a row, and the
+        // last row's columns line up with the first row's.
+        let light = window.find("theme-preview-light").bounds();
+        let dark = window.find("theme-preview-dark").bounds();
+        let nord = window.find("theme-preview-nord").bounds();
+        for width in [dark.size.width, nord.size.width] {
+            assert!(
+                width <= light.size.width + px(1.) && light.size.width <= width + px(1.),
+                "columns are equal width: {} vs {}",
+                light.size.width,
+                width
+            );
+        }
+        for (id, expected_x) in [
+            ("theme-preview-light-owl", light.origin.x),
+            ("theme-preview-rose-pine-dawn", dark.origin.x),
+        ] {
+            let x = window.find(id).bounds().origin.x;
+            assert!(
+                x <= expected_x + px(1.) && expected_x <= x + px(1.),
+                "{id} aligns with the first row: {x} vs {expected_x}"
+            );
+        }
+
+        window.click("theme-preview-dracula", cx);
+        assert_eq!(view.read(cx).launcher.settings.theme, ThemeChoice::Dracula);
+        assert_eq!(view.read(cx).launcher.theme, ThemeChoice::Dracula);
+
+        window.click("theme-preview-nord", cx);
+        assert_eq!(view.read(cx).launcher.settings.theme, ThemeChoice::Nord);
+
+        // Wheeling over the preview grid scrolls the grid only; the
+        // settings page (Fonts below) stays put.
+        let grid_before = window.find("theme-preview-light").bounds().origin.y;
+        let page_before = window.find("font-select").bounds().origin.y;
+        window.scroll(
+            "theme-preview-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-160.))),
+            cx,
+        );
+        window.render_frame(cx);
+        assert!(
+            window.find("theme-preview-light").bounds().origin.y < grid_before,
+            "preview grid scrolled"
+        );
+        assert_eq!(
+            window.find("font-select").bounds().origin.y,
+            page_before,
+            "settings page did not scroll"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn maintenance_reset_flow_updates_state(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -244,7 +342,6 @@ fn appearance_dropdowns_align_right(cx: &mut TestAppContext) {
         window.render_frame(cx);
 
         for id in [
-            "theme-select",
             "font-select",
             "app-name-font-select",
             "category-font-select",

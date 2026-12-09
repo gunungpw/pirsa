@@ -141,6 +141,39 @@ pub enum ThemeChoice {
     GruvboxLight,
     CatppuccinLatte,
     TokyoNightLight,
+    OneDarkPro,
+    NightOwl,
+    MaterialTheme,
+    MaterialPalenight,
+    MaterialOcean,
+    AyuDark,
+    AyuMirage,
+    Cobalt2,
+    GitHubDark,
+    GitHubDarkDimmed,
+    SynthWave84,
+    ShadesOfPurple,
+    WinterIsComing,
+    Horizon,
+    EverforestDark,
+    RosePine,
+    RosePineMoon,
+    Kanagawa,
+    Monokai,
+    SolarizedDark,
+    CatppuccinFrappe,
+    CatppuccinMacchiato,
+    TokyoNightStorm,
+    DarkModern,
+    Abyss,
+    TomorrowNightBlue,
+    GitHubLight,
+    AyuLight,
+    LightModern,
+    QuietLight,
+    OneLight,
+    LightOwl,
+    RosePineDawn,
 }
 
 impl ThemeChoice {
@@ -156,6 +189,39 @@ impl ThemeChoice {
         Self::GruvboxLight,
         Self::CatppuccinLatte,
         Self::TokyoNightLight,
+        Self::OneDarkPro,
+        Self::NightOwl,
+        Self::MaterialTheme,
+        Self::MaterialPalenight,
+        Self::MaterialOcean,
+        Self::AyuDark,
+        Self::AyuMirage,
+        Self::Cobalt2,
+        Self::GitHubDark,
+        Self::GitHubDarkDimmed,
+        Self::SynthWave84,
+        Self::ShadesOfPurple,
+        Self::WinterIsComing,
+        Self::Horizon,
+        Self::EverforestDark,
+        Self::RosePine,
+        Self::RosePineMoon,
+        Self::Kanagawa,
+        Self::Monokai,
+        Self::SolarizedDark,
+        Self::CatppuccinFrappe,
+        Self::CatppuccinMacchiato,
+        Self::TokyoNightStorm,
+        Self::DarkModern,
+        Self::Abyss,
+        Self::TomorrowNightBlue,
+        Self::GitHubLight,
+        Self::AyuLight,
+        Self::LightModern,
+        Self::QuietLight,
+        Self::OneLight,
+        Self::LightOwl,
+        Self::RosePineDawn,
     ];
 
     #[must_use]
@@ -172,6 +238,39 @@ impl ThemeChoice {
             Self::GruvboxLight => "gruvbox-light",
             Self::CatppuccinLatte => "catppuccin-latte",
             Self::TokyoNightLight => "tokyo-night-light",
+            Self::OneDarkPro => "one-dark-pro",
+            Self::NightOwl => "night-owl",
+            Self::MaterialTheme => "material-theme",
+            Self::MaterialPalenight => "material-palenight",
+            Self::MaterialOcean => "material-ocean",
+            Self::AyuDark => "ayu-dark",
+            Self::AyuMirage => "ayu-mirage",
+            Self::Cobalt2 => "cobalt2",
+            Self::GitHubDark => "github-dark",
+            Self::GitHubDarkDimmed => "github-dark-dimmed",
+            Self::SynthWave84 => "synthwave-84",
+            Self::ShadesOfPurple => "shades-of-purple",
+            Self::WinterIsComing => "winter-is-coming",
+            Self::Horizon => "horizon",
+            Self::EverforestDark => "everforest-dark",
+            Self::RosePine => "rose-pine",
+            Self::RosePineMoon => "rose-pine-moon",
+            Self::Kanagawa => "kanagawa",
+            Self::Monokai => "monokai",
+            Self::SolarizedDark => "solarized-dark",
+            Self::CatppuccinFrappe => "catppuccin-frappe",
+            Self::CatppuccinMacchiato => "catppuccin-macchiato",
+            Self::TokyoNightStorm => "tokyo-night-storm",
+            Self::DarkModern => "dark-modern",
+            Self::Abyss => "abyss",
+            Self::TomorrowNightBlue => "tomorrow-night-blue",
+            Self::GitHubLight => "github-light",
+            Self::AyuLight => "ayu-light",
+            Self::LightModern => "light-modern",
+            Self::QuietLight => "quiet-light",
+            Self::OneLight => "one-light",
+            Self::LightOwl => "light-owl",
+            Self::RosePineDawn => "rose-pine-dawn",
         }
     }
 
@@ -189,6 +288,39 @@ impl ThemeChoice {
             Self::GruvboxLight => "Gruvbox Light",
             Self::CatppuccinLatte => "Catppuccin Latte",
             Self::TokyoNightLight => "Tokyo Night Light",
+            Self::OneDarkPro => "One Dark Pro",
+            Self::NightOwl => "Night Owl",
+            Self::MaterialTheme => "Material Theme",
+            Self::MaterialPalenight => "Material Palenight",
+            Self::MaterialOcean => "Material Ocean",
+            Self::AyuDark => "Ayu Dark",
+            Self::AyuMirage => "Ayu Mirage",
+            Self::Cobalt2 => "Cobalt2",
+            Self::GitHubDark => "GitHub Dark",
+            Self::GitHubDarkDimmed => "GitHub Dark Dimmed",
+            Self::SynthWave84 => "SynthWave '84",
+            Self::ShadesOfPurple => "Shades of Purple",
+            Self::WinterIsComing => "Winter Is Coming",
+            Self::Horizon => "Horizon",
+            Self::EverforestDark => "Everforest Dark",
+            Self::RosePine => "Rosé Pine",
+            Self::RosePineMoon => "Rosé Pine Moon",
+            Self::Kanagawa => "Kanagawa",
+            Self::Monokai => "Monokai",
+            Self::SolarizedDark => "Solarized Dark",
+            Self::CatppuccinFrappe => "Catppuccin Frappé",
+            Self::CatppuccinMacchiato => "Catppuccin Macchiato",
+            Self::TokyoNightStorm => "Tokyo Night Storm",
+            Self::DarkModern => "Dark Modern",
+            Self::Abyss => "Abyss",
+            Self::TomorrowNightBlue => "Tomorrow Night Blue",
+            Self::GitHubLight => "GitHub Light",
+            Self::AyuLight => "Ayu Light",
+            Self::LightModern => "Light Modern",
+            Self::QuietLight => "Quiet Light",
+            Self::OneLight => "One Light",
+            Self::LightOwl => "Light Owl",
+            Self::RosePineDawn => "Rosé Pine Dawn",
         }
     }
 
@@ -496,6 +628,18 @@ mod tests {
         assert_eq!(loaded.app_name_font.name(), "JetBrains Mono");
         assert_eq!(loaded.app_name_font.key(), "custom:JetBrains Mono");
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn all_theme_keys_round_trip_and_are_distinct() {
+        let mut keys: Vec<&str> = ThemeChoice::ALL.iter().map(|t| t.key()).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), ThemeChoice::ALL.len());
+
+        for choice in ThemeChoice::ALL {
+            assert_eq!(ThemeChoice::from_key(choice.key()), Some(*choice));
+        }
     }
 
     #[test]

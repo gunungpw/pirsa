@@ -599,5 +599,17 @@ mod tests {
 
         assert_ne!(dark, tokyo, "Tokyo Night should differ from Dark");
         assert_ne!(tokyo, nord, "Nord should differ from Tokyo Night");
+
+        let mut seen = Vec::new();
+        for choice in ThemeChoice::ALL {
+            cx.update(|cx| super::apply_theme(*choice, cx));
+            let colors = snapshot(cx);
+            assert!(
+                !seen.contains(&colors),
+                "{} should differ from every other theme",
+                choice.label()
+            );
+            seen.push(colors);
+        }
     }
 }

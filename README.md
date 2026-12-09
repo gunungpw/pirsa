@@ -155,7 +155,9 @@ Open Settings with **Alt+,**, the **Settings** button, or the tray menu.
 The Settings window opens immediately over the launcher, which stays visible.
 Changes apply immediately.
 
-- **Appearance** — fonts, custom local fonts, themes, and a live preview row.
+- **Appearance** — fonts, custom local fonts, and themes picked from a
+  clickable palette preview card per theme in a three-column scrollable
+  grid.
 - **Keybindings** — record a key combination for Toggle launcher, Calculator,
   Settings, Quit, and Refresh index. Toggle launcher and Calculator work
   globally; the rest apply while Pirsa is open. Escape cancels, Backspace
@@ -166,9 +168,12 @@ Changes apply immediately.
   launch history.
 
 Themes include Light, Dark, Nord, Dracula, Gruvbox, Catppuccin, Tokyo Night,
-and Solarized. The selected theme is saved automatically and applies to both
-the launcher and the settings window. There is intentionally no “follow
-system” theme.
+Solarized, One Dark Pro, Night Owl, Material Theme, Ayu, Cobalt2, GitHub,
+SynthWave '84, Shades of Purple, Winter Is Coming, Horizon, Everforest,
+Rosé Pine, Kanagawa, Monokai, and the built-in VS Code themes (Dark Modern,
+Light Modern, Abyss, Tomorrow Night Blue, and Quiet Light). The selected
+theme is saved automatically and applies to both the launcher and the
+settings window. There is intentionally no “follow system” theme.
 
 ## Tray and quitting
 
