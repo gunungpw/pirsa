@@ -1,0 +1,180 @@
+//! Snapshot files: atomic writes, reads, and generation loading.
+
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
+use std::path::Path;
+
+use anyhow::Result;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use pirsa_config::util;
+
+use super::journal::replay;
+use super::model::{EntriesFile, MetaFile, UsageFile};
+use super::{META_INDEX_COMPLETE, META_SCHEMA_VERSION, SCHEMA_VERSION, Store};
+
+pub(crate) const MAGIC: [u8; 4] = *b"PRSA";
+/// On-disk record format v3: bincode 2 standard config. v2 files
+/// (bincode 1) fail the format check on load, entries are rescanned,
+/// and usage rows in the old encoding are discarded with a log line.
+pub(crate) const FORMAT_VERSION: u32 = 3;
+pub(crate) const MAX_READ_BYTES: usize = 1 << 30;
+pub(crate) const JOURNAL_COMPACT_BYTES: u64 = 1024 * 1024;
+
+/// Streams a bincode value to a temporary file, syncs it, and renames it
+/// over `path`, so a crash never leaves a torn snapshot at `path`.
+pub(crate) fn write_bincode_atomic(path: &Path, value: &impl Serialize) -> Result<()> {
+    let temporary = path.with_extension("tmp");
+    {
+        let mut file = File::create(&temporary)?;
+        bincode::serde::encode_into_std_write(value, &mut file, bincode::config::standard())?;
+        file.sync_all()?;
+    }
+    fs::rename(&temporary, path)?;
+    Ok(())
+}
+
+pub(crate) fn read_bincode<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(
+            bincode::serde::decode_from_slice(
+                &bytes,
+                bincode::config::standard().with_limit::<MAX_READ_BYTES>(),
+            )?
+            .0,
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub(crate) fn checksum(bytes: &[u8]) -> u32 {
+    let mut hash = 0x811c_9dc5_u32;
+
+    for byte in bytes {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+
+    hash
+}
+
+pub(crate) fn fresh_store(directory: &Path) -> Result<Store> {
+    let journal_path = directory.join("journal-0.bin");
+    let journal = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(&journal_path)?;
+
+    Ok(Store {
+        generation: 0,
+        entries: HashMap::new(),
+        usage: HashMap::new(),
+        meta: HashMap::from([
+            (META_SCHEMA_VERSION.to_owned(), SCHEMA_VERSION.to_string()),
+            (META_INDEX_COMPLETE.to_owned(), "0".to_owned()),
+        ]),
+        journal,
+        journal_len: 0,
+        snapshot_len: 0,
+    })
+}
+
+pub(crate) fn load_state(directory: &Path) -> Result<Store> {
+    let Some(meta_file) = read_bincode::<MetaFile>(&directory.join("meta.bin"))? else {
+        return fresh_store(directory);
+    };
+
+    let generation = meta_file.generation;
+
+    if meta_file.magic != MAGIC || meta_file.format != FORMAT_VERSION {
+        // A changed on-disk record layout makes old entries unreadable. Start
+        // a fresh generation so the next scan rebuilds them, but keep any
+        // usage rows, which have their own stable encoding.
+        let mut store = fresh_store(directory)?;
+
+        if meta_file.magic == MAGIC
+            && let Ok(Some(usage)) =
+                read_bincode::<UsageFile>(&directory.join(format!("usage-{generation}.bin")))
+            && usage.magic == MAGIC
+            && usage.format == FORMAT_VERSION
+        {
+            store.usage = usage.usage.into_iter().collect();
+        }
+
+        store.generation = generation.wrapping_add(1);
+        return Ok(store);
+    }
+
+    let entries_file =
+        read_bincode::<EntriesFile>(&directory.join(format!("entries-{generation}.bin")))?;
+    let entries_valid = entries_file
+        .as_ref()
+        .is_some_and(|file| file.magic == MAGIC && file.format == FORMAT_VERSION);
+    if !entries_valid {
+        util::log("file index snapshot is missing or unsupported; forcing a rescan");
+    }
+    let entries = entries_file
+        .filter(|file| file.magic == MAGIC && file.format == FORMAT_VERSION)
+        .map_or_else(Vec::new, |file| file.entries);
+
+    let usage_file = read_bincode::<UsageFile>(&directory.join(format!("usage-{generation}.bin")))?;
+    if usage_file
+        .as_ref()
+        .is_some_and(|file| file.magic != MAGIC || file.format != FORMAT_VERSION)
+    {
+        util::log("file index usage snapshot is unsupported; discarding it");
+    }
+    let usage = usage_file
+        .filter(|file| file.magic == MAGIC && file.format == FORMAT_VERSION)
+        .map_or_else(Vec::new, |file| file.usage);
+
+    let journal_path = directory.join(format!("journal-{generation}.bin"));
+    let journal = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(&journal_path)?;
+    let snapshot_len = fs::metadata(directory.join(format!("entries-{generation}.bin")))
+        .map_or(0, |metadata| metadata.len());
+
+    let actual = journal.metadata().map_or(0, |metadata| metadata.len());
+    let mut meta = meta_file.meta;
+    if !entries_valid {
+        // Never report a usable index when its snapshot could not be read;
+        // the caller keying off `index_complete` will rescan instead.
+        meta.insert(META_INDEX_COMPLETE.to_owned(), "0".to_owned());
+    }
+    let mut store = Store {
+        generation,
+        entries: entries
+            .into_iter()
+            .map(|entry| {
+                (
+                    std::sync::Arc::clone(&entry.item_id),
+                    std::sync::Arc::new(entry),
+                )
+            })
+            .collect(),
+        usage: usage.into_iter().collect(),
+        meta,
+        journal,
+        journal_len: 0,
+        snapshot_len,
+    };
+
+    let valid = replay(&journal_path, &mut store)?;
+
+    if valid < actual {
+        // Ignore a torn tail left by a crash. Truncate through a fresh
+        // write handle: SetEndOfFile via the append-mode journal handle
+        // is denied on Windows, which would fail every recovery open.
+        let truncating = OpenOptions::new().write(true).open(&journal_path)?;
+        truncating.set_len(valid)?;
+    }
+    store.journal_len = valid;
+
+    Ok(store)
+}
