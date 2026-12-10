@@ -202,7 +202,7 @@ and metadata changes; replay ignores a torn tail, and compaction writes a new
 generation when the journal exceeds 1 MiB or a tenth of the snapshot.
 
 `EntryMeta` stores the display path, name, normalized path key, directory flag,
-mtime, size, indexed timestamp, and an `Arc<str>` item id. Paths are keyed in
+mtime, size, indexed timestamp, and an `ItemId`. Paths are keyed in
 lower case with backslash separators, so a case-only rename cannot create a
 duplicate. The original spelling is retained for display.
 
