@@ -650,7 +650,8 @@ impl LauncherView {
                     .map(|file| file_row(file, position, selected, palette, cx)),
                 ResultRow::Clipboard(index) => self
                     .launcher
-                    .clipboard_entries
+                    .clipboard
+                    .entries
                     .get(index)
                     .map(|entry| clipboard_row(entry, position, selected, palette, cx)),
             };
@@ -691,7 +692,7 @@ impl LauncherView {
                 )
             }
         } else if self.launcher.mode == LauncherMode::Clipboard {
-            if self.launcher.clipboard_entries.is_empty() {
+            if self.launcher.clipboard.entries.is_empty() {
                 (
                     "No clipboard history yet".to_owned(),
                     "Copy some text and it will appear here.".to_owned(),
@@ -726,7 +727,7 @@ impl LauncherView {
                 "empty-files-no-match"
             }
         } else if self.launcher.mode == LauncherMode::Clipboard {
-            if self.launcher.clipboard_entries.is_empty() {
+            if self.launcher.clipboard.entries.is_empty() {
                 "empty-clipboard-idle"
             } else {
                 "empty-clipboard-no-match"

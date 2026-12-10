@@ -514,7 +514,7 @@ fn clipboard_delete_button_and_key_remove_the_selected_entry(cx: &mut TestAppCon
     cx.update(init);
 
     let mut launcher = launcher_with_apps();
-    launcher.clipboard_entries = vec![
+    launcher.clipboard.entries = vec![
         pirsa::app::ClipboardEntry {
             text: "first".to_owned(),
             copied_at: 0,
@@ -541,7 +541,8 @@ fn clipboard_delete_button_and_key_remove_the_selected_entry(cx: &mut TestAppCon
         assert_eq!(
             view.read(cx)
                 .launcher
-                .clipboard_entries
+                .clipboard
+                .entries
                 .iter()
                 .map(|e| e.text.as_str())
                 .collect::<Vec<_>>(),
@@ -550,7 +551,7 @@ fn clipboard_delete_button_and_key_remove_the_selected_entry(cx: &mut TestAppCon
 
         window.click("footer-delete-clipboard", cx);
         window.render_frame(cx);
-        assert!(view.read(cx).launcher.clipboard_entries.is_empty());
+        assert!(view.read(cx).launcher.clipboard.entries.is_empty());
     })
     .unwrap();
 }
@@ -559,7 +560,7 @@ fn alt_j_toggles_clipboard_mode_and_renders_entries(cx: &mut TestAppContext) {
     cx.update(init);
 
     let mut launcher = launcher_with_apps();
-    launcher.clipboard_entries = vec![
+    launcher.clipboard.entries = vec![
         pirsa::app::ClipboardEntry {
             text: "first copied text".to_owned(),
             copied_at: 0,
@@ -604,7 +605,7 @@ fn clipboard_mode_shows_empty_history_state(cx: &mut TestAppContext) {
     launcher.rows.clear();
     // The library under test loads the real history file (no cfg(test)
     // there), so start from empty explicitly.
-    launcher.clipboard_entries.clear();
+    launcher.clipboard.entries.clear();
 
     let (handle, _view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))

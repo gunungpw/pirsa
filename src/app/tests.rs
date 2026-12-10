@@ -204,8 +204,8 @@ fn clipboard_history_records_dedupes_and_filters() {
     launcher.record_clipboard("beta text".to_owned());
     launcher.record_clipboard("alpha text".to_owned());
 
-    assert_eq!(launcher.clipboard_entries.len(), 2);
-    assert_eq!(launcher.clipboard_entries[0].text, "alpha text");
+    assert_eq!(launcher.clipboard.entries.len(), 2);
+    assert_eq!(launcher.clipboard.entries[0].text, "alpha text");
 
     launcher.enter_clipboard();
     assert_eq!(
@@ -218,8 +218,8 @@ fn clipboard_history_records_dedupes_and_filters() {
 
     let _ = launcher.change_query(String::new());
     let _ = launcher.delete_selected_clipboard();
-    assert_eq!(launcher.clipboard_entries.len(), 1);
-    assert_eq!(launcher.clipboard_entries[0].text, "beta text");
+    assert_eq!(launcher.clipboard.entries.len(), 1);
+    assert_eq!(launcher.clipboard.entries[0].text, "beta text");
 }
 
 #[test]
@@ -228,16 +228,16 @@ fn clipboard_ignores_blank_oversized_and_own_writes() {
 
     launcher.record_clipboard("   ".to_owned());
     launcher.record_clipboard("x".repeat(CLIPBOARD_MAX_TEXT_BYTES + 1));
-    assert!(launcher.clipboard_entries.is_empty());
+    assert!(launcher.clipboard.entries.is_empty());
 
     launcher.record_clipboard("hello".to_owned());
-    let copied_at = launcher.clipboard_entries[0].copied_at;
+    let copied_at = launcher.clipboard.entries[0].copied_at;
     let _ = launcher.copy_clipboard_entry(0);
     launcher.record_clipboard("hello".to_owned());
 
-    assert_eq!(launcher.clipboard_entries.len(), 1);
+    assert_eq!(launcher.clipboard.entries.len(), 1);
     // The suppressed own write must not refresh the timestamp.
-    assert_eq!(launcher.clipboard_entries[0].copied_at, copied_at);
+    assert_eq!(launcher.clipboard.entries[0].copied_at, copied_at);
 }
 #[test]
 fn calculator_mode_uses_native_fend_results() {

@@ -56,7 +56,7 @@ impl Launcher {
         self.rows.clear();
         let needle = self.query.trim().to_lowercase();
 
-        for (index, entry) in self.clipboard_entries.iter().enumerate() {
+        for (index, entry) in self.clipboard.entries.iter().enumerate() {
             if needle.is_empty() || entry.text.to_lowercase().contains(&needle) {
                 self.rows.push(ResultRow::Clipboard(index));
             }
@@ -73,8 +73,8 @@ impl Launcher {
     /// Re-copying an existing text moves it to the front; Pirsa's own
     /// writes and oversized or blank texts are ignored.
     pub(super) fn record_clipboard(&mut self, text: String) {
-        if self.clipboard_own_write.as_ref() == Some(&text) {
-            self.clipboard_own_write = None;
+        if self.clipboard.own_write.as_ref() == Some(&text) {
+            self.clipboard.own_write = None;
             return;
         }
 
@@ -84,15 +84,16 @@ impl Launcher {
 
         let now = util::now_secs();
         if let Some(position) = self
-            .clipboard_entries
+            .clipboard
+            .entries
             .iter()
             .position(|entry| entry.text == text)
         {
-            let mut entry = self.clipboard_entries.remove(position);
+            let mut entry = self.clipboard.entries.remove(position);
             entry.copied_at = now;
-            self.clipboard_entries.insert(0, entry);
+            self.clipboard.entries.insert(0, entry);
         } else {
-            self.clipboard_entries.insert(
+            self.clipboard.entries.insert(
                 0,
                 ClipboardEntry {
                     text,
@@ -101,7 +102,7 @@ impl Launcher {
             );
         }
 
-        self.clipboard_entries.truncate(CLIPBOARD_LIMIT);
+        self.clipboard.entries.truncate(CLIPBOARD_LIMIT);
         self.persist_clipboard();
 
         if self.mode == Mode::Clipboard {
@@ -111,12 +112,12 @@ impl Launcher {
 
     /// Copies the history entry at `index` back to the system clipboard.
     pub(super) fn copy_clipboard_entry(&mut self, index: usize) -> Task {
-        let Some(entry) = self.clipboard_entries.get(index) else {
+        let Some(entry) = self.clipboard.entries.get(index) else {
             return Task::none();
         };
 
         let text = entry.text.clone();
-        self.clipboard_own_write = Some(text.clone());
+        self.clipboard.own_write = Some(text.clone());
         util::log("copied clipboard history entry");
 
         Task::batch([Task::from(Effect::Clipboard(text)), self.hide()])
@@ -128,8 +129,8 @@ impl Launcher {
             return Task::none();
         };
 
-        if index < self.clipboard_entries.len() {
-            self.clipboard_entries.remove(index);
+        if index < self.clipboard.entries.len() {
+            self.clipboard.entries.remove(index);
             self.persist_clipboard();
             self.refilter_clipboard();
         }
@@ -143,7 +144,7 @@ impl Launcher {
             util::log("could not save clipboard history: no data directory");
             return;
         };
-        if let Err(error) = save_clipboard_to(&path, &self.clipboard_entries) {
+        if let Err(error) = save_clipboard_to(&path, &self.clipboard.entries) {
             util::log(format!("could not save clipboard history: {error}"));
         }
     }

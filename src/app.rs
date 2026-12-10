@@ -352,6 +352,17 @@ impl From<Effect> for Task {
     }
 }
 
+/// Clipboard-history state.
+#[derive(Debug, Default)]
+pub struct ClipboardState {
+    /// Captured clipboard texts, newest first, indexed by
+    /// [`ResultRow::Clipboard`]. Persisted beside the index data.
+    pub entries: Vec<ClipboardEntry>,
+    /// Last text Pirsa itself put on the clipboard, so capturing it back is
+    /// a no-op instead of a duplicate history entry.
+    pub own_write: Option<String>,
+}
+
 /// Calculator-mode state: the Fend engine, the live result and error for
 /// the current expression, and completed calculations (newest first).
 #[derive(Default)]
@@ -377,12 +388,8 @@ pub struct Launcher {
     pub mode: Mode,
     /// Calculator-mode state (engine, live result/error, history).
     pub calculator: CalculatorState,
-    /// Captured clipboard texts, newest first, indexed by
-    /// [`ResultRow::Clipboard`]. Persisted beside the index data.
-    pub clipboard_entries: Vec<ClipboardEntry>,
-    /// Last text Pirsa itself put on the clipboard, so capturing it back is
-    /// a no-op instead of a duplicate history entry.
-    pub clipboard_own_write: Option<String>,
+    /// Clipboard-history state (captured entries and own-write marker).
+    pub clipboard: ClipboardState,
     /// Shared launch history for apps and files. The index persists it.
     pub usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
     /// Frecency tunables for app and file ranking.
@@ -579,8 +586,10 @@ impl Launcher {
             rows: Vec::new(),
             mode: Mode::Search,
             calculator: CalculatorState::default(),
-            clipboard_entries,
-            clipboard_own_write: None,
+            clipboard: ClipboardState {
+                entries: clipboard_entries,
+                own_write: None,
+            },
             usage,
             frecency,
             files: Vec::new(),
