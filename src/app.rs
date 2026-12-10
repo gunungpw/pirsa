@@ -352,6 +352,35 @@ impl From<Effect> for Task {
     }
 }
 
+/// Settings-window UI state: window/category bookkeeping, keybinding
+/// recording, drafts, and the Maintenance usage list.
+#[derive(Debug, Default)]
+pub struct SettingsUiState {
+    /// Native settings window id, once opened.
+    pub window: Option<WindowId>,
+    /// Set as soon as an open is requested, before the window id arrives.
+    /// Keeps the launcher visible while the settings window takes focus.
+    pub opening: bool,
+    /// Category shown in the settings window's right column.
+    pub category: SettingsCategory,
+    /// Most-used apps and files shown in Settings → Maintenance.
+    pub usage_rows: Vec<UsageRow>,
+    /// Whether the maintenance pane is asking for reset confirmation.
+    pub confirm_reset: bool,
+    /// Generation for asynchronous usage-label resolution.
+    pub usage_generation: u64,
+    /// Command currently capturing a recorded key sequence.
+    pub recording: Option<BindingAction>,
+    /// Hotkey change currently round-tripping through the platform thread.
+    pub hotkey_pending: Option<KeyChord>,
+    /// Feedback shown inside the settings window, such as a rejected hotkey.
+    pub notice: Option<String>,
+    /// In-progress excluded-name draft in File search settings.
+    pub exclude_draft: String,
+    /// In-progress dot/tool-artifact draft in File search settings.
+    pub dot_name_draft: String,
+}
+
 /// File-search state: indexed entries and filter, the durable index
 /// handle and status, and the search generation/cancellation tokens.
 #[derive(Debug)]
@@ -436,8 +465,6 @@ pub struct Launcher {
     pub file_search: FileSearchState,
     /// File-search roots, exclusions, and index settings.
     pub scope: SearchScope,
-    pub exclude_draft: String,
-    pub dot_name_draft: String,
     pub settings: Settings,
     pub theme: ThemeChoice,
     pub query: String,
@@ -445,26 +472,10 @@ pub struct Launcher {
     pub visible: bool,
     pub focused: bool,
     pub window_id: Option<WindowId>,
-    pub settings_window: Option<WindowId>,
-    /// Set as soon as an open is requested, before the window id arrives.
-    /// Keeps the launcher visible while the settings window takes focus.
-    pub settings_opening: bool,
+    /// Settings-window UI state (see [`SettingsUiState`]).
+    pub settings_ui: SettingsUiState,
     pub hwnd: Option<isize>,
     pub hotkey: HotkeyStatus,
-    /// Hotkey change currently round-tripping through the platform thread.
-    pub hotkey_pending: Option<KeyChord>,
-    /// Command currently capturing a recorded key sequence.
-    pub recording: Option<BindingAction>,
-    /// Feedback shown inside the settings window, such as a rejected hotkey.
-    pub settings_notice: Option<String>,
-    /// Category shown in the settings window's right column.
-    pub settings_category: SettingsCategory,
-    /// Most-used apps and files shown in Settings → Maintenance.
-    pub usage_rows: Vec<UsageRow>,
-    /// Whether the maintenance pane is asking for reset confirmation.
-    pub confirm_reset_usage: bool,
-    /// Generation for asynchronous usage-label resolution.
-    pub usage_generation: u64,
     pub error: Option<String>,
     pub warning: Option<String>,
     pub indexing: bool,
@@ -624,8 +635,6 @@ impl Launcher {
                 ..FileSearchState::default()
             },
             scope,
-            exclude_draft: String::new(),
-            dot_name_draft: String::new(),
             theme,
             settings,
             query: String::new(),
@@ -633,17 +642,9 @@ impl Launcher {
             visible,
             focused: false,
             window_id: None,
-            settings_window: None,
-            settings_opening: false,
+            settings_ui: SettingsUiState::default(),
             hwnd: None,
             hotkey,
-            hotkey_pending: None,
-            recording: None,
-            settings_notice: None,
-            settings_category: SettingsCategory::default(),
-            usage_rows: Vec::new(),
-            confirm_reset_usage: false,
-            usage_generation: 0,
             error: None,
             warning: None,
             indexing,
@@ -709,8 +710,8 @@ impl Launcher {
             Message::Ui(message) => self.update_ui(message),
             Message::Settings(message) => self.update_settings(message),
             Message::SettingsOpened(id) => {
-                self.settings_window = Some(id);
-                self.settings_opening = false;
+                self.settings_ui.window = Some(id);
+                self.settings_ui.opening = false;
                 Task::none()
             }
             Message::EnsureFocus => self.ensure_focus(),
@@ -720,17 +721,17 @@ impl Launcher {
                 chord,
                 status,
             } => {
-                self.hotkey_pending = None;
+                self.settings_ui.hotkey_pending = None;
 
                 if status.available() {
                     self.settings.set_binding(action, chord);
                     if action == BindingAction::ToggleLauncher {
                         self.hotkey = status;
                     }
-                    self.settings_notice = None;
+                    self.settings_ui.notice = None;
                     self.persist_settings();
                 } else {
-                    self.settings_notice = Some(format!(
+                    self.settings_ui.notice = Some(format!(
                         "{} is already in use; press another combination.",
                         chord.label()
                     ));
@@ -751,7 +752,7 @@ impl Launcher {
                 Task::none()
             }
             Message::UsageResolved { generation, labels } => {
-                if generation == self.usage_generation {
+                if generation == self.settings_ui.usage_generation {
                     self.apply_usage_rows(&labels);
                 }
 

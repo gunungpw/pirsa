@@ -36,7 +36,7 @@ fn categories_switch_the_detail_pane(cx: &mut TestAppContext) {
 
         window.click("category-Keybindings", cx);
         assert_eq!(
-            view.read(cx).launcher.settings_category,
+            view.read(cx).launcher.settings_ui.category,
             SettingsCategory::Keybindings
         );
         assert!(window.try_find("binding-Settings").is_some());
@@ -96,7 +96,7 @@ fn duplicate_binding_shows_a_notice(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     cx.update_window(handle.into(), |_, window, cx| {
-        let notice = view.read(cx).launcher.settings_notice.clone();
+        let notice = view.read(cx).launcher.settings_ui.notice.clone();
         assert!(notice.is_some_and(|text| text.contains("already assigned")));
         assert!(window.try_find("settings-notice").is_some());
     })
@@ -120,7 +120,7 @@ fn global_binding_cannot_be_cleared(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     cx.update_window(handle.into(), |_, _window, cx| {
-        let notice = view.read(cx).launcher.settings_notice.clone();
+        let notice = view.read(cx).launcher.settings_ui.notice.clone();
         assert!(notice.is_some_and(|text| text.contains("cannot be cleared")));
     })
     .unwrap();
@@ -284,10 +284,10 @@ fn maintenance_reset_flow_updates_state(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.click("category-Maintenance", cx);
         window.click("reset-usage", cx);
-        assert!(view.read(cx).launcher.confirm_reset_usage);
+        assert!(view.read(cx).launcher.settings_ui.confirm_reset);
 
         window.click("reset-cancel", cx);
-        assert!(!view.read(cx).launcher.confirm_reset_usage);
+        assert!(!view.read(cx).launcher.settings_ui.confirm_reset);
     })
     .unwrap();
 }
@@ -359,10 +359,10 @@ fn close_action_clears_recording(cx: &mut TestAppContext) {
                 window,
                 cx,
             );
-            assert!(view.launcher.recording.is_some());
+            assert!(view.launcher.settings_ui.recording.is_some());
 
             view.apply_action(SettingsAction::Close, window, cx);
-            assert!(view.launcher.recording.is_none());
+            assert!(view.launcher.settings_ui.recording.is_none());
         });
     })
     .unwrap();
@@ -449,7 +449,7 @@ fn settings_actions_forward_to_the_attached_launcher(cx: &mut TestAppContext) {
         // the settings-local fallback launcher was never updated.
         assert!(window.try_find("binding-Settings").is_some());
         assert_eq!(
-            view.read(cx).launcher.settings_category,
+            view.read(cx).launcher.settings_ui.category,
             SettingsCategory::Appearance
         );
     })
@@ -457,7 +457,7 @@ fn settings_actions_forward_to_the_attached_launcher(cx: &mut TestAppContext) {
 
     cx.update(|cx| {
         assert_eq!(
-            main_view.read(cx).launcher.settings_category,
+            main_view.read(cx).launcher.settings_ui.category,
             SettingsCategory::Keybindings
         );
     });

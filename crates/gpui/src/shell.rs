@@ -285,7 +285,7 @@ impl Shell {
             }
             Err(error) => {
                 self.launcher_view.update(cx, |view, cx| {
-                    view.launcher.settings_notice =
+                    view.launcher.settings_ui.notice =
                         Some(format!("Could not open Settings: {error}"));
                     cx.notify();
                 });

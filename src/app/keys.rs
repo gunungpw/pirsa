@@ -77,22 +77,22 @@ impl Launcher {
         action: BindingAction,
         chord: KeyChord,
     ) -> Task {
-        self.recording = None;
+        self.settings_ui.recording = None;
 
         if self.settings.binding(action) == Some(&chord)
             || self.settings.binding_conflicts(action, &chord)
         {
-            self.settings_notice = Some("That combination is already assigned.".to_owned());
+            self.settings_ui.notice = Some("That combination is already assigned.".to_owned());
             return Task::none();
         }
 
-        self.settings_notice = None;
+        self.settings_ui.notice = None;
 
         if action.is_global() {
             // Keep the old binding until Windows confirms the new one. If
             // registration fails, the platform restores the previous chord
             // and the stored setting must stay in sync with it.
-            self.hotkey_pending = Some(chord.clone());
+            self.settings_ui.hotkey_pending = Some(chord.clone());
             Task::perform(
                 pirsa_activation::set_hotkey(action, chord.clone()),
                 move |status| Message::HotkeyChangeFinished {
@@ -123,17 +123,17 @@ impl Launcher {
             };
         }
 
-        if let Some(action) = self.recording {
+        if let Some(action) = self.settings_ui.recording {
             if modifiers.is_plain() && matches!(&key, AppKey::Named(name) if name == "Escape") {
-                self.recording = None;
+                self.settings_ui.recording = None;
                 return Task::none();
             }
 
             if modifiers.is_plain() && matches!(&key, AppKey::Named(name) if name == "Backspace") {
                 // A cleared global binding would stay registered in Windows.
                 if action.is_global() {
-                    self.recording = None;
-                    self.settings_notice = Some(
+                    self.settings_ui.recording = None;
+                    self.settings_ui.notice = Some(
                         "Global bindings cannot be cleared; record another combination.".to_owned(),
                     );
                     return Task::none();

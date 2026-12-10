@@ -44,14 +44,14 @@ impl SettingsSnapshot {
         Self {
             settings: launcher.settings.clone(),
             scope: launcher.scope.clone(),
-            settings_category: launcher.settings_category,
-            settings_notice: launcher.settings_notice.clone(),
-            recording: launcher.recording,
+            settings_category: launcher.settings_ui.category,
+            settings_notice: launcher.settings_ui.notice.clone(),
+            recording: launcher.settings_ui.recording,
             index_status: launcher.file_search.status,
-            usage_rows: launcher.usage_rows.clone(),
-            confirm_reset_usage: launcher.confirm_reset_usage,
-            exclude_draft: launcher.exclude_draft.clone(),
-            dot_name_draft: launcher.dot_name_draft.clone(),
+            usage_rows: launcher.settings_ui.usage_rows.clone(),
+            confirm_reset_usage: launcher.settings_ui.confirm_reset,
+            exclude_draft: launcher.settings_ui.exclude_draft.clone(),
+            dot_name_draft: launcher.settings_ui.dot_name_draft.clone(),
         }
     }
 }
@@ -131,8 +131,8 @@ impl SettingsView {
             .searchable(true)
         });
 
-        let exclude = launcher.exclude_draft.clone();
-        let dot = launcher.dot_name_draft.clone();
+        let exclude = launcher.settings_ui.exclude_draft.clone();
+        let dot = launcher.settings_ui.dot_name_draft.clone();
 
         let exclude_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -328,14 +328,14 @@ impl SettingsView {
         let settings = self.launcher.settings.clone();
         let theme = self.launcher.theme;
         let scope = self.launcher.scope.clone();
-        let recording = self.launcher.recording;
-        let notice = self.launcher.settings_notice.clone();
+        let recording = self.launcher.settings_ui.recording;
+        let notice = self.launcher.settings_ui.notice.clone();
         view.update(cx, |view, cx| {
             view.launcher.settings = settings;
             view.launcher.theme = theme;
             view.launcher.scope = scope;
-            view.launcher.recording = recording;
-            view.launcher.settings_notice = notice;
+            view.launcher.settings_ui.recording = recording;
+            view.launcher.settings_ui.notice = notice;
             cx.notify();
         });
     }

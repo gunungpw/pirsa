@@ -331,7 +331,7 @@ fn footer_settings_icon_requests_settings(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.click("footer-settings", cx);
-        assert!(view.read(cx).launcher.settings_opening);
+        assert!(view.read(cx).launcher.settings_ui.opening);
     })
     .unwrap();
 }

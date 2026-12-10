@@ -122,8 +122,8 @@ fn rejected_hotkey_keeps_the_previous_choice() {
             .map(KeyChord::label),
         Some("Alt+Space".to_owned())
     );
-    assert!(launcher.settings_notice.is_some());
-    assert_eq!(launcher.hotkey_pending, None);
+    assert!(launcher.settings_ui.notice.is_some());
+    assert_eq!(launcher.settings_ui.hotkey_pending, None);
 }
 
 #[test]
@@ -142,7 +142,7 @@ fn accepted_hotkey_updates_the_choice() {
             .map(KeyChord::label),
         Some("Ctrl+Space".to_owned())
     );
-    assert!(launcher.settings_notice.is_none());
+    assert!(launcher.settings_ui.notice.is_none());
 }
 
 #[test]
@@ -291,7 +291,7 @@ fn calculator_binding_controls_the_shortcut() {
 #[test]
 fn recording_a_binding_updates_settings() {
     let mut launcher = launcher_with_results(0);
-    launcher.recording = Some(BindingAction::Calculator);
+    launcher.settings_ui.recording = Some(BindingAction::Calculator);
 
     let _ = launcher.handle_key(
         AppKey::Character("k".to_owned()),
@@ -311,7 +311,7 @@ fn recording_a_binding_updates_settings() {
             .map(KeyChord::label),
         Some("Alt+K".to_owned())
     );
-    assert!(launcher.recording.is_none());
+    assert!(launcher.settings_ui.recording.is_none());
 }
 
 #[test]
@@ -536,7 +536,7 @@ fn dot_file_settings_toggle_and_list() {
     let _ = launcher.update(Message::Settings(SettingsAction::DotFilesToggled(false)));
     assert!(!launcher.scope.skip_dotfiles);
 
-    launcher.dot_name_draft = ".scratch".to_owned();
+    launcher.settings_ui.dot_name_draft = ".scratch".to_owned();
     let _ = launcher.update(Message::Settings(SettingsAction::DotNameAdded));
     assert!(launcher.scope.dot_names.contains(&".scratch".to_owned()));
 
@@ -597,7 +597,8 @@ fn a_scope_change_asks_for_a_restart_until_reverted() {
     assert!(launcher.scope_dirty());
     assert!(
         launcher
-            .settings_notice
+            .settings_ui
+            .notice
             .as_deref()
             .is_some_and(|notice| notice.contains("Restart")),
         "the settings window must say the running index still uses the old scope"
@@ -609,7 +610,7 @@ fn a_scope_change_asks_for_a_restart_until_reverted() {
     let _ = launcher.update(Message::Settings(SettingsAction::ScopeCommitted));
 
     assert!(!launcher.scope_dirty());
-    assert!(launcher.settings_notice.is_none());
+    assert!(launcher.settings_ui.notice.is_none());
 }
 
 #[test]
@@ -622,7 +623,7 @@ fn exclusion_rules_are_added_and_removed() {
     let _ = launcher.update(Message::Settings(SettingsAction::ExcludeAdded));
 
     assert!(launcher.scope.exclude.contains(&"scratch".to_owned()));
-    assert_eq!(launcher.exclude_draft, "");
+    assert_eq!(launcher.settings_ui.exclude_draft, "");
 
     let _ = launcher.update(Message::Settings(SettingsAction::ExcludeRemoved(
         "scratch".to_owned(),
@@ -669,12 +670,14 @@ fn maintenance_usage_rows_resolve_apps_and_files_then_reset() {
 
     assert!(
         launcher
+            .settings_ui
             .usage_rows
             .iter()
             .any(|row| { row.label == "Notepad" && row.launches == 5 })
     );
     assert!(
         launcher
+            .settings_ui
             .usage_rows
             .iter()
             .any(|row| { row.label == "C:\\Work\\Notes.txt" && row.launches == 3 })
@@ -682,7 +685,7 @@ fn maintenance_usage_rows_resolve_apps_and_files_then_reset() {
 
     let _ = launcher.reset_usage();
 
-    assert!(launcher.usage_rows.is_empty());
+    assert!(launcher.settings_ui.usage_rows.is_empty());
     assert!(
         launcher
             .usage
@@ -705,7 +708,7 @@ fn opening_settings_keeps_launcher_visible() {
         "settings must open over the launcher, not instead of it"
     );
     assert!(
-        launcher.settings_opening,
+        launcher.settings_ui.opening,
         "the pending open must be tracked before the window id arrives"
     );
 }
@@ -716,7 +719,7 @@ fn settings_window_unfocus_does_not_hide_launcher() {
     launcher.focused = true;
     let launcher_window = WindowId::next();
     launcher.window_id = Some(launcher_window);
-    launcher.settings_window = Some(WindowId::next());
+    launcher.settings_ui.window = Some(WindowId::next());
 
     let _ = launcher.handle_event(launcher_window, AppEvent::Window(WindowEvent::Unfocused));
 
@@ -728,7 +731,7 @@ fn settings_window_unfocus_does_not_hide_launcher() {
 fn pending_settings_window_unfocus_does_not_hide_launcher() {
     let mut launcher = launcher_with_results(0);
     launcher.focused = true;
-    launcher.settings_opening = true;
+    launcher.settings_ui.opening = true;
 
     let _ = launcher.handle_event(WindowId::next(), AppEvent::Window(WindowEvent::Unfocused));
 
@@ -797,8 +800,8 @@ fn calculator_binding_change_keeps_the_launcher_hotkey_status() {
 fn recording_a_binding_in_settings_captures_the_combination() {
     let mut launcher = launcher_with_results(0);
     let settings_id = WindowId::next();
-    launcher.settings_window = Some(settings_id);
-    launcher.recording = Some(BindingAction::Calculator);
+    launcher.settings_ui.window = Some(settings_id);
+    launcher.settings_ui.recording = Some(BindingAction::Calculator);
 
     let _ = launcher.handle_event(
         settings_id,
@@ -820,15 +823,15 @@ fn recording_a_binding_in_settings_captures_the_combination() {
             .map(KeyChord::label),
         Some("Alt+K".to_owned())
     );
-    assert!(launcher.recording.is_none());
+    assert!(launcher.settings_ui.recording.is_none());
 }
 
 #[test]
 fn modifier_press_does_not_finish_recording() {
     let mut launcher = launcher_with_results(0);
     let settings_id = WindowId::next();
-    launcher.settings_window = Some(settings_id);
-    launcher.recording = Some(BindingAction::Calculator);
+    launcher.settings_ui.window = Some(settings_id);
+    launcher.settings_ui.recording = Some(BindingAction::Calculator);
 
     let _ = launcher.handle_event(
         settings_id,
@@ -838,7 +841,7 @@ fn modifier_press_does_not_finish_recording() {
         ),
     );
 
-    assert!(launcher.recording.is_some());
+    assert!(launcher.settings_ui.recording.is_some());
     assert_eq!(
         launcher
             .settings
@@ -872,7 +875,7 @@ fn modifier_press_does_not_finish_recording() {
 #[test]
 fn backspace_does_not_clear_a_global_binding() {
     let mut launcher = launcher_with_results(0);
-    launcher.recording = Some(BindingAction::Calculator);
+    launcher.settings_ui.recording = Some(BindingAction::Calculator);
 
     let _ = launcher.handle_key(
         AppKey::Named("Backspace".to_owned()),
@@ -886,24 +889,24 @@ fn backspace_does_not_clear_a_global_binding() {
             .binding(BindingAction::Calculator)
             .is_some()
     );
-    assert!(launcher.settings_notice.is_some());
-    assert!(launcher.recording.is_none());
+    assert!(launcher.settings_ui.notice.is_some());
+    assert!(launcher.settings_ui.recording.is_none());
 }
 
 #[test]
 fn escape_while_recording_cancels_without_closing_settings() {
     let mut launcher = launcher_with_results(0);
     let settings_id = WindowId::next();
-    launcher.settings_window = Some(settings_id);
-    launcher.recording = Some(BindingAction::Calculator);
+    launcher.settings_ui.window = Some(settings_id);
+    launcher.settings_ui.recording = Some(BindingAction::Calculator);
 
     let _ = launcher.handle_event(
         settings_id,
         key_pressed(AppKey::Named("Escape".to_owned()), Modifiers::default()),
     );
 
-    assert!(launcher.recording.is_none());
-    assert_eq!(launcher.settings_window, Some(settings_id));
+    assert!(launcher.settings_ui.recording.is_none());
+    assert_eq!(launcher.settings_ui.window, Some(settings_id));
 }
 
 #[test]
@@ -925,7 +928,7 @@ fn rejected_global_binding_keeps_the_previous_choice() {
             .map(KeyChord::label),
         Some("Alt+Space".to_owned())
     );
-    assert!(launcher.settings_notice.is_some());
+    assert!(launcher.settings_ui.notice.is_some());
 }
 
 #[test]

@@ -84,7 +84,7 @@ impl Launcher {
     pub(super) fn ensure_focus(&mut self) -> Task {
         // A delayed focus check from `show()` must not steal focus back from
         // a settings window opened right after the launcher.
-        if !self.visible || self.settings_window.is_some() || self.settings_opening {
+        if !self.visible || self.settings_ui.window.is_some() || self.settings_ui.opening {
             return Task::none();
         }
 
@@ -111,12 +111,12 @@ impl Launcher {
     }
 
     pub(super) fn handle_event(&mut self, window_id: WindowId, event: AppEvent) -> Task {
-        if self.settings_window == Some(window_id) {
+        if self.settings_ui.window == Some(window_id) {
             return match event {
                 AppEvent::Window(WindowEvent::Closed) => {
-                    self.settings_window = None;
-                    self.settings_opening = false;
-                    self.recording = None;
+                    self.settings_ui.window = None;
+                    self.settings_ui.opening = false;
+                    self.settings_ui.recording = None;
                     util::log("settings window closed");
                     Task::none()
                 }
@@ -127,7 +127,9 @@ impl Launcher {
                     key,
                     modifiers,
                     repeat,
-                } if self.recording.is_some() => self.handle_key(key, modifiers, repeat),
+                } if self.settings_ui.recording.is_some() => {
+                    self.handle_key(key, modifiers, repeat)
+                }
                 AppEvent::Keyboard {
                     key: AppKey::Named(name),
                     ..
@@ -157,8 +159,8 @@ impl Launcher {
                 // clicking away with no settings open still hides it.
                 if self.visible
                     && self.focused
-                    && self.settings_window.is_none()
-                    && !self.settings_opening
+                    && self.settings_ui.window.is_none()
+                    && !self.settings_ui.opening
                 {
                     self.hide()
                 } else {

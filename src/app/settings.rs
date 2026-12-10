@@ -8,7 +8,7 @@ impl Launcher {
         self.cancel_file_search();
 
         if self.scope_dirty() {
-            self.settings_notice = Some(SCOPE_RESTART_NOTICE.to_owned());
+            self.settings_ui.notice = Some(SCOPE_RESTART_NOTICE.to_owned());
             return Task::none();
         }
 
@@ -26,8 +26,8 @@ impl Launcher {
 
     /// Refreshes the Settings → Maintenance usage list.
     pub(super) fn refresh_usage(&mut self) -> Task {
-        self.usage_generation = self.usage_generation.wrapping_add(1);
-        let generation = self.usage_generation;
+        self.settings_ui.usage_generation = self.settings_ui.usage_generation.wrapping_add(1);
+        let generation = self.settings_ui.usage_generation;
         self.apply_usage_rows(&HashMap::new());
 
         let Some(index) = self.file_search.index.clone() else {
@@ -53,8 +53,8 @@ impl Launcher {
             util::write_recover(&self.usage).clear();
         }
 
-        self.confirm_reset_usage = false;
-        self.usage_generation = self.usage_generation.wrapping_add(1);
+        self.settings_ui.confirm_reset = false;
+        self.settings_ui.usage_generation = self.settings_ui.usage_generation.wrapping_add(1);
         self.apply_usage_rows(&HashMap::new());
         Task::none()
     }
@@ -85,7 +85,7 @@ impl Launcher {
         }
         rows.sort_by(&order);
 
-        self.usage_rows = rows
+        self.settings_ui.usage_rows = rows
             .into_iter()
             .map(|(_, item_id, launches)| UsageRow {
                 label: usage_label(item_id, labels, &self.apps),
@@ -125,7 +125,7 @@ impl Launcher {
         self.frecency = FrecencyConfig::from_scope(&self.scope);
         self.cancel_file_search();
         self.recompute();
-        self.settings_notice = self.scope_dirty().then(|| SCOPE_RESTART_NOTICE.to_owned());
+        self.settings_ui.notice = self.scope_dirty().then(|| SCOPE_RESTART_NOTICE.to_owned());
         self.file_search.status = self
             .file_search
             .index
@@ -144,7 +144,7 @@ impl Launcher {
             None => self.settings.save(),
         };
         if let Err(error) = result {
-            self.settings_notice = Some(format!("Could not save settings: {error}"));
+            self.settings_ui.notice = Some(format!("Could not save settings: {error}"));
         }
     }
 
@@ -155,7 +155,7 @@ impl Launcher {
             None => self.scope.save(),
         };
         if let Err(error) = result {
-            self.settings_notice = Some(format!("Could not save settings: {error}"));
+            self.settings_ui.notice = Some(format!("Could not save settings: {error}"));
         }
     }
 
@@ -188,25 +188,25 @@ impl Launcher {
                 Task::none()
             }
             SettingsAction::BindingRecordRequested(action) => {
-                self.recording = Some(action);
-                self.settings_notice = None;
+                self.settings_ui.recording = Some(action);
+                self.settings_ui.notice = None;
                 Task::none()
             }
             SettingsAction::BindingRecorded(chord) => {
-                let Some(action) = self.recording else {
+                let Some(action) = self.settings_ui.recording else {
                     return Task::none();
                 };
                 self.apply_recorded_binding(action, chord)
             }
             SettingsAction::BindingRecordCancelled => {
-                self.recording = None;
+                self.settings_ui.recording = None;
                 Task::none()
             }
             SettingsAction::BindingCleared(action) => {
-                self.recording = None;
+                self.settings_ui.recording = None;
 
                 if action.is_global() {
-                    self.settings_notice = Some(
+                    self.settings_ui.notice = Some(
                         "Global bindings cannot be cleared; record another combination.".to_owned(),
                     );
                     return Task::none();
@@ -214,7 +214,7 @@ impl Launcher {
 
                 self.settings.clear_binding(action);
                 self.persist_settings();
-                self.settings_notice = None;
+                self.settings_ui.notice = None;
                 Task::none()
             }
             SettingsAction::Close => self.close_settings(),
@@ -223,12 +223,12 @@ impl Launcher {
                 self.scope_changed()
             }
             SettingsAction::DotNameAdded => {
-                if self.scope.add_dot_name(&self.dot_name_draft) {
-                    self.dot_name_draft.clear();
+                if self.scope.add_dot_name(&self.settings_ui.dot_name_draft) {
+                    self.settings_ui.dot_name_draft.clear();
                     return self.scope_changed();
                 }
 
-                self.dot_name_draft.clear();
+                self.settings_ui.dot_name_draft.clear();
                 Task::none()
             }
             SettingsAction::DotNameRemoved(name) => {
@@ -236,7 +236,7 @@ impl Launcher {
                 self.scope_changed()
             }
             SettingsAction::DotNameDraftChanged(draft) => {
-                self.dot_name_draft = draft;
+                self.settings_ui.dot_name_draft = draft;
                 Task::none()
             }
             SettingsAction::AddFolderRequested => {
@@ -247,16 +247,16 @@ impl Launcher {
                 self.scope_changed()
             }
             SettingsAction::ExcludeDraftChanged(draft) => {
-                self.exclude_draft = draft;
+                self.settings_ui.exclude_draft = draft;
                 Task::none()
             }
             SettingsAction::ExcludeAdded => {
-                if self.scope.add_exclude(&self.exclude_draft) {
-                    self.exclude_draft.clear();
+                if self.scope.add_exclude(&self.settings_ui.exclude_draft) {
+                    self.settings_ui.exclude_draft.clear();
                     return self.scope_changed();
                 }
 
-                self.exclude_draft.clear();
+                self.settings_ui.exclude_draft.clear();
                 Task::none()
             }
             SettingsAction::ExcludeRemoved(rule) => {
@@ -273,27 +273,28 @@ impl Launcher {
             SettingsAction::ScopeCommitted => self.scope_changed(),
 
             SettingsAction::ResetUsageRequested => {
-                self.confirm_reset_usage = true;
+                self.settings_ui.confirm_reset = true;
                 Task::none()
             }
             SettingsAction::ResetUsageConfirmed => self.reset_usage(),
             SettingsAction::ResetUsageCancelled => {
-                self.confirm_reset_usage = false;
+                self.settings_ui.confirm_reset = false;
                 Task::none()
             }
             SettingsAction::RefreshUsage => self.refresh_usage(),
             SettingsAction::RebuildIndex => self.rebuild_index(),
             SettingsAction::CategorySelected(category) => {
-                self.settings_category = category;
+                self.settings_ui.category = category;
                 Task::none()
             }
         }
     }
 
     pub(super) fn close_settings(&mut self) -> Task {
-        self.recording = None;
-        self.settings_opening = false;
-        self.settings_window
+        self.settings_ui.recording = None;
+        self.settings_ui.opening = false;
+        self.settings_ui
+            .window
             .take()
             .map_or_else(Task::none, |id| Task::from(Effect::CloseWindow(id)))
     }
@@ -306,18 +307,18 @@ impl Launcher {
             util::log("configured fonts are not installed; using available fonts");
         }
 
-        self.confirm_reset_usage = false;
+        self.settings_ui.confirm_reset = false;
 
-        let task = if let Some(id) = self.settings_window {
+        let task = if let Some(id) = self.settings_ui.window {
             Task::from(Effect::FocusWindow(id))
         } else {
             // The launcher stays visible, so remember the pending open before
             // the new window takes focus and emits an Unfocused event.
-            self.settings_opening = true;
+            self.settings_ui.opening = true;
             // The adapter records the native id when the open lands, so a
             // failed open never leaves a dead id behind.
             let id = WindowId::next();
-            self.settings_notice = self.scope_dirty().then(|| SCOPE_RESTART_NOTICE.to_owned());
+            self.settings_ui.notice = self.scope_dirty().then(|| SCOPE_RESTART_NOTICE.to_owned());
             util::log("opening settings window");
             Task::from(Effect::OpenSettingsWindow { id })
         };
