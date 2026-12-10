@@ -6,15 +6,15 @@ impl Launcher {
     /// Creates the Fend engine on first use, so leaving calculator mode
     /// untouched keeps launcher startup cheap.
     pub(super) fn ensure_calculator(&mut self) -> bool {
-        if self.calculator.is_none() {
-            self.calculator = Some(Calculator::new());
+        if self.calculator.engine.is_none() {
+            self.calculator.engine = Some(Calculator::new());
         }
         true
     }
 
     pub(super) fn evaluate_calculator(&mut self) -> Task {
-        self.calc = None;
-        self.calc_error = None;
+        self.calculator.result = None;
+        self.calculator.error = None;
         self.selected = 0;
 
         if self.query.trim().is_empty() {
@@ -25,11 +25,11 @@ impl Launcher {
             return Task::none();
         }
 
-        if let Some(calculator) = self.calculator.as_mut() {
+        if let Some(calculator) = self.calculator.engine.as_mut() {
             match calculator.evaluate(&self.query) {
                 CalcOutcome::Empty => {}
-                CalcOutcome::Result(result) => self.calc = Some(result),
-                CalcOutcome::Error(error) => self.calc_error = Some(error),
+                CalcOutcome::Result(result) => self.calculator.result = Some(result),
+                CalcOutcome::Error(error) => self.calculator.error = Some(error),
             }
         }
 
@@ -37,7 +37,7 @@ impl Launcher {
     }
 
     pub(super) fn copy_calc(&mut self) -> Task {
-        let Some(calc) = &self.calc else {
+        let Some(calc) = &self.calculator.result else {
             return Task::none();
         };
 
@@ -50,7 +50,7 @@ impl Launcher {
 
     /// Copies a result selected from the calculator history.
     pub(super) fn copy_calc_history(&mut self, index: usize) -> Task {
-        let Some(calc) = self.calculator_history.get(index) else {
+        let Some(calc) = self.calculator.history.get(index) else {
             return Task::none();
         };
 
@@ -64,27 +64,28 @@ impl Launcher {
     /// is copied or when calculator mode closes, so typing partial expressions
     /// never fills the list with noise.
     pub(super) fn remember_calc(&mut self) {
-        let Some(calc) = self.calc.as_ref() else {
+        let Some(calc) = self.calculator.result.as_ref() else {
             return;
         };
 
         if self
-            .calculator_history
+            .calculator
+            .history
             .first()
             .is_some_and(|last| last.expression == calc.expression && last.primary == calc.primary)
         {
             return;
         }
 
-        self.calculator_history.insert(0, calc.clone());
-        self.calculator_history.truncate(CALC_HISTORY_LIMIT);
+        self.calculator.history.insert(0, calc.clone());
+        self.calculator.history.truncate(CALC_HISTORY_LIMIT);
     }
 
     pub(super) fn enter_calculator(&mut self) {
         self.mode = Mode::Calculator;
         self.query.clear();
-        self.calc = None;
-        self.calc_error = None;
+        self.calculator.result = None;
+        self.calculator.error = None;
         self.cancel_file_search();
         self.rows.clear();
         self.selected = 0;
@@ -95,8 +96,8 @@ impl Launcher {
         self.remember_calc();
         self.mode = Mode::Search;
         self.query.clear();
-        self.calc = None;
-        self.calc_error = None;
+        self.calculator.result = None;
+        self.calculator.error = None;
         self.cancel_file_search();
         self.recompute();
         self.selected = 0;

@@ -11,8 +11,8 @@ impl Launcher {
             return self.evaluate_calculator();
         }
 
-        self.calc = None;
-        self.calc_error = None;
+        self.calculator.result = None;
+        self.calculator.error = None;
 
         if self.mode == Mode::Clipboard {
             self.selected = 0;
@@ -43,14 +43,14 @@ impl Launcher {
         self.error = None;
 
         if self.mode == Mode::Calculator {
-            self.calc = None;
-            self.calc_error = None;
+            self.calculator.result = None;
+            self.calculator.error = None;
             self.selected = 0;
             return Task::none();
         }
 
-        self.calc = None;
-        self.calc_error = None;
+        self.calculator.result = None;
+        self.calculator.error = None;
 
         if self.mode == Mode::Clipboard {
             self.selected = 0;
@@ -207,8 +207,8 @@ impl Launcher {
         self.mode = Mode::Search;
         self.file_filter = FileFilter::All;
         self.query.clear();
-        self.calc = None;
-        self.calc_error = None;
+        self.calculator.result = None;
+        self.calculator.error = None;
         self.cancel_file_search();
         self.error = None;
         self.recompute();

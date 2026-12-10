@@ -352,6 +352,21 @@ impl From<Effect> for Task {
     }
 }
 
+/// Calculator-mode state: the Fend engine, the live result and error for
+/// the current expression, and completed calculations (newest first).
+#[derive(Default)]
+#[allow(missing_debug_implementations)]
+pub struct CalculatorState {
+    /// Fend calculator, created lazily on the first calculator entry.
+    pub engine: Option<Calculator>,
+    /// Optional calculator result in calculator mode.
+    pub result: Option<CalcResult>,
+    /// Error from the calculator engine.
+    pub error: Option<String>,
+    /// Completed calculations, newest first, shown under the live result.
+    pub history: Vec<CalcResult>,
+}
+
 /// The application's complete state.
 #[allow(missing_debug_implementations)]
 pub struct Launcher {
@@ -360,14 +375,8 @@ pub struct Launcher {
     pub rows: Vec<ResultRow>,
     /// Which mode the launcher is showing.
     pub mode: Mode,
-    /// Optional calculator result in calculator mode.
-    pub calc: Option<CalcResult>,
-    /// Error from the calculator engine.
-    pub calc_error: Option<String>,
-    /// Fend calculator, created lazily on the first calculator entry.
-    pub calculator: Option<Calculator>,
-    /// Completed calculations, newest first, shown under the live result.
-    pub calculator_history: Vec<CalcResult>,
+    /// Calculator-mode state (engine, live result/error, history).
+    pub calculator: CalculatorState,
     /// Captured clipboard texts, newest first, indexed by
     /// [`ResultRow::Clipboard`]. Persisted beside the index data.
     pub clipboard_entries: Vec<ClipboardEntry>,
@@ -569,10 +578,7 @@ impl Launcher {
             apps: Vec::new(),
             rows: Vec::new(),
             mode: Mode::Search,
-            calc: None,
-            calc_error: None,
-            calculator: None,
-            calculator_history: Vec::new(),
+            calculator: CalculatorState::default(),
             clipboard_entries,
             clipboard_own_write: None,
             usage,

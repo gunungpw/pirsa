@@ -111,7 +111,7 @@ fn activating_a_calculator_result_copies_and_hides(cx: &mut TestAppContext) {
     let mut launcher = launcher_with_apps();
     launcher.mode = LauncherMode::Calculator;
     launcher.query = "2 + 2".to_owned();
-    launcher.calc = Some(calc_result());
+    launcher.calculator.result = Some(calc_result());
 
     let (handle, view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
@@ -155,8 +155,8 @@ fn calculator_renders_result_and_history(cx: &mut TestAppContext) {
     let mut launcher = launcher_with_apps();
     launcher.mode = LauncherMode::Calculator;
     launcher.query = "2 + 2".to_owned();
-    launcher.calc = Some(calc_result());
-    launcher.calculator_history = vec![calc_result()];
+    launcher.calculator.result = Some(calc_result());
+    launcher.calculator.history = vec![calc_result()];
 
     let (handle, _view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
@@ -198,7 +198,7 @@ fn typing_an_invalid_formula_shows_no_error(cx: &mut TestAppContext) {
     let mut launcher = launcher_with_apps();
     launcher.mode = LauncherMode::Calculator;
     launcher.query = "2 /".to_owned();
-    launcher.calc_error = Some("division by zero".to_owned());
+    launcher.calculator.error = Some("division by zero".to_owned());
 
     let (handle, _view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
@@ -245,7 +245,7 @@ fn clicking_the_result_card_copies_and_hides(cx: &mut TestAppContext) {
 
     let mut launcher = launcher_with_apps();
     launcher.mode = LauncherMode::Calculator;
-    launcher.calc = Some(calc_result());
+    launcher.calculator.result = Some(calc_result());
 
     let (handle, view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
@@ -265,8 +265,8 @@ fn clicking_history_copies_and_hides(cx: &mut TestAppContext) {
 
     let mut launcher = launcher_with_apps();
     launcher.mode = LauncherMode::Calculator;
-    launcher.calc = Some(calc_result());
-    launcher.calculator_history = vec![calc_result()];
+    launcher.calculator.result = Some(calc_result());
+    launcher.calculator.history = vec![calc_result()];
 
     let (handle, view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
@@ -288,7 +288,7 @@ fn calculator_expression_renders(cx: &mut TestAppContext) {
     launcher.mode = LauncherMode::Calculator;
     let mut result = calc_result();
     result.expression = "2 inch + 3 foot".to_owned();
-    launcher.calc = Some(result);
+    launcher.calculator.result = Some(result);
 
     let (handle, _view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))

@@ -12,8 +12,8 @@ impl Launcher {
         self.remember_calc();
         self.mode = Mode::Clipboard;
         self.query.clear();
-        self.calc = None;
-        self.calc_error = None;
+        self.calculator.result = None;
+        self.calculator.error = None;
         self.cancel_file_search();
         self.selected = 0;
         self.refilter_clipboard();
@@ -22,8 +22,8 @@ impl Launcher {
     pub(super) fn leave_clipboard(&mut self) -> Task {
         self.mode = Mode::Search;
         self.query.clear();
-        self.calc = None;
-        self.calc_error = None;
+        self.calculator.result = None;
+        self.calculator.error = None;
         self.cancel_file_search();
         self.recompute();
         self.selected = 0;

@@ -41,7 +41,7 @@ impl Render for LauncherView {
         let show_empty =
             self.launcher.mode != LauncherMode::Calculator && self.launcher.rows.is_empty();
         let has_scroll = if self.launcher.mode == LauncherMode::Calculator {
-            !self.launcher.calculator_history.is_empty()
+            !self.launcher.calculator.history.is_empty()
         } else {
             !self.launcher.rows.is_empty()
         };
@@ -751,7 +751,7 @@ impl LauncherView {
     /// Fixed calculator card: expression and result with badges, edge to edge.
     fn calculator_card(&self, window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
         let palette = Self::palette(cx);
-        let card_id = if self.launcher.calc.is_some() {
+        let card_id = if self.launcher.calculator.result.is_some() {
             "calc-result"
         } else {
             "calc-placeholder"
@@ -769,7 +769,7 @@ impl LauncherView {
             .border_1()
             .border_color(palette.border);
 
-        if let Some(calc) = &self.launcher.calc {
+        if let Some(calc) = &self.launcher.calculator.result {
             card = card
                 .aria_label(calc.primary.clone())
                 .child(div().flex_1().child(value_with_tag_element(
@@ -844,10 +844,11 @@ impl LauncherView {
         let palette = Self::palette(cx);
         let mut body = div().flex().flex_col();
 
-        if !self.launcher.calculator_history.is_empty() {
+        if !self.launcher.calculator.history.is_empty() {
             for (index, entry) in self
                 .launcher
-                .calculator_history
+                .calculator
+                .history
                 .iter()
                 .take(self.launcher.result_limit())
                 .enumerate()

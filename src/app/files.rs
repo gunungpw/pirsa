@@ -117,8 +117,8 @@ impl Launcher {
         self.mode = Mode::Files;
         self.file_filter = FileFilter::All;
         self.query.clear();
-        self.calc = None;
-        self.calc_error = None;
+        self.calculator.result = None;
+        self.calculator.error = None;
         self.cancel_file_search();
         self.selected = 0;
         Task::from(Effect::FocusInput)

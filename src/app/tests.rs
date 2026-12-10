@@ -151,8 +151,8 @@ fn search_mode_does_not_evaluate_math() {
 
     let _ = launcher.change_query("2 + 2".to_owned());
 
-    assert!(launcher.calc.is_none());
-    assert!(launcher.calc_error.is_none());
+    assert!(launcher.calculator.result.is_none());
+    assert!(launcher.calculator.error.is_none());
     assert_eq!(launcher.mode, Mode::Search);
 }
 
@@ -167,7 +167,7 @@ fn the_calculator_hotkey_toggles_modes() {
     );
 
     assert_eq!(launcher.mode, Mode::Calculator);
-    assert!(launcher.calculator.is_some());
+    assert!(launcher.calculator.engine.is_some());
 
     let _ = launcher.handle_key(
         AppKey::Character("k".to_owned()),
@@ -243,20 +243,26 @@ fn clipboard_ignores_blank_oversized_and_own_writes() {
 fn calculator_mode_uses_native_fend_results() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
-    launcher.calculator = Some(Calculator::new());
+    launcher.calculator.engine = Some(Calculator::new());
 
     let _ = launcher.change_query("2 + 2".to_owned());
-    assert_eq!(launcher.calc.as_ref().unwrap().primary, "4");
+    assert_eq!(launcher.calculator.result.as_ref().unwrap().primary, "4");
 
     let _ = launcher.change_query("1 inch".to_owned());
-    assert_eq!(launcher.calc.as_ref().unwrap().primary, "1 inch");
+    assert_eq!(
+        launcher.calculator.result.as_ref().unwrap().primary,
+        "1 inch"
+    );
 
     let _ = launcher.change_query("log(100)".to_owned());
-    assert_eq!(launcher.calc.as_ref().unwrap().primary, "approx. 2");
+    assert_eq!(
+        launcher.calculator.result.as_ref().unwrap().primary,
+        "approx. 2"
+    );
 
     let _ = launcher.change_query("2 / 0".to_owned());
-    assert!(launcher.calc.is_none());
-    assert!(launcher.calc_error.is_some());
+    assert!(launcher.calculator.result.is_none());
+    assert!(launcher.calculator.error.is_some());
 }
 
 #[test]
@@ -316,21 +322,21 @@ fn hiding_resets_calculator_mode() {
     let _ = launcher.hide();
 
     assert_eq!(launcher.mode, Mode::Search);
-    assert!(launcher.calc.is_none());
+    assert!(launcher.calculator.result.is_none());
 }
 
 #[test]
 fn typing_does_not_fill_calculator_history() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
-    launcher.calculator = Some(Calculator::new());
+    launcher.calculator.engine = Some(Calculator::new());
 
     let _ = launcher.change_query("2".to_owned());
     let _ = launcher.change_query("2 +".to_owned());
     let _ = launcher.change_query("2 + 2".to_owned());
 
     assert!(
-        launcher.calculator_history.is_empty(),
+        launcher.calculator.history.is_empty(),
         "partial expressions must not appear in history"
     );
 }
@@ -339,16 +345,24 @@ fn typing_does_not_fill_calculator_history() {
 fn calculator_uses_the_typed_expression() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
-    launcher.calculator = Some(Calculator::new());
+    launcher.calculator.engine = Some(Calculator::new());
 
     let _ = launcher.change_query("2 inch + 3 ft".to_owned());
 
     assert_eq!(
-        launcher.calc.as_ref().map(|calc| calc.expression.as_str()),
+        launcher
+            .calculator
+            .result
+            .as_ref()
+            .map(|calc| calc.expression.as_str()),
         Some("2 inch + 3 ft")
     );
     assert_eq!(
-        launcher.calc.as_ref().map(|calc| calc.primary.as_str()),
+        launcher
+            .calculator
+            .result
+            .as_ref()
+            .map(|calc| calc.primary.as_str()),
         Some("38 inches")
     );
 }
@@ -357,14 +371,15 @@ fn calculator_uses_the_typed_expression() {
 fn history_stores_the_typed_expression() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
-    launcher.calculator = Some(Calculator::new());
+    launcher.calculator.engine = Some(Calculator::new());
 
     let _ = launcher.change_query("2 inch + 3 ft".to_owned());
     let _ = launcher.copy_calc();
 
     assert_eq!(
         launcher
-            .calculator_history
+            .calculator
+            .history
             .first()
             .map(|calc| calc.expression.as_str()),
         Some("2 inch + 3 ft"),
@@ -376,14 +391,15 @@ fn history_stores_the_typed_expression() {
 fn copying_a_calculation_adds_it_to_history() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
-    launcher.calculator = Some(Calculator::new());
+    launcher.calculator.engine = Some(Calculator::new());
 
     let _ = launcher.change_query("2 + 2".to_owned());
     let _ = launcher.copy_calc();
 
     assert_eq!(
         launcher
-            .calculator_history
+            .calculator
+            .history
             .first()
             .map(|calc| (calc.expression.as_str(), calc.primary.as_str())),
         Some(("2 + 2", "4"))
@@ -395,7 +411,7 @@ fn copying_a_calculation_adds_it_to_history() {
 fn closing_calculator_mode_remembers_the_last_result() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
-    launcher.calculator = Some(Calculator::new());
+    launcher.calculator.engine = Some(Calculator::new());
 
     let _ = launcher.change_query("1 inch to cm".to_owned());
     let _ = launcher.handle_key(
@@ -406,7 +422,8 @@ fn closing_calculator_mode_remembers_the_last_result() {
 
     assert_eq!(
         launcher
-            .calculator_history
+            .calculator
+            .history
             .first()
             .map(|calc| (calc.expression.as_str(), calc.primary.as_str())),
         Some(("1 inch to cm", "2.54 cm"))
@@ -417,7 +434,7 @@ fn closing_calculator_mode_remembers_the_last_result() {
 fn the_same_calculation_is_not_duplicated() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
-    launcher.calculator = Some(Calculator::new());
+    launcher.calculator.engine = Some(Calculator::new());
 
     let _ = launcher.change_query("2 + 2".to_owned());
     let _ = launcher.copy_calc();
@@ -426,7 +443,7 @@ fn the_same_calculation_is_not_duplicated() {
     let _ = launcher.change_query("2 + 2".to_owned());
     let _ = launcher.copy_calc();
 
-    assert_eq!(launcher.calculator_history.len(), 1);
+    assert_eq!(launcher.calculator.history.len(), 1);
 }
 
 #[test]
