@@ -47,7 +47,7 @@ impl SettingsSnapshot {
             settings_category: launcher.settings_category,
             settings_notice: launcher.settings_notice.clone(),
             recording: launcher.recording,
-            index_status: launcher.index_status,
+            index_status: launcher.file_search.status,
             usage_rows: launcher.usage_rows.clone(),
             confirm_reset_usage: launcher.confirm_reset_usage,
             exclude_draft: launcher.exclude_draft.clone(),

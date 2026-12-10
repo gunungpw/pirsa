@@ -255,18 +255,18 @@ impl Shell {
             (
                 launcher.settings.clone(),
                 launcher.scope.clone(),
-                launcher.file_index.clone(),
+                launcher.file_search.index.clone(),
                 launcher.usage.clone(),
-                launcher.index_status,
+                launcher.file_search.status,
                 launcher.apps.clone(),
             )
         };
         let opened = open_window(settings_options(cx), cx, |window, cx| {
             cx.new(|cx| {
                 let mut view = SettingsView::new(settings, scope, window, cx);
-                view.launcher.file_index = file_index;
+                view.launcher.file_search.index = file_index;
                 view.launcher.usage = usage;
-                view.launcher.index_status = index_status;
+                view.launcher.file_search.status = index_status;
                 view.launcher.apps = apps;
                 view
             })

@@ -311,7 +311,8 @@ pub(super) fn file_row(
             let path = match this.launcher.rows.get(position) {
                 Some(ResultRow::File(index)) => this
                     .launcher
-                    .files
+                    .file_search
+                    .entries
                     .get(*index)
                     .map(|file| file.path().to_path_buf()),
                 _ => None,
@@ -569,7 +570,7 @@ impl LauncherView {
 
         for filter in FileFilter::ALL {
             let filter = *filter;
-            let selected = self.launcher.file_filter == filter;
+            let selected = self.launcher.file_search.filter == filter;
 
             bar = bar.child(
                 div()
@@ -645,7 +646,8 @@ impl LauncherView {
                 }),
                 ResultRow::File(index) => self
                     .launcher
-                    .files
+                    .file_search
+                    .entries
                     .get(index)
                     .map(|file| file_row(file, position, selected, palette, cx)),
                 ResultRow::Clipboard(index) => self
@@ -667,7 +669,7 @@ impl LauncherView {
     fn empty_state(&self, cx: &App) -> AnyElement {
         let palette = Self::palette(cx);
         let (title, subtitle) = if self.launcher.mode == LauncherMode::Files {
-            if self.launcher.indexing && self.launcher.files.is_empty() {
+            if self.launcher.indexing && self.launcher.file_search.entries.is_empty() {
                 (
                     "Indexing files…".to_owned(),
                     "Results will appear in a moment.".to_owned(),

@@ -5,27 +5,27 @@ use super::*;
 impl Launcher {
     /// Drops file/folder rows and invalidates any in-flight index search.
     pub(super) fn cancel_file_search(&mut self) {
-        self.file_search_cancel.store(true, Ordering::Relaxed);
-        self.files.clear();
+        self.file_search.cancel.store(true, Ordering::Relaxed);
+        self.file_search.entries.clear();
         self.rows.clear();
-        self.file_generation = self.file_generation.wrapping_add(1);
+        self.file_search.generation = self.file_search.generation.wrapping_add(1);
     }
 
     pub(super) fn search_files(&mut self, term: String) -> Task {
-        let Some(index) = self.file_index.clone() else {
+        let Some(index) = self.file_search.index.clone() else {
             return Task::none();
         };
-        let generation = self.file_generation;
+        let generation = self.file_search.generation;
 
         // The token is registered with the launcher immediately, so a
         // newer keystroke cancels this search during its debounce sleep
         // instead of after it (which never coalesced anything).
         let cancel = Arc::new(AtomicBool::new(false));
-        self.file_search_cancel = Arc::clone(&cancel);
+        self.file_search.cancel = Arc::clone(&cancel);
 
         // A filtered mode throws away non-matching hits, so ask for a few
         // extra; unfiltered mode only needs the rows that can be displayed.
-        let limit = if self.file_filter == FileFilter::All {
+        let limit = if self.file_search.filter == FileFilter::All {
             self.result_limit()
         } else {
             self.result_limit() * 4
@@ -45,7 +45,7 @@ impl Launcher {
     }
 
     pub(super) fn start_index_tick(&self) -> Task {
-        if !self.index_status.is_building() {
+        if !self.file_search.status.is_building() {
             return Task::none();
         }
 
@@ -56,8 +56,12 @@ impl Launcher {
     }
 
     pub(super) fn open_file_path(&mut self, path: &std::path::Path) -> Task {
-        if let Some(file) = self.files.iter().find(|file| file.path() == path)
-            && let Some(index) = &self.file_index
+        if let Some(file) = self
+            .file_search
+            .entries
+            .iter()
+            .find(|file| file.path() == path)
+            && let Some(index) = &self.file_search.index
         {
             index.record_launch(file.usage_key().to_owned());
         }
@@ -91,7 +95,7 @@ impl Launcher {
     /// ranking. Both kinds share one list so a folder launch records usage just
     /// like a file launch.
     pub(super) fn apply_file_hits(&mut self, hits: Vec<FileEntry>) {
-        self.files = hits;
+        self.file_search.entries = hits;
         self.refilter_files();
     }
 
@@ -99,8 +103,8 @@ impl Launcher {
     pub(super) fn refilter_files(&mut self) {
         self.rows.clear();
 
-        for (index, file) in self.files.iter().enumerate() {
-            if self.file_filter.matches(file) {
+        for (index, file) in self.file_search.entries.iter().enumerate() {
+            if self.file_search.filter.matches(file) {
                 self.rows.push(ResultRow::File(index));
             }
         }
@@ -115,7 +119,7 @@ impl Launcher {
     pub(super) fn enter_files(&mut self) -> Task {
         self.remember_calc();
         self.mode = Mode::Files;
-        self.file_filter = FileFilter::All;
+        self.file_search.filter = FileFilter::All;
         self.query.clear();
         self.calculator.result = None;
         self.calculator.error = None;
@@ -126,7 +130,7 @@ impl Launcher {
 
     pub(super) fn leave_files(&mut self) -> Task {
         self.mode = Mode::Search;
-        self.file_filter = FileFilter::All;
+        self.file_search.filter = FileFilter::All;
         self.query.clear();
         self.cancel_file_search();
         self.recompute();
@@ -159,7 +163,7 @@ impl Launcher {
         let Some(ResultRow::File(index)) = self.rows.get(self.selected) else {
             return Task::none();
         };
-        let Some(file) = self.files.get(*index) else {
+        let Some(file) = self.file_search.entries.get(*index) else {
             return Task::none();
         };
 

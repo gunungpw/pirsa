@@ -428,7 +428,7 @@ fn arrow_keys_scroll_the_selected_row_into_view(cx: &mut TestAppContext) {
 fn launcher_with_files() -> Launcher {
     let mut launcher = launcher_with_apps();
     launcher.mode = LauncherMode::Files;
-    launcher.files = vec![
+    launcher.file_search.entries = vec![
         FileEntry::new(
             std::path::PathBuf::from(r"C:\work\Projects"),
             "Projects".to_owned(),
@@ -479,7 +479,7 @@ fn no_match_hint_waits_for_typing_to_settle(cx: &mut TestAppContext) {
     let mut launcher = launcher_with_apps();
     launcher.mode = LauncherMode::Files;
     launcher.rows.clear();
-    launcher.files.clear();
+    launcher.file_search.entries.clear();
 
     let (handle, view) = open_window(cx, Some(size(px(1024.), px(600.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))

@@ -122,7 +122,7 @@ impl Launcher {
                 self.activate(&key)
             }
             Some(ResultRow::File(index)) => {
-                let Some(file) = self.files.get(*index) else {
+                let Some(file) = self.file_search.entries.get(*index) else {
                     return Task::none();
                 };
 
@@ -144,7 +144,7 @@ impl Launcher {
         self.scan_generation = self.scan_generation.wrapping_add(1);
         let generation = self.scan_generation;
         self.indexing = true;
-        self.rescan_queued = false;
+        self.file_search.rescan_queued = false;
 
         Task::perform(platform::scan(), move |scan| Message::ScanComplete {
             generation,
@@ -156,7 +156,7 @@ impl Launcher {
         // The scan worker serializes scans, so a request that arrives mid-scan
         // is queued and starts as soon as the current one lands.
         if self.indexing {
-            self.rescan_queued = true;
+            self.file_search.rescan_queued = true;
             return Task::none();
         }
 
@@ -194,8 +194,8 @@ impl Launcher {
 
         util::log(format!("indexed {count} apps"));
 
-        if self.rescan_queued {
-            self.rescan_queued = false;
+        if self.file_search.rescan_queued {
+            self.file_search.rescan_queued = false;
             return self.begin_scan();
         }
 
@@ -205,7 +205,7 @@ impl Launcher {
     /// Clears the query and any error, then rebuilds the result list.
     pub(super) fn reset_search(&mut self) {
         self.mode = Mode::Search;
-        self.file_filter = FileFilter::All;
+        self.file_search.filter = FileFilter::All;
         self.query.clear();
         self.calculator.result = None;
         self.calculator.error = None;

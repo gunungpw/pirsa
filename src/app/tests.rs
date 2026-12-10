@@ -84,13 +84,13 @@ fn rescan_is_queued_while_indexing() {
     let _ = launcher.rescan();
 
     assert_eq!(launcher.scan_generation, 1);
-    assert!(launcher.rescan_queued);
+    assert!(launcher.file_search.rescan_queued);
 
     launcher.indexing = false;
     let _ = launcher.rescan();
 
     assert_eq!(launcher.scan_generation, 2);
-    assert!(!launcher.rescan_queued);
+    assert!(!launcher.file_search.rescan_queued);
 }
 
 #[test]
@@ -455,13 +455,17 @@ fn plain_queries_search_apps_only() {
         LaunchTarget::Shell("test:reports".to_owned()),
     ));
     launcher
-        .files
+        .file_search
+        .entries
         .push(file_entry("C:\\Users\\me\\reports", false));
 
     let _ = launcher.change_query("reports".to_owned());
 
     assert_eq!(launcher.rows, vec![ResultRow::App(0)]);
-    assert!(launcher.files.is_empty(), "plain queries search apps only");
+    assert!(
+        launcher.file_search.entries.is_empty(),
+        "plain queries search apps only"
+    );
 }
 
 fn file_entry(path: &str, is_dir: bool) -> FileEntry {
@@ -507,21 +511,21 @@ fn clearing_the_query_clears_file_rows() {
 
     let _ = launcher.change_query(String::new());
 
-    assert!(launcher.files.is_empty());
+    assert!(launcher.file_search.entries.is_empty());
     assert!(launcher.rows.is_empty());
 }
 
 #[test]
 fn stale_file_searches_are_ignored() {
     let mut launcher = launcher_with_results(0);
-    launcher.file_generation = 7;
+    launcher.file_search.generation = 7;
 
     let _ = launcher.update(Message::FileSearchComplete {
         generation: 6,
         files: vec![file_entry("C:\\Users\\me\\reports", false)],
     });
 
-    assert!(launcher.files.is_empty());
+    assert!(launcher.file_search.entries.is_empty());
     assert!(launcher.rows.is_empty());
 }
 
@@ -546,14 +550,15 @@ fn dot_file_settings_toggle_and_list() {
 fn a_scope_change_clears_stale_file_results() {
     let mut launcher = launcher_with_results(0);
     launcher
-        .files
+        .file_search
+        .entries
         .push(file_entry("C:\\Users\\me\\reports", false));
     launcher.rows.push(ResultRow::File(0));
 
     let _ = launcher.update(Message::Settings(SettingsAction::DepthChanged(9)));
     let _ = launcher.update(Message::Settings(SettingsAction::ScopeCommitted));
 
-    assert!(launcher.files.is_empty());
+    assert!(launcher.file_search.entries.is_empty());
     assert!(launcher.rows.is_empty(), "rows index the dropped files");
     assert_eq!(launcher.scope.depth, 9);
 }
@@ -942,7 +947,7 @@ fn toggle_files_switches_modes() {
 
     let _ = launcher.update(Message::Ui(AppAction::ToggleFiles));
     assert_eq!(launcher.mode, Mode::Files);
-    assert_eq!(launcher.file_filter, FileFilter::All);
+    assert_eq!(launcher.file_search.filter, FileFilter::All);
 
     let _ = launcher.update(Message::Ui(AppAction::ToggleFiles));
     assert_eq!(launcher.mode, Mode::Search);
@@ -956,14 +961,14 @@ fn a_colon_query_does_not_enter_file_mode() {
 
     assert_eq!(launcher.mode, Mode::Search);
     assert_eq!(launcher.query, ":project");
-    assert!(launcher.files.is_empty());
+    assert!(launcher.file_search.entries.is_empty());
 }
 
 #[test]
 fn file_filters_rebuild_rows() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Files;
-    launcher.files = vec![
+    launcher.file_search.entries = vec![
         FileEntry::new(
             PathBuf::from(r"C:\work\Projects"),
             "Projects".to_owned(),

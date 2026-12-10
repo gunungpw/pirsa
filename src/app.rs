@@ -352,6 +352,44 @@ impl From<Effect> for Task {
     }
 }
 
+/// File-search state: indexed entries and filter, the durable index
+/// handle and status, and the search generation/cancellation tokens.
+#[derive(Debug)]
+pub struct FileSearchState {
+    /// File and folder entries from the index, indexed by [`ResultRow::File`].
+    pub entries: Vec<FileEntry>,
+    /// Active filter in file-search mode.
+    pub filter: FileFilter,
+    /// Durable file index, if it started.
+    pub index: Option<IndexHandle>,
+    /// Scope fingerprint the running index was built with.
+    pub fingerprint: u64,
+    /// Index build/ready status.
+    pub status: IndexStatus,
+    /// Set when F5 arrives while a scan is running; runs once the scan lands.
+    pub rescan_queued: bool,
+    /// Monotonic token for the newest file-index search; older results are
+    /// discarded.
+    pub generation: u64,
+    /// Cancellation token for the newest debounced/in-flight file search.
+    pub cancel: Arc<AtomicBool>,
+}
+
+impl Default for FileSearchState {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            filter: FileFilter::All,
+            index: None,
+            fingerprint: 0,
+            status: IndexStatus::default(),
+            rescan_queued: false,
+            generation: 0,
+            cancel: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
 /// Clipboard-history state.
 #[derive(Debug, Default)]
 pub struct ClipboardState {
@@ -394,19 +432,12 @@ pub struct Launcher {
     pub usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
     /// Frecency tunables for app and file ranking.
     pub frecency: FrecencyConfig,
-    /// File and folder entries from the index, indexed by [`ResultRow::File`].
-    pub files: Vec<FileEntry>,
-    /// Active filter in file-search mode.
-    pub file_filter: FileFilter,
-    /// Durable file index, if it started.
-    pub file_index: Option<IndexHandle>,
-    /// Scope fingerprint the running index was built with.
-    pub index_fingerprint: u64,
+    /// File-search state (entries, filter, index handle/status, tokens).
+    pub file_search: FileSearchState,
     /// File-search roots, exclusions, and index settings.
     pub scope: SearchScope,
     pub exclude_draft: String,
     pub dot_name_draft: String,
-    pub index_status: IndexStatus,
     pub settings: Settings,
     pub theme: ThemeChoice,
     pub query: String,
@@ -437,12 +468,6 @@ pub struct Launcher {
     pub error: Option<String>,
     pub warning: Option<String>,
     pub indexing: bool,
-    /// Set when F5 arrives while a scan is running; runs once the scan lands.
-    pub rescan_queued: bool,
-    /// Monotonic token for the newest file-index search; older results are discarded.
-    pub file_generation: u64,
-    /// Cancellation token for the newest debounced/in-flight file search.
-    pub file_search_cancel: Arc<AtomicBool>,
     /// Monotonic token for the newest scan; older results are discarded.
     pub scan_generation: u64,
     /// Explicit `settings.toml` path for persistence. `Some` only for
@@ -592,14 +617,15 @@ impl Launcher {
             },
             usage,
             frecency,
-            files: Vec::new(),
-            file_filter: FileFilter::All,
-            file_index,
-            index_fingerprint,
+            file_search: FileSearchState {
+                fingerprint: index_fingerprint,
+                index: file_index,
+                status: index_status,
+                ..FileSearchState::default()
+            },
             scope,
             exclude_draft: String::new(),
             dot_name_draft: String::new(),
-            index_status,
             theme,
             settings,
             query: String::new(),
@@ -621,9 +647,6 @@ impl Launcher {
             error: None,
             warning: None,
             indexing,
-            rescan_queued: false,
-            file_generation: 0,
-            file_search_cancel: Arc::new(AtomicBool::new(false)),
             scan_generation: 0,
             config_path: persist.config,
             clipboard_path: persist.clipboard,
@@ -716,7 +739,7 @@ impl Launcher {
                 Task::none()
             }
             Message::FileSearchComplete { generation, files } => {
-                if generation != self.file_generation {
+                if generation != self.file_search.generation {
                     return Task::none();
                 }
 
@@ -745,7 +768,7 @@ impl Launcher {
                 Ok(()) => {
                     // Remember the launch before hiding so the next visit
                     // already shows this app near the top of the list.
-                    if let Some(index) = &self.file_index {
+                    if let Some(index) = &self.file_search.index {
                         index.record_launch(pirsa_rank::ids::app_item_id(&key));
                     }
                     self.hide()
@@ -771,17 +794,18 @@ impl Launcher {
                 }
             },
             Message::IndexTick => {
-                let previous = self.index_status;
-                self.index_status = self
-                    .file_index
+                let previous = self.file_search.status;
+                self.file_search.status = self
+                    .file_search
+                    .index
                     .as_ref()
                     .map_or_else(IndexStatus::default, IndexHandle::status);
 
                 // Only re-run the search when the build finished (or the entry
                 // count changed while idle); re-searching on every 400 ms tick
                 // while the index grows is wasted work.
-                let building = self.index_status.is_building();
-                let entries_changed = previous.entries != self.index_status.entries;
+                let building = self.file_search.status.is_building();
+                let entries_changed = previous.entries != self.file_search.status.entries;
                 let should_refresh = (entries_changed || previous.is_building()) && !building;
 
                 let refresh = if !should_refresh {
@@ -862,7 +886,7 @@ impl Launcher {
             AppAction::DeleteClipboardSelected => self.delete_selected_clipboard(),
             AppAction::RevealSelected => self.reveal_selected(),
             AppAction::FileFilterChanged(filter) => {
-                self.file_filter = filter;
+                self.file_search.filter = filter;
                 self.refilter_files();
                 self.selected = 0;
                 Task::none()

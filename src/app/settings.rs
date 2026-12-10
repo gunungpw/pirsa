@@ -12,12 +12,13 @@ impl Launcher {
             return Task::none();
         }
 
-        if let Some(index) = &self.file_index {
+        if let Some(index) = &self.file_search.index {
             index.rebuild();
         }
 
-        self.index_status = self
-            .file_index
+        self.file_search.status = self
+            .file_search
+            .index
             .as_ref()
             .map_or_else(IndexStatus::default, IndexHandle::status);
         self.start_index_tick()
@@ -29,7 +30,7 @@ impl Launcher {
         let generation = self.usage_generation;
         self.apply_usage_rows(&HashMap::new());
 
-        let Some(index) = self.file_index.clone() else {
+        let Some(index) = self.file_search.index.clone() else {
             return Task::none();
         };
         let ids = self.top_usage_ids();
@@ -46,7 +47,7 @@ impl Launcher {
 
     /// Clears launch history for apps and files.
     pub(super) fn reset_usage(&mut self) -> Task {
-        if let Some(index) = &self.file_index {
+        if let Some(index) = &self.file_search.index {
             index.reset_usage();
         } else {
             util::write_recover(&self.usage).clear();
@@ -114,7 +115,7 @@ impl Launcher {
 
     /// Whether the saved scope differs from the running index's scope.
     pub(super) fn scope_dirty(&self) -> bool {
-        self.scope.fingerprint() != self.index_fingerprint
+        self.scope.fingerprint() != self.file_search.fingerprint
     }
 
     /// Persists a scope edit. The running index keeps its old scope until the
@@ -125,8 +126,9 @@ impl Launcher {
         self.cancel_file_search();
         self.recompute();
         self.settings_notice = self.scope_dirty().then(|| SCOPE_RESTART_NOTICE.to_owned());
-        self.index_status = self
-            .file_index
+        self.file_search.status = self
+            .file_search
+            .index
             .as_ref()
             .map_or_else(IndexStatus::default, IndexHandle::status);
         self.start_index_tick()
