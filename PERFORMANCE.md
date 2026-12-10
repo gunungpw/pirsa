@@ -191,8 +191,9 @@ Implemented in the code-quality pass:
   is the function); `window::show` returns the real `IsWindowVisible`
   result and callers mirror it; the folder-picker `CoTaskMemFree` leak on
   the conversion-error path is fixed; raw handles are `IsWindow`-checked
-  at the platform boundary. A validated `HWND` newtype remains deferred
-  (API churn across the shell for marginal gain over the checks).
+  at the platform boundary. (A validated `HWND` newtype has since
+  landed as `ValidatedHwnd` in `pirsa-platform::window`, which now owns
+  the single null/`IsWindow` check for every public entry point.)
 - **One effect executor (item 7):** `EffectHost` trait + `execute_task`
   in `pirsa-gpui` serve both views; per-host `WindowCommand` mapping
   preserves the launcher-hides vs settings-closes distinction.
@@ -223,13 +224,27 @@ Implemented in the code-quality pass:
   is the documented exception. Ordering rationale is commented at the
   atomic statics in activation/index services.
 
-Still deferred: full `ItemId` newtype migration (helpers exist;
-storage stays `String` for on-disk compatibility), `Launcher` sub-state
- extraction, `service.rs`/`store` module splits, gating `test_support`
-behind cfg(test) (integration tests use it), `FontChoice::custom`
-interning (leak is bounded by discovery), removing the `Task<M>`
-phantom generic (high churn, no behavior gain), and environment-
-dependent/timing-based pre-existing tests.
+Landed in the follow-up pass: full `ItemId` newtype migration
+(`pirsa_rank::ids::ItemId(Arc<str>)` with manual `serde` delegating to
+`str`, so on-disk bincode bytes are unchanged — covered by
+`item_id_encoding_matches_plain_string`), a validated `ValidatedHwnd`
+type in `pirsa-platform::window` (the null/`IsWindow` check now lives in
+one place), `Launcher` sub-state extraction for the calculator,
+clipboard, file-search, and settings-UI field groups
+(`CalculatorState`/`ClipboardState`/`FileSearchState`/`SettingsUiState`),
+`service.rs`/`store` module splits (`scan.rs`, `service/tests.rs`;
+`model.rs`/`journal.rs`/`snapshot.rs`/`tests.rs`), `test_support`
+gating behind `cfg(test)` (the GPUI integration tests carry their own
+`ConfigTestGuard` in `tests/common`), removal of the `Task<M>` phantom
+generic, and replacement of the `#[cfg(test)]` save guards with
+explicit path injection (`Launcher::config_path`/`clipboard_path`, set
+only by `empty_with_scope`).
+
+Still deferred: extracting the remaining core `Launcher` fields
+(query/mode/rows/window identity) into a sub-state — every GPUI view
+reads them per frame, so that grouping is best done incrementally;
+`FontChoice::custom` interning (leak is bounded by discovery); and
+environment-dependent/timing-based pre-existing tests.
 
 1. **One `Launcher`, not two.** `SettingsView` currently constructs its
    own `Launcher::empty_with_scope` (no file index, default status), so

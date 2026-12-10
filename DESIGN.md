@@ -211,10 +211,13 @@ duplicate. The original spelling is retained for display.
 `pirsa-index::search::Snapshot` stores:
 
 - `Vec<Option<EntryMeta>>` with stable slots and tombstones;
-- a `HashMap<Arc<str>, u32>` that maps item ids to slots;
+- a `HashMap<ItemId, u32>` that maps item ids to slots;
 - two `pirsa-search::TextIndex` values, one for names and one for path keys.
 
-The item id is shared between the entry and the map instead of copied. Inserts
+Item ids are `pirsa_rank::ids::ItemId` (an `Arc<str>` newtype whose
+`serde` encoding is identical to a plain string, so existing stores
+stay readable) and are shared between the entry and the map instead of
+copied. Inserts
 and removals update the text indexes in place; removed slots are tombstoned and
 compacted when they exceed a quarter of the live entries. Batched store writes
 and snapshot updates are independent of the search path, so a watcher batch
@@ -503,7 +506,11 @@ crates/
     src/lib.rs         tokenizer, inverted index, exact/prefix/fuzzy matching
   store/               durable snapshot + journal storage
     src/
-      lib.rs           snapshots, journal, EntryMeta/UsageStats, migrations
+      lib.rs           Database handle, public API, in-memory Store state
+      model.rs         EntryMeta and the on-disk file layouts
+      journal.rs       append-only journal framing, replay, application
+      snapshot.rs      atomic snapshot writes/reads, generation loading
+      tests.rs         store round-trip, torn-journal, and locking tests
   fs/                  filesystem scan policy and watching
     src/
       lib.rs           public scan and watch re-exports
@@ -513,6 +520,8 @@ crates/
     src/
       search.rs        in-memory snapshot, tiers, empty-query list
       service.rs       writer thread, debounce, usage, async handle
+      scan.rs          full scans, incremental path application, CLI reindex
+      service/tests.rs index worker and usage-flush tests
   activation/          global activation and request queue
     src/
       lib.rs           startup, hotkey changes, public re-exports
