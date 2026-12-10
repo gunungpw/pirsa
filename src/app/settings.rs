@@ -175,6 +175,11 @@ impl Launcher {
                 self.persist_settings();
                 Task::none()
             }
+            SettingsAction::CornerRadiusChanged(radius) => {
+                self.settings.corner_radius = radius;
+                self.persist_settings();
+                Task::none()
+            }
             SettingsAction::BindingRecordRequested(action) => {
                 self.recording = Some(action);
                 self.settings_notice = None;

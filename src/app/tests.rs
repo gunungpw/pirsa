@@ -550,6 +550,17 @@ fn theme_change_updates_runtime_theme_and_settings() {
 }
 
 #[test]
+fn corner_radius_change_updates_settings() {
+    let mut launcher = launcher_with_results(0);
+
+    let _ = launcher.update(Message::Settings(SettingsAction::CornerRadiusChanged(
+        CornerRadius::ExtraLarge,
+    )));
+
+    assert_eq!(launcher.settings.corner_radius, CornerRadius::ExtraLarge);
+}
+
+#[test]
 fn a_scope_change_asks_for_a_restart_until_reverted() {
     let mut launcher = launcher_with_results(0);
     let original = launcher.scope.depth;

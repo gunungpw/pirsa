@@ -388,7 +388,10 @@ Pirsa stores its state under `%LOCALAPPDATA%\Pirsa`:
 | `icons` | Cached application icons |
 | `launcher.log` | Startup, index, and error diagnostics |
 
-Settings changes apply immediately. Scope changes that alter the index are
+Settings changes apply immediately. The corner radius preset
+(`[appearance].corner-radius`: `square`, `s`, `m`, `l`, `xl`) scales the
+window, large-surface, and control radii together — `m` matches the
+previous fixed radii — and applies immediately like the theme. Scope changes that alter the index are
 saved immediately but require a restart, and the settings window says so.
 
 The settings window opens without hiding the launcher. An open request is
@@ -473,7 +476,7 @@ crates/
       config.rs        one settings.toml reader/writer and window state
       search_scope.rs  includes/excludes/dot names/depth/frecency, [file-search]
       keybind.rs       recordable key chords and bindable commands
-      settings.rs      font/theme choices and [bindings] in settings.toml
+      settings.rs      font/theme/corner-radius choices and [bindings]
       util.rs          normalization, SearchText, noise filter, logging
   rank/                frecency, match tiers, and stable usage ids
     src/

@@ -2,7 +2,9 @@ use super::*;
 
 impl SettingsView {
     pub(super) fn appearance(&self, palette: Palette, cx: &mut Context<'_, Self>) -> AnyElement {
-        let selected = self.snapshot(cx).settings.theme;
+        let snapshot = self.snapshot(cx);
+        let selected = snapshot.settings.theme;
+        let corner_radius = snapshot.settings.corner_radius;
         let mut pane = div().flex().flex_col().gap_5().flex_1();
 
         pane = pane.child(section_title("Theme", palette));
@@ -10,7 +12,7 @@ impl SettingsView {
             div()
                 .flex()
                 .flex_col()
-                .rounded_lg()
+                .rounded(palette.radius_lg)
                 .bg(palette.background)
                 .border_1()
                 .border_color(palette.border)
@@ -30,17 +32,20 @@ impl SettingsView {
                                 .id("theme-preview-inner")
                                 .size_full()
                                 .overflow_y_scrollbar()
-                                .child(theme_preview_grid(selected, cx)),
+                                .child(theme_preview_grid(selected, palette, cx)),
                         ),
                 ),
         );
+
+        pane = pane.child(section_title("Corner radius", palette));
+        pane = pane.child(corner_radius_card(corner_radius, palette, cx));
 
         pane = pane.child(section_title("Fonts", palette));
         pane = pane.child(
             div()
                 .flex()
                 .flex_col()
-                .rounded_lg()
+                .rounded(palette.radius_lg)
                 .bg(palette.background)
                 .border_1()
                 .border_color(palette.border)
@@ -70,10 +75,91 @@ impl SettingsView {
     }
 }
 
+/// Picker for the corner radius preset: one option per size, each with a
+/// preview swatch rounded by that size's own large-surface radius.
+fn corner_radius_card(
+    selected: CornerRadius,
+    palette: Palette,
+    cx: &mut Context<'_, SettingsView>,
+) -> AnyElement {
+    let mut row = div().flex().gap_2();
+
+    for choice in CornerRadius::ALL {
+        let choice = *choice;
+        let is_selected = choice == selected;
+
+        row = row.child(
+            div()
+                .id(format!("corner-radius-{}", choice.key()))
+                .test_support()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_2()
+                .p_2()
+                .rounded(palette.radius_md)
+                .bg(if is_selected {
+                    palette.secondary
+                } else {
+                    palette.background
+                })
+                .border_1()
+                .border_color(if is_selected {
+                    palette.accent
+                } else {
+                    palette.border
+                })
+                .cursor_pointer()
+                .hover(|style| style.bg(palette.secondary))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.apply_action(SettingsAction::CornerRadiusChanged(choice), window, cx);
+                }))
+                .child(
+                    div()
+                        .w(px(38.))
+                        .h(px(24.))
+                        .rounded(px(choice.radius_lg()))
+                        .bg(if is_selected {
+                            palette.accent
+                        } else {
+                            palette.secondary
+                        })
+                        .border_1()
+                        .border_color(palette.border),
+                )
+                .child(div().text_xs().child(choice.label())),
+        );
+    }
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .rounded(palette.radius_lg)
+        .bg(palette.background)
+        .border_1()
+        .border_color(palette.border)
+        .p_3()
+        .child(row)
+        .child(
+            div()
+                .text_xs()
+                .text_color(palette.muted)
+                .child("Window, cards, and controls. Applies immediately."),
+        )
+        .into_any_element()
+}
+
 /// One clickable preview card per theme, each rendered in that theme's own
 /// palette so themes can be compared at a glance. Clicking a card applies
 /// the theme.
-fn theme_preview_grid(selected: ThemeChoice, cx: &mut Context<'_, SettingsView>) -> AnyElement {
+fn theme_preview_grid(
+    selected: ThemeChoice,
+    palette: Palette,
+    cx: &mut Context<'_, SettingsView>,
+) -> AnyElement {
     let mut grid = div()
         .id("theme-preview-grid")
         .test_support()
@@ -90,7 +176,7 @@ fn theme_preview_grid(selected: ThemeChoice, cx: &mut Context<'_, SettingsView>)
         let mut row = div().flex().gap_2().w_full();
 
         for choice in chunk {
-            row = row.child(theme_preview_card(*choice, selected, cx));
+            row = row.child(theme_preview_card(*choice, selected, palette, cx));
         }
         for _ in chunk.len()..3 {
             row = row.child(third_width());
@@ -114,6 +200,7 @@ fn third_width() -> AnyElement {
 fn theme_preview_card(
     choice: ThemeChoice,
     selected: ThemeChoice,
+    palette: Palette,
     cx: &mut Context<'_, SettingsView>,
 ) -> AnyElement {
     let (_, colors) = crate::theme::theme_spec(choice);
@@ -128,7 +215,7 @@ fn theme_preview_card(
         colors.muted_foreground,
         colors.foreground,
     ] {
-        swatches = swatches.child(swatch(color, colors.border, 14.));
+        swatches = swatches.child(swatch(color, colors.border, 14., palette.radius_sm));
     }
 
     div()
@@ -141,7 +228,7 @@ fn theme_preview_card(
         .flex_col()
         .gap_2()
         .p_2()
-        .rounded_md()
+        .rounded(palette.radius_md)
         .bg(colors.background)
         .border_1()
         .border_color(if is_selected {
@@ -169,11 +256,16 @@ fn theme_preview_card(
                         .text_xs()
                         .child(choice.label()),
                 )
-                .child(div().size(px(8.)).rounded_full().bg(if is_selected {
-                    colors.accent
-                } else {
-                    colors.background
-                })),
+                .child(
+                    div()
+                        .size(px(8.))
+                        .rounded(palette.radius_full)
+                        .bg(if is_selected {
+                            colors.accent
+                        } else {
+                            colors.background
+                        }),
+                ),
         )
         .child(swatches)
         .child(
@@ -181,22 +273,28 @@ fn theme_preview_card(
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().h(px(5.)).w_full().rounded_sm().bg(colors.secondary))
+                .child(
+                    div()
+                        .h(px(5.))
+                        .w_full()
+                        .rounded(palette.radius_sm)
+                        .bg(colors.secondary),
+                )
                 .child(
                     div()
                         .h(px(5.))
                         .w(px(56.))
-                        .rounded_sm()
+                        .rounded(palette.radius_sm)
                         .bg(colors.accent.alpha(0.35)),
                 ),
         )
         .into_any_element()
 }
 
-fn swatch(color: Hsla, border: Hsla, size: f32) -> AnyElement {
+fn swatch(color: Hsla, border: Hsla, size: f32, radius: Pixels) -> AnyElement {
     div()
         .size(px(size))
-        .rounded_sm()
+        .rounded(radius)
         .bg(color)
         .border_1()
         .border_color(border)

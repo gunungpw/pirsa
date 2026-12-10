@@ -16,7 +16,7 @@ use gpui_kit::*;
 use pirsa::app::{
     AppAction, Effect, FileFilter, Launcher, LauncherMode, Message, SettingsAction, Task,
 };
-use pirsa_config::settings::{FontChoice, Settings, ThemeChoice};
+use pirsa_config::settings::{CornerRadius, FontChoice, Settings, ThemeChoice};
 use pirsa_config::{BindingAction, KeyChord};
 use pirsa_core::{AppEntry, LaunchTarget, ResultRow};
 
@@ -83,7 +83,7 @@ actions!(
 );
 
 mod theme;
-use theme::{apply_font, apply_theme};
+use theme::{apply_corner_radius, apply_font, apply_theme};
 mod rows;
 mod settings;
 mod shell;
@@ -574,11 +574,22 @@ pub(crate) struct Palette {
     secondary: Hsla,
     danger: Hsla,
     warning: Hsla,
+    /// Small-surface radius (half the base tier), from the corner radius preset.
+    radius_sm: Pixels,
+    /// Base radius for controls and medium surfaces.
+    radius_md: Pixels,
+    /// Radius for large surfaces such as cards.
+    radius_lg: Pixels,
+    /// Pill radius; zero when the preset is Square.
+    radius_full: Pixels,
+    /// Radius for the window corners themselves.
+    window_radius: Pixels,
 }
 
 impl Palette {
     pub(crate) fn new(cx: &App) -> Self {
         let theme = cx.theme();
+        let radii = theme.radius_tokens();
         Self {
             background: theme.background,
             foreground: theme.foreground,
@@ -588,6 +599,11 @@ impl Palette {
             secondary: theme.secondary,
             danger: theme.danger,
             warning: theme.warning,
+            radius_sm: radii.sm,
+            radius_md: radii.md,
+            radius_lg: radii.lg,
+            radius_full: radii.full,
+            window_radius: theme.window_radius,
         }
     }
 }
@@ -608,7 +624,7 @@ pub(crate) fn kbd_chip(label: &str, palette: Palette) -> AnyElement {
         .border_1()
         .border_b_2()
         .border_color(palette.muted.opacity(0.45))
-        .rounded_md()
+        .rounded(palette.radius_md)
         .shadow_2xs()
         .child(label.to_owned())
         .into_any_element()
@@ -629,7 +645,8 @@ pub(crate) fn kbd_combo(label: &str, palette: Palette) -> AnyElement {
 mod tests {
     use gpui_kit::TestAppContext;
     use gpui_kit::component::Theme;
-    use pirsa_config::settings::ThemeChoice;
+    use gpui_kit::px;
+    use pirsa_config::settings::{CornerRadius, ThemeChoice};
 
     #[test]
     fn runtime_runs_tokio_time() {
@@ -646,6 +663,33 @@ mod tests {
             let theme = Theme::global(cx);
             (theme.background, theme.foreground, theme.accent)
         })
+    }
+
+    #[gpui_kit::test]
+    fn corner_radius_preset_scales_theme_radii(cx: &mut TestAppContext) {
+        cx.update(super::init);
+
+        for choice in CornerRadius::ALL {
+            cx.update(|cx| super::apply_corner_radius(*choice, cx));
+            cx.update(|cx| {
+                let theme = Theme::global(cx);
+                assert_eq!(theme.radius, px(choice.radius()), "{choice}");
+                assert_eq!(theme.radius_lg, px(choice.radius_lg()), "{choice}");
+                assert_eq!(theme.window_radius, px(choice.window_radius()), "{choice}");
+                if *choice == CornerRadius::Square {
+                    assert_eq!(theme.radius_full(), px(0.));
+                }
+            });
+        }
+
+        // A theme change reloads the mode config but must keep the preset.
+        cx.update(|cx| super::apply_corner_radius(CornerRadius::Large, cx));
+        cx.update(|cx| super::apply_theme(ThemeChoice::Nord, cx));
+        cx.update(|cx| {
+            let theme = Theme::global(cx);
+            assert_eq!(theme.radius, px(CornerRadius::Large.radius()));
+            assert_eq!(theme.window_radius, px(CornerRadius::Large.window_radius()));
+        });
     }
 
     #[gpui_kit::test]

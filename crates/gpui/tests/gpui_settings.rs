@@ -7,7 +7,7 @@ use gpui_kit::{AppContext, ScrollDelta, TestAppContext, point, px, size};
 use pirsa::app::{Launcher, SettingsAction, SettingsCategory};
 use pirsa_config::SearchScope;
 use pirsa_config::keybind::{BindingAction, KeyChord};
-use pirsa_config::settings::{Settings, ThemeChoice};
+use pirsa_config::settings::{CornerRadius, Settings, ThemeChoice};
 use pirsa_config::test_support::ConfigTestGuard;
 use pirsa_gpui::{LauncherView, SettingsView, init};
 
@@ -140,6 +140,40 @@ fn theme_choice_updates_the_launcher(cx: &mut TestAppContext) {
         });
         assert_eq!(view.read(cx).launcher.settings.theme, ThemeChoice::Nord);
         assert_eq!(view.read(cx).launcher.theme, ThemeChoice::Nord);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn corner_radius_picker_applies_on_click(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
+    cx.update(init);
+    // Production-sized window: the 780px test window is narrower than
+    // the appearance pane's content, which would put the XL option
+    // past the right edge.
+    let (handle, view) = open_window(cx, Some(size(px(980.), px(680.))), |window, cx| {
+        cx.new(|cx| SettingsView::with_launcher(Launcher::empty(Settings::default()), window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+
+        for choice in CornerRadius::ALL {
+            let id = format!("corner-radius-{}", choice.key());
+            assert!(window.try_find(id.clone()).is_some(), "{id} is rendered");
+        }
+
+        window.click("corner-radius-xl", cx);
+        assert_eq!(
+            view.read(cx).launcher.settings.corner_radius,
+            CornerRadius::ExtraLarge
+        );
+
+        window.click("corner-radius-square", cx);
+        assert_eq!(
+            view.read(cx).launcher.settings.corner_radius,
+            CornerRadius::Square
+        );
     })
     .unwrap();
 }

@@ -238,7 +238,7 @@ fn removable_row(
                 .id(remove_id)
                 .test_support()
                 .p_1()
-                .rounded_md()
+                .rounded(palette.radius_md)
                 .hover(|style| style.bg(palette.border))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.apply_action(action.clone(), window, cx);
@@ -273,7 +273,7 @@ fn scope_table(
         .flex_1()
         .min_h_0()
         .w_full()
-        .rounded_md()
+        .rounded(palette.radius_md)
         .border_1()
         .border_color(palette.border)
         .bg(palette.secondary)
@@ -296,7 +296,7 @@ fn dot_toggle(enabled: bool, palette: Palette, cx: &mut Context<'_, SettingsView
         .w(px(30.))
         .h(px(16.))
         .p(px(2.))
-        .rounded_full()
+        .rounded(palette.radius_full)
         .bg(if enabled {
             palette.accent
         } else {
@@ -304,7 +304,12 @@ fn dot_toggle(enabled: bool, palette: Palette, cx: &mut Context<'_, SettingsView
         })
         .flex()
         .items_center()
-        .child(div().size(px(12.)).rounded_full().bg(palette.background));
+        .child(
+            div()
+                .size(px(12.))
+                .rounded(palette.radius_full)
+                .bg(palette.background),
+        );
 
     let track = if enabled {
         track.justify_end()

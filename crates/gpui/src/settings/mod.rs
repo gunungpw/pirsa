@@ -13,7 +13,7 @@ use gpui_kit::*;
 use pirsa::app::{Launcher, Message, SettingsAction, SettingsCategory, Task, UsageRow};
 use pirsa_config::keybind::{BindingAction, KeyChord};
 use pirsa_config::search_scope::{IndexPhase, IndexStatus, SearchScope};
-use pirsa_config::settings::{Settings, ThemeChoice};
+use pirsa_config::settings::{CornerRadius, Settings, ThemeChoice};
 
 use super::{LauncherView, Palette};
 
@@ -261,6 +261,10 @@ impl SettingsView {
             SettingsAction::FontChanged(font) => Some(*font),
             _ => None,
         };
+        let corner_radius = match &action {
+            SettingsAction::CornerRadiusChanged(radius) => Some(*radius),
+            _ => None,
+        };
         if let Some(main) = self.launcher_view.as_ref().and_then(WeakEntity::upgrade) {
             // Production path: the main launcher owns the state, including
             // the file index the maintenance pane acts on. Forward the
@@ -279,6 +283,9 @@ impl SettingsView {
             }
             if let Some(font) = font {
                 super::apply_font(font, cx);
+            }
+            if let Some(radius) = corner_radius {
+                super::apply_corner_radius(radius, cx);
             }
             self.sync_inputs(window, cx);
             cx.notify();
@@ -301,6 +308,9 @@ impl SettingsView {
         self.run_task(task, cx);
         if let Some(font) = font {
             super::apply_font(font, cx);
+        }
+        if let Some(radius) = corner_radius {
+            super::apply_corner_radius(radius, cx);
         }
         self.sync_inputs(window, cx);
         self.sync_launcher(cx);
@@ -404,7 +414,7 @@ impl SettingsView {
                     .gap_3()
                     .px_3()
                     .py_2()
-                    .rounded_md()
+                    .rounded(palette.radius_md)
                     .text_color(if selected {
                         palette.foreground
                     } else {
@@ -523,6 +533,8 @@ impl Render for SettingsView {
             .size_full()
             .flex()
             .bg(palette.background)
+            .rounded(palette.window_radius)
+            .overflow_hidden()
             .text_color(palette.foreground)
             .child(Self::nav(&snapshot, palette, cx))
             .child(div().w(px(1.)).h_full().bg(palette.border))
@@ -545,7 +557,7 @@ impl Render for SettingsView {
                                 div()
                                     .id("settings-close")
                                     .p_2()
-                                    .rounded_md()
+                                    .rounded(palette.radius_md)
                                     .hover(|style| style.bg(palette.secondary))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.apply_action(SettingsAction::Close, window, cx);
@@ -591,7 +603,7 @@ impl Render for SettingsView {
                                 .mb_4()
                                 .px_3()
                                 .py_2()
-                                .rounded_md()
+                                .rounded(palette.radius_md)
                                 .bg(palette.danger.opacity(0.15))
                                 .text_color(palette.danger)
                                 .child(notice),

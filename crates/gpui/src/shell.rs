@@ -308,6 +308,7 @@ impl Render for Shell {
 
 pub fn run_app(settings: Settings, scope: SearchScope, start_visible: bool) {
     let theme = settings.theme;
+    let corner_radius = settings.corner_radius;
     let font = settings.font;
     let key_settings = settings.clone();
     let (state, boot) = Launcher::boot_with_scope(settings, scope);
@@ -316,6 +317,7 @@ pub fn run_app(settings: Settings, scope: SearchScope, start_visible: bool) {
         init(cx);
         super::bind_configured_keys(&key_settings, cx);
         super::apply_theme(theme, cx);
+        super::apply_corner_radius(corner_radius, cx);
         super::register_font(font, cx);
         super::apply_font(font, cx);
 

@@ -19,7 +19,7 @@ pub(super) fn footer_hint(
         .gap_1()
         .px_1()
         .py_1()
-        .rounded_sm()
+        .rounded(palette.radius_sm)
         .cursor_pointer()
         .hover(|style| style.bg(palette.secondary))
         .when_some(shortcut, |row, key| row.child(kbd_combo(&key, palette)))
@@ -102,6 +102,8 @@ impl Render for LauncherView {
             .flex()
             .flex_col()
             .bg(palette.background)
+            .rounded(palette.window_radius)
+            .overflow_hidden()
             .text_color(palette.foreground)
             .child(self.search_row(cx))
             .child(div().h(px(1.)).w_full().bg(palette.border))
@@ -462,6 +464,7 @@ pub(super) fn value_with_tag_element(
     tag: &'static str,
     value: AnyElement,
     tag_color: Hsla,
+    palette: Palette,
 ) -> AnyElement {
     div()
         .flex()
@@ -477,7 +480,7 @@ pub(super) fn value_with_tag_element(
                 .text_xs()
                 .px_2()
                 .py_1()
-                .rounded_sm()
+                .rounded(palette.radius_sm)
                 .bg(tag_color.opacity(0.15))
                 .text_color(tag_color)
                 .child(tag),
@@ -497,7 +500,7 @@ impl LauncherView {
                 .id("clear")
                 .test_support()
                 .p_1()
-                .rounded_md()
+                .rounded(palette.radius_md)
                 .cursor_pointer()
                 .hover(|style| style.bg(palette.secondary))
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -575,7 +578,7 @@ impl LauncherView {
                     .px_2()
                     .py_1()
                     .text_xs()
-                    .rounded_sm()
+                    .rounded(palette.radius_sm)
                     .bg(if selected {
                         palette.foreground
                     } else {
@@ -773,6 +776,7 @@ impl LauncherView {
                     "Expression",
                     expression_element(calc, palette, window).into_any_element(),
                     palette.warning,
+                    palette,
                 )))
                 .child(div().text_xl().text_color(palette.muted).child("→"))
                 .child(
@@ -783,6 +787,7 @@ impl LauncherView {
                             .child(calc.primary.clone())
                             .into_any_element(),
                         palette.foreground,
+                        palette,
                     )),
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -799,6 +804,7 @@ impl LauncherView {
                             .child("...")
                             .into_any_element(),
                         palette.muted,
+                        palette,
                     )),
                 )
                 .child(div().text_xl().text_color(palette.muted).child("→"))
@@ -811,6 +817,7 @@ impl LauncherView {
                             .child("...")
                             .into_any_element(),
                         palette.muted,
+                        palette,
                     )),
                 );
         }
@@ -979,7 +986,7 @@ impl LauncherView {
                             .items_center()
                             .gap_1()
                             .p_1()
-                            .rounded_sm()
+                            .rounded(palette.radius_sm)
                             .cursor_pointer()
                             .hover(|style| style.bg(palette.secondary))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -995,7 +1002,7 @@ impl LauncherView {
                             .items_center()
                             .gap_1()
                             .p_1()
-                            .rounded_sm()
+                            .rounded(palette.radius_sm)
                             .cursor_pointer()
                             .hover(|style| style.bg(palette.secondary))
                             .on_click(cx.listener(|_, _, _, cx| cx.quit()))

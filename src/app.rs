@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use pirsa_calc::{CalcOutcome, CalcResult, Calculator};
 use pirsa_config::search_scope::{IndexStatus, SearchScope};
-use pirsa_config::settings::{FontChoice, Settings, ThemeChoice};
+use pirsa_config::settings::{CornerRadius, FontChoice, Settings, ThemeChoice};
 use pirsa_config::util;
 use pirsa_config::{BindingAction, KeyChord};
 use pirsa_core::results::ResultRow;
@@ -253,6 +253,7 @@ pub enum SettingsAction {
     AppNameFontChanged(FontChoice),
     CategoryFontChanged(FontChoice),
     ThemeChanged(ThemeChoice),
+    CornerRadiusChanged(CornerRadius),
     BindingRecordRequested(BindingAction),
     BindingRecorded(KeyChord),
     BindingRecordCancelled,

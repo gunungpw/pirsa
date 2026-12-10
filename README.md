@@ -164,9 +164,10 @@ Open Settings with **Alt+,**, the **Settings** button, or the tray menu.
 The Settings window opens immediately over the launcher, which stays visible.
 Changes apply immediately.
 
-- **Appearance** — fonts, custom local fonts, and themes picked from a
+- **Appearance** — fonts, custom local fonts, themes picked from a
   clickable palette preview card per theme in a three-column scrollable
-  grid.
+  grid, and a corner radius preset (Square, S, M, L, or XL) for the
+  window, cards, and controls.
 - **Keybindings** — record a key combination for Toggle launcher, Calculator,
   File search, Clipboard, Settings, Quit, and Refresh index. Toggle launcher,
   Calculator, File search, and Clipboard work globally; the rest apply while

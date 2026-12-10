@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exactly three columns inside a fixed-height scrollable area with a
   visible scrollbar; wheeling over the grid scrolls only the grid, not
   the settings page.
+- Corner radius setting in Settings → Appearance: Square, S, M, L, or XL
+  presets stored as `corner-radius` under `[appearance]` in
+  `settings.toml` (default `m`). The preset scales the window corners,
+  card corners, and control corners (buttons, inputs, dropdowns)
+  together and applies immediately; Medium matches the previous fixed
+  radii.
 
 ### Changed
 

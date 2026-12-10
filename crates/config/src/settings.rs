@@ -340,6 +340,108 @@ impl fmt::Display for ThemeChoice {
     }
 }
 
+/// Corner radius preset for windows, cards, and controls.
+///
+/// Medium preserves the historical look (6px controls, 8px large
+/// surfaces, 10px window corners); every other preset scales all three
+/// tiers together, and Square removes rounding everywhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CornerRadius {
+    Square,
+    Small,
+    #[default]
+    Medium,
+    Large,
+    ExtraLarge,
+}
+
+impl CornerRadius {
+    pub const ALL: &'static [Self] = &[
+        Self::Square,
+        Self::Small,
+        Self::Medium,
+        Self::Large,
+        Self::ExtraLarge,
+    ];
+
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Square => "square",
+            Self::Small => "s",
+            Self::Medium => "m",
+            Self::Large => "l",
+            Self::ExtraLarge => "xl",
+        }
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Square => "Square",
+            Self::Small => "S",
+            Self::Medium => "M",
+            Self::Large => "L",
+            Self::ExtraLarge => "XL",
+        }
+    }
+
+    /// Base corner radius in pixels, for controls and medium surfaces.
+    #[must_use]
+    pub const fn radius(self) -> f32 {
+        match self {
+            Self::Square => 0.,
+            Self::Small => 3.,
+            Self::Medium => 6.,
+            Self::Large => 9.,
+            Self::ExtraLarge => 12.,
+        }
+    }
+
+    /// Corner radius in pixels for large surfaces such as cards.
+    #[must_use]
+    pub const fn radius_lg(self) -> f32 {
+        match self {
+            Self::Square => 0.,
+            Self::Small => 4.,
+            Self::Medium => 8.,
+            Self::Large => 12.,
+            Self::ExtraLarge => 16.,
+        }
+    }
+
+    /// Corner radius in pixels for the window itself.
+    #[must_use]
+    pub const fn window_radius(self) -> f32 {
+        match self {
+            Self::Square => 0.,
+            Self::Small => 4.,
+            Self::Medium => 10.,
+            Self::Large => 12.,
+            Self::ExtraLarge => 16.,
+        }
+    }
+
+    fn from_key(value: &str) -> Option<Self> {
+        let normalized = value.trim().to_ascii_lowercase().replace(' ', "-");
+
+        match normalized.as_str() {
+            "square" => Some(Self::Square),
+            "s" | "small" => Some(Self::Small),
+            "m" | "medium" => Some(Self::Medium),
+            "l" | "large" => Some(Self::Large),
+            "xl" | "extra-large" => Some(Self::ExtraLarge),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for CornerRadius {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.label())
+    }
+}
+
 pub type Bindings = HashMap<BindingAction, KeyChord>;
 
 fn default_bindings() -> Bindings {
@@ -369,6 +471,8 @@ pub struct Settings {
     /// Font used for the app category/detail text.
     pub category_font: FontChoice,
     pub theme: ThemeChoice,
+    /// Corner radius preset for windows, cards, and controls.
+    pub corner_radius: CornerRadius,
     /// Recordable key chords for launcher commands.
     pub bindings: Bindings,
 }
@@ -380,6 +484,7 @@ impl Default for Settings {
             app_name_font: FontChoice::CascadiaMono,
             category_font: FontChoice::CascadiaMono,
             theme: ThemeChoice::Dark,
+            corner_radius: CornerRadius::Medium,
             bindings: default_bindings(),
         }
     }
@@ -454,6 +559,19 @@ impl Settings {
                 Some(_) => crate::util::log("ignoring non-string theme in settings"),
                 None => {}
             }
+
+            match appearance.get("corner-radius") {
+                Some(Value::String(value)) => match CornerRadius::from_key(value) {
+                    Some(radius) => settings.corner_radius = radius,
+                    None => {
+                        crate::util::log(format!(
+                            "ignoring invalid corner-radius {value:?} in settings"
+                        ));
+                    }
+                },
+                Some(_) => crate::util::log("ignoring non-string corner-radius in settings"),
+                None => {}
+            }
         }
 
         if let Some(Value::Table(bindings_table)) = table.get("bindings") {
@@ -492,6 +610,10 @@ impl Settings {
         let _ = appearance.insert(
             "theme".to_owned(),
             Value::String(self.theme.key().to_owned()),
+        );
+        let _ = appearance.insert(
+            "corner-radius".to_owned(),
+            Value::String(self.corner_radius.key().to_owned()),
         );
 
         let mut bindings_table = Table::new();
@@ -582,6 +704,7 @@ mod tests {
 
         assert_eq!(settings.font, FontChoice::CascadiaMono);
         assert_eq!(settings.theme, ThemeChoice::Dark);
+        assert_eq!(settings.corner_radius, CornerRadius::Medium);
         assert_eq!(
             settings
                 .binding(BindingAction::ToggleLauncher)
@@ -604,6 +727,7 @@ mod tests {
             app_name_font: FontChoice::Georgia,
             category_font: FontChoice::CascadiaMono,
             theme: ThemeChoice::CatppuccinMocha,
+            corner_radius: CornerRadius::Large,
             bindings: default_bindings(),
         };
 
@@ -641,6 +765,60 @@ mod tests {
         for choice in ThemeChoice::ALL {
             assert_eq!(ThemeChoice::from_key(choice.key()), Some(*choice));
         }
+    }
+
+    #[test]
+    fn all_corner_radius_keys_round_trip_and_are_distinct() {
+        let mut keys: Vec<&str> = CornerRadius::ALL.iter().map(|r| r.key()).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), CornerRadius::ALL.len());
+
+        let mut labels: Vec<&str> = CornerRadius::ALL.iter().map(|r| r.label()).collect();
+        labels.sort_unstable();
+        labels.dedup();
+        assert_eq!(labels.len(), CornerRadius::ALL.len());
+
+        for choice in CornerRadius::ALL {
+            assert_eq!(CornerRadius::from_key(choice.key()), Some(*choice));
+        }
+        // Long names in a hand-edited file mean the same as the short keys.
+        assert_eq!(CornerRadius::from_key("large"), Some(CornerRadius::Large));
+        assert_eq!(
+            CornerRadius::from_key(" Extra Large "),
+            Some(CornerRadius::ExtraLarge)
+        );
+    }
+
+    #[test]
+    fn corner_radius_scales_grow_together_and_square_is_sharp() {
+        assert_eq!(CornerRadius::Square.radius(), 0.);
+        assert_eq!(CornerRadius::Square.radius_lg(), 0.);
+        assert_eq!(CornerRadius::Square.window_radius(), 0.);
+
+        for pair in CornerRadius::ALL.windows(2) {
+            let (smaller, larger) = (pair[0], pair[1]);
+            assert!(smaller.radius() < larger.radius(), "{smaller} < {larger}");
+            assert!(
+                smaller.radius_lg() < larger.radius_lg(),
+                "{smaller} < {larger}"
+            );
+            assert!(
+                smaller.window_radius() < larger.window_radius(),
+                "{smaller} < {larger}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_corner_radius_falls_back_to_medium() {
+        let path = settings_path();
+        std::fs::write(&path, "[appearance]\ncorner-radius = \"huge\"\n").unwrap();
+
+        let loaded = Settings::load_from(&path);
+
+        assert_eq!(loaded.corner_radius, CornerRadius::Medium);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

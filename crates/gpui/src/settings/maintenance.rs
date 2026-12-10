@@ -56,7 +56,7 @@ impl SettingsView {
                         .justify_between()
                         .px_2()
                         .py_1()
-                        .rounded_sm()
+                        .rounded(palette.radius_sm)
                         .bg(palette.secondary)
                         .child(row.label.clone())
                         .child(format!("{} launches", row.launches)),

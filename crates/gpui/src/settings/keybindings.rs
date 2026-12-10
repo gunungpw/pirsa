@@ -49,7 +49,7 @@ impl SettingsView {
                                 .test_support()
                                 .px_4()
                                 .py(px(6.))
-                                .rounded_md()
+                                .rounded(palette.radius_md)
                                 .bg(palette.background)
                                 .border_1()
                                 .border_color(palette.border)
