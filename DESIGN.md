@@ -433,15 +433,18 @@ The same operations are exposed in Settings:
 
 ## Build, release, and testing
 
-The workspace contains `core`, `index`, `platform`, and `calc` crates plus the
-`gpui` module in the binary crate, plus
-the `pirsa` binary.
+The workspace contains eleven crates (`activation`, `calc`, `config`, `core`,
+`fs`, `index`, `platform`, `rank`, `search`, `store`, and `gpui`) plus the
+`pirsa` library/binary crate in `src/`. The shipped executable is the
+`pirsa-gpui` binary (`crates/gpui/src/main.rs`), which depends on the `pirsa`
+library for application state and maintenance commands.
 
-Release builds:
+Release builds (`cargo build --release`, as used by `scripts/install.ps1`):
 
 - statically link the MSVC C runtime via `.cargo/config.toml` (`+crt-static`);
-- use `panic = "unwind"`, thin LTO, one code-generation unit, and symbol
-  stripping;
+- use `panic = "unwind"` (the default), thin LTO, 16 code-generation units,
+  and symbol stripping. A separate `release-opt` profile (fat LTO, one
+  code-generation unit) exists for experiments but is not the shipped build;
 - have no dependency on `VCRUNTIME140.dll` or the UCRT;
 - use `wgpu` for rendering, with Direct3D 12 or Vulkan.
 
@@ -514,45 +517,60 @@ crates/
       instance.rs      named mutex and show/quit events
       requests.rs      process-wide request flags and notifier
       tray.rs          notification-area icon and menu
-  icon/                Windows shell icon extraction
-    src/
-      lib.rs           extraction and public re-exports
-      com.rs           RAII STA COM apartment guard
-      worker.rs        background icon worker
   platform/            Windows integration (no GUI)
     src/
       lib.rs           startup and platform re-exports
-      apps.rs          Start Menu + shell:AppsFolder scanning, ShellExecute
+      apps.rs          Start Menu + shell:AppsFolder scanning, ShellExecute,
+                         icon extraction via IShellItemImageFactory
+      clipboard.rs     clipboard sequence-number polling
+      com.rs           RAII STA COM apartment guard
       console.rs       console attachment for maintenance commands
       drives.rs        drive enumeration
+      error.rs         typed platform errors
       folder_picker.rs native folder picker for the file-search scope
-      folders.rs       ShellExecute open for files and folders
+      folders.rs       ShellExecute open/reveal for files and folders
       local_fonts.rs   discovers custom fonts without retaining every file
-      shell.rs         dedicated app scan worker
+      shell.rs         dedicated app scan and icon workers
       window.rs        show/hide, focus, monitor enumeration
-      window_memory.rs per-monitor placement memory
-  gpui.rs              GPUI shell, launcher, settings, effects
-  gpui/settings.rs     GPUI settings window
-  gpui/shell.rs        window lifecycle and platform bridge
+      window_placement.rs per-monitor placement memory
+  gpui/                GPUI shell, launcher/settings views, and the binary
+    build.rs           embeds icon and version metadata (Windows resources)
     src/
-      lib.rs           public view types, categories, fonts, theme colors
-      launcher.rs      launcher view and result rows
-      settings.rs      settings categories and maintenance pane
-      style.rs         widget styles
-src/
-  main.rs              GPUI bootstrap and maintenance entry point
+      main.rs          GPUI bootstrap: console CLI first, then the GUI
+      lib.rs           public view types, actions, effects, palette
+      shell.rs         window lifecycle and platform bridge
+      rows.rs          launcher result rows, calculator card, footer
+      theme.rs         VS Code theme palettes and font application
+      settings/
+        mod.rs         settings window chrome and action dispatch
+        appearance.rs  theme picker, corner radius, and fonts
+        file_search.rs search roots, exclusions, and index controls
+        keybindings.rs keybinding recording UI
+        maintenance.rs index status and usage list
+    tests/             headless GPUI launcher/settings integration tests
+src/                     the pirsa library crate (no binary of its own)
+  lib.rs               re-exports app and cli
   app.rs               launcher state, settings window, query modes, view state
+  app/                 per-mode logic under the state machine
+    calculator.rs      calculator mode
+    clipboard.rs       clipboard history capture, filtering, persistence
+    files.rs           file-search mode and reveal
+    keys.rs            keyboard handling
+    results.rs         app/file result computation and launching
+    settings.rs        settings actions and usage rows
+    window.rs          show/hide/focus handling
+    tests.rs           state-machine unit tests
   cli.rs               --reindex, usage, and root maintenance commands
 .config/nextest.toml        nextest timeout and failure-reporting policy
+.cargo/config.toml          static MSVC CRT for the release binary
 scripts/check.ps1             local quality gate: fmt, clippy, nextest
                               (no CI by design; this script is canonical)
-assets/                     icons and generated image assets
-docs/                       screenshots
 scripts/install.ps1         release build/install/startup helper
 scripts/make-icon.ps1       regenerate icon assets from the source SVG
+assets/                     icons and generated image assets
 DESIGN.md                   this document
 README.md                   user documentation
-build.rs                    embeds icon and version metadata
+PERFORMANCE.md              performance rules, benches, and deferred items
 ```
 
 ## Design decisions and tradeoffs

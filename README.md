@@ -13,7 +13,8 @@ Repository: [github.com/gunungpw/pirsa](https://github.com/gunungpw/pirsa)
 
 - **Open apps instantly** — search Start Menu and packaged apps without
   touching the mouse.
-- **Find files and folders** — type `:` first, then part of a name or path.
+- **Find files and folders** — press **Alt+L**, then type part of a name or
+  path.
 - **Do quick calculations** — including units such as inches, kilometres,
   gigabytes, and temperatures.
 - **Let frequent items rise** — apps and files you use often move toward the top.

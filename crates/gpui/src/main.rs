@@ -25,8 +25,8 @@ fn main() {
             "panic in Pirsa {version} ({profile}): {info}\n{backtrace}"
         ));
 
-        // Release builds abort on panic, so show why before dying. Debug builds
-        // keep the terminal backtrace instead of a modal dialog.
+        // Show why before dying in release builds. Debug builds keep the
+        // terminal backtrace instead of a modal dialog.
         #[cfg(not(debug_assertions))]
         platform::show_fatal_error(&format!(
             "Pirsa {version} crashed and must close.\n\n{info}\n\nDetails were written to:\n%LOCALAPPDATA%\\Pirsa\\launcher.log"
