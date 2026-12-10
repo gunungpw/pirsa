@@ -10,7 +10,6 @@ use std::time::Duration;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::ThemeMode;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::kbd::Kbd;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -77,6 +76,8 @@ actions!(
         Quit,
         Refresh,
         ToggleFiles,
+        ToggleClipboard,
+        DeleteClipboard,
         RevealSelected
     ]
 );
@@ -102,6 +103,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-q", Quit, None),
         KeyBinding::new("f5", Refresh, None),
         KeyBinding::new("alt-l", ToggleFiles, None),
+        KeyBinding::new("alt-j", ToggleClipboard, None),
+        KeyBinding::new("delete", DeleteClipboard, None),
         KeyBinding::new("ctrl-enter", RevealSelected, None),
     ]);
 }
@@ -133,13 +136,33 @@ fn gpui_keystroke(chord: &KeyChord) -> String {
 
 /// Binds the configured launcher-local keys on top of the defaults.
 pub(crate) fn bind_configured_keys(settings: &Settings, cx: &mut App) {
-    let Some(chord) = settings.binding(BindingAction::FileSearch) else {
+    bind_configured_key(
+        settings,
+        BindingAction::FileSearch,
+        Box::new(ToggleFiles),
+        cx,
+    );
+    bind_configured_key(
+        settings,
+        BindingAction::Clipboard,
+        Box::new(ToggleClipboard),
+        cx,
+    );
+}
+
+fn bind_configured_key(
+    settings: &Settings,
+    action: BindingAction,
+    toggle: Box<dyn Action>,
+    cx: &mut App,
+) {
+    let Some(chord) = settings.binding(action) else {
         return;
     };
 
     let keystroke = gpui_keystroke(chord);
 
-    match KeyBinding::load(&keystroke, Box::new(ToggleFiles), None, false, None, cx) {
+    match KeyBinding::load(&keystroke, toggle, None, false, None, cx) {
         Ok(binding) => cx.bind_keys([binding]),
         Err(error) => pirsa_config::util::log(format!("could not bind {keystroke}: {error}")),
     }
@@ -329,7 +352,7 @@ impl LauncherView {
         let (width, height) = match self.launcher.mode {
             LauncherMode::Files => FILES_WINDOW_SIZE,
             LauncherMode::Calculator => CALCULATOR_WINDOW_SIZE,
-            LauncherMode::Search => LAUNCHER_WINDOW_SIZE,
+            LauncherMode::Search | LauncherMode::Clipboard => LAUNCHER_WINDOW_SIZE,
         };
 
         let Some(hwnd) = window_hwnd_raw(window) else {
@@ -443,6 +466,14 @@ impl LauncherView {
             .ok();
         })
         .detach();
+    }
+
+    /// Applies a captured clipboard text without a window borrow: the
+    /// query does not change, so no input sync or resize is needed.
+    pub fn apply_captured_clipboard(&mut self, text: String, cx: &mut Context<'_, Self>) {
+        let task = self.launcher.update(Message::ClipboardCaptured(text));
+        self.run_task(task, cx);
+        cx.notify();
     }
 
     fn sync_input(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -561,6 +592,39 @@ impl Palette {
     }
 }
 
+/// One keycap, styled like a physical key: raised surface, a thicker darker
+/// bottom edge, and a soft drop shadow.
+pub(crate) fn kbd_chip(label: &str, palette: Palette) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(22.))
+        .min_w(px(22.))
+        .px(px(6.))
+        .text_xs()
+        .text_color(palette.foreground)
+        .bg(palette.secondary)
+        .border_1()
+        .border_b_2()
+        .border_color(palette.muted.opacity(0.45))
+        .rounded_md()
+        .shadow_2xs()
+        .child(label.to_owned())
+        .into_any_element()
+}
+
+/// A key combination as adjacent keycaps with no "+" separators, such as
+/// `Ctrl` `K` for "Ctrl+K".
+pub(crate) fn kbd_combo(label: &str, palette: Palette) -> AnyElement {
+    let mut combo = div().flex().items_center().gap_1();
+
+    for part in label.split('+').filter(|part| !part.is_empty()) {
+        combo = combo.child(kbd_chip(part, palette));
+    }
+
+    combo.into_any_element()
+}
 #[cfg(test)]
 mod tests {
     use gpui_kit::TestAppContext;

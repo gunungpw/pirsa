@@ -253,6 +253,22 @@ mod tests {
     }
 
     #[test]
+    fn substring_query_finds_the_app() {
+        let apps = [app("TaskSlinger"), app("Calculator")];
+
+        let hits = rank_apps(
+            &apps,
+            "slinger",
+            &HashMap::new(),
+            &FrecencyConfig::default(),
+            5,
+            10,
+        );
+
+        assert_eq!(hits.len(), 1);
+        assert_eq!(apps[hits[0].index].search_key(), "taskslinger");
+    }
+    #[test]
     fn non_matches_are_excluded() {
         let apps = [app("Alpha"), app("Bravo")];
 

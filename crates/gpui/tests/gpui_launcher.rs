@@ -510,6 +510,123 @@ fn no_match_hint_waits_for_typing_to_settle(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn clipboard_delete_button_and_key_remove_the_selected_entry(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let mut launcher = launcher_with_apps();
+    launcher.clipboard_entries = vec![
+        pirsa::app::ClipboardEntry {
+            text: "first".to_owned(),
+            copied_at: 0,
+        },
+        pirsa::app::ClipboardEntry {
+            text: "second".to_owned(),
+            copied_at: 0,
+        },
+    ];
+    launcher.mode = LauncherMode::Clipboard;
+    launcher.rows = vec![ResultRow::Clipboard(0), ResultRow::Clipboard(1)];
+
+    let (handle, view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+
+        // The search input is focused: Delete must still delete the entry,
+        // not edit the query text.
+        window.press("delete", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            view.read(cx)
+                .launcher
+                .clipboard_entries
+                .iter()
+                .map(|e| e.text.as_str())
+                .collect::<Vec<_>>(),
+            ["second"]
+        );
+
+        window.click("footer-delete-clipboard", cx);
+        window.render_frame(cx);
+        assert!(view.read(cx).launcher.clipboard_entries.is_empty());
+    })
+    .unwrap();
+}
+#[gpui_kit::test]
+fn alt_j_toggles_clipboard_mode_and_renders_entries(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let mut launcher = launcher_with_apps();
+    launcher.clipboard_entries = vec![
+        pirsa::app::ClipboardEntry {
+            text: "first copied text".to_owned(),
+            copied_at: 0,
+        },
+        pirsa::app::ClipboardEntry {
+            text: "second copied text".to_owned(),
+            copied_at: 0,
+        },
+    ];
+
+    let (handle, view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let focus = view.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+
+        window.press("alt-j", cx);
+        assert_eq!(view.read(cx).launcher.mode, LauncherMode::Clipboard);
+        window.render_frame(cx);
+        window.bounds_changed(cx);
+        // Clipboard reuses the search window size.
+        assert_eq!(window.viewport_size(), size(px(780.), px(480.)));
+        assert!(window.try_find("clipboard-0").is_some());
+        assert!(window.try_find("clipboard-1").is_some());
+        assert!(window.try_find("footer-delete-clipboard").is_some());
+
+        window.press("alt-j", cx);
+        assert_eq!(view.read(cx).launcher.mode, LauncherMode::Search);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn clipboard_mode_shows_empty_history_state(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let mut launcher = launcher_with_apps();
+    launcher.mode = LauncherMode::Clipboard;
+    launcher.rows.clear();
+    // The library under test loads the real history file (no cfg(test)
+    // there), so start from empty explicitly.
+    launcher.clipboard_entries.clear();
+
+    let (handle, _view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        // Under parallel test load the observed frame can lag a render;
+        // re-render a bounded number of times until the snapshot lands.
+        let mut found = false;
+        for _ in 0..20 {
+            window.render_frame(cx);
+            if window.try_find("empty-clipboard-idle").is_some() {
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "empty clipboard state is rendered");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn alt_l_toggles_file_mode(cx: &mut TestAppContext) {
     cx.update(init);
 

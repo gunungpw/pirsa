@@ -188,6 +188,7 @@ pub enum BindingAction {
     ToggleLauncher,
     Calculator,
     FileSearch,
+    Clipboard,
     Settings,
     Quit,
     Refresh,
@@ -198,6 +199,7 @@ impl BindingAction {
         Self::ToggleLauncher,
         Self::Calculator,
         Self::FileSearch,
+        Self::Clipboard,
         Self::Settings,
         Self::Quit,
         Self::Refresh,
@@ -209,6 +211,7 @@ impl BindingAction {
             Self::ToggleLauncher => "Toggle launcher",
             Self::Calculator => "Calculator",
             Self::FileSearch => "File search",
+            Self::Clipboard => "Clipboard",
             Self::Settings => "Settings",
             Self::Quit => "Quit",
             Self::Refresh => "Refresh index",
@@ -221,6 +224,7 @@ impl BindingAction {
             Self::ToggleLauncher => "toggle-launcher",
             Self::Calculator => "calculator",
             Self::FileSearch => "file-search",
+            Self::Clipboard => "clipboard",
             Self::Settings => "settings",
             Self::Quit => "quit",
             Self::Refresh => "refresh",
@@ -231,7 +235,7 @@ impl BindingAction {
     pub const fn is_global(self) -> bool {
         matches!(
             self,
-            Self::ToggleLauncher | Self::Calculator | Self::FileSearch
+            Self::ToggleLauncher | Self::Calculator | Self::FileSearch | Self::Clipboard
         )
     }
 }
@@ -264,6 +268,8 @@ mod tests {
     fn launcher_and_calculator_are_global_actions() {
         assert!(BindingAction::ToggleLauncher.is_global());
         assert!(BindingAction::Calculator.is_global());
+        assert!(BindingAction::FileSearch.is_global());
+        assert!(BindingAction::Clipboard.is_global());
         assert!(!BindingAction::Settings.is_global());
         assert!(!BindingAction::Quit.is_global());
         assert!(!BindingAction::Refresh.is_global());

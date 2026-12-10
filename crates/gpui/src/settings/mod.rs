@@ -4,7 +4,6 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::searchable_list::SearchableVec;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
@@ -36,7 +35,6 @@ struct SettingsSnapshot {
     index_status: IndexStatus,
     usage_rows: Vec<UsageRow>,
     confirm_reset_usage: bool,
-    trigger_draft: String,
     exclude_draft: String,
     dot_name_draft: String,
 }
@@ -52,7 +50,6 @@ impl SettingsSnapshot {
             index_status: launcher.index_status,
             usage_rows: launcher.usage_rows.clone(),
             confirm_reset_usage: launcher.confirm_reset_usage,
-            trigger_draft: launcher.trigger_draft.clone(),
             exclude_draft: launcher.exclude_draft.clone(),
             dot_name_draft: launcher.dot_name_draft.clone(),
         }
@@ -63,7 +60,6 @@ impl SettingsSnapshot {
 pub struct SettingsView {
     pub launcher: Launcher,
     capture: FocusHandle,
-    trigger_input: Entity<InputState>,
     exclude_input: Entity<InputState>,
     dot_input: Entity<InputState>,
     font_select: Entity<SelectState<SearchableVec<String>>>,
@@ -135,14 +131,9 @@ impl SettingsView {
             .searchable(true)
         });
 
-        let trigger = launcher.trigger_draft.clone();
         let exclude = launcher.exclude_draft.clone();
         let dot = launcher.dot_name_draft.clone();
-        let trigger_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(":")
-                .default_value(trigger)
-        });
+
         let exclude_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Enter a file or folder name…")
@@ -155,20 +146,6 @@ impl SettingsView {
         });
         let capture = cx.focus_handle();
 
-        let trigger_subscription = cx.subscribe_in(
-            &trigger_input,
-            window,
-            |this, state, event, window, cx| match event {
-                InputEvent::Change => {
-                    let text = state.read(cx).value().to_string();
-                    this.apply_action(SettingsAction::TriggerDraftChanged(text), window, cx);
-                }
-                InputEvent::PressEnter { .. } => {
-                    this.apply_action(SettingsAction::TriggerCommitted, window, cx);
-                }
-                InputEvent::Focus | InputEvent::Blur => {}
-            },
-        );
         let exclude_subscription = cx.subscribe_in(
             &exclude_input,
             window,
@@ -242,7 +219,6 @@ impl SettingsView {
         Self {
             launcher,
             capture,
-            trigger_input,
             exclude_input,
             dot_input,
             font_select,
@@ -250,7 +226,6 @@ impl SettingsView {
             category_font_select,
             launcher_view: None,
             _subscriptions: vec![
-                trigger_subscription,
                 exclude_subscription,
                 dot_subscription,
                 font_subscription,
@@ -357,12 +332,6 @@ impl SettingsView {
 
     fn sync_inputs(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let snapshot = self.snapshot(cx);
-
-        if &*self.trigger_input.read(cx).value() != snapshot.trigger_draft.as_str() {
-            let value = snapshot.trigger_draft.clone();
-            self.trigger_input
-                .update(cx, |input, cx| input.set_value(value, window, cx));
-        }
 
         if &*self.exclude_input.read(cx).value() != snapshot.exclude_draft.as_str() {
             let value = snapshot.exclude_draft.clone();
@@ -636,7 +605,7 @@ fn dropdown(id: &'static str, state: &Entity<SelectState<SearchableVec<String>>>
     div()
         .id(id)
         .test_support()
-        .child(Select::new(state).w(px(240.)).text_right())
+        .child(Select::new(state).w(px(320.)))
         .into_any_element()
 }
 fn setting_row(

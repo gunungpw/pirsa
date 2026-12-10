@@ -110,6 +110,26 @@ impl Shell {
         })
         .detach();
 
+        // Clipboard capture: GPUI has no change notification, so poll the
+        // clipboard sequence number and read new text on the UI thread.
+        cx.spawn(async move |shell, cx| {
+            let mut last = pirsa_platform::clipboard::sequence();
+
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(750))
+                    .await;
+                let sequence = pirsa_platform::clipboard::sequence();
+
+                if sequence == 0 || sequence == last {
+                    continue;
+                }
+                last = sequence;
+
+                shell.update(cx, Shell::capture_clipboard).ok();
+            }
+        })
+        .detach();
         self.drain_commands(cx);
         self.handle_requests(cx);
     }
@@ -149,6 +169,10 @@ impl Shell {
 
         if requests.files {
             self.open_files(cx);
+        }
+
+        if requests.clipboard {
+            self.open_clipboard(cx);
         }
     }
 
@@ -193,6 +217,22 @@ impl Shell {
 
     fn open_files(&mut self, cx: &mut Context<'_, Self>) {
         self.dispatch(AppAction::OpenFiles, cx);
+    }
+
+    fn open_clipboard(&mut self, cx: &mut Context<'_, Self>) {
+        self.dispatch(AppAction::OpenClipboard, cx);
+    }
+
+    /// Reads the current clipboard text on the UI thread (where GPUI owns
+    /// clipboard access) and hands it to the state machine.
+    fn capture_clipboard(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+
+        self.launcher_view.update(cx, |view, cx| {
+            view.apply_captured_clipboard(text, cx);
+        });
     }
 
     fn open_settings(&mut self, cx: &mut Context<'_, Self>) {
@@ -346,7 +386,10 @@ fn window_options(width: f32, height: f32, visible: bool, focus: bool, cx: &App)
             ..Default::default()
         }),
         window_decorations: Some(WindowDecorations::Client),
-        window_background: WindowBackgroundAppearance::Transparent,
+        // Opaque lets GPUI use ClearType-style subpixel text rendering; a
+        // transparent window forces grayscale antialiasing, which looks soft.
+        // The launcher's own surfaces fill the whole window anyway.
+        window_background: WindowBackgroundAppearance::Opaque,
         is_resizable: false,
         is_minimizable: false,
         focus,

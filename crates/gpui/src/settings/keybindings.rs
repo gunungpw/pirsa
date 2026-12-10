@@ -23,16 +23,7 @@ impl SettingsView {
                     .child("Press a combination…")
                     .into_any_element()
             } else if let Some(chord) = snapshot.settings.binding(action) {
-                let mut keys = div().flex().items_center().gap_1();
-
-                for (index, part) in chord.label().split('+').enumerate() {
-                    if index > 0 {
-                        keys = keys.child(div().text_color(palette.muted).child("+"));
-                    }
-                    keys = keys.child(Kbd::label(part.to_owned()));
-                }
-
-                keys.into_any_element()
+                super::super::kbd_combo(&chord.label(), palette)
             } else {
                 div()
                     .text_sm()

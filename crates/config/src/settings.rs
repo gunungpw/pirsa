@@ -350,6 +350,7 @@ fn default_bindings() -> Bindings {
         ),
         (BindingAction::Calculator, KeyChord::new("K").with_alt()),
         (BindingAction::FileSearch, KeyChord::new("L").with_alt()),
+        (BindingAction::Clipboard, KeyChord::new("J").with_alt()),
         (BindingAction::Settings, KeyChord::new(",").with_alt()),
         (BindingAction::Quit, KeyChord::new("Q").with_ctrl()),
         (BindingAction::Refresh, KeyChord::new("F5")),

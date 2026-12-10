@@ -175,6 +175,67 @@ fn the_calculator_hotkey_toggles_modes() {
 }
 
 #[test]
+fn the_clipboard_hotkey_toggles_modes() {
+    let mut launcher = launcher_with_results(0);
+
+    let _ = launcher.handle_key(
+        AppKey::Character("j".to_owned()),
+        Modifiers::new(false, true, false, false),
+        false,
+    );
+    assert_eq!(launcher.mode, Mode::Clipboard);
+
+    let _ = launcher.handle_key(
+        AppKey::Character("j".to_owned()),
+        Modifiers::new(false, true, false, false),
+        false,
+    );
+    assert_eq!(launcher.mode, Mode::Search);
+}
+
+#[test]
+fn clipboard_history_records_dedupes_and_filters() {
+    let mut launcher = launcher_with_results(0);
+    launcher.record_clipboard("alpha text".to_owned());
+    launcher.record_clipboard("beta text".to_owned());
+    launcher.record_clipboard("alpha text".to_owned());
+
+    assert_eq!(launcher.clipboard_entries.len(), 2);
+    assert_eq!(launcher.clipboard_entries[0].text, "alpha text");
+
+    launcher.enter_clipboard();
+    assert_eq!(
+        launcher.rows,
+        vec![ResultRow::Clipboard(0), ResultRow::Clipboard(1)]
+    );
+
+    let _ = launcher.change_query("beta".to_owned());
+    assert_eq!(launcher.rows, vec![ResultRow::Clipboard(1)]);
+
+    let _ = launcher.change_query(String::new());
+    let _ = launcher.delete_selected_clipboard();
+    assert_eq!(launcher.clipboard_entries.len(), 1);
+    assert_eq!(launcher.clipboard_entries[0].text, "beta text");
+}
+
+#[test]
+fn clipboard_ignores_blank_oversized_and_own_writes() {
+    let mut launcher = launcher_with_results(0);
+
+    launcher.record_clipboard("   ".to_owned());
+    launcher.record_clipboard("x".repeat(CLIPBOARD_MAX_TEXT_BYTES + 1));
+    assert!(launcher.clipboard_entries.is_empty());
+
+    launcher.record_clipboard("hello".to_owned());
+    let copied_at = launcher.clipboard_entries[0].copied_at;
+    let _ = launcher.copy_clipboard_entry(0);
+    launcher.record_clipboard("hello".to_owned());
+
+    assert_eq!(launcher.clipboard_entries.len(), 1);
+    // The suppressed own write must not refresh the timestamp.
+    assert_eq!(launcher.clipboard_entries[0].copied_at, copied_at);
+}
+#[test]
 fn calculator_mode_uses_native_fend_results() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
@@ -379,10 +440,7 @@ fn plain_queries_search_apps_only() {
     let _ = launcher.change_query("reports".to_owned());
 
     assert_eq!(launcher.rows, vec![ResultRow::App(0)]);
-    assert!(
-        launcher.files.is_empty(),
-        "file search is off without the trigger"
-    );
+    assert!(launcher.files.is_empty(), "plain queries search apps only");
 }
 
 fn file_entry(path: &str, is_dir: bool) -> FileEntry {
@@ -396,10 +454,11 @@ fn file_entry(path: &str, is_dir: bool) -> FileEntry {
 }
 
 #[test]
-fn trigger_results_render_files_and_folders() {
+fn files_mode_results_render_files_and_folders() {
     let mut launcher = launcher_with_results(0);
+    launcher.mode = Mode::Files;
 
-    let _ = launcher.change_query(":reports".to_owned());
+    let _ = launcher.change_query("reports".to_owned());
     launcher.apply_file_hits(vec![
         file_entry("C:\\Users\\me\\reports", true),
         file_entry("C:\\Users\\me\\annual-reports.pdf", false),
@@ -417,14 +476,15 @@ fn trigger_results_render_files_and_folders() {
 }
 
 #[test]
-fn a_plain_query_clears_file_results() {
+fn clearing_the_query_clears_file_rows() {
     let mut launcher = launcher_with_results(0);
-    let _ = launcher.change_query(":report".to_owned());
+    launcher.mode = Mode::Files;
+    let _ = launcher.change_query("report".to_owned());
     launcher.apply_file_hits(vec![file_entry("C:\\Users\\me\\reports", false)]);
 
     assert_eq!(launcher.rows, vec![ResultRow::File(0)]);
 
-    let _ = launcher.change_query("report".to_owned());
+    let _ = launcher.change_query(String::new());
 
     assert!(launcher.files.is_empty());
     assert!(launcher.rows.is_empty());
@@ -442,56 +502,6 @@ fn stale_file_searches_are_ignored() {
 
     assert!(launcher.files.is_empty());
     assert!(launcher.rows.is_empty());
-}
-
-#[test]
-fn a_custom_trigger_is_used() {
-    let mut launcher = launcher_with_results(0);
-    launcher.scope.trigger = ">>".to_owned();
-
-    let _ = launcher.change_query(">>reports".to_owned());
-    launcher.apply_file_hits(vec![file_entry("C:\\Users\\me\\reports", true)]);
-    assert_eq!(launcher.rows, vec![ResultRow::File(0)]);
-
-    let _ = launcher.change_query(":reports".to_owned());
-    assert!(launcher.rows.is_empty());
-}
-
-#[test]
-fn a_bare_trigger_clears_file_rows() {
-    let mut launcher = launcher_with_results(0);
-
-    let _ = launcher.change_query(":reports".to_owned());
-    launcher.apply_file_hits(vec![file_entry("C:\\Users\\me\\reports", false)]);
-    assert_eq!(launcher.rows, vec![ResultRow::File(0)]);
-
-    let _ = launcher.change_query(":".to_owned());
-    assert!(launcher.rows.is_empty());
-    assert!(launcher.files.is_empty());
-}
-
-#[test]
-fn a_valid_trigger_is_committed() {
-    let mut launcher = launcher_with_results(0);
-    launcher.trigger_draft = "  >>  ".to_owned();
-
-    let _ = launcher.update(Message::Settings(SettingsAction::TriggerCommitted));
-
-    assert_eq!(launcher.scope.trigger, ">>");
-    assert_eq!(launcher.trigger_draft, ">>");
-    assert!(launcher.settings_notice.is_none());
-}
-
-#[test]
-fn an_invalid_trigger_is_rejected() {
-    let mut launcher = launcher_with_results(0);
-    launcher.scope.trigger = ":".to_owned();
-    launcher.trigger_draft = "two words".to_owned();
-
-    let _ = launcher.update(Message::Settings(SettingsAction::TriggerCommitted));
-
-    assert_eq!(launcher.scope.trigger, ":");
-    assert!(launcher.settings_notice.is_some());
 }
 
 #[test]
@@ -907,13 +917,14 @@ fn toggle_files_switches_modes() {
 }
 
 #[test]
-fn the_file_trigger_enters_file_mode() {
+fn a_colon_query_does_not_enter_file_mode() {
     let mut launcher = launcher_with_results(0);
 
     let _ = launcher.update(Message::Ui(AppAction::QueryChanged(":project".to_owned())));
 
-    assert_eq!(launcher.mode, Mode::Files);
-    assert_eq!(launcher.query, "project");
+    assert_eq!(launcher.mode, Mode::Search);
+    assert_eq!(launcher.query, ":project");
+    assert!(launcher.files.is_empty());
 }
 
 #[test]

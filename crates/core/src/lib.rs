@@ -1,12 +1,11 @@
 //! Platform-independent logic for Pirsa.
 //!
-//! This crate contains search ranking, file-search trigger parsing, frecency
+//! This crate contains search ranking, frecency
 //! scoring, and shared models. User settings and TOML persistence live in
 //! the separate `pirsa-config` crate. The Fend calculator lives in its own
 //! crate so this one stays fast to compile. It intentionally has no Windows
 //! or GUI dependencies.
 
-pub mod folders;
 pub mod model;
 pub mod results;
 pub mod search;

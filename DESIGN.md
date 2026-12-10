@@ -157,9 +157,9 @@ Ctrl+= select rows 1..12 directly.
 
 ### File search
 
-A query is app search unless it starts with the configured file trigger
-(default `:`). The trigger is parsed in `pirsa-core::folders`. A bare trigger
-opens a most-used/most-recent list; text after it searches files and folders.
+File search is a separate mode, toggled with the File search binding
+(default `Alt+L`). Queries in that mode search files and folders only; app
+search never matches files.
 
 File search does not query the durable index for every keystroke. At startup
 the entries are loaded into an in-memory snapshot with a matching in-memory
@@ -333,6 +333,15 @@ Fend semantics are preserved:
 Calculator mode is separate from app/file search. App names such as
 `1Password`, `7-Zip`, `4K`, and `5G` are never parsed as expressions.
 
+Clipboard mode (`src/app/clipboard.rs`) is the fourth mode, opened by the
+Clipboard binding (default `Alt+J`, global). The shell polls the Win32
+clipboard sequence number (`pirsa-platform::clipboard::sequence`), reads new
+text on the UI thread via GPUI, and the state machine dedupes (re-copying
+moves an entry to the front), caps history at 50 entries / 256 KB per entry,
+suppresses Pirsa's own writes, and persists to
+`clipboard-history.toml` beside the index data. Selecting an entry copies it
+back through the existing `Effect::Clipboard` path.
+
 The result card sits at the top of calculator mode, split into equal
 `Expression` and `Result` halves around a centered arrow and hairline divider.
 With no live result, both halves show a `...` placeholder instead of a separate
@@ -476,7 +485,6 @@ crates/
     src/
       lib.rs           public models and module re-exports
       model.rs         AppEntry, FileEntry, LaunchTarget, ScanResult, Icon, HotkeyStatus
-      folders.rs       file-search trigger parsing and path labels
       results.rs       result row model
       search.rs        in-memory app search with the shared rank crate
       text.rs          re-exported query tokenizer

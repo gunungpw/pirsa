@@ -132,22 +132,6 @@ impl Launcher {
         self.start_index_tick()
     }
 
-    /// Applies a trigger edit, dropping results that belonged to the old mode.
-    pub(super) fn apply_trigger_change(&mut self) -> Task<Message> {
-        self.cancel_file_search();
-        self.selected = 0;
-
-        let term = folders::folder_term(&self.query, &self.scope.trigger)
-            .filter(|term| !term.is_empty())
-            .map(str::to_owned);
-
-        if term.is_none() {
-            self.recompute();
-        }
-
-        term.map_or_else(Task::none, |term| self.search_files(term))
-    }
-
     /// Persists settings only in the real app. The root test binary links
     /// pirsa-core without cfg(test), so calling Settings::save directly from a
     /// test would overwrite the installed launcher's settings.
@@ -275,24 +259,7 @@ impl Launcher {
                 Task::none()
             }
             SettingsAction::ScopeCommitted => self.scope_changed(),
-            SettingsAction::TriggerDraftChanged(draft) => {
-                self.trigger_draft = draft;
-                Task::none()
-            }
-            SettingsAction::TriggerCommitted => {
-                if self.scope.set_trigger(&self.trigger_draft) {
-                    self.trigger_draft = self.scope.trigger.clone();
-                    self.persist_scope();
-                    self.settings_notice = None;
-                    self.apply_trigger_change()
-                } else {
-                    self.settings_notice = Some(
-                        "The file-search trigger must be 1–8 characters without spaces or “=”."
-                            .to_owned(),
-                    );
-                    Task::none()
-                }
-            }
+
             SettingsAction::ResetUsageRequested => {
                 self.confirm_reset_usage = true;
                 Task::none()
@@ -338,7 +305,6 @@ impl Launcher {
             // The adapter records the native id when the open lands, so a
             // failed open never leaves a dead id behind.
             let id = WindowId::next();
-            self.trigger_draft = self.scope.trigger.clone();
             self.settings_notice = self.scope_dirty().then(|| SCOPE_RESTART_NOTICE.to_owned());
             util::log("opening settings window");
             Task::from(Effect::OpenSettingsWindow { id })

@@ -2,7 +2,7 @@
 //!
 //! The launcher keeps every searchable name in memory, so this crate provides
 //! just enough matching to replace a full search engine: tokenization, exact,
-//! prefix and one-edit fuzzy lookups, and multi-word intersection.
+//! prefix, substring and one-edit fuzzy lookups, and multi-word intersection.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, Bound, HashMap, HashSet};
@@ -143,7 +143,8 @@ impl TextIndex {
     }
 
     /// Finds items where every query word matches. A word matches an exact
-    /// token, a token prefix, or a token within one edit.
+    /// token, a token prefix, a token containing it, or a token within one
+    /// edit.
     #[must_use]
     pub fn search(&self, needle: &str, max_candidates: usize) -> Vec<Candidate> {
         self.search_with_cancel(needle, max_candidates, None)
@@ -182,6 +183,7 @@ impl TextIndex {
             let mut scores: HashMap<Slot, u32> = HashMap::new();
             if self.score_exact(word, &mut scores, cancel)
                 || self.score_prefix(word, &mut scores, max_candidates, cancel)
+                || self.score_substring(word, &mut scores, max_candidates, cancel)
                 || self.score_fuzzy(word, &mut scores, cancel)
             {
                 return Vec::new();
@@ -292,6 +294,43 @@ impl TextIndex {
         false
     }
 
+    /// Scores tokens that contain the word without starting with it, such as
+    /// "slinger" inside "taskslinger". Returns true when cancelled.
+    ///
+    /// This scans the vocabulary, so single characters skip it: they match
+    /// broadly either way and the prefix phase already covers their hits.
+    fn score_substring(
+        &self,
+        word: &str,
+        scores: &mut HashMap<Slot, u32>,
+        limit: usize,
+        cancel: Option<&AtomicBool>,
+    ) -> bool {
+        if word.chars().count() < 2 {
+            return false;
+        }
+
+        for (position, (token, &id)) in self.token_ids.iter().enumerate() {
+            if position % 1024 == 0 && Self::cancelled(cancel) {
+                return true;
+            }
+            // Exact and prefix hits were already scored higher above.
+            if token.starts_with(word) || !token.contains(word) {
+                continue;
+            }
+
+            for &(slot, generation) in &self.postings[id as usize] {
+                if self.is_live(slot, generation) {
+                    scores.entry(slot).or_insert(1);
+                }
+            }
+
+            if scores.len() >= limit {
+                break;
+            }
+        }
+        false
+    }
     /// Scores one-edit matches. Returns true when the search was cancelled.
     fn score_fuzzy(
         &self,
@@ -485,6 +524,24 @@ mod tests {
         assert!(fuzzy.iter().any(|candidate| candidate.slot == 0));
     }
 
+    #[test]
+    fn substring_matches_inside_a_token() {
+        let mut index = TextIndex::new();
+        index.insert(0, "TaskSlinger");
+        index.insert(1, "Calculator");
+
+        let hits = index.search("slinger", 10);
+        assert!(
+            hits.iter().any(|candidate| candidate.slot == 0),
+            "a query inside one token should still find the item"
+        );
+
+        let hits = index.search("linger", 10);
+        assert!(hits.iter().any(|candidate| candidate.slot == 0));
+
+        let hits = index.search("task slinger", 10);
+        assert!(hits.iter().any(|candidate| candidate.slot == 0));
+    }
     #[test]
     fn all_words_must_match() {
         let mut index = TextIndex::new();

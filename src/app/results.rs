@@ -14,26 +14,18 @@ impl Launcher {
         self.calc = None;
         self.calc_error = None;
 
+        if self.mode == Mode::Clipboard {
+            self.selected = 0;
+            self.refilter_clipboard();
+            return Task::none();
+        }
+
         if self.mode == Mode::Files {
             self.cancel_file_search();
             self.selected = 0;
             let term = self.query.trim().to_owned();
 
             return if term.is_empty() {
-                Task::none()
-            } else {
-                self.search_files(term)
-            };
-        }
-
-        // Typing the configured trigger in app search switches to Files mode.
-        if let Some(term) =
-            folders::folder_term(&self.query, &self.scope.trigger).map(str::to_owned)
-        {
-            self.enter_files();
-            self.query.clone_from(&term);
-
-            return if term.trim().is_empty() {
                 Task::none()
             } else {
                 self.search_files(term)
@@ -59,6 +51,12 @@ impl Launcher {
 
         self.calc = None;
         self.calc_error = None;
+
+        if self.mode == Mode::Clipboard {
+            self.selected = 0;
+            self.refilter_clipboard();
+            return Task::none();
+        }
 
         if self.mode == Mode::Files {
             self.cancel_file_search();
@@ -131,6 +129,7 @@ impl Launcher {
                 let path = file.path().to_path_buf();
                 self.open_file_path(&path)
             }
+            Some(ResultRow::Clipboard(index)) => self.copy_clipboard_entry(*index),
             None => Task::none(),
         }
     }
@@ -217,9 +216,7 @@ impl Launcher {
     }
 
     pub(super) fn recompute(&mut self) {
-        if self.mode != Mode::Search
-            || folders::folder_term(&self.query, &self.scope.trigger).is_some()
-        {
+        if self.mode != Mode::Search {
             // Calculator and file modes have their own rows.
             return;
         }

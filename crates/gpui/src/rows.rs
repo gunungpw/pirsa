@@ -22,7 +22,7 @@ pub(super) fn footer_hint(
         .rounded_sm()
         .cursor_pointer()
         .hover(|style| style.bg(palette.secondary))
-        .when_some(shortcut, |row, key| row.child(Kbd::label(key)))
+        .when_some(shortcut, |row, key| row.child(kbd_combo(&key, palette)))
         .child(div().text_color(color).child(label))
         .on_click(cx.listener(move |this, _, window, cx| {
             this.apply_action(action.clone(), window, cx);
@@ -88,6 +88,12 @@ impl Render for LauncherView {
             .on_action(cx.listener(|this, _: &ToggleFiles, window, cx| {
                 this.apply_action(AppAction::ToggleFiles, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleClipboard, window, cx| {
+                this.apply_action(AppAction::ToggleClipboard, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &DeleteClipboard, window, cx| {
+                this.apply_action(AppAction::DeleteClipboardSelected, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &RevealSelected, window, cx| {
                 this.apply_action(AppAction::RevealSelected, window, cx);
             }))
@@ -112,7 +118,8 @@ impl Render for LauncherView {
                     })
                     .when(
                         self.launcher.mode != LauncherMode::Files
-                            && self.launcher.mode != LauncherMode::Calculator,
+                            && self.launcher.mode != LauncherMode::Calculator
+                            && self.launcher.mode != LauncherMode::Clipboard,
                         |body| body.child(self.section_label(cx)),
                     )
                     .when(self.launcher.mode == LauncherMode::Files, |body| {
@@ -346,6 +353,67 @@ pub(super) fn file_row(
         .into_any_element()
 }
 
+pub(super) fn clipboard_row(
+    entry: &pirsa::app::ClipboardEntry,
+    position: usize,
+    selected: bool,
+    palette: Palette,
+    cx: &mut Context<'_, LauncherView>,
+) -> AnyElement {
+    let preview: String = entry.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let aria = preview.clone();
+
+    div()
+        .id(format!("clipboard-{position}"))
+        .test_support()
+        .aria_label(aria)
+        .flex()
+        .items_center()
+        .gap_3()
+        .h(px(RESULT_ROW_HEIGHT))
+        .px_4()
+        .text_color(palette.foreground)
+        .when(position % 2 == 1, |row| {
+            row.bg(palette.secondary.opacity(0.35))
+        })
+        .when(selected, |row| {
+            row.bg(palette.border)
+                .border_l(px(3.))
+                .border_color(palette.accent)
+        })
+        .hover(|style| style.bg(palette.secondary))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            let entry_index = match this.launcher.rows.get(position) {
+                Some(ResultRow::Clipboard(index)) => Some(*index),
+                _ => None,
+            };
+
+            if let Some(index) = entry_index {
+                this.apply_action(AppAction::CopyClipboardEntry(index), window, cx);
+            }
+        }))
+        .child(div().flex_1().min_w_0().truncate().text_sm().child(preview))
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_xs()
+                .text_color(palette.muted)
+                .child(clipboard_time_label(entry.copied_at)),
+        )
+        .into_any_element()
+}
+
+/// Short relative age for a clipboard entry, like "just now" or "5m ago".
+fn clipboard_time_label(copied_at: i64) -> String {
+    let elapsed = (pirsa_config::util::now_secs() - copied_at).max(0);
+
+    match elapsed {
+        0..60 => "just now".to_owned(),
+        60..3600 => format!("{}m ago", elapsed / 60),
+        3600..86_400 => format!("{}h ago", elapsed / 3600),
+        _ => format!("{}d ago", elapsed / 86_400),
+    }
+}
 pub(super) fn home_dir() -> Option<&'static str> {
     static HOME: OnceLock<Option<String>> = OnceLock::new();
 
@@ -577,6 +645,11 @@ impl LauncherView {
                     .files
                     .get(index)
                     .map(|file| file_row(file, position, selected, palette, cx)),
+                ResultRow::Clipboard(index) => self
+                    .launcher
+                    .clipboard_entries
+                    .get(index)
+                    .map(|entry| clipboard_row(entry, position, selected, palette, cx)),
             };
 
             if let Some(row) = row {
@@ -614,6 +687,18 @@ impl LauncherView {
                     "Try a different name or filter.".to_owned(),
                 )
             }
+        } else if self.launcher.mode == LauncherMode::Clipboard {
+            if self.launcher.clipboard_entries.is_empty() {
+                (
+                    "No clipboard history yet".to_owned(),
+                    "Copy some text and it will appear here.".to_owned(),
+                )
+            } else {
+                (
+                    format!("No entries match “{}”", self.launcher.query.trim()),
+                    "Try a different search.".to_owned(),
+                )
+            }
         } else if self.launcher.indexing {
             (
                 "Indexing Start Menu…".to_owned(),
@@ -636,6 +721,12 @@ impl LauncherView {
                 "empty-files-idle"
             } else {
                 "empty-files-no-match"
+            }
+        } else if self.launcher.mode == LauncherMode::Clipboard {
+            if self.launcher.clipboard_entries.is_empty() {
+                "empty-clipboard-idle"
+            } else {
+                "empty-clipboard-no-match"
             }
         } else {
             "empty-apps"
@@ -830,6 +921,27 @@ impl LauncherView {
                     AppAction::CopyCalc,
                     cx,
                 ));
+            }
+            LauncherMode::Clipboard => {
+                actions = actions
+                    .child(footer_hint(
+                        "footer-primary",
+                        "Copy",
+                        palette.foreground,
+                        Some("↩".to_owned()),
+                        palette,
+                        AppAction::ActivateSelected,
+                        cx,
+                    ))
+                    .child(footer_hint(
+                        "footer-delete-clipboard",
+                        "Delete",
+                        palette.muted,
+                        Some("Del".to_owned()),
+                        palette,
+                        AppAction::DeleteClipboardSelected,
+                        cx,
+                    ));
             }
             LauncherMode::Search => {
                 actions = actions.child(footer_hint(

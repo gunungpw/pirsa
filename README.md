@@ -70,16 +70,15 @@ shortcuts are left out of the app list.
 
 ## Finding files and folders
 
-Type **`:`** (the file-search trigger) followed by part of a file or folder
+Press **Alt+L** to switch to file search, then type part of a file or folder
 name:
 
 ```text
-:reports
-:budget 2026
+reports
+budget 2026
 ```
 
-A bare `:` shows recent and frequently used files, which is a quick way to open
-something you were working on recently.
+Press **Alt+L** again to return to app search.
 
 File search uses the scope in **Settings → File search**. Only folders you add
 explicitly are indexed; on first run your user profile is added for you. You
@@ -88,6 +87,14 @@ artifacts (and add your own names to it), and set how deep Pirsa should look.
 Windows system folders and recycle bins are always skipped.
 
 The index builds in the background. Press **F5** to refresh it.
+
+## Clipboard history
+
+Press **Alt+J** anywhere to open your clipboard history. Text you copy while
+Pirsa is running is remembered (the newest 50 entries); type to filter, press
+**Enter** or click an entry to copy it again, and press **Delete** to remove
+the selected entry. History is stored in
+`%LOCALAPPDATA%\Pirsa\clipboard-history.toml`, so it survives restarts.
 
 ## Calculator
 
@@ -134,9 +141,11 @@ cancels recording and a new combination replaces the old one.
 | --- | --- |
 | `Alt+Space` (default) | Open or hide Pirsa; keybindable |
 | `Alt+K` (default) | Open Pirsa in calculator mode, or switch to it when open; keybindable |
-| `:` at the start of a query | Search files and folders |
+| `Alt+L` (default) | Switch between app search and file/folder search; keybindable |
+| `Alt+J` (default) | Open or switch to clipboard history; keybindable |
 | `↑` / `↓` | Move the selection |
-| `Enter` | Open the selected app, file, or folder; copy a calculator result |
+| `Enter` | Open the selected app, file, or folder; copy a calculator result or clipboard entry |
+| `Delete` in clipboard mode | Remove the selected clipboard entry |
 | `Ctrl+1` … `Ctrl+9` | Open result 1–9 directly |
 | `Ctrl+0`, `Ctrl+-`, `Ctrl+=` | Open result 10, 11, or 12 |
 | `Alt+,` (default) | Open Settings; keybindable |
@@ -159,10 +168,10 @@ Changes apply immediately.
   clickable palette preview card per theme in a three-column scrollable
   grid.
 - **Keybindings** — record a key combination for Toggle launcher, Calculator,
-  Settings, Quit, and Refresh index. Toggle launcher and Calculator work
-  globally; the rest apply while Pirsa is open. Escape cancels, Backspace
-  clears local bindings.
-- **File search** — trigger, search folders, excluded names, dot/tool artifact
+  File search, Clipboard, Settings, Quit, and Refresh index. Toggle launcher,
+  Calculator, File search, and Clipboard work globally; the rest apply while
+  Pirsa is open. Escape cancels, Backspace clears local bindings.
+- **File search** — search folders, excluded names, dot/tool artifact
   list, search depth, and index rebuild.
 - **Maintenance** — index status, the most-used apps and files, and resetting
   launch history.

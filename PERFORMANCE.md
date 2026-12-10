@@ -172,7 +172,7 @@ Implemented in the code-quality pass:
   built-in default binding after fallback) are invariants by construction.
 - **Corrupt config repair (item 3):** unparseable `settings.toml` is
   backed up to `settings.bad-<ts>-<pid>.toml` and repaired on next save;
-  present-but-invalid font/theme/binding/trigger values are logged.
+  present-but-invalid font/theme/binding values are logged.
 - **Store/service degradation (item 4):** corrupt or missing entry
   snapshots are logged and force `index_complete=0` (rescan) instead of
   silently reporting an empty ready index; usage snapshots are discarded

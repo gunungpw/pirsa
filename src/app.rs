@@ -14,7 +14,6 @@ use pirsa_config::search_scope::{IndexStatus, SearchScope};
 use pirsa_config::settings::{FontChoice, Settings, ThemeChoice};
 use pirsa_config::util;
 use pirsa_config::{BindingAction, KeyChord};
-use pirsa_core::folders;
 use pirsa_core::results::ResultRow;
 use pirsa_core::search;
 use pirsa_core::{AppEntry, FileCategory, FileEntry, HotkeyStatus, ScanResult};
@@ -29,6 +28,7 @@ pub enum Mode {
     Search,
     Files,
     Calculator,
+    Clipboard,
 }
 
 pub use Mode as LauncherMode;
@@ -111,6 +111,19 @@ pub struct UsageRow {
     pub launches: u32,
 }
 
+/// One clipboard history entry: the copied text and when it was copied
+/// (seconds since the Unix epoch).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardEntry {
+    pub text: String,
+    pub copied_at: i64,
+}
+
+/// How many clipboard entries are kept.
+pub const CLIPBOARD_LIMIT: usize = 50;
+/// Clipboard texts larger than this are not captured, to bound the history
+/// file and keep rows readable.
+pub const CLIPBOARD_MAX_TEXT_BYTES: usize = 256 * 1024;
 pub const MAX_RESULTS: usize = 24;
 const SCOPE_RESTART_NOTICE: &str = "Restart Pirsa to apply file-index scope changes.";
 /// Number of rows in the Settings → Maintenance most-used list.
@@ -224,6 +237,10 @@ pub enum AppAction {
     ToggleCalculator,
     ToggleFiles,
     OpenFiles,
+    OpenClipboard,
+    ToggleClipboard,
+    CopyClipboardEntry(usize),
+    DeleteClipboardSelected,
     RevealSelected,
     FileFilterChanged(FileFilter),
     Refresh,
@@ -252,8 +269,6 @@ pub enum SettingsAction {
     DotNameDraftChanged(String),
     DotNameAdded,
     DotNameRemoved(String),
-    TriggerDraftChanged(String),
-    TriggerCommitted,
     ScopeCommitted,
     ResetUsageRequested,
     ResetUsageConfirmed,
@@ -358,6 +373,12 @@ pub struct Launcher {
     pub calculator: Option<Calculator>,
     /// Completed calculations, newest first, shown under the live result.
     pub calculator_history: Vec<CalcResult>,
+    /// Captured clipboard texts, newest first, indexed by
+    /// [`ResultRow::Clipboard`]. Persisted beside the index data.
+    pub clipboard_entries: Vec<ClipboardEntry>,
+    /// Last text Pirsa itself put on the clipboard, so capturing it back is
+    /// a no-op instead of a duplicate history entry.
+    pub clipboard_own_write: Option<String>,
     /// Shared launch history for apps and files. The index persists it.
     pub usage: Arc<RwLock<HashMap<String, UsageStats>>>,
     /// Frecency tunables for app and file ranking.
@@ -370,9 +391,8 @@ pub struct Launcher {
     pub file_index: Option<IndexHandle>,
     /// Scope fingerprint the running index was built with.
     pub index_fingerprint: u64,
-    /// File-search trigger, roots, exclusions, and index settings.
+    /// File-search roots, exclusions, and index settings.
     pub scope: SearchScope,
-    pub trigger_draft: String,
     pub exclude_draft: String,
     pub dot_name_draft: String,
     pub index_status: IndexStatus,
@@ -453,6 +473,8 @@ pub enum Message {
     },
     /// Periodic refresh while the file index is building.
     IndexTick,
+    /// Text newly placed on the system clipboard by another application.
+    ClipboardCaptured(String),
     /// Indexed display paths for the usage list.
     UsageResolved {
         generation: u64,
@@ -515,7 +537,6 @@ impl Launcher {
             index_status,
         } = index;
         let frecency = FrecencyConfig::from_scope(&scope);
-        let trigger_draft = scope.trigger.clone();
         let index_fingerprint = scope.fingerprint();
         let theme = settings.theme;
 
@@ -527,6 +548,8 @@ impl Launcher {
             calc_error: None,
             calculator: None,
             calculator_history: Vec::new(),
+            clipboard_entries: clipboard::load_clipboard_history(),
+            clipboard_own_write: None,
             usage,
             frecency,
             files: Vec::new(),
@@ -534,7 +557,6 @@ impl Launcher {
             file_index,
             index_fingerprint,
             scope,
-            trigger_draft,
             exclude_draft: String::new(),
             dot_name_draft: String::new(),
             index_status,
@@ -658,6 +680,10 @@ impl Launcher {
                 self.apply_file_hits(files);
                 Task::none()
             }
+            Message::ClipboardCaptured(text) => {
+                self.record_clipboard(text);
+                Task::none()
+            }
             Message::UsageResolved { generation, labels } => {
                 if generation == self.usage_generation {
                     self.apply_usage_rows(&labels);
@@ -726,9 +752,7 @@ impl Launcher {
                         self.search_files(term)
                     }
                 } else {
-                    folders::folder_term(&self.query, &self.scope.trigger)
-                        .map(str::to_owned)
-                        .map_or_else(Task::none, |term| self.search_files(term))
+                    Task::none()
                 };
 
                 Task::batch([refresh, self.start_index_tick()])
@@ -789,6 +813,10 @@ impl Launcher {
             AppAction::ToggleCalculator => self.toggle_calculator(),
             AppAction::ToggleFiles => self.toggle_files(),
             AppAction::OpenFiles => self.open_files(),
+            AppAction::OpenClipboard => self.open_clipboard(),
+            AppAction::ToggleClipboard => self.toggle_clipboard(),
+            AppAction::CopyClipboardEntry(index) => self.copy_clipboard_entry(index),
+            AppAction::DeleteClipboardSelected => self.delete_selected_clipboard(),
             AppAction::RevealSelected => self.reveal_selected(),
             AppAction::FileFilterChanged(filter) => {
                 self.file_filter = filter;
@@ -844,6 +872,7 @@ fn usage_label(item_id: &str, labels: &HashMap<String, String>, apps: &[AppEntry
 }
 
 mod calculator;
+mod clipboard;
 mod files;
 mod keys;
 mod results;

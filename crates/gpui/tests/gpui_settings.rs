@@ -55,7 +55,7 @@ fn recording_a_non_global_binding_updates_settings(cx: &mut TestAppContext) {
         window.click("category-Keybindings", cx);
         window.click("record-Settings", cx);
         window.render_frame(cx);
-        window.press("alt-j", cx);
+        window.press("alt-x", cx);
     })
     .unwrap();
 
@@ -67,7 +67,7 @@ fn recording_a_non_global_binding_updates_settings(cx: &mut TestAppContext) {
                 .launcher
                 .settings
                 .binding(BindingAction::Settings),
-            Some(&KeyChord::new("J").with_alt())
+            Some(&KeyChord::new("X").with_alt())
         );
     })
     .unwrap();
@@ -360,6 +360,11 @@ fn appearance_dropdowns_align_right(cx: &mut TestAppContext) {
             assert!(
                 bounds.right() >= px(700.),
                 "{id} should touch the right edge, got {bounds:?}"
+            );
+            // Wide enough for long family names like "JetBrainsMono Nerd Font".
+            assert!(
+                bounds.size.width >= px(320.),
+                "{id} should fit long font names, got {bounds:?}"
             );
         }
     })

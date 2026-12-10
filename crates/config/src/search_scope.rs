@@ -14,16 +14,9 @@ use toml::{Table, Value};
 pub const MIN_DEPTH: usize = 1;
 pub const MAX_DEPTH: usize = 12;
 pub const DEFAULT_DEPTH: usize = 6;
-/// The default prefix that switches a query into file search.
-pub const DEFAULT_TRIGGER: &str = ":";
-/// Longest accepted trigger, in characters.
-pub const MAX_TRIGGER_LEN: usize = 8;
-
 /// A configured file-search scope.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchScope {
-    /// Prefix that makes a query search files and folders instead of apps.
-    pub trigger: String,
     /// Only these explicitly added roots are searched.
     pub include: Vec<PathBuf>,
     /// Name globs (`node_modules`, `temp*`) and path suffixes (`*\bin`).
@@ -44,7 +37,6 @@ pub struct SearchScope {
 impl Default for SearchScope {
     fn default() -> Self {
         Self {
-            trigger: DEFAULT_TRIGGER.to_owned(),
             include: vec![profile_dir()],
             exclude: default_excludes(),
             depth: DEFAULT_DEPTH,
@@ -60,19 +52,6 @@ impl Default for SearchScope {
 impl SearchScope {
     pub fn set_depth(&mut self, depth: usize) {
         self.depth = depth.clamp(MIN_DEPTH, MAX_DEPTH);
-    }
-
-    /// Sets the prefix that switches a query into file search.
-    ///
-    /// Returns false for an empty, overlong, whitespace-containing, or
-    /// equals-containing value; the current trigger is left unchanged.
-    pub fn set_trigger(&mut self, value: &str) -> bool {
-        let Some(trigger) = normalize_trigger(value) else {
-            return false;
-        };
-
-        self.trigger = trigger;
-        true
     }
 
     pub fn add_include(&mut self, path: PathBuf) {
@@ -221,15 +200,6 @@ impl SearchScope {
         let mut legacy_drives = false;
 
         if let Some(Value::Table(search)) = table.get("file-search") {
-            if let Some(Value::String(value)) = search.get("trigger") {
-                match normalize_trigger(value) {
-                    Some(trigger) => scope.trigger = trigger,
-                    None => crate::util::log(format!(
-                        "ignoring invalid file-search trigger {value:?} in settings"
-                    )),
-                }
-            }
-
             // Old files selected drives; the only explicit root we seed is
             // the user profile. Their expanded drive roots are discarded.
             legacy_drives = search.contains_key("drives");
@@ -330,7 +300,6 @@ impl SearchScope {
 
     pub(crate) fn write_table(&self, table: &mut Table) {
         let mut search = Table::new();
-        let _ = search.insert("trigger".to_owned(), Value::String(self.trigger.clone()));
         let _ = search.insert(
             "include".to_owned(),
             Value::Array(
@@ -394,23 +363,6 @@ impl SearchScope {
     pub fn save_to(&self, path: &Path) -> Result<(), ConfigError> {
         crate::config::save_scope_to(path, self)
     }
-}
-
-/// Trims and validates a trigger. None means the value cannot be stored
-/// unambiguously in settings.toml or used as a prefix.
-fn normalize_trigger(value: &str) -> Option<String> {
-    let value = value.trim();
-
-    if value.is_empty()
-        || value.chars().count() > MAX_TRIGGER_LEN
-        || value.contains('=')
-        || value.chars().any(char::is_whitespace)
-        || value.chars().any(char::is_control)
-    {
-        return None;
-    }
-
-    Some(value.to_owned())
 }
 
 /// The user profile, used as the default single explicit search root.
@@ -713,7 +665,6 @@ mod tests {
     fn default_scope_seeds_profile_only() {
         let scope = SearchScope::default();
 
-        assert_eq!(scope.trigger, DEFAULT_TRIGGER);
         assert_eq!(scope.depth, DEFAULT_DEPTH);
         assert_eq!(scope.include, vec![profile_dir()]);
         let compiled = CompiledScope::new(&scope);
@@ -796,10 +747,7 @@ mod tests {
 
     #[test]
     fn round_trip_preserves_every_field() {
-        let mut scope = SearchScope {
-            trigger: ">>".to_owned(),
-            ..SearchScope::default()
-        };
+        let mut scope = SearchScope::default();
         scope.include.push(PathBuf::from("D:\\Work"));
         scope.add_exclude("*.bak");
         scope.set_depth(9);
@@ -847,26 +795,6 @@ mod tests {
 
         assert_eq!(scope.include, vec![profile_dir()]);
         let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
-    fn trigger_validation_accepts_short_tokens() {
-        let mut scope = SearchScope::default();
-
-        assert_eq!(scope.trigger, DEFAULT_TRIGGER);
-        assert!(scope.set_trigger(">"));
-        assert_eq!(scope.trigger, ">");
-        assert!(scope.set_trigger("  ::  "));
-        assert_eq!(scope.trigger, "::");
-        assert!(scope.set_trigger("🚀"));
-        assert_eq!(scope.trigger, "🚀");
-
-        assert!(!scope.set_trigger(""));
-        assert!(!scope.set_trigger("   "));
-        assert!(!scope.set_trigger("two words"));
-        assert!(!scope.set_trigger("a=b"));
-        assert!(!scope.set_trigger("123456789"));
-        assert_eq!(scope.trigger, "🚀");
     }
 
     #[test]

@@ -162,6 +162,10 @@ impl Launcher {
             return self.toggle_files();
         }
 
+        if self.binding_matches(BindingAction::Clipboard, &key, modifiers) {
+            return self.toggle_clipboard();
+        }
+
         if self.binding_matches(BindingAction::Settings, &key, modifiers) {
             return self.open_settings();
         }
@@ -181,6 +185,13 @@ impl Launcher {
             && matches!(&key, AppKey::Named(name) if name == "Enter")
         {
             return self.reveal_selected();
+        }
+
+        if self.mode == Mode::Clipboard
+            && modifiers.is_plain()
+            && matches!(&key, AppKey::Named(name) if name == "Delete")
+        {
+            return self.delete_selected_clipboard();
         }
 
         // Ctrl+1..9, Ctrl+0, Ctrl+-, and Ctrl+= launch the visible rows.

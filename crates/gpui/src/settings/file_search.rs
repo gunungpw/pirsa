@@ -167,58 +167,36 @@ impl SettingsView {
                         palette,
                     )),
             )
-            // Depth and trigger.
+            // Depth.
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap_6()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().text_sm().child("Depth"))
-                            .child(Button::new("depth-minus").label("−").compact().on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    let depth = this.launcher.scope.depth.saturating_sub(1);
-                                    this.apply_action(
-                                        SettingsAction::DepthChanged(depth as u8),
-                                        window,
-                                        cx,
-                                    );
-                                }),
-                            ))
-                            .child(div().text_sm().w(px(20.)).child(depth.to_string()))
-                            .child(Button::new("depth-plus").label("+").compact().on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    let depth = this.launcher.scope.depth.saturating_add(1);
-                                    this.apply_action(
-                                        SettingsAction::DepthChanged(depth as u8),
-                                        window,
-                                        cx,
-                                    );
-                                }),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().text_sm().child("Trigger"))
-                            .child(
-                                Input::new(&self.trigger_input)
-                                    .id("trigger-input")
-                                    .w(px(90.)),
-                            )
-                            .child(Button::new("trigger-apply").label("Apply").on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.apply_action(SettingsAction::TriggerCommitted, window, cx);
-                                }),
-                            )),
-                    ),
+                div().flex().items_center().flex_wrap().gap_6().child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().text_sm().child("Depth"))
+                        .child(Button::new("depth-minus").label("−").compact().on_click(
+                            cx.listener(|this, _, window, cx| {
+                                let depth = this.launcher.scope.depth.saturating_sub(1);
+                                this.apply_action(
+                                    SettingsAction::DepthChanged(depth as u8),
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        ))
+                        .child(div().text_sm().w(px(20.)).child(depth.to_string()))
+                        .child(Button::new("depth-plus").label("+").compact().on_click(
+                            cx.listener(|this, _, window, cx| {
+                                let depth = this.launcher.scope.depth.saturating_add(1);
+                                this.apply_action(
+                                    SettingsAction::DepthChanged(depth as u8),
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        )),
+                ),
             )
             .into_any_element()
     }

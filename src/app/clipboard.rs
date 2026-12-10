@@ -1,0 +1,292 @@
+//! Clipboard mode: history capture, filtering, copying, and persistence.
+
+use std::path::{Path, PathBuf};
+
+use super::*;
+
+/// File name of the persisted clipboard history, beside the file index.
+#[cfg(not(test))]
+const CLIPBOARD_HISTORY_FILE: &str = "clipboard-history.toml";
+
+impl Launcher {
+    pub(super) fn enter_clipboard(&mut self) {
+        self.remember_calc();
+        self.mode = Mode::Clipboard;
+        self.query.clear();
+        self.calc = None;
+        self.calc_error = None;
+        self.cancel_file_search();
+        self.selected = 0;
+        self.refilter_clipboard();
+    }
+
+    pub(super) fn leave_clipboard(&mut self) -> Task<Message> {
+        self.mode = Mode::Search;
+        self.query.clear();
+        self.calc = None;
+        self.calc_error = None;
+        self.cancel_file_search();
+        self.recompute();
+        self.selected = 0;
+        Task::from(Effect::FocusInput)
+    }
+
+    pub(super) fn toggle_clipboard(&mut self) -> Task<Message> {
+        if self.mode == Mode::Clipboard {
+            self.leave_clipboard()
+        } else {
+            self.enter_clipboard();
+            Task::from(Effect::FocusInput)
+        }
+    }
+
+    /// Global clipboard chord: show the launcher in Clipboard mode. Unlike
+    /// the in-app chord it never toggles back out (like Calculator).
+    pub(super) fn open_clipboard(&mut self) -> Task<Message> {
+        let show = if self.visible {
+            Task::none()
+        } else {
+            self.show()
+        };
+        self.enter_clipboard();
+        Task::batch([show, Task::from(Effect::FocusInput)])
+    }
+
+    /// Rebuilds the visible clipboard rows from the current query.
+    pub(super) fn refilter_clipboard(&mut self) {
+        self.rows.clear();
+        let needle = self.query.trim().to_lowercase();
+
+        for (index, entry) in self.clipboard_entries.iter().enumerate() {
+            if needle.is_empty() || entry.text.to_lowercase().contains(&needle) {
+                self.rows.push(ResultRow::Clipboard(index));
+            }
+        }
+
+        let selectable = self.selectable_count();
+
+        if self.selected >= selectable {
+            self.selected = selectable.saturating_sub(1);
+        }
+    }
+
+    /// Records text placed on the system clipboard by another application.
+    /// Re-copying an existing text moves it to the front; Pirsa's own
+    /// writes and oversized or blank texts are ignored.
+    pub(super) fn record_clipboard(&mut self, text: String) {
+        if self.clipboard_own_write.as_ref() == Some(&text) {
+            self.clipboard_own_write = None;
+            return;
+        }
+
+        if text.trim().is_empty() || text.len() > CLIPBOARD_MAX_TEXT_BYTES {
+            return;
+        }
+
+        let now = util::now_secs();
+        if let Some(position) = self
+            .clipboard_entries
+            .iter()
+            .position(|entry| entry.text == text)
+        {
+            let mut entry = self.clipboard_entries.remove(position);
+            entry.copied_at = now;
+            self.clipboard_entries.insert(0, entry);
+        } else {
+            self.clipboard_entries.insert(
+                0,
+                ClipboardEntry {
+                    text,
+                    copied_at: now,
+                },
+            );
+        }
+
+        self.clipboard_entries.truncate(CLIPBOARD_LIMIT);
+        self.persist_clipboard();
+
+        if self.mode == Mode::Clipboard {
+            self.refilter_clipboard();
+        }
+    }
+
+    /// Copies the history entry at `index` back to the system clipboard.
+    pub(super) fn copy_clipboard_entry(&mut self, index: usize) -> Task<Message> {
+        let Some(entry) = self.clipboard_entries.get(index) else {
+            return Task::none();
+        };
+
+        let text = entry.text.clone();
+        self.clipboard_own_write = Some(text.clone());
+        util::log("copied clipboard history entry");
+
+        Task::batch([Task::from(Effect::Clipboard(text)), self.hide()])
+    }
+
+    /// Deletes the selected clipboard entry, if any.
+    pub(super) fn delete_selected_clipboard(&mut self) -> Task<Message> {
+        let Some(ResultRow::Clipboard(index)) = self.rows.get(self.selected).copied() else {
+            return Task::none();
+        };
+
+        if index < self.clipboard_entries.len() {
+            self.clipboard_entries.remove(index);
+            self.persist_clipboard();
+            self.refilter_clipboard();
+        }
+
+        Task::none()
+    }
+
+    #[allow(clippy::unused_self)]
+    pub(super) fn persist_clipboard(&mut self) {
+        #[cfg(not(test))]
+        {
+            if let Err(error) = save_clipboard_history(&self.clipboard_entries) {
+                util::log(format!("could not save clipboard history: {error}"));
+            }
+        }
+    }
+}
+
+/// Loads the persisted history at startup. Tests start empty so they never
+/// depend on (or leak) the real user's clipboard.
+pub(super) fn load_clipboard_history() -> Vec<ClipboardEntry> {
+    #[cfg(test)]
+    {
+        Vec::new()
+    }
+    #[cfg(not(test))]
+    {
+        clipboard_history_path().map_or_else(Vec::new, |path| load_clipboard_from(&path))
+    }
+}
+
+#[cfg(not(test))]
+fn clipboard_history_path() -> Option<PathBuf> {
+    util::data_directory().map(|directory| directory.join(CLIPBOARD_HISTORY_FILE))
+}
+
+#[cfg(not(test))]
+pub(super) fn save_clipboard_history(entries: &[ClipboardEntry]) -> std::io::Result<()> {
+    let Some(path) = clipboard_history_path() else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "no data directory",
+        ));
+    };
+    save_clipboard_to(&path, entries)
+}
+
+pub(super) fn load_clipboard_from(path: &Path) -> Vec<ClipboardEntry> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(table) = text.parse::<toml::Table>() else {
+        util::log("ignoring unreadable clipboard history");
+        return Vec::new();
+    };
+
+    let mut entries = Vec::new();
+    if let Some(toml::Value::Array(items)) = table.get("entries") {
+        for item in items {
+            let toml::Value::Table(item) = item else {
+                continue;
+            };
+            let Some(toml::Value::String(text)) = item.get("text") else {
+                continue;
+            };
+            if text.trim().is_empty() || text.len() > CLIPBOARD_MAX_TEXT_BYTES {
+                continue;
+            }
+            let copied_at = match item.get("copied_at") {
+                Some(toml::Value::Integer(value)) => *value,
+                _ => 0,
+            };
+            entries.push(ClipboardEntry {
+                text: text.clone(),
+                copied_at,
+            });
+        }
+    }
+
+    entries.truncate(CLIPBOARD_LIMIT);
+    entries
+}
+
+pub(super) fn save_clipboard_to(path: &Path, entries: &[ClipboardEntry]) -> std::io::Result<()> {
+    let mut table = toml::Table::new();
+    let _ = table.insert("version".to_owned(), toml::Value::Integer(1));
+
+    let items: Vec<toml::Value> = entries
+        .iter()
+        .take(CLIPBOARD_LIMIT)
+        .map(|entry| {
+            let mut item = toml::Table::new();
+            let _ = item.insert("text".to_owned(), toml::Value::String(entry.text.clone()));
+            let _ = item.insert(
+                "copied_at".to_owned(),
+                toml::Value::Integer(entry.copied_at),
+            );
+            toml::Value::Table(item)
+        })
+        .collect();
+    let _ = table.insert("entries".to_owned(), toml::Value::Array(items));
+
+    let body = toml::to_string_pretty(&table)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    std::fs::write(&temporary, body)?;
+    let _ = std::fs::remove_file(path);
+    std::fs::rename(&temporary, path)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_path() -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "pirsa-clipboard-{}-{}.toml",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ))
+    }
+
+    #[test]
+    fn history_round_trips_through_disk() {
+        let entries = vec![
+            ClipboardEntry {
+                text: "first \"quoted\" text\nsecond line".to_owned(),
+                copied_at: 42,
+            },
+            ClipboardEntry {
+                text: "older".to_owned(),
+                copied_at: 7,
+            },
+        ];
+        let path = temp_path();
+
+        save_clipboard_to(&path, &entries).unwrap();
+        assert_eq!(load_clipboard_from(&path), entries);
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn corrupt_or_missing_history_loads_empty() {
+        let path = temp_path();
+        assert!(load_clipboard_from(&path).is_empty());
+
+        std::fs::write(&path, "not = [valid").unwrap();
+        assert!(load_clipboard_from(&path).is_empty());
+
+        let _ = std::fs::remove_file(path);
+    }
+}

@@ -3,6 +3,7 @@
 //! Global activation (hotkeys, single instance, tray, and request flags) lives
 //! in pirsa-activation.
 
+pub mod clipboard;
 pub mod window;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,8 +46,9 @@ pub fn init(
     toggle: KeyChord,
     calculator: Option<KeyChord>,
     files: Option<KeyChord>,
+    clipboard: Option<KeyChord>,
 ) -> HotkeyStatus {
-    let status = pirsa_activation::start(toggle, calculator, files);
+    let status = pirsa_activation::start(toggle, calculator, files, clipboard);
     shell::start();
     status
 }

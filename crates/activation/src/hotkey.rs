@@ -34,11 +34,12 @@ use pirsa_config::keybind::KeyChord;
 use pirsa_config::util::log;
 use pirsa_core::HotkeyStatus;
 
-use crate::{request_calculator, request_files, request_toggle};
+use crate::{request_calculator, request_clipboard, request_files, request_toggle};
 
 const TOGGLE_HOTKEY_ID: i32 = 0x4C55;
 const CALCULATOR_HOTKEY_ID: i32 = 0x4C56;
 const FILES_HOTKEY_ID: i32 = 0x4C57;
+const CLIPBOARD_HOTKEY_ID: i32 = 0x4C58;
 const CHANGE_HOTKEY_MESSAGE: u32 = WM_APP + 1;
 const CHANGE_TIMEOUT: Duration = Duration::from_millis(1_500);
 
@@ -59,6 +60,7 @@ pub struct GlobalBindings {
     pub toggle: KeyChord,
     pub calculator: Option<KeyChord>,
     pub files: Option<KeyChord>,
+    pub clipboard: Option<KeyChord>,
 }
 
 pub fn status() -> HotkeyStatus {
@@ -145,7 +147,8 @@ fn hotkey_thread(initial: GlobalBindings, sender: mpsc::Sender<HotkeyStatus>) {
 
     let mut bindings = initial.clone();
     let mut registrar = WinHotkeyRegistrar;
-    let (toggle_ok, calculator_ok, files_ok) = register_all(&mut registrar, &bindings);
+    let (toggle_ok, calculator_ok, files_ok, clipboard_ok) =
+        register_all(&mut registrar, &bindings);
     let status = if toggle_ok {
         HotkeyStatus::Ready
     } else {
@@ -161,6 +164,9 @@ fn hotkey_thread(initial: GlobalBindings, sender: mpsc::Sender<HotkeyStatus>) {
     }
     if !files_ok {
         log("the file-search hotkey could not be registered");
+    }
+    if !clipboard_ok {
+        log("the clipboard hotkey could not be registered");
     }
 
     STATUS.store(status as u8, Ordering::Relaxed);
@@ -186,6 +192,7 @@ fn hotkey_thread(initial: GlobalBindings, sender: mpsc::Sender<HotkeyStatus>) {
                     TOGGLE_HOTKEY_ID => request_toggle(),
                     CALCULATOR_HOTKEY_ID => request_calculator(),
                     FILES_HOTKEY_ID => request_files(),
+                    CLIPBOARD_HOTKEY_ID => request_clipboard(),
                     _ => {}
                 }
             } else if message.message == CHANGE_HOTKEY_MESSAGE {
@@ -218,7 +225,7 @@ fn hotkey_thread(initial: GlobalBindings, sender: mpsc::Sender<HotkeyStatus>) {
 fn register_all(
     registrar: &mut dyn HotkeyRegistrar,
     bindings: &GlobalBindings,
-) -> (bool, bool, bool) {
+) -> (bool, bool, bool, bool) {
     let toggle = registrar.register(&bindings.toggle, TOGGLE_HOTKEY_ID);
     let calculator = bindings
         .calculator
@@ -228,8 +235,12 @@ fn register_all(
         .files
         .as_ref()
         .is_some_and(|chord| registrar.register(chord, FILES_HOTKEY_ID));
+    let clipboard = bindings
+        .clipboard
+        .as_ref()
+        .is_some_and(|chord| registrar.register(chord, CLIPBOARD_HOTKEY_ID));
 
-    (toggle, calculator, files)
+    (toggle, calculator, files, clipboard)
 }
 
 fn change(
@@ -242,6 +253,7 @@ fn change(
         BindingAction::ToggleLauncher => Some(&bindings.toggle),
         BindingAction::Calculator => bindings.calculator.as_ref(),
         BindingAction::FileSearch => bindings.files.as_ref(),
+        BindingAction::Clipboard => bindings.clipboard.as_ref(),
         _ => None,
     };
 
@@ -256,17 +268,19 @@ fn change(
         BindingAction::ToggleLauncher => bindings.toggle = next.clone(),
         BindingAction::Calculator => bindings.calculator = Some(next.clone()),
         BindingAction::FileSearch => bindings.files = Some(next.clone()),
+        BindingAction::Clipboard => bindings.clipboard = Some(next.clone()),
         _ => {
             let _ = register_all(registrar, bindings);
             return HotkeyStatus::Unavailable;
         }
     }
 
-    let (toggle_ok, calculator_ok, files_ok) = register_all(registrar, bindings);
+    let (toggle_ok, calculator_ok, files_ok, clipboard_ok) = register_all(registrar, bindings);
     let ready = match action {
         BindingAction::ToggleLauncher => toggle_ok,
         BindingAction::Calculator => calculator_ok,
         BindingAction::FileSearch => files_ok,
+        BindingAction::Clipboard => clipboard_ok,
         _ => false,
     };
 
@@ -410,6 +424,7 @@ mod tests {
             toggle: KeyChord::new("Space").with_alt(),
             calculator: None,
             files: None,
+            clipboard: None,
         }
     }
 

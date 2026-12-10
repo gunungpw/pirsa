@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Clipboard history mode on **Alt+J** (global, keybindable): text copied while
+  Pirsa runs is captured, searchable, and re-copied with Enter; Delete removes
+  an entry. The newest 50 entries persist in `clipboard-history.toml`.
 - 33 popular VS Code themes: One Dark Pro, One Light, Night Owl, Light Owl,
   Material Theme, Material Palenight, Material Ocean, Ayu Dark, Ayu Mirage,
   Ayu Light, Cobalt2, GitHub Dark, GitHub Dark Dimmed, GitHub Light,
@@ -25,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Removed the `:` file-search trigger and its Settings control. File search
+  is now only the separate mode toggled with **Alt+L** (keybindable); a saved
+  `trigger` value in `settings.toml` is ignored and dropped on the next save.
 - Settings sidebar no longer has a category search box, the header's
   decorative back/forward chevrons are gone, and the detail pane is no
   longer wrapped in a bordered container box; the settings page scrolls
@@ -88,6 +94,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Directory removals are resolved in one store scan and one commit per batch,
   and empty file queries select the top rows instead of sorting every entry.
 - Broad file queries collect a bounded candidate set before ranking.
+
+### Fixed
+
+- App and file search now match substrings inside a token, so typing
+  `slinger` finds TaskSlinger and `linger` finds it too.
 
 ## [0.19.5] - 2026-12-08
 
