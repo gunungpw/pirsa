@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use super::*;
 
 /// File name of the persisted clipboard history, beside the file index.
-#[cfg(not(test))]
 const CLIPBOARD_HISTORY_FILE: &str = "clipboard-history.toml";
 
 impl Launcher {
@@ -138,44 +137,29 @@ impl Launcher {
         Task::none()
     }
 
-    #[allow(clippy::unused_self)]
     pub(super) fn persist_clipboard(&mut self) {
-        #[cfg(not(test))]
-        {
-            if let Err(error) = save_clipboard_history(&self.clipboard_entries) {
-                util::log(format!("could not save clipboard history: {error}"));
-            }
+        let path = self.clipboard_path.clone().or_else(default_clipboard_path);
+        let Some(path) = path else {
+            util::log("could not save clipboard history: no data directory");
+            return;
+        };
+        if let Err(error) = save_clipboard_to(&path, &self.clipboard_entries) {
+            util::log(format!("could not save clipboard history: {error}"));
         }
     }
 }
 
-/// Loads the persisted history at startup. Tests start empty so they never
-/// depend on (or leak) the real user's clipboard.
-pub(super) fn load_clipboard_history() -> Vec<ClipboardEntry> {
-    #[cfg(test)]
-    {
-        Vec::new()
-    }
-    #[cfg(not(test))]
-    {
-        clipboard_history_path().map_or_else(Vec::new, |path| load_clipboard_from(&path))
-    }
+/// Loads the persisted history at startup. `override_path` is the explicit
+/// path injected for test/preview launchers (a unique temp file that does
+/// not exist yet, so they start empty and never read the real clipboard
+/// history); production passes `None` for the default per-user location.
+pub(super) fn load_clipboard_history(override_path: Option<&Path>) -> Vec<ClipboardEntry> {
+    let path = override_path.map_or_else(default_clipboard_path, |path| Some(path.to_path_buf()));
+    path.map_or_else(Vec::new, |path| load_clipboard_from(&path))
 }
 
-#[cfg(not(test))]
-fn clipboard_history_path() -> Option<PathBuf> {
+fn default_clipboard_path() -> Option<PathBuf> {
     util::data_directory().map(|directory| directory.join(CLIPBOARD_HISTORY_FILE))
-}
-
-#[cfg(not(test))]
-pub(super) fn save_clipboard_history(entries: &[ClipboardEntry]) -> std::io::Result<()> {
-    let Some(path) = clipboard_history_path() else {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "no data directory",
-        ));
-    };
-    save_clipboard_to(&path, entries)
 }
 
 pub(super) fn load_clipboard_from(path: &Path) -> Vec<ClipboardEntry> {

@@ -504,13 +504,12 @@ impl Settings {
     }
 
     /// Persists settings to the shared TOML configuration file.
+    ///
+    /// The shared path honours the process-wide test override
+    /// ([`crate::config::set_test_config_path`]); callers that must not
+    /// touch the real file at all should use [`Self::save_to`] with an
+    /// explicit path instead of relying on `cfg(test)` behaviour.
     pub fn save(&self) -> Result<(), ConfigError> {
-        // Unit tests share the real user data directory; never overwrite the
-        // installed launcher's settings from a test run.
-        if cfg!(test) {
-            return Ok(());
-        }
-
         crate::config::save_settings(self)
     }
 

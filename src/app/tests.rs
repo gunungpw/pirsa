@@ -11,6 +11,10 @@ fn launcher_with_results(count: usize) -> Launcher {
         true,
         HotkeyStatus::Pending,
         false,
+        PersistPaths {
+            config: Some(unique_temp_path("pirsa-test-settings")),
+            clipboard: Some(unique_temp_path("pirsa-test-clipboard")),
+        },
     );
     launcher.rows = (0..count).map(ResultRow::App).collect();
     launcher

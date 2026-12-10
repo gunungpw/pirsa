@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
@@ -428,6 +428,13 @@ pub struct Launcher {
     pub file_search_cancel: Arc<AtomicBool>,
     /// Monotonic token for the newest scan; older results are discarded.
     pub scan_generation: u64,
+    /// Explicit `settings.toml` path for persistence. `Some` only for
+    /// test/preview launchers from `empty_with_scope`, so they can never
+    /// overwrite the installed app's settings; production uses `save()`.
+    pub config_path: Option<PathBuf>,
+    /// Explicit clipboard-history path, with the same rule as
+    /// `config_path`.
+    pub clipboard_path: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -494,9 +501,26 @@ impl BareIndex {
     }
 }
 
+/// Persistence paths for a `Launcher`. Production launchers leave both
+/// `None` and use the real per-user locations; test/preview launchers
+/// built by `empty_with_scope` point both at unique temporary files.
+#[derive(Default)]
+struct PersistPaths {
+    config: Option<PathBuf>,
+    clipboard: Option<PathBuf>,
+}
+
+/// A unique, unused file path in the system temp directory.
+fn unique_temp_path(prefix: &str) -> PathBuf {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("{prefix}-{}-{unique}.toml", std::process::id()))
+}
+
 impl Launcher {
     /// Builds a lightweight launcher for UI tests and previews: no file index,
-    /// no background work, and no persisted state.
+    /// no background work, and persistence redirected to unique temporary
+    /// files so tests can never touch the installed app's data.
     #[must_use]
     pub fn empty(settings: Settings) -> Self {
         Self::empty_with_scope(settings, SearchScope::default())
@@ -512,6 +536,10 @@ impl Launcher {
             true,
             HotkeyStatus::Ready,
             false,
+            PersistPaths {
+                config: Some(unique_temp_path("pirsa-test-settings")),
+                clipboard: Some(unique_temp_path("pirsa-test-clipboard")),
+            },
         )
     }
 
@@ -524,6 +552,7 @@ impl Launcher {
         visible: bool,
         hotkey: HotkeyStatus,
         indexing: bool,
+        persist: PersistPaths,
     ) -> Self {
         let BareIndex {
             usage,
@@ -533,6 +562,7 @@ impl Launcher {
         let frecency = FrecencyConfig::from_scope(&scope);
         let index_fingerprint = scope.fingerprint();
         let theme = settings.theme;
+        let clipboard_entries = clipboard::load_clipboard_history(persist.clipboard.as_deref());
 
         Self {
             apps: Vec::new(),
@@ -542,7 +572,7 @@ impl Launcher {
             calc_error: None,
             calculator: None,
             calculator_history: Vec::new(),
-            clipboard_entries: clipboard::load_clipboard_history(),
+            clipboard_entries,
             clipboard_own_write: None,
             usage,
             frecency,
@@ -579,6 +609,8 @@ impl Launcher {
             file_generation: 0,
             file_search_cancel: Arc::new(AtomicBool::new(false)),
             scan_generation: 0,
+            config_path: persist.config,
+            clipboard_path: persist.clipboard,
         }
     }
 
@@ -614,6 +646,7 @@ impl Launcher {
             platform::start_visible(),
             pirsa_activation::hotkey_status(),
             true,
+            PersistPaths::default(),
         );
 
         let window_id = WindowId::next();

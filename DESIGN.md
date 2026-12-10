@@ -399,10 +399,13 @@ tracked before the window id arrives so focus events from the new window do
 not close the launcher, and delayed launcher focus checks are skipped while
 Settings is open.
 
-Test isolation matters here: `pirsa-config` disables `Settings::save` and
-`SearchScope::save` when its own tests run, and the launcher additionally routes
-settings and scope saves through `#[cfg(not(test))]` guards. Tests must never
-overwrite the installed app's real `settings.toml`.
+Test isolation matters here: tests must never overwrite the installed app's
+real `settings.toml`. Test/preview launchers built with
+`Launcher::empty_with_scope` carry explicit temporary `config_path` and
+`clipboard_path` values, so their settings, scope, and clipboard saves go to
+`save_to` temp files; production launchers leave both paths unset and use
+the shared file (which also honours `pirsa_config::config::set_test_config_path`
+for integration tests that boot the real shell).
 
 ## Maintenance interface
 

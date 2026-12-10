@@ -348,14 +348,10 @@ impl SearchScope {
         let _ = table.insert("file-search".to_owned(), Value::Table(search));
     }
 
-    /// Persists to the shared TOML configuration file.
+    /// Persists to the shared TOML configuration file. See
+    /// [`crate::settings::Settings::save`] for the test-override rules;
+    /// [`Self::save_to`] writes to an explicit path.
     pub fn save(&self) -> Result<(), ConfigError> {
-        // Unit tests share the real user data directory; never overwrite the
-        // installed launcher's scope from a test run.
-        if cfg!(test) {
-            return Ok(());
-        }
-
         crate::config::save_scope(self)
     }
 

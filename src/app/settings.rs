@@ -132,22 +132,27 @@ impl Launcher {
         self.start_index_tick()
     }
 
-    /// Persists settings only in the real app. The root test binary links
-    /// pirsa-core without cfg(test), so calling Settings::save directly from a
-    /// test would overwrite the installed launcher's settings.
-    #[allow(clippy::unused_self)]
+    /// Persists settings. Test/preview launchers carry an explicit temp
+    /// `config_path` (see `empty_with_scope`), so `save_to` is used there
+    /// and the installed app's `settings.toml` is never touched; production
+    /// launchers persist to the shared file.
     pub(super) fn persist_settings(&mut self) {
-        #[cfg(not(test))]
-        if let Err(error) = self.settings.save() {
+        let result = match &self.config_path {
+            Some(path) => self.settings.save_to(path),
+            None => self.settings.save(),
+        };
+        if let Err(error) = result {
             self.settings_notice = Some(format!("Could not save settings: {error}"));
         }
     }
 
-    /// Same isolation rule for settings.toml.
-    #[allow(clippy::unused_self)]
+    /// Same isolation rule for the `[file-search]` section of settings.toml.
     pub(super) fn persist_scope(&mut self) {
-        #[cfg(not(test))]
-        if let Err(error) = self.scope.save() {
+        let result = match &self.config_path {
+            Some(path) => self.scope.save_to(path),
+            None => self.scope.save(),
+        };
+        if let Err(error) = result {
             self.settings_notice = Some(format!("Could not save settings: {error}"));
         }
     }
