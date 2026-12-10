@@ -20,7 +20,7 @@ impl Launcher {
         self.refilter_clipboard();
     }
 
-    pub(super) fn leave_clipboard(&mut self) -> Task<Message> {
+    pub(super) fn leave_clipboard(&mut self) -> Task {
         self.mode = Mode::Search;
         self.query.clear();
         self.calc = None;
@@ -31,7 +31,7 @@ impl Launcher {
         Task::from(Effect::FocusInput)
     }
 
-    pub(super) fn toggle_clipboard(&mut self) -> Task<Message> {
+    pub(super) fn toggle_clipboard(&mut self) -> Task {
         if self.mode == Mode::Clipboard {
             self.leave_clipboard()
         } else {
@@ -42,7 +42,7 @@ impl Launcher {
 
     /// Global clipboard chord: show the launcher in Clipboard mode. Unlike
     /// the in-app chord it never toggles back out (like Calculator).
-    pub(super) fn open_clipboard(&mut self) -> Task<Message> {
+    pub(super) fn open_clipboard(&mut self) -> Task {
         let show = if self.visible {
             Task::none()
         } else {
@@ -111,7 +111,7 @@ impl Launcher {
     }
 
     /// Copies the history entry at `index` back to the system clipboard.
-    pub(super) fn copy_clipboard_entry(&mut self, index: usize) -> Task<Message> {
+    pub(super) fn copy_clipboard_entry(&mut self, index: usize) -> Task {
         let Some(entry) = self.clipboard_entries.get(index) else {
             return Task::none();
         };
@@ -124,7 +124,7 @@ impl Launcher {
     }
 
     /// Deletes the selected clipboard entry, if any.
-    pub(super) fn delete_selected_clipboard(&mut self) -> Task<Message> {
+    pub(super) fn delete_selected_clipboard(&mut self) -> Task {
         let Some(ResultRow::Clipboard(index)) = self.rows.get(self.selected).copied() else {
             return Task::none();
         };

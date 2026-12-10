@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::marker::PhantomData;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -298,22 +297,18 @@ pub enum Effect {
     Perform(Pin<Box<dyn Future<Output = Message> + Send + 'static>>),
 }
 
-/// Framework-independent task/effect builder.
-///
-/// The message parameter is only kept so existing call sites stay readable;
-/// effects always produce the app's `Message`.
+/// Framework-independent task/effect builder. Effects always produce the
+/// app's `Message`, so no message parameter is carried.
 #[allow(missing_debug_implementations)]
-pub struct Task<M = Message> {
+pub struct Task {
     effects: Vec<Effect>,
-    marker: PhantomData<M>,
 }
 
-impl<M> Task<M> {
+impl Task {
     #[must_use]
     pub fn none() -> Self {
         Self {
             effects: Vec::new(),
-            marker: PhantomData,
         }
     }
 
@@ -321,7 +316,6 @@ impl<M> Task<M> {
     pub fn batch(tasks: impl IntoIterator<Item = Self>) -> Self {
         Self {
             effects: tasks.into_iter().flat_map(|task| task.effects).collect(),
-            marker: PhantomData,
         }
     }
 
@@ -349,11 +343,10 @@ impl<M> Task<M> {
     }
 }
 
-impl<M> From<Effect> for Task<M> {
+impl From<Effect> for Task {
     fn from(effect: Effect) -> Self {
         Self {
             effects: vec![effect],
-            marker: PhantomData,
         }
     }
 }
@@ -590,14 +583,14 @@ impl Launcher {
     }
 
     #[must_use]
-    pub fn boot(settings: Settings) -> (Self, Task<Message>) {
+    pub fn boot(settings: Settings) -> (Self, Task) {
         Self::boot_with_scope(settings, SearchScope::load())
     }
 
     /// Like [`Self::boot`], with an already-loaded scope. Lets the caller
     /// parse the shared `settings.toml` once for both settings and scope.
     #[must_use]
-    pub fn boot_with_scope(settings: Settings, scope: SearchScope) -> (Self, Task<Message>) {
+    pub fn boot_with_scope(settings: Settings, scope: SearchScope) -> (Self, Task) {
         let index_config = pirsa_index::IndexConfig::from_scope(&scope);
         // Keep the index out of the install directory at all costs: without
         // LOCALAPPDATA there is no durable per-user location to write to.
@@ -639,7 +632,7 @@ impl Launcher {
         (launcher, task)
     }
 
-    pub fn update(&mut self, message: Message) -> Task<Message> {
+    pub fn update(&mut self, message: Message) -> Task {
         match message {
             Message::Ui(message) => self.update_ui(message),
             Message::Settings(message) => self.update_settings(message),
@@ -782,7 +775,7 @@ impl Launcher {
         }
     }
 
-    fn update_ui(&mut self, message: AppAction) -> Task<Message> {
+    fn update_ui(&mut self, message: AppAction) -> Task {
         match message {
             AppAction::QueryChanged(query) => self.change_query(query),
             AppAction::ClearQuery => self.clear_query(),

@@ -8,7 +8,7 @@ impl Launcher {
     /// The GPUI shell drains requests itself; this state-machine path is kept
     /// for request-handling tests.
     #[cfg(test)]
-    pub(super) fn apply_requests(&mut self, requests: pirsa_activation::Requests) -> Task<Message> {
+    pub(super) fn apply_requests(&mut self, requests: pirsa_activation::Requests) -> Task {
         if requests.quit {
             return Task::from(Effect::Exit);
         }
@@ -39,7 +39,7 @@ impl Launcher {
     /// Shows the launcher, or hides it when it is already visible and has
     /// focus. Requests from the hotkey and second instances go through this
     /// so visibility is decided in one place.
-    pub(super) fn toggle(&mut self) -> Task<Message> {
+    pub(super) fn toggle(&mut self) -> Task {
         let actually_visible = self.hwnd.map_or(self.visible, platform::window::is_visible);
 
         let foreground = self.hwnd.is_some_and(platform::window::is_foreground);
@@ -55,7 +55,7 @@ impl Launcher {
         }
     }
 
-    pub(super) fn show(&mut self) -> Task<Message> {
+    pub(super) fn show(&mut self) -> Task {
         if let Some(hwnd) = self.hwnd {
             platform::window::show(hwnd);
         }
@@ -81,7 +81,7 @@ impl Launcher {
         Task::batch(tasks)
     }
 
-    pub(super) fn ensure_focus(&mut self) -> Task<Message> {
+    pub(super) fn ensure_focus(&mut self) -> Task {
         // A delayed focus check from `show()` must not steal focus back from
         // a settings window opened right after the launcher.
         if !self.visible || self.settings_window.is_some() || self.settings_opening {
@@ -95,7 +95,7 @@ impl Launcher {
         Task::from(Effect::FocusInput)
     }
 
-    pub(super) fn hide(&mut self) -> Task<Message> {
+    pub(super) fn hide(&mut self) -> Task {
         if let Some(hwnd) = self.hwnd {
             platform::window::hide(hwnd);
         }
@@ -110,7 +110,7 @@ impl Launcher {
         })
     }
 
-    pub(super) fn handle_event(&mut self, window_id: WindowId, event: AppEvent) -> Task<Message> {
+    pub(super) fn handle_event(&mut self, window_id: WindowId, event: AppEvent) -> Task {
         if self.settings_window == Some(window_id) {
             return match event {
                 AppEvent::Window(WindowEvent::Closed) => {

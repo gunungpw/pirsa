@@ -76,7 +76,7 @@ impl Launcher {
         &mut self,
         action: BindingAction,
         chord: KeyChord,
-    ) -> Task<Message> {
+    ) -> Task {
         self.recording = None;
 
         if self.settings.binding(action) == Some(&chord)
@@ -108,12 +108,7 @@ impl Launcher {
         }
     }
 
-    pub(super) fn handle_key(
-        &mut self,
-        key: AppKey,
-        modifiers: Modifiers,
-        repeat: bool,
-    ) -> Task<Message> {
+    pub(super) fn handle_key(&mut self, key: AppKey, modifiers: Modifiers, repeat: bool) -> Task {
         // Repeats only ever repeat navigation. Handling this first keeps a held
         // Ctrl+, from opening one settings window per repeat.
         if repeat {

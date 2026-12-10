@@ -4,7 +4,7 @@ use super::*;
 
 impl Launcher {
     /// Rebuilds the current file index from scratch.
-    pub(super) fn rebuild_index(&mut self) -> Task<Message> {
+    pub(super) fn rebuild_index(&mut self) -> Task {
         self.cancel_file_search();
 
         if self.scope_dirty() {
@@ -24,7 +24,7 @@ impl Launcher {
     }
 
     /// Refreshes the Settings → Maintenance usage list.
-    pub(super) fn refresh_usage(&mut self) -> Task<Message> {
+    pub(super) fn refresh_usage(&mut self) -> Task {
         self.usage_generation = self.usage_generation.wrapping_add(1);
         let generation = self.usage_generation;
         self.apply_usage_rows(&HashMap::new());
@@ -45,7 +45,7 @@ impl Launcher {
     }
 
     /// Clears launch history for apps and files.
-    pub(super) fn reset_usage(&mut self) -> Task<Message> {
+    pub(super) fn reset_usage(&mut self) -> Task {
         if let Some(index) = &self.file_index {
             index.reset_usage();
         } else {
@@ -119,7 +119,7 @@ impl Launcher {
 
     /// Persists a scope edit. The running index keeps its old scope until the
     /// next start, so say so instead of pretending the change is live.
-    pub(super) fn scope_changed(&mut self) -> Task<Message> {
+    pub(super) fn scope_changed(&mut self) -> Task {
         self.persist_scope();
         self.frecency = FrecencyConfig::from_scope(&self.scope);
         self.cancel_file_search();
@@ -152,7 +152,7 @@ impl Launcher {
         }
     }
 
-    pub(super) fn update_settings(&mut self, message: SettingsAction) -> Task<Message> {
+    pub(super) fn update_settings(&mut self, message: SettingsAction) -> Task {
         match message {
             SettingsAction::FontChanged(font) => {
                 self.settings.font = font;
@@ -283,7 +283,7 @@ impl Launcher {
         }
     }
 
-    pub(super) fn close_settings(&mut self) -> Task<Message> {
+    pub(super) fn close_settings(&mut self) -> Task {
         self.recording = None;
         self.settings_opening = false;
         self.settings_window
@@ -291,7 +291,7 @@ impl Launcher {
             .map_or_else(Task::none, |id| Task::from(Effect::CloseWindow(id)))
     }
 
-    pub(super) fn open_settings(&mut self) -> Task<Message> {
+    pub(super) fn open_settings(&mut self) -> Task {
         // A saved font may no longer be installed. Normalize before the
         // pickers are built so they only show working choices.
         if self.settings.use_available_fonts(available_fonts()) {

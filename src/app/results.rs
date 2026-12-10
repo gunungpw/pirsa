@@ -3,7 +3,7 @@
 use super::*;
 
 impl Launcher {
-    pub(super) fn change_query(&mut self, query: String) -> Task<Message> {
+    pub(super) fn change_query(&mut self, query: String) -> Task {
         self.query = query;
         self.error = None;
 
@@ -38,7 +38,7 @@ impl Launcher {
         Task::none()
     }
 
-    pub(super) fn clear_query(&mut self) -> Task<Message> {
+    pub(super) fn clear_query(&mut self) -> Task {
         self.query.clear();
         self.error = None;
 
@@ -74,7 +74,7 @@ impl Launcher {
     ///
     /// The key survives rescans, so a click that races a scan can never launch
     /// whichever app happened to move into the same row.
-    pub(super) fn activate(&mut self, key: &str) -> Task<Message> {
+    pub(super) fn activate(&mut self, key: &str) -> Task {
         let Some(app) = self.apps.iter().find(|app| app.search_key() == key) else {
             return Task::none();
         };
@@ -102,7 +102,7 @@ impl Launcher {
         )
     }
 
-    pub(super) fn activate_selected(&mut self) -> Task<Message> {
+    pub(super) fn activate_selected(&mut self) -> Task {
         if self.mode == Mode::Calculator {
             return self.copy_calc();
         }
@@ -111,7 +111,7 @@ impl Launcher {
     }
 
     /// Launches whatever row sits at `position`: an app, file, or folder.
-    pub(super) fn activate_row(&mut self, position: usize) -> Task<Message> {
+    pub(super) fn activate_row(&mut self, position: usize) -> Task {
         match self.rows.get(position) {
             Some(ResultRow::App(index)) => {
                 let Some(app) = self.apps.get(*index) else {
@@ -135,12 +135,12 @@ impl Launcher {
     }
 
     /// Ctrl+1..9, Ctrl+0, Ctrl+-, and Ctrl+= launch rows 1..12.
-    pub(super) fn activate_number(&mut self, number: usize) -> Task<Message> {
+    pub(super) fn activate_number(&mut self, number: usize) -> Task {
         self.activate_row(number.saturating_sub(1))
     }
 
     /// Starts an asynchronous scan and tags it with a new generation.
-    pub(super) fn begin_scan(&mut self) -> Task<Message> {
+    pub(super) fn begin_scan(&mut self) -> Task {
         self.scan_generation = self.scan_generation.wrapping_add(1);
         let generation = self.scan_generation;
         self.indexing = true;
@@ -152,7 +152,7 @@ impl Launcher {
         })
     }
 
-    pub(super) fn rescan(&mut self) -> Task<Message> {
+    pub(super) fn rescan(&mut self) -> Task {
         // The scan worker serializes scans, so a request that arrives mid-scan
         // is queued and starts as soon as the current one lands.
         if self.indexing {
@@ -165,7 +165,7 @@ impl Launcher {
 
     /// Replaces the indexed apps and refreshes the visible results. Shared by
     /// the startup scan and F5 so both follow the same rules.
-    pub(super) fn apply_scan(&mut self, generation: u64, scan: ScanResult) -> Task<Message> {
+    pub(super) fn apply_scan(&mut self, generation: u64, scan: ScanResult) -> Task {
         if generation != self.scan_generation {
             if !cfg!(test) {
                 util::log(format!(

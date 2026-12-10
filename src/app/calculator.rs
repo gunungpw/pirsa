@@ -12,7 +12,7 @@ impl Launcher {
         true
     }
 
-    pub(super) fn evaluate_calculator(&mut self) -> Task<Message> {
+    pub(super) fn evaluate_calculator(&mut self) -> Task {
         self.calc = None;
         self.calc_error = None;
         self.selected = 0;
@@ -36,7 +36,7 @@ impl Launcher {
         Task::none()
     }
 
-    pub(super) fn copy_calc(&mut self) -> Task<Message> {
+    pub(super) fn copy_calc(&mut self) -> Task {
         let Some(calc) = &self.calc else {
             return Task::none();
         };
@@ -49,7 +49,7 @@ impl Launcher {
     }
 
     /// Copies a result selected from the calculator history.
-    pub(super) fn copy_calc_history(&mut self, index: usize) -> Task<Message> {
+    pub(super) fn copy_calc_history(&mut self, index: usize) -> Task {
         let Some(calc) = self.calculator_history.get(index) else {
             return Task::none();
         };
@@ -102,7 +102,7 @@ impl Launcher {
         self.selected = 0;
     }
 
-    pub(super) fn toggle_calculator(&mut self) -> Task<Message> {
+    pub(super) fn toggle_calculator(&mut self) -> Task {
         if self.mode == Mode::Calculator {
             self.leave_calculator();
         } else {
@@ -114,7 +114,7 @@ impl Launcher {
 
     /// Handles the global calculator chord: reveal the launcher when hidden,
     /// then enter calculator mode instead of toggling out of it.
-    pub(super) fn open_calculator(&mut self) -> Task<Message> {
+    pub(super) fn open_calculator(&mut self) -> Task {
         let show = if self.visible {
             Task::none()
         } else {

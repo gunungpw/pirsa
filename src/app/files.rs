@@ -11,7 +11,7 @@ impl Launcher {
         self.file_generation = self.file_generation.wrapping_add(1);
     }
 
-    pub(super) fn search_files(&mut self, term: String) -> Task<Message> {
+    pub(super) fn search_files(&mut self, term: String) -> Task {
         let Some(index) = self.file_index.clone() else {
             return Task::none();
         };
@@ -44,7 +44,7 @@ impl Launcher {
         )
     }
 
-    pub(super) fn start_index_tick(&self) -> Task<Message> {
+    pub(super) fn start_index_tick(&self) -> Task {
         if !self.index_status.is_building() {
             return Task::none();
         }
@@ -55,7 +55,7 @@ impl Launcher {
         })
     }
 
-    pub(super) fn open_file_path(&mut self, path: &std::path::Path) -> Task<Message> {
+    pub(super) fn open_file_path(&mut self, path: &std::path::Path) -> Task {
         if let Some(file) = self.files.iter().find(|file| file.path() == path)
             && let Some(index) = &self.file_index
         {
@@ -65,7 +65,7 @@ impl Launcher {
         Self::open_path(path)
     }
 
-    pub(super) fn open_path(path: &std::path::Path) -> Task<Message> {
+    pub(super) fn open_path(path: &std::path::Path) -> Task {
         // ShellExecuteW runs a nested Windows message loop, so run it off the
         // UI thread just like app launches.
         let path = path.to_path_buf();
@@ -112,7 +112,7 @@ impl Launcher {
         }
     }
 
-    pub(super) fn enter_files(&mut self) -> Task<Message> {
+    pub(super) fn enter_files(&mut self) -> Task {
         self.remember_calc();
         self.mode = Mode::Files;
         self.file_filter = FileFilter::All;
@@ -124,7 +124,7 @@ impl Launcher {
         Task::from(Effect::FocusInput)
     }
 
-    pub(super) fn leave_files(&mut self) -> Task<Message> {
+    pub(super) fn leave_files(&mut self) -> Task {
         self.mode = Mode::Search;
         self.file_filter = FileFilter::All;
         self.query.clear();
@@ -134,7 +134,7 @@ impl Launcher {
         Task::from(Effect::FocusInput)
     }
 
-    pub(super) fn toggle_files(&mut self) -> Task<Message> {
+    pub(super) fn toggle_files(&mut self) -> Task {
         if self.mode == Mode::Files {
             self.leave_files()
         } else {
@@ -144,7 +144,7 @@ impl Launcher {
 
     /// Global file-search chord: show the launcher in Files mode. When it is
     /// already visible, Alt+L toggles back out of Files instead.
-    pub(super) fn open_files(&mut self) -> Task<Message> {
+    pub(super) fn open_files(&mut self) -> Task {
         if self.visible {
             return self.toggle_files();
         }
@@ -155,7 +155,7 @@ impl Launcher {
     }
 
     /// Opens Explorer with the selected file or folder selected.
-    pub(super) fn reveal_selected(&mut self) -> Task<Message> {
+    pub(super) fn reveal_selected(&mut self) -> Task {
         let Some(ResultRow::File(index)) = self.rows.get(self.selected) else {
             return Task::none();
         };
