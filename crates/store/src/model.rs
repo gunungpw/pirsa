@@ -8,13 +8,13 @@ use std::time::UNIX_EPOCH;
 use serde::{Deserialize, Serialize};
 
 use pirsa_rank::frecency::UsageStats;
-use pirsa_rank::ids::file_item_id_from_display;
+use pirsa_rank::ids::{ItemId, file_item_id_from_display};
 
 /// One indexed file or directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EntryMeta {
     /// Shared with the snapshot's id index so the path is not stored twice.
-    pub item_id: std::sync::Arc<str>,
+    pub item_id: ItemId,
     pub display: String,
     pub name: String,
     pub is_dir: bool,
@@ -39,7 +39,7 @@ impl EntryMeta {
             .map_or(0, |duration| duration.as_secs() as i64);
 
         Self {
-            item_id: std::sync::Arc::from(file_item_id_from_display(&display)),
+            item_id: file_item_id_from_display(&display),
             display,
             name,
             is_dir: metadata.is_dir(),
@@ -52,7 +52,9 @@ impl EntryMeta {
     /// Normalized path key, derived from the stable item id.
     #[must_use]
     pub fn path_key(&self) -> &str {
-        self.item_id.strip_prefix("file:").unwrap_or(&self.item_id)
+        self.item_id
+            .strip_prefix("file:")
+            .unwrap_or(self.item_id.as_str())
     }
 }
 
@@ -69,7 +71,7 @@ pub(crate) struct UsageFile {
     pub(crate) magic: [u8; 4],
     pub(crate) format: u32,
     pub(crate) generation: u64,
-    pub(crate) usage: Vec<(String, UsageStats)>,
+    pub(crate) usage: Vec<(ItemId, UsageStats)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -96,7 +98,7 @@ pub(crate) struct UsageRef<'a> {
     pub(crate) magic: [u8; 4],
     pub(crate) format: u32,
     pub(crate) generation: u64,
-    pub(crate) usage: &'a [(&'a String, &'a UsageStats)],
+    pub(crate) usage: &'a [(&'a ItemId, &'a UsageStats)],
 }
 
 #[derive(Serialize)]

@@ -137,7 +137,7 @@ fn mailbox_coalesces_queued_searches_to_the_latest() {
         .unwrap();
     }
     tx.send(Command::Usage(vec![(
-        "file:c:\\work\\x.txt".to_owned(),
+        "file:c:\\work\\x.txt".into(),
         UsageStats::default(),
     )]))
     .unwrap();
@@ -197,9 +197,9 @@ async fn coalesced_usage_flushes_on_shutdown() {
     assert!(handle.status().is_ready(), "indexer should become ready");
 
     for index in 0..70 {
-        handle.record_launch(format!("file:c:\\bench\\{index}.txt"));
+        handle.record_launch(format!("file:c:\\bench\\{index}.txt").into());
     }
-    handle.record_launch("file:c:\\bench\\final.txt".to_owned());
+    handle.record_launch("file:c:\\bench\\final.txt".into());
     handle.shutdown();
 
     // The worker owns the store lock until its thread exits; reopen

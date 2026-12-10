@@ -10,6 +10,7 @@ use pirsa_store::Database;
 
 use pirsa_config::search_scope::{IndexPhase, IndexStatus};
 use pirsa_rank::frecency::UsageStats;
+use pirsa_rank::ids::ItemId;
 use pirsa_rank::ids::{file_item_id as item_id, path_key};
 
 use pirsa_fs::walker;
@@ -23,7 +24,7 @@ pub(crate) fn spawn_scan(
     config: IndexConfig,
     db: Arc<Database>,
     snapshot: Arc<RwLock<Snapshot>>,
-    usage: Arc<RwLock<HashMap<String, UsageStats>>>,
+    usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
     status: Arc<RwLock<IndexStatus>>,
     scanning: Arc<AtomicBool>,
     pending: Arc<Mutex<Vec<PathBuf>>>,
@@ -84,7 +85,7 @@ pub(crate) fn scan(
     config: &IndexConfig,
     db: &Database,
     snapshot: &RwLock<Snapshot>,
-    usage: &RwLock<HashMap<String, UsageStats>>,
+    usage: &RwLock<HashMap<ItemId, UsageStats>>,
     status: &RwLock<IndexStatus>,
 ) -> Result<()> {
     let previous = *pirsa_config::util::read_recover(status);
@@ -175,7 +176,7 @@ pub(crate) fn spawn_apply(
     config: IndexConfig,
     db: Arc<Database>,
     snapshot: Arc<RwLock<Snapshot>>,
-    usage: Arc<RwLock<HashMap<String, UsageStats>>>,
+    usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
     status: Arc<RwLock<IndexStatus>>,
 ) {
     tokio::spawn(async move {
@@ -191,7 +192,7 @@ pub(crate) fn apply_paths(
     config: &IndexConfig,
     db: &Database,
     snapshot: &RwLock<Snapshot>,
-    usage: &RwLock<HashMap<String, UsageStats>>,
+    usage: &RwLock<HashMap<ItemId, UsageStats>>,
     status: &RwLock<IndexStatus>,
 ) {
     let mut inserts: Vec<Arc<EntryMeta>> = Vec::new();
@@ -266,12 +267,12 @@ pub(crate) fn apply_paths(
 pub(crate) fn prune_usage(
     db: &Database,
     snapshot: &RwLock<Snapshot>,
-    usage: &RwLock<HashMap<String, UsageStats>>,
+    usage: &RwLock<HashMap<ItemId, UsageStats>>,
 ) {
     let snapshot = pirsa_config::util::read_recover(snapshot);
     let mut usage = pirsa_config::util::write_recover(usage);
 
-    let orphaned: Vec<String> = usage
+    let orphaned: Vec<ItemId> = usage
         .keys()
         .filter(|item| item.starts_with("file:") && !snapshot.contains(item))
         .cloned()
@@ -304,7 +305,7 @@ pub fn open_database(db_path: &std::path::Path) -> Result<Database> {
     store::open(db_path).context("opening the file index")
 }
 
-pub fn load_usage(db: &Database) -> Result<HashMap<String, UsageStats>> {
+pub fn load_usage(db: &Database) -> Result<HashMap<ItemId, UsageStats>> {
     store::load_usage(db)
 }
 

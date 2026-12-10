@@ -59,13 +59,13 @@ impl Launcher {
     }
 
     /// Builds the most-used rows, using resolved paths for files when available.
-    pub(super) fn apply_usage_rows(&mut self, labels: &HashMap<String, String>) {
+    pub(super) fn apply_usage_rows(&mut self, labels: &HashMap<ItemId, String>) {
         let now = util::now_secs();
         let usage = util::read_recover(&self.usage);
 
         // Borrow ids and select the top rows before cloning anything;
         // the full usage map can be far larger than the displayed list.
-        let mut rows: Vec<(f64, &String, u32)> = usage
+        let mut rows: Vec<(f64, &ItemId, u32)> = usage
             .iter()
             .map(|(item_id, stats)| {
                 (
@@ -77,7 +77,7 @@ impl Launcher {
             .collect();
 
         let order =
-            |left: &(f64, &String, u32), right: &(f64, &String, u32)| right.0.total_cmp(&left.0);
+            |left: &(f64, &ItemId, u32), right: &(f64, &ItemId, u32)| right.0.total_cmp(&left.0);
         if rows.len() > SETTINGS_USAGE_LIMIT {
             rows.select_nth_unstable_by(SETTINGS_USAGE_LIMIT, &order);
             rows.truncate(SETTINGS_USAGE_LIMIT);
@@ -93,15 +93,15 @@ impl Launcher {
             .collect();
     }
 
-    pub(super) fn top_usage_ids(&self) -> Vec<String> {
+    pub(super) fn top_usage_ids(&self) -> Vec<ItemId> {
         let now = util::now_secs();
         let usage = util::read_recover(&self.usage);
-        let mut rows: Vec<(f64, &String)> = usage
+        let mut rows: Vec<(f64, &ItemId)> = usage
             .iter()
             .map(|(item_id, stats)| (frecency::raw(stats, now, &self.frecency), item_id))
             .collect();
 
-        let order = |left: &(f64, &String), right: &(f64, &String)| right.0.total_cmp(&left.0);
+        let order = |left: &(f64, &ItemId), right: &(f64, &ItemId)| right.0.total_cmp(&left.0);
         if rows.len() > SETTINGS_USAGE_LIMIT {
             rows.select_nth_unstable_by(SETTINGS_USAGE_LIMIT, &order);
             rows.truncate(SETTINGS_USAGE_LIMIT);

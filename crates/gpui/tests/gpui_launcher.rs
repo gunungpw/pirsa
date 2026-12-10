@@ -435,7 +435,7 @@ fn launcher_with_files() -> Launcher {
             true,
             0,
             0,
-            "dir".to_owned(),
+            "dir".into(),
         ),
         FileEntry::new(
             std::path::PathBuf::from(r"C:\work\shot.png"),
@@ -443,7 +443,7 @@ fn launcher_with_files() -> Launcher {
             false,
             0,
             0,
-            "png".to_owned(),
+            "png".into(),
         ),
     ];
     launcher.rows = vec![ResultRow::File(0), ResultRow::File(1)];

@@ -12,6 +12,7 @@ use pirsa_config::search_scope::{IndexPhase, IndexStatus};
 use pirsa_config::{CompiledScope, SearchScope};
 use pirsa_core::FileEntry;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
+use pirsa_rank::ids::ItemId;
 
 use pirsa_fs::watcher;
 
@@ -47,10 +48,10 @@ enum Command {
         cancel: Arc<AtomicBool>,
         reply: oneshot::Sender<Vec<FileEntry>>,
     },
-    Usage(Vec<(String, UsageStats)>),
+    Usage(Vec<(ItemId, UsageStats)>),
     ResolveLabels {
-        item_ids: Vec<String>,
-        reply: oneshot::Sender<HashMap<String, String>>,
+        item_ids: Vec<ItemId>,
+        reply: oneshot::Sender<HashMap<ItemId, String>>,
     },
     ResetUsage,
     Rebuild,
@@ -109,7 +110,7 @@ fn drain_latest_search(
     latest
 }
 
-fn flush_usage(db: &Database, pending: &mut Vec<(String, UsageStats)>) {
+fn flush_usage(db: &Database, pending: &mut Vec<(ItemId, UsageStats)>) {
     if pending.is_empty() {
         return;
     }
@@ -124,7 +125,7 @@ fn flush_usage(db: &Database, pending: &mut Vec<(String, UsageStats)>) {
 pub struct IndexHandle {
     tx: mpsc::UnboundedSender<Command>,
     status: Arc<RwLock<IndexStatus>>,
-    usage: Arc<RwLock<HashMap<String, UsageStats>>>,
+    usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
     search: Arc<Mutex<SearchState>>,
 }
 
@@ -180,7 +181,7 @@ impl IndexHandle {
     ///
     /// The in-memory map is updated immediately, so the next search sees the
     /// new ranking without waiting for the index.
-    pub fn record_launch(&self, item_id: String) {
+    pub fn record_launch(&self, item_id: ItemId) {
         let now = store::now_secs();
         let stats = {
             let mut usage = pirsa_config::util::write_recover(&self.usage);
@@ -193,7 +194,7 @@ impl IndexHandle {
     }
 
     /// Resolves indexed file ids to their original display paths.
-    pub async fn resolve_labels(&self, item_ids: Vec<String>) -> HashMap<String, String> {
+    pub async fn resolve_labels(&self, item_ids: Vec<ItemId>) -> HashMap<ItemId, String> {
         let (reply, receiver) = oneshot::channel();
 
         if self
@@ -215,7 +216,7 @@ impl IndexHandle {
 
     /// Shared usage map used by the app-search ranking.
     #[must_use]
-    pub fn usage_map(&self) -> Arc<RwLock<HashMap<String, UsageStats>>> {
+    pub fn usage_map(&self) -> Arc<RwLock<HashMap<ItemId, UsageStats>>> {
         self.usage.clone()
     }
 
@@ -294,7 +295,7 @@ async fn run(
     mut rx: mpsc::UnboundedReceiver<Command>,
     command_tx: mpsc::UnboundedSender<Command>,
     status: Arc<RwLock<IndexStatus>>,
-    usage: Arc<RwLock<HashMap<String, UsageStats>>>,
+    usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
 ) {
     let db = match store::open(&db_path) {
         Ok(db) => Arc::new(db),
@@ -389,7 +390,7 @@ async fn run(
     // Launch-usage rows waiting for the next coalesced journal flush.
     // The in-memory usage map is updated at record time, so ranking never
     // waits for this; only durability is batched.
-    let mut pending_usage: Vec<(String, UsageStats)> = Vec::new();
+    let mut pending_usage: Vec<(ItemId, UsageStats)> = Vec::new();
 
     'command_loop: loop {
         let command = if let Some(command) = deferred.pop_front() {

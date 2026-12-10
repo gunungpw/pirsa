@@ -8,6 +8,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use pirsa_rank::frecency::UsageStats;
+use pirsa_rank::ids::ItemId;
 
 use super::Store;
 use super::model::EntryMeta;
@@ -16,9 +17,9 @@ use super::snapshot::{MAX_READ_BYTES, checksum};
 #[derive(Serialize, Deserialize)]
 pub(crate) enum JournalRecord {
     Insert(Vec<std::sync::Arc<EntryMeta>>),
-    Remove(Vec<String>),
-    Usage(Vec<(String, UsageStats)>),
-    RemoveUsage(Vec<String>),
+    Remove(Vec<ItemId>),
+    Usage(Vec<(ItemId, UsageStats)>),
+    RemoveUsage(Vec<ItemId>),
     ClearUsage,
     Meta(String, String),
 }
@@ -92,9 +93,7 @@ fn apply(store: &mut Store, record: JournalRecord) {
     match record {
         JournalRecord::Insert(entries) => {
             for entry in entries {
-                store
-                    .entries
-                    .insert(std::sync::Arc::clone(&entry.item_id), entry);
+                store.entries.insert(entry.item_id.clone(), entry);
             }
         }
         JournalRecord::Remove(ids) => {

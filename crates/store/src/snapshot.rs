@@ -151,12 +151,7 @@ pub(crate) fn load_state(directory: &Path) -> Result<Store> {
         generation,
         entries: entries
             .into_iter()
-            .map(|entry| {
-                (
-                    std::sync::Arc::clone(&entry.item_id),
-                    std::sync::Arc::new(entry),
-                )
-            })
+            .map(|entry| (entry.item_id.clone(), std::sync::Arc::new(entry)))
             .collect(),
         usage: usage.into_iter().collect(),
         meta,

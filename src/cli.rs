@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 use pirsa_config::search_scope::SearchScope;
 use pirsa_config::util;
 use pirsa_rank::frecency::{self, FrecencyConfig};
+use pirsa_rank::ids::ItemId;
 
 /// Runs a maintenance command when the process was started with one.
 ///
@@ -134,12 +135,12 @@ fn top_usage(limit: usize) -> Result<()> {
     let config = FrecencyConfig::from_scope(&SearchScope::load());
     let now = util::now_secs();
 
-    let names: std::collections::HashMap<String, String> = entries
+    let names: std::collections::HashMap<ItemId, String> = entries
         .into_iter()
-        .map(|entry| (entry.item_id.to_string(), entry.display.clone()))
+        .map(|entry| (entry.item_id.clone(), entry.display.clone()))
         .collect();
 
-    let mut rows: Vec<(f64, String, u32, i64)> = usage
+    let mut rows: Vec<(f64, ItemId, u32, i64)> = usage
         .iter()
         .map(|(item_id, stats)| {
             (
@@ -160,9 +161,7 @@ fn top_usage(limit: usize) -> Result<()> {
     }
 
     for (raw, item_id, count, last_used) in rows {
-        let label = names
-            .get(item_id.as_str())
-            .map_or(item_id.as_str(), String::as_str);
+        let label = names.get(&item_id).map_or(item_id.as_str(), String::as_str);
         println!("{raw:8.3}  {count:>6}  {last_used:>10}  {label}");
     }
 

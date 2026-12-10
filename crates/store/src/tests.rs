@@ -13,7 +13,7 @@ fn temp_db() -> (tempfile::TempDir, Database) {
 fn entry(name: &str) -> std::sync::Arc<EntryMeta> {
     let path = PathBuf::from(format!("C:\\work\\{name}"));
     std::sync::Arc::new(EntryMeta {
-        item_id: item_id(&path_key(&path)).into(),
+        item_id: item_id(&path_key(&path)),
         display: path.to_string_lossy().into_owned(),
         name: name.to_owned(),
         is_dir: false,
@@ -62,7 +62,7 @@ fn reopening_reads_snapshot_and_journal() {
         let db = open(&base).unwrap();
         ensure_schema(&db).unwrap();
         insert_entries(&db, &[entry("report.txt")]).unwrap();
-        store_usage(&db, &[("file:c:\\work\\report.txt".to_owned(), stats)]).unwrap();
+        store_usage(&db, &[(ItemId::from("file:c:\\work\\report.txt"), stats)]).unwrap();
     }
 
     let db = open(&base).unwrap();
@@ -93,7 +93,7 @@ fn entries_and_usage_round_trip() {
         first_seen: 10,
         last_used: 20,
     };
-    store_usage(&db, &[("file:c:\\work\\report.txt".to_owned(), stats)]).unwrap();
+    store_usage(&db, &[(ItemId::from("file:c:\\work\\report.txt"), stats)]).unwrap();
     assert_eq!(
         load_usage(&db)
             .unwrap()
@@ -140,7 +140,7 @@ fn schema_bump_clears_entries_but_keeps_usage() {
         first_seen: 1,
         last_used: 1,
     };
-    store_usage(&db, &[("file:c:\\work\\report.txt".to_owned(), stats)]).unwrap();
+    store_usage(&db, &[(ItemId::from("file:c:\\work\\report.txt"), stats)]).unwrap();
     set_meta(&db, META_SCHEMA_VERSION, "1").unwrap();
 
     ensure_schema(&db).unwrap();
@@ -297,4 +297,26 @@ fn second_open_while_locked_fails() {
     assert!(open(&directory.path().join("index")).is_err());
     drop(db);
     assert!(open(&directory.path().join("index")).is_ok());
+}
+
+#[test]
+fn item_id_encoding_matches_plain_string() {
+    // ItemId serializes as a plain str, so rows written by older builds
+    // (String keys) still decode, and vice versa.
+    let stats = UsageStats {
+        launch_count: 3,
+        first_seen: 10,
+        last_used: 20,
+    };
+    let rows = vec![(ItemId::from("file:c:\\work\\report.txt"), stats)];
+    let encoded = bincode::serde::encode_to_vec(&rows, bincode::config::standard()).unwrap();
+
+    let decoded: Vec<(String, UsageStats)> =
+        bincode::serde::decode_from_slice(&encoded, bincode::config::standard())
+            .unwrap()
+            .0;
+    assert_eq!(
+        decoded,
+        vec![("file:c:\\work\\report.txt".to_owned(), stats)]
+    );
 }

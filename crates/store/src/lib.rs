@@ -21,6 +21,7 @@ use fs2::FileExt;
 
 use pirsa_config::util;
 use pirsa_rank::frecency::UsageStats;
+use pirsa_rank::ids::ItemId;
 
 use journal::{JournalRecord, append};
 use model::{EntriesRef, MetaRef, UsageRef};
@@ -39,8 +40,8 @@ pub const META_ROOTS: &str = "roots";
 
 pub(crate) struct Store {
     pub(crate) generation: u64,
-    pub(crate) entries: HashMap<std::sync::Arc<str>, std::sync::Arc<EntryMeta>>,
-    pub(crate) usage: HashMap<String, UsageStats>,
+    pub(crate) entries: HashMap<ItemId, std::sync::Arc<EntryMeta>>,
+    pub(crate) usage: HashMap<ItemId, UsageStats>,
     pub(crate) meta: HashMap<String, String>,
     pub(crate) journal: File,
     pub(crate) journal_len: u64,
@@ -74,7 +75,7 @@ impl Database {
         // of deep-cloning every string first; the encoded form is
         // identical to the owned file structs used for reading.
         let entries: Vec<&EntryMeta> = state.entries.values().map(|entry| &**entry).collect();
-        let usage: Vec<(&String, &UsageStats)> = state.usage.iter().collect();
+        let usage: Vec<(&ItemId, &UsageStats)> = state.usage.iter().collect();
 
         let entries_path = self.directory.join(format!("entries-{next}.bin"));
         let usage_path = self.directory.join(format!("usage-{next}.bin"));
@@ -248,12 +249,12 @@ pub fn load_entries(db: &Database) -> Result<Vec<std::sync::Arc<EntryMeta>>> {
     Ok(entries)
 }
 
-pub fn load_usage(db: &Database) -> Result<HashMap<String, UsageStats>> {
+pub fn load_usage(db: &Database) -> Result<HashMap<ItemId, UsageStats>> {
     Ok(db.lock()?.usage.clone())
 }
 
 /// Writes a batch of usage rows in one commit.
-pub fn store_usage(db: &Database, rows: &[(String, UsageStats)]) -> Result<()> {
+pub fn store_usage(db: &Database, rows: &[(ItemId, UsageStats)]) -> Result<()> {
     if rows.is_empty() {
         return Ok(());
     }
@@ -279,7 +280,7 @@ pub fn clear_usage(db: &Database) -> Result<()> {
 }
 
 /// Removes usage rows in one commit.
-pub fn remove_usage(db: &Database, item_ids: &[String]) -> Result<()> {
+pub fn remove_usage(db: &Database, item_ids: &[ItemId]) -> Result<()> {
     if item_ids.is_empty() {
         return Ok(());
     }
@@ -296,14 +297,14 @@ pub fn remove_usage(db: &Database, item_ids: &[String]) -> Result<()> {
 }
 
 /// Removes several paths and all their descendants.
-pub fn remove_paths(db: &Database, roots: &[String]) -> Result<Vec<String>> {
+pub fn remove_paths(db: &Database, roots: &[ItemId]) -> Result<Vec<ItemId>> {
     if roots.is_empty() {
         return Ok(Vec::new());
     }
 
     let mut state = db.lock()?;
     let prefixes: Vec<String> = roots.iter().map(|root| format!("{root}\\")).collect();
-    let removed: Vec<String> = state
+    let removed: Vec<ItemId> = state
         .entries
         .keys()
         .filter(|id| {
@@ -311,7 +312,7 @@ pub fn remove_paths(db: &Database, roots: &[String]) -> Result<Vec<String>> {
             roots.iter().any(|root| root == text)
                 || prefixes.iter().any(|prefix| text.starts_with(prefix))
         })
-        .map(ToString::to_string)
+        .cloned()
         .collect();
 
     if removed.is_empty() {
@@ -329,8 +330,8 @@ pub fn remove_paths(db: &Database, roots: &[String]) -> Result<Vec<String>> {
 }
 
 /// Removes a path and all descendants.
-pub fn remove_path(db: &Database, root: &str) -> Result<Vec<String>> {
-    remove_paths(db, &[root.to_owned()])
+pub fn remove_path(db: &Database, root: &str) -> Result<Vec<ItemId>> {
+    remove_paths(db, &[ItemId::from(root)])
 }
 
 /// Atomically replaces the whole entry index and its metadata.
@@ -347,12 +348,7 @@ pub fn replace_entries(
     let mut state = db.lock()?;
     state.entries = entries
         .iter()
-        .map(|entry| {
-            (
-                std::sync::Arc::clone(&entry.item_id),
-                std::sync::Arc::clone(entry),
-            )
-        })
+        .map(|entry| (entry.item_id.clone(), std::sync::Arc::clone(entry)))
         .collect();
     state
         .meta
@@ -384,10 +380,9 @@ pub fn insert_entries(db: &Database, entries: &[std::sync::Arc<EntryMeta>]) -> R
     let mut state = db.lock()?;
 
     for entry in entries {
-        state.entries.insert(
-            std::sync::Arc::clone(&entry.item_id),
-            std::sync::Arc::clone(entry),
-        );
+        state
+            .entries
+            .insert(entry.item_id.clone(), std::sync::Arc::clone(entry));
     }
 
     append(&mut state, &JournalRecord::Insert(entries.to_vec()))?;

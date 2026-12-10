@@ -1,10 +1,9 @@
 //! Shared application models used by the core, platform, and UI crates.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use pirsa_config::util::SearchText;
-use pirsa_rank::ids::app_item_id;
+use pirsa_rank::ids::{ItemId, app_item_id};
 
 /// Where an application should be launched from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,7 +23,7 @@ pub struct AppEntry {
     detail: String,
     target: LaunchTarget,
     /// Stable usage-table id, built once at scan time.
-    item_id: Arc<str>,
+    item_id: ItemId,
     /// Lowercased display name for cheap match-tier checks.
     name_lower: String,
     name_search: SearchText,
@@ -35,7 +34,7 @@ impl AppEntry {
     #[must_use]
     pub fn new(name: String, detail: String, target: LaunchTarget) -> Self {
         let name_search = SearchText::new(&name);
-        let item_id = Arc::from(app_item_id(name_search.normalized()).as_str());
+        let item_id = app_item_id(name_search.normalized());
         let name_lower = name.to_lowercase();
 
         Self {
@@ -65,7 +64,7 @@ impl AppEntry {
 
     /// Stable usage-table id for this app.
     #[must_use]
-    pub fn item_id(&self) -> &str {
+    pub fn item_id(&self) -> &ItemId {
         &self.item_id
     }
 
@@ -90,7 +89,7 @@ pub struct FileEntry {
     is_dir: bool,
     size: u64,
     modified: u64,
-    usage_key: String,
+    usage_key: ItemId,
 }
 
 impl FileEntry {
@@ -101,7 +100,7 @@ impl FileEntry {
         is_dir: bool,
         size: u64,
         modified: u64,
-        usage_key: String,
+        usage_key: ItemId,
     ) -> Self {
         Self {
             path,
@@ -140,7 +139,7 @@ impl FileEntry {
 
     /// Stable key used by the persistent usage table.
     #[must_use]
-    pub fn usage_key(&self) -> &str {
+    pub fn usage_key(&self) -> &ItemId {
         &self.usage_key
     }
 }
@@ -349,7 +348,7 @@ mod tests {
             is_dir,
             0,
             0,
-            name.to_owned(),
+            name.into(),
         )
     }
 

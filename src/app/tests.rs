@@ -454,7 +454,7 @@ fn file_entry(path: &str, is_dir: bool) -> FileEntry {
         .map_or_default(|name| name.to_string_lossy().into_owned());
     let key = path.to_string_lossy().to_lowercase();
 
-    FileEntry::new(path, name, is_dir, 0, 0, format!("path:{key}"))
+    FileEntry::new(path, name, is_dir, 0, 0, format!("path:{key}").into())
 }
 
 #[test]
@@ -622,7 +622,7 @@ fn maintenance_usage_rows_resolve_apps_and_files_then_reset() {
     {
         let mut usage = util::write_recover(&launcher.usage);
         usage.insert(
-            "app:notepad".to_owned(),
+            "app:notepad".into(),
             UsageStats {
                 launch_count: 5,
                 first_seen: now,
@@ -630,7 +630,7 @@ fn maintenance_usage_rows_resolve_apps_and_files_then_reset() {
             },
         );
         usage.insert(
-            "file:c:\\work\\notes.txt".to_owned(),
+            "file:c:\\work\\notes.txt".into(),
             UsageStats {
                 launch_count: 3,
                 first_seen: now,
@@ -640,7 +640,7 @@ fn maintenance_usage_rows_resolve_apps_and_files_then_reset() {
     }
 
     let labels = HashMap::from([(
-        "file:c:\\work\\notes.txt".to_owned(),
+        "file:c:\\work\\notes.txt".into(),
         "C:\\Work\\Notes.txt".to_owned(),
     )]);
     launcher.apply_usage_rows(&labels);
@@ -953,7 +953,7 @@ fn file_filters_rebuild_rows() {
             true,
             0,
             0,
-            "dir".to_owned(),
+            "dir".into(),
         ),
         FileEntry::new(
             PathBuf::from(r"C:\work\shot.png"),
@@ -961,7 +961,7 @@ fn file_filters_rebuild_rows() {
             false,
             0,
             0,
-            "png".to_owned(),
+            "png".into(),
         ),
         FileEntry::new(
             PathBuf::from(r"C:\work\main.rs"),
@@ -969,7 +969,7 @@ fn file_filters_rebuild_rows() {
             false,
             0,
             0,
-            "rs".to_owned(),
+            "rs".into(),
         ),
     ];
 

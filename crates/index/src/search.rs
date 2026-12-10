@@ -8,13 +8,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use pirsa_core::FileEntry;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
+use pirsa_rank::ids::ItemId;
 use pirsa_rank::matching::{combined_score, match_tier};
 use pirsa_search::TextIndex;
 
 use pirsa_store::EntryMeta;
 
-type Hit = (u32, Arc<str>, usize);
-type HeapEntry = Reverse<(u32, Reverse<Arc<str>>, usize)>;
+type Hit = (u32, ItemId, usize);
+type HeapEntry = Reverse<(u32, Reverse<ItemId>, usize)>;
 
 /// The searchable in-memory view of the stored entries.
 ///
@@ -25,7 +26,7 @@ pub struct Snapshot {
     /// Slot-aligned lowercase names for match-tier scoring, computed once
     /// at insert time instead of per candidate per keystroke.
     names_lower: Vec<Option<Box<str>>>,
-    index: HashMap<Arc<str>, u32>,
+    index: HashMap<ItemId, u32>,
     names: TextIndex,
     paths: TextIndex,
     live: usize,
@@ -63,7 +64,7 @@ impl Snapshot {
             let slot = snapshot.entries.len() as u32;
             snapshot.names.insert(slot, &entry.name);
             snapshot.paths.insert(slot, entry.path_key());
-            snapshot.index.insert(Arc::clone(&entry.item_id), slot);
+            snapshot.index.insert(entry.item_id.clone(), slot);
             snapshot
                 .names_lower
                 .push(Some(entry.name.to_lowercase().into_boxed_str()));
@@ -117,7 +118,7 @@ impl Snapshot {
             let slot = self.entries.len() as u32;
             self.names.insert(slot, &meta.name);
             self.paths.insert(slot, meta.path_key());
-            self.index.insert(Arc::clone(&meta.item_id), slot);
+            self.index.insert(meta.item_id.clone(), slot);
             self.names_lower
                 .push(Some(meta.name.to_lowercase().into_boxed_str()));
             self.entries.push(Some(Arc::clone(meta)));
@@ -136,7 +137,7 @@ impl Snapshot {
     }
 
     /// Removes a batch of entries.
-    pub fn remove_batch(&mut self, item_ids: &[String]) {
+    pub fn remove_batch(&mut self, item_ids: &[ItemId]) {
         if item_ids.is_empty() {
             return;
         }
@@ -178,7 +179,7 @@ impl Snapshot {
         &self,
         term: &str,
         limit: usize,
-        usage: &HashMap<String, UsageStats, S>,
+        usage: &HashMap<ItemId, UsageStats, S>,
         config: &FrecencyConfig,
         now: i64,
     ) -> Vec<FileEntry> {
@@ -191,7 +192,7 @@ impl Snapshot {
         &self,
         term: &str,
         limit: usize,
-        usage: &HashMap<String, UsageStats, S>,
+        usage: &HashMap<ItemId, UsageStats, S>,
         config: &FrecencyConfig,
         now: i64,
         cancel: Option<&AtomicBool>,
@@ -283,7 +284,7 @@ impl Snapshot {
 
             heap.push(Reverse((
                 score,
-                Reverse(Arc::clone(&entry.item_id)),
+                Reverse(entry.item_id.clone()),
                 slot as usize,
             )));
             if heap.len() > limit {
@@ -312,7 +313,7 @@ impl Snapshot {
     fn empty_query<S: std::hash::BuildHasher>(
         &self,
         limit: usize,
-        usage: &HashMap<String, UsageStats, S>,
+        usage: &HashMap<ItemId, UsageStats, S>,
         config: &FrecencyConfig,
         now: i64,
     ) -> Vec<FileEntry> {
@@ -344,15 +345,15 @@ impl Snapshot {
             return result;
         }
 
-        let seen: HashSet<String> = result
+        let seen: HashSet<ItemId> = result
             .iter()
-            .map(|entry| entry.usage_key().to_owned())
+            .map(|entry| entry.usage_key().clone())
             .collect();
         let mut rest: Vec<&EntryMeta> = self
             .entries
             .iter()
             .flatten()
-            .filter(|entry| !seen.contains(&*entry.item_id))
+            .filter(|entry| !seen.contains(&entry.item_id))
             .map(AsRef::as_ref)
             .collect();
 
@@ -397,7 +398,7 @@ fn file_entry(meta: &EntryMeta) -> FileEntry {
         meta.is_dir,
         meta.size,
         meta.mtime.max(0) as u64,
-        meta.item_id.to_string(),
+        meta.item_id.clone(),
     )
 }
 #[cfg(test)]
@@ -408,7 +409,7 @@ mod tests {
     fn entry(name: &str, path: &str, mtime: i64) -> Arc<EntryMeta> {
         let path = PathBuf::from(path);
         Arc::new(EntryMeta {
-            item_id: item_id(&path_key(&path)).into(),
+            item_id: item_id(&path_key(&path)),
             display: path.to_string_lossy().into_owned(),
             name: name.to_owned(),
             is_dir: false,

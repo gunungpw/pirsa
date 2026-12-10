@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use pirsa_config::util;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
+use pirsa_rank::ids::ItemId;
 use pirsa_rank::matching::{combined_score, match_tier};
 use pirsa_search::TextIndex;
 
@@ -90,7 +91,7 @@ fn cached_index(apps: &[AppEntry], generation: u64) -> Arc<AppSearch> {
 pub fn rank_apps<S: std::hash::BuildHasher>(
     apps: &[AppEntry],
     query_text: &str,
-    usage: &HashMap<String, UsageStats, S>,
+    usage: &HashMap<ItemId, UsageStats, S>,
     config: &FrecencyConfig,
     generation: u64,
     limit: usize,

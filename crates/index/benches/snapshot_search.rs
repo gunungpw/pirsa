@@ -71,7 +71,7 @@ fn build_snapshot(entries: usize) -> Snapshot {
             );
             let display = format!("c:\\bench\\dir{}\\{name}", index % 200);
             Arc::new(EntryMeta {
-                item_id: Arc::from(format!("file:{}", display.to_lowercase()).as_str()),
+                item_id: format!("file:{}", display.to_lowercase()).into(),
                 display,
                 name,
                 is_dir: false,
@@ -86,7 +86,7 @@ fn build_snapshot(entries: usize) -> Snapshot {
 
 fn bench_snapshot_search(criterion: &mut Criterion) {
     let snapshot = build_snapshot(50_000);
-    let usage: HashMap<String, UsageStats> = HashMap::new();
+    let usage: HashMap<pirsa_rank::ids::ItemId, UsageStats> = HashMap::new();
     let config = FrecencyConfig::default();
     let now = 1_700_000_000;
 

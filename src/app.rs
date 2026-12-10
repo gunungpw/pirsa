@@ -19,6 +19,7 @@ use pirsa_core::{AppEntry, FileCategory, FileEntry, HotkeyStatus, ScanResult};
 use pirsa_index::IndexHandle;
 use pirsa_platform as platform;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
+use pirsa_rank::ids::ItemId;
 
 /// Which mode the launcher window is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -374,7 +375,7 @@ pub struct Launcher {
     /// a no-op instead of a duplicate history entry.
     pub clipboard_own_write: Option<String>,
     /// Shared launch history for apps and files. The index persists it.
-    pub usage: Arc<RwLock<HashMap<String, UsageStats>>>,
+    pub usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
     /// Frecency tunables for app and file ranking.
     pub frecency: FrecencyConfig,
     /// File and folder entries from the index, indexed by [`ResultRow::File`].
@@ -479,14 +480,14 @@ pub enum Message {
     /// Indexed display paths for the usage list.
     UsageResolved {
         generation: u64,
-        labels: HashMap<String, String>,
+        labels: HashMap<ItemId, String>,
     },
     Event(WindowId, AppEvent),
 }
 
 /// Index/usage wiring shared by every `Launcher` construction path.
 struct BareIndex {
-    usage: Arc<RwLock<HashMap<String, UsageStats>>>,
+    usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
     file_index: Option<IndexHandle>,
     index_status: IndexStatus,
 }
@@ -883,7 +884,7 @@ pub fn available_fonts() -> &'static [FontChoice] {
     })
 }
 
-fn usage_label(item_id: &str, labels: &HashMap<String, String>, apps: &[AppEntry]) -> String {
+fn usage_label(item_id: &ItemId, labels: &HashMap<ItemId, String>, apps: &[AppEntry]) -> String {
     if let Some(key) = item_id.strip_prefix("app:") {
         apps.iter()
             .find(|app| app.search_key() == key)
@@ -894,7 +895,7 @@ fn usage_label(item_id: &str, labels: &HashMap<String, String>, apps: &[AppEntry
             .cloned()
             .unwrap_or_else(|| path.to_owned())
     } else {
-        item_id.to_owned()
+        item_id.as_str().to_owned()
     }
 }
 
