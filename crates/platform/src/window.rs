@@ -32,18 +32,36 @@ use super::window_placement::{self, WorkArea};
 
 static PREVIOUS_FOREGROUND: AtomicIsize = AtomicIsize::new(0);
 
-fn hwnd(raw: isize) -> HWND {
-    HWND(raw as *mut c_void)
+/// A window handle validated with `IsWindow` at construction.
+///
+/// Public entry points in this module take a raw `isize` because that is
+/// what the GPUI shell hands over; each one immediately converts through
+/// this type, so the null/`IsWindow` check lives in exactly one place and
+/// every internal helper below can assume a live handle.
+#[derive(Debug, Clone, Copy)]
+struct ValidatedHwnd(HWND);
+
+impl ValidatedHwnd {
+    fn new(raw: isize) -> Option<Self> {
+        let hwnd = HWND(raw as *mut c_void);
+        // SAFETY: IsWindow only inspects the handle value; no dereference.
+        if hwnd.0.is_null() || !unsafe { IsWindow(Some(hwnd)).as_bool() } {
+            None
+        } else {
+            Some(Self(hwnd))
+        }
+    }
+
+    fn get(self) -> HWND {
+        self.0
+    }
 }
 
 /// Marks the window as a tool window so it never gets a taskbar button.
 pub fn hide_from_taskbar(raw: isize) {
-    let hwnd = hwnd(raw);
-
-    // SAFETY: IsWindow only inspects the handle value; no dereference.
-    if hwnd.0.is_null() || !unsafe { IsWindow(Some(hwnd)).as_bool() } {
+    let Some(hwnd) = ValidatedHwnd::new(raw).map(ValidatedHwnd::get) else {
         return;
-    }
+    };
 
     // SAFETY: `hwnd` was validated with IsWindow above; the style value
     // is read and written back during this call only.
@@ -56,8 +74,8 @@ pub fn hide_from_taskbar(raw: isize) {
 
 /// Shows a blocking native error dialog.
 ///
-/// The release profile aborts on panic, so the panic hook calls this to make a
-/// crash visible instead of letting the launcher disappear silently.
+/// The panic hook calls this to make a crash visible instead of letting the
+/// launcher disappear silently.
 pub fn show_fatal_error(message: &str) {
     let text = HSTRING::from(message);
     let caption = HSTRING::from("Pirsa");
@@ -76,12 +94,9 @@ pub fn show_fatal_error(message: &str) {
 
 /// Shows the launcher at its remembered position and foregrounds it.
 pub fn show(raw: isize) -> bool {
-    let hwnd = hwnd(raw);
-
-    // SAFETY: IsWindow only inspects the handle value; no dereference.
-    if hwnd.0.is_null() || !unsafe { IsWindow(Some(hwnd)).as_bool() } {
+    let Some(hwnd) = ValidatedHwnd::new(raw).map(ValidatedHwnd::get) else {
         return false;
-    }
+    };
 
     // SAFETY: `hwnd` was validated with IsWindow above; every call here
     // passes plain handle/value arguments only.
@@ -128,12 +143,9 @@ pub fn show(raw: isize) -> bool {
 /// Reasserts foreground focus for an already visible launcher.
 #[must_use]
 pub fn focus(raw: isize) -> bool {
-    let hwnd = hwnd(raw);
-
-    // SAFETY: IsWindow only inspects the handle value; no dereference.
-    if hwnd.0.is_null() || !unsafe { IsWindow(Some(hwnd)).as_bool() } {
+    let Some(hwnd) = ValidatedHwnd::new(raw).map(ValidatedHwnd::get) else {
         return false;
-    }
+    };
 
     activate(hwnd)
 }
@@ -173,12 +185,9 @@ fn activate(hwnd: HWND) -> bool {
 
 /// Hides the launcher without destroying it.
 pub fn hide(raw: isize) -> bool {
-    let hwnd = hwnd(raw);
-
-    // SAFETY: IsWindow only inspects the handle value; no dereference.
-    if hwnd.0.is_null() || !unsafe { IsWindow(Some(hwnd)).as_bool() } {
+    let Some(hwnd) = ValidatedHwnd::new(raw).map(ValidatedHwnd::get) else {
         return false;
-    }
+    };
 
     // SAFETY: `hwnd` was validated with IsWindow above.
     unsafe {
@@ -209,12 +218,14 @@ pub fn hide(raw: isize) -> bool {
         // application (the usual auto-hide path), that application must keep
         // focus.
         let previous = PREVIOUS_FOREGROUND.swap(0, Ordering::Relaxed);
-        if was_foreground && previous != 0 {
-            let previous = HWND(previous as *mut c_void);
-
-            if !previous.0.is_null() && IsWindowVisible(previous).as_bool() {
-                let _ = SetForegroundWindow(previous);
-            }
+        // SAFETY: the whole block is unsafe; `previous` is additionally
+        // validated with IsWindow by ValidatedHwnd before use.
+        if was_foreground
+            && previous != 0
+            && let Some(previous) = ValidatedHwnd::new(previous).map(ValidatedHwnd::get)
+            && IsWindowVisible(previous).as_bool()
+        {
+            let _ = SetForegroundWindow(previous);
         }
 
         !after
@@ -223,17 +234,21 @@ pub fn hide(raw: isize) -> bool {
 
 #[must_use]
 pub fn is_visible(raw: isize) -> bool {
-    let hwnd = hwnd(raw);
+    let Some(hwnd) = ValidatedHwnd::new(raw).map(ValidatedHwnd::get) else {
+        return false;
+    };
     // SAFETY: IsWindowVisible only reads state for a handle value.
-    !hwnd.0.is_null() && unsafe { IsWindowVisible(hwnd).as_bool() }
+    unsafe { IsWindowVisible(hwnd).as_bool() }
 }
 
 #[must_use]
 pub fn is_foreground(raw: isize) -> bool {
-    let hwnd = hwnd(raw);
+    let Some(hwnd) = ValidatedHwnd::new(raw).map(ValidatedHwnd::get) else {
+        return false;
+    };
     // SAFETY: GetForegroundWindow returns a handle value; comparing it
     // to `hwnd` does not dereference either.
-    !hwnd.0.is_null() && unsafe { GetForegroundWindow() == hwnd }
+    unsafe { GetForegroundWindow() == hwnd }
 }
 
 /// Centers the window on the monitor the user is currently working on.
@@ -267,11 +282,9 @@ fn place(hwnd: HWND) {
 /// Returns false when the window has no native handle.
 #[must_use]
 pub fn resize_content_centered(raw: isize, desired: (f32, f32), scale_factor: f32) -> bool {
-    let hwnd = hwnd(raw);
-
-    if hwnd.0.is_null() {
+    let Some(hwnd) = ValidatedHwnd::new(raw).map(ValidatedHwnd::get) else {
         return false;
-    }
+    };
 
     let Some(rect) = window_rect(hwnd) else {
         return false;
