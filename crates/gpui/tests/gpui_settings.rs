@@ -1,6 +1,6 @@
 mod common;
 
-use common::open_window;
+use common::{ConfigTestGuard, open_window};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, ScrollDelta, TestAppContext, point, px, size};
 
@@ -8,7 +8,6 @@ use pirsa::app::{Launcher, SettingsAction, SettingsCategory};
 use pirsa_config::SearchScope;
 use pirsa_config::keybind::{BindingAction, KeyChord};
 use pirsa_config::settings::{CornerRadius, Settings, ThemeChoice};
-use pirsa_config::test_support::ConfigTestGuard;
 use pirsa_gpui::{LauncherView, SettingsView, init};
 
 fn settings_view(
