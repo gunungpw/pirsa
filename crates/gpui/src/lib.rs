@@ -32,9 +32,6 @@ const ICON_CLIPBOARD: &[u8] = include_bytes!("../../../assets/material/clipboard
 
 const RESULT_ROW_HEIGHT: f32 = 32.0;
 const RESULT_ROW_GAP: f32 = 1.0;
-/// Fixed calculator history row height, so keyboard navigation can
-/// compute the scroll offset without reading child layout.
-const CALC_HISTORY_ROW_HEIGHT: f32 = 44.0;
 /// Width reserved for the results scrollbar; selected rows extend into
 /// it so their highlight reaches the right edge.
 const SCROLLBAR_GUTTER_WIDTH: f32 = 8.0;
@@ -432,8 +429,8 @@ impl LauncherView {
             let Some(index) = self.launcher.calculator.history_selected else {
                 return;
             };
-            let row_top = px(CALC_HISTORY_ROW_HEIGHT) * index as f32;
-            (row_top, row_top + px(CALC_HISTORY_ROW_HEIGHT))
+            let row_top = px(RESULT_ROW_HEIGHT) * index as f32;
+            (row_top, row_top + px(RESULT_ROW_HEIGHT))
         } else {
             let stride = px(RESULT_ROW_HEIGHT + RESULT_ROW_GAP);
             let row_top = stride * self.launcher.selected as f32;

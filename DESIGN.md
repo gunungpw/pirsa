@@ -358,8 +358,9 @@ inexact results is stripped when the result is built, so the plain value is
 what is shown, kept in history, and copied. Completed calculations are
 kept in a session history below it, newest first; copying a result or leaving
 the mode records it, while partial expressions typed along the way are never
-stored. Each history row shows the expression and result and can be clicked to
-copy that result. Up/Down walks the history with the live result one step
+stored. Each history row uses the same style as the other result lists (32px rows,
+alternating stripes, accent-barred selection) and can be clicked to copy
+that result. Up/Down walks the history with the live result one step
 above the newest entry: the selected row gets the other lists' highlight
 (accent left bar, full-bleed to the right edge) and is scrolled into
 view, the band previews that entry, and Enter copies it; typing a new

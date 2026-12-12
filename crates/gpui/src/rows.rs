@@ -29,6 +29,26 @@ pub(super) fn footer_hint(
         }))
         .into_any_element()
 }
+
+/// Alternating-row background, extended into the scrollbar gutter so
+/// the stripe reaches the right edge with the same right padding.
+fn striped_row<E: Styled>(row: E, palette: Palette) -> E {
+    row.bg(palette.secondary.opacity(0.35))
+        .mr(px(-SCROLLBAR_GUTTER_WIDTH))
+        .pr(px(16. + SCROLLBAR_GUTTER_WIDTH))
+}
+
+/// Selected-row highlight shared by the result lists and calculator
+/// history: accent left bar, extended into the scrollbar gutter so it
+/// reaches the right edge with the same right padding inside.
+fn selected_row<E: Styled>(row: E, palette: Palette, padding: f32) -> E {
+    row.bg(palette.border)
+        .border_l(px(3.))
+        .border_color(palette.accent)
+        .mr(px(-SCROLLBAR_GUTTER_WIDTH))
+        .pr(px(padding + SCROLLBAR_GUTTER_WIDTH))
+}
+
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         if self.focus_input {
@@ -240,19 +260,8 @@ pub(super) fn app_row(
         .h(px(RESULT_ROW_HEIGHT))
         .px_4()
         .text_color(palette.foreground)
-        .when(position % 2 == 1, |row| {
-            row.bg(palette.secondary.opacity(0.35))
-        })
-        .when(selected, |row| {
-            row.bg(palette.border)
-                .border_l(px(3.))
-                .border_color(palette.accent)
-                // Extend into the scrollbar gutter so the highlight
-                // reaches the right edge, keeping the same right
-                // padding inside the extended row.
-                .mr(px(-SCROLLBAR_GUTTER_WIDTH))
-                .pr(px(16. + SCROLLBAR_GUTTER_WIDTH))
-        })
+        .when(position % 2 == 1, |row| striped_row(row, palette))
+        .when(selected, |row| selected_row(row, palette, 16.))
         .hover(|style| style.bg(palette.secondary))
         .on_click(cx.listener(move |this, _, window, cx| {
             // Resolve the key on click instead of allocating one per row per
@@ -305,19 +314,8 @@ pub(super) fn file_row(
         .h(px(RESULT_ROW_HEIGHT))
         .px_4()
         .text_color(palette.foreground)
-        .when(position % 2 == 1, |row| {
-            row.bg(palette.secondary.opacity(0.35))
-        })
-        .when(selected, |row| {
-            row.bg(palette.border)
-                .border_l(px(3.))
-                .border_color(palette.accent)
-                // Extend into the scrollbar gutter so the highlight
-                // reaches the right edge, keeping the same right
-                // padding inside the extended row.
-                .mr(px(-SCROLLBAR_GUTTER_WIDTH))
-                .pr(px(16. + SCROLLBAR_GUTTER_WIDTH))
-        })
+        .when(position % 2 == 1, |row| striped_row(row, palette))
+        .when(selected, |row| selected_row(row, palette, 16.))
         .hover(|style| style.bg(palette.secondary))
         .on_click(cx.listener(move |this, _, window, cx| {
             // Resolve the path on click instead of allocating one per row per
@@ -390,19 +388,8 @@ pub(super) fn clipboard_row(
         .h(px(RESULT_ROW_HEIGHT))
         .px_4()
         .text_color(palette.foreground)
-        .when(position % 2 == 1, |row| {
-            row.bg(palette.secondary.opacity(0.35))
-        })
-        .when(selected, |row| {
-            row.bg(palette.border)
-                .border_l(px(3.))
-                .border_color(palette.accent)
-                // Extend into the scrollbar gutter so the highlight
-                // reaches the right edge, keeping the same right
-                // padding inside the extended row.
-                .mr(px(-SCROLLBAR_GUTTER_WIDTH))
-                .pr(px(16. + SCROLLBAR_GUTTER_WIDTH))
-        })
+        .when(position % 2 == 1, |row| striped_row(row, palette))
+        .when(selected, |row| selected_row(row, palette, 16.))
         .hover(|style| style.bg(palette.secondary))
         .on_click(cx.listener(move |this, _, window, cx| {
             let entry_index = match this.launcher.rows.get(position) {
@@ -468,20 +455,6 @@ pub(super) fn file_parent_label(path: &std::path::Path) -> String {
 
     parent
 }
-pub(super) fn expression_element(
-    calc: &pirsa_calc::CalcResult,
-    palette: Palette,
-    _window: &Window,
-) -> AnyElement {
-    div()
-        .min_w_0()
-        .truncate()
-        .text_2xl()
-        .text_color(palette.foreground.opacity(0.75))
-        .child(calc.expression.clone())
-        .into_any_element()
-}
-
 /// A small uppercase label for one half of the calculator result band.
 /// Both labels share one horizontal line above the values.
 pub(super) fn calc_label(tag: &'static str, color: Hsla) -> AnyElement {
@@ -792,7 +765,7 @@ impl LauncherView {
     /// vertical hairline between them. When a history entry is selected
     /// with Up/Down, the band previews that entry instead of the live
     /// result.
-    fn calculator_card(&self, window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
+    fn calculator_card(&self, _window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
         let palette = Self::palette(cx);
         let displayed = self
             .launcher
@@ -806,33 +779,40 @@ impl LauncherView {
             "calc-placeholder"
         };
 
-        let (expression, result, result_label_color) = if let Some(calc) = displayed {
-            (
-                expression_element(calc, palette, window).into_any_element(),
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_2xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(calc.primary.clone())
-                    .into_any_element(),
-                palette.accent,
-            )
-        } else {
-            (
-                div()
-                    .text_2xl()
-                    .text_color(palette.muted)
-                    .child("...")
-                    .into_any_element(),
-                div()
-                    .text_2xl()
-                    .text_color(palette.muted)
-                    .child("...")
-                    .into_any_element(),
-                palette.muted,
-            )
-        };
+        let (expression_text, expression_color, result_text, result_color, result_label_color) =
+            if let Some(calc) = displayed {
+                (
+                    calc.expression.clone(),
+                    palette.foreground.opacity(0.75),
+                    calc.primary.clone(),
+                    palette.foreground,
+                    palette.accent,
+                )
+            } else {
+                (
+                    "...".to_owned(),
+                    palette.muted,
+                    "...".to_owned(),
+                    palette.muted,
+                    palette.muted,
+                )
+            };
+
+        let expression = div()
+            .min_w_0()
+            .truncate()
+            .text_2xl()
+            .text_color(expression_color)
+            .child(expression_text)
+            .into_any_element();
+        let result = div()
+            .min_w_0()
+            .truncate()
+            .text_2xl()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(result_color)
+            .child(result_text)
+            .into_any_element();
 
         let mut card = div()
             .id(card_id)
@@ -949,20 +929,12 @@ impl LauncherView {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap_4()
-                        .h(px(CALC_HISTORY_ROW_HEIGHT))
-                        .px_5()
+                        .gap_3()
+                        .h(px(RESULT_ROW_HEIGHT))
+                        .px_4()
                         .text_color(palette.foreground)
-                        // Same selection treatment as the result lists,
-                        // extended into the scrollbar gutter so the
-                        // highlight reaches the right edge.
-                        .when(selected, |row| {
-                            row.bg(palette.border)
-                                .border_l(px(3.))
-                                .border_color(palette.accent)
-                                .mr(px(-SCROLLBAR_GUTTER_WIDTH))
-                                .pr(px(20. + SCROLLBAR_GUTTER_WIDTH))
-                        })
+                        .when(index % 2 == 1, |row| striped_row(row, palette))
+                        .when(selected, |row| selected_row(row, palette, 16.))
                         .hover(|style| style.bg(palette.secondary))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.apply_action(AppAction::CopyCalcHistory(index), window, cx);
@@ -972,10 +944,15 @@ impl LauncherView {
                                 .min_w_0()
                                 .truncate()
                                 .text_sm()
-                                .text_color(palette.muted)
                                 .child(entry.expression.clone()),
                         )
-                        .child(div().flex_shrink_0().text_sm().child(entry.primary.clone())),
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_sm()
+                                .text_color(palette.muted)
+                                .child(entry.primary.clone()),
+                        ),
                 );
             }
         }

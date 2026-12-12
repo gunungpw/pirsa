@@ -251,6 +251,13 @@ fn typing_updates_the_query(cx: &mut TestAppContext) {
 
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
+        // The striped (odd) row's background reaches the right edge.
+        let striped = window.find("result-1").bounds();
+        let header = window.find("search-row").bounds();
+        assert!(
+            striped.right() >= header.right() - px(1.),
+            "striped row reaches the right edge: {striped:?} vs {header:?}"
+        );
         let input_focus = view.read(cx).input_focus(cx);
         window.focus(&input_focus, cx);
         window.input("note", cx);

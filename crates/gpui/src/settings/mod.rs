@@ -15,13 +15,11 @@ use pirsa_config::keybind::{BindingAction, KeyChord};
 use pirsa_config::search_scope::{IndexPhase, IndexStatus, SearchScope};
 use pirsa_config::settings::{CornerRadius, Settings, ThemeChoice};
 
-use super::{LauncherView, Palette};
+use super::{ICON_CLOSE, ICON_FOLDER, LauncherView, Palette};
 
 const ICON_PALETTE: &[u8] = include_bytes!("../../../../assets/material/palette.svg");
 const ICON_KEYBOARD: &[u8] = include_bytes!("../../../../assets/material/keyboard.svg");
-const ICON_FOLDER: &[u8] = include_bytes!("../../../../assets/material/folder.svg");
 const ICON_BUILD: &[u8] = include_bytes!("../../../../assets/material/build.svg");
-const ICON_CLOSE: &[u8] = include_bytes!("../../../../assets/material/close.svg");
 
 /// Owned copy of the launcher state the settings render reads. Built per
 /// render from the attached main launcher when present (production), else

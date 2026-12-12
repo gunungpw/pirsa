@@ -43,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Calculator mode reworked to match the reference mockup: the result is a
   borderless band (labels on one line, expression left and semibold result
   right at the same size, dimmed arrow between) instead of a bordered card
-  with tag pills, history rows are unstriped with muted expressions, and
+  with tag pills, history rows share the other lists' row style, and
   the search row gains a magnifier icon and a clickable `Esc` chip. The
   `approx.` prefix fend adds to inexact results is stripped, and a small
   arrow sits dead-center on a full-height vertical hairline between the
