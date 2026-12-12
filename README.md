@@ -44,7 +44,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Startup
 The script builds Pirsa, installs it under your user profile, creates a Start
 Menu shortcut, and starts it automatically when you sign in. Remove `-Startup`
 if you prefer to start Pirsa yourself. Add `-NoLaunch` to install without
-starting it immediately.
+starting it immediately. Add `-Dev` to install a dev (debug) build for
+testing instead of the release build.
 
 Re-running the script upgrades the existing installation in place. If Pirsa is
 already running, the installer asks it to close first.

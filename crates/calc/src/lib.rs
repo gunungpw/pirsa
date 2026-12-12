@@ -23,11 +23,10 @@ pub struct CalcResult {
     pub copy_text: String,
 }
 
-/// Numbers (including approximate and percentage output) are math; anything
-/// that keeps a unit is a unit result.
+/// Numbers (including percentage output) are math; anything that keeps a
+/// unit is a unit result.
 fn kind_for(primary: &str) -> CalcKind {
-    let number = primary.strip_prefix("approx. ").unwrap_or(primary);
-    let number = number.strip_suffix('%').unwrap_or(number);
+    let number = primary.strip_suffix('%').unwrap_or(primary);
 
     if number.trim().parse::<f64>().is_ok() {
         CalcKind::Math
@@ -85,7 +84,13 @@ impl Calculator {
 
         match fend_core::evaluate(input, &mut self.context) {
             Ok(result) => {
-                let primary = result.get_main_result().trim().to_owned();
+                let raw = result.get_main_result().trim().to_owned();
+                // Fend prefixes inexact results with "approx. "; Pirsa shows
+                // and copies the plain value without the marker.
+                let primary = match raw.strip_prefix("approx. ") {
+                    Some(stripped) => stripped.to_owned(),
+                    None => raw,
+                };
 
                 if primary.is_empty() || result.output_is_empty() {
                     return CalcOutcome::Empty;
@@ -126,17 +131,14 @@ mod tests {
         assert_eq!(value(&mut calculator, "1 m + 2 ft"), "1.6096 m");
         assert_eq!(
             value(&mut calculator, "100 km/h to mph"),
-            "approx. 62.1371192237 mph"
+            "62.1371192237 mph"
         );
         assert_eq!(value(&mut calculator, "1 GiB to MB"), "1073.741824 MB");
-        assert_eq!(
-            value(&mut calculator, "1 kg to lb"),
-            "approx. 2.2046226218 lbs"
-        );
+        assert_eq!(value(&mut calculator, "1 kg to lb"), "2.2046226218 lbs");
         assert_eq!(value(&mut calculator, "1 cup to ml"), "236.5882365 ml");
         assert_eq!(value(&mut calculator, "1 lightyear"), "1 lightyear");
         assert_eq!(value(&mut calculator, "4K"), "4 K");
-        assert_eq!(value(&mut calculator, "log(100)"), "approx. 2");
+        assert_eq!(value(&mut calculator, "log(100)"), "2");
         assert_eq!(value(&mut calculator, "sin(pi)"), "0");
         assert_eq!(value(&mut calculator, "2^3"), "8");
     }

@@ -345,16 +345,25 @@ suppresses Pirsa's own writes, and persists to
 `clipboard-history.toml` beside the index data. Selecting an entry copies it
 back through the existing `Effect::Clipboard` path.
 
-The result card sits at the top of calculator mode, split into equal
-`Expression` and `Result` halves around a centered arrow and hairline divider.
-With no live result, both halves show a `...` placeholder instead of a separate
+The result band sits at the top of calculator mode with no inner box:
+`EXPRESSION` (muted) and `RESULT` (theme accent) labels share one horizontal
+line, and below them the expression aligns left and the result (semibold)
+aligns right at the same font size, with a small arrow centered on a
+full-height vertical hairline between them and a hairline divider below. With no live
+result, both halves show a `...` placeholder instead of a separate
 empty-state card. `CalcResult` keeps the typed expression and the plain result
 string for history and copied text; `CalcSpan` runs remain in the model for
-syntax coloring, but fend currently yields none. Completed calculations are
+syntax coloring, but fend currently yields none. Fend's `approx.` marker on
+inexact results is stripped when the result is built, so the plain value is
+what is shown, kept in history, and copied. Completed calculations are
 kept in a session history below it, newest first; copying a result or leaving
 the mode records it, while partial expressions typed along the way are never
 stored. Each history row shows the expression and result and can be clicked to
-copy that result. History is not written to `settings.toml`.
+copy that result. Up/Down walks the history with the live result one step
+above the newest entry: the selected row gets the other lists' highlight
+(accent left bar, full-bleed to the right edge) and is scrolled into
+view, the band previews that entry, and Enter copies it; typing a new
+expression clears the selection. History is not written to `settings.toml`.
 
 ## Platform integration
 
@@ -469,7 +478,8 @@ dependency cache across checkouts. GPUI tests use
 views. GUI tests
 must not launch the app, drive its windows, or take screenshots.
 
-The install script builds the release binary, copies it to
+The install script builds the release binary (or, with `-Dev`, a dev-profile
+binary for faster test cycles), copies it to
 `%LOCALAPPDATA%\Programs\Pirsa`, creates a Start Menu shortcut, and optionally
 creates a startup shortcut. It asks a running instance to quit through its named
 quit event and builds before touching the running copy, so a failed build leaves
@@ -577,7 +587,7 @@ src/                     the pirsa library crate (no binary of its own)
 .cargo/config.toml          static MSVC CRT for the release binary
 scripts/check.ps1             local quality gate: fmt, clippy, nextest
                               (no CI by design; this script is canonical)
-scripts/install.ps1         release build/install/startup helper
+scripts/install.ps1         release or -Dev build/install/startup helper
 scripts/make-icon.ps1       regenerate icon assets from the source SVG
 assets/                     icons and generated image assets
 DESIGN.md                   this document

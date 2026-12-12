@@ -1,7 +1,10 @@
 ﻿[CmdletBinding()]
+# -Dev installs a dev-profile (debug) build instead of release, for faster
+# test cycles. The default (no -Dev) is the shipped release build.
 param(
     [switch]$Startup,
-    [switch]$NoLaunch
+    [switch]$NoLaunch,
+    [switch]$Dev
 )
 
 Set-StrictMode -Version Latest
@@ -28,7 +31,9 @@ if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
 # history, and index survive a reinstall.
 Write-Host "User data preserved: $localAppData\Pirsa" -ForegroundColor DarkGray
 
-$source = Join-Path $root 'target\release\pirsa.exe'
+$profileDirectory = if ($Dev) { 'debug' } else { 'release' }
+$profileLabel = if ($Dev) { 'dev' } else { 'release' }
+$source = Join-Path $root "target\$profileDirectory\pirsa.exe"
 $destination = Join-Path $localAppData 'Programs\Pirsa'
 $target = Join-Path $destination 'pirsa.exe'
 $processName = 'pirsa'
@@ -190,8 +195,13 @@ try {
 
     # Build before touching the running app, so a failed build leaves the
     # existing installation and its process untouched.
-    Write-Host 'Building Pirsa (release)...' -ForegroundColor Cyan
-    cargo build --release --locked
+    Write-Host "Building Pirsa ($profileLabel)..." -ForegroundColor Cyan
+    if ($Dev) {
+        cargo build --locked
+    }
+    else {
+        cargo build --release --locked
+    }
     if ($LASTEXITCODE -ne 0) {
         throw "cargo build failed with exit code $LASTEXITCODE"
     }
@@ -253,6 +263,10 @@ try {
     }
 
     Write-Host "Installed: $target" -ForegroundColor Green
+
+    if ($Dev) {
+        Write-Host 'Note: this is a dev (debug) build for testing. Re-run without -Dev to install the release build.' -ForegroundColor Yellow
+    }
 
     if ($NoLaunch) {
         Write-Host 'Pirsa is not running (-NoLaunch).' -ForegroundColor Yellow

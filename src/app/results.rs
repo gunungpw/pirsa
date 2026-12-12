@@ -45,6 +45,7 @@ impl Launcher {
         if self.mode == Mode::Calculator {
             self.calculator.result = None;
             self.calculator.error = None;
+            self.calculator.history_selected = None;
             self.selected = 0;
             return Task::none();
         }

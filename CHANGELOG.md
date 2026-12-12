@@ -34,6 +34,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The launcher search row's leading icon now matches the active mode
+  (magnifier for search, folder for files, calculator, clipboard)
+  instead of always showing the magnifier.
+- `scripts/install.ps1` gained a `-Dev` switch that installs a dev-profile
+  (debug) build for testing instead of the release build, for much faster
+  install-and-test cycles.
+- Calculator mode reworked to match the reference mockup: the result is a
+  borderless band (labels on one line, expression left and semibold result
+  right at the same size, dimmed arrow between) instead of a bordered card
+  with tag pills, history rows are unstriped with muted expressions, and
+  the search row gains a magnifier icon and a clickable `Esc` chip. The
+  `approx.` prefix fend adds to inexact results is stripped, and a small
+  arrow sits dead-center on a full-height vertical hairline between the
+  expression and result; Up/Down browses calculator history with the band
+  previewing the selected entry and Enter copying it. The footer keeps its
+  existing design.
 - Removed the `:` file-search trigger and its Settings control. File search
   is now only the separate mode toggled with **Alt+L** (keybindable); a saved
   `trigger` value in `settings.toml` is ignored and dropped on the next save.

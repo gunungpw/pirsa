@@ -255,10 +255,7 @@ fn calculator_mode_uses_native_fend_results() {
     );
 
     let _ = launcher.change_query("log(100)".to_owned());
-    assert_eq!(
-        launcher.calculator.result.as_ref().unwrap().primary,
-        "approx. 2"
-    );
+    assert_eq!(launcher.calculator.result.as_ref().unwrap().primary, "2");
 
     let _ = launcher.change_query("2 / 0".to_owned());
     assert!(launcher.calculator.result.is_none());
@@ -405,6 +402,50 @@ fn copying_a_calculation_adds_it_to_history() {
         Some(("2 + 2", "4"))
     );
     assert_eq!(launcher.mode, Mode::Search);
+}
+
+#[test]
+fn calculator_history_navigation_walks_entries_and_back_to_live() {
+    let mut launcher = launcher_with_results(0);
+    launcher.mode = Mode::Calculator;
+    launcher.calculator.engine = Some(Calculator::new());
+
+    for query in ["1 + 1", "2 + 2"] {
+        let _ = launcher.change_query(query.to_owned());
+        let _ = launcher.copy_calc();
+        launcher.mode = Mode::Calculator;
+    }
+    assert_eq!(launcher.calculator.history.len(), 2);
+    assert_eq!(launcher.calculator.history_selected, None);
+
+    // Down (+1) walks live -> newest -> oldest, clamped at the oldest.
+    launcher.navigate_calc_history(1);
+    assert_eq!(launcher.calculator.history_selected, Some(0));
+    launcher.navigate_calc_history(1);
+    assert_eq!(launcher.calculator.history_selected, Some(1));
+    launcher.navigate_calc_history(1);
+    assert_eq!(
+        launcher.calculator.history_selected,
+        Some(1),
+        "clamped at the oldest"
+    );
+
+    // Up (-1) walks back toward the live result.
+    launcher.navigate_calc_history(-1);
+    assert_eq!(launcher.calculator.history_selected, Some(0));
+    launcher.navigate_calc_history(-1);
+    assert_eq!(
+        launcher.calculator.history_selected, None,
+        "up past the newest returns to the live result"
+    );
+    launcher.navigate_calc_history(-1);
+    assert_eq!(launcher.calculator.history_selected, None);
+
+    // Typing a new expression clears the selection.
+    launcher.navigate_calc_history(1);
+    assert_eq!(launcher.calculator.history_selected, Some(0));
+    let _ = launcher.change_query("9".to_owned());
+    assert_eq!(launcher.calculator.history_selected, None);
 }
 
 #[test]

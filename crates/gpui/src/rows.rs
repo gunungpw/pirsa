@@ -143,7 +143,11 @@ impl Render for LauncherView {
                                         .absolute()
                                         .inset_0()
                                         .overflow_y_scroll()
-                                        .scrollbar_width(if has_scroll { px(8.) } else { px(0.) })
+                                        .scrollbar_width(if has_scroll {
+                                            px(SCROLLBAR_GUTTER_WIDTH)
+                                        } else {
+                                            px(0.)
+                                        })
                                         .track_scroll(&self.scroll)
                                         .on_scroll({
                                             let view = cx.entity().downgrade();
@@ -243,6 +247,11 @@ pub(super) fn app_row(
             row.bg(palette.border)
                 .border_l(px(3.))
                 .border_color(palette.accent)
+                // Extend into the scrollbar gutter so the highlight
+                // reaches the right edge, keeping the same right
+                // padding inside the extended row.
+                .mr(px(-SCROLLBAR_GUTTER_WIDTH))
+                .pr(px(16. + SCROLLBAR_GUTTER_WIDTH))
         })
         .hover(|style| style.bg(palette.secondary))
         .on_click(cx.listener(move |this, _, window, cx| {
@@ -303,6 +312,11 @@ pub(super) fn file_row(
             row.bg(palette.border)
                 .border_l(px(3.))
                 .border_color(palette.accent)
+                // Extend into the scrollbar gutter so the highlight
+                // reaches the right edge, keeping the same right
+                // padding inside the extended row.
+                .mr(px(-SCROLLBAR_GUTTER_WIDTH))
+                .pr(px(16. + SCROLLBAR_GUTTER_WIDTH))
         })
         .hover(|style| style.bg(palette.secondary))
         .on_click(cx.listener(move |this, _, window, cx| {
@@ -383,6 +397,11 @@ pub(super) fn clipboard_row(
             row.bg(palette.border)
                 .border_l(px(3.))
                 .border_color(palette.accent)
+                // Extend into the scrollbar gutter so the highlight
+                // reaches the right edge, keeping the same right
+                // padding inside the extended row.
+                .mr(px(-SCROLLBAR_GUTTER_WIDTH))
+                .pr(px(16. + SCROLLBAR_GUTTER_WIDTH))
         })
         .hover(|style| style.bg(palette.secondary))
         .on_click(cx.listener(move |this, _, window, cx| {
@@ -455,38 +474,36 @@ pub(super) fn expression_element(
     _window: &Window,
 ) -> AnyElement {
     div()
-        .text_xl()
-        .text_color(palette.foreground)
+        .min_w_0()
+        .truncate()
+        .text_2xl()
+        .text_color(palette.foreground.opacity(0.75))
         .child(calc.expression.clone())
         .into_any_element()
 }
 
-pub(super) fn value_with_tag_element(
-    tag: &'static str,
-    value: AnyElement,
-    tag_color: Hsla,
-    palette: Palette,
-) -> AnyElement {
+/// A small uppercase label for one half of the calculator result band.
+/// Both labels share one horizontal line above the values.
+pub(super) fn calc_label(tag: &'static str, color: Hsla) -> AnyElement {
     div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_1()
-        .child(value)
-        .child(
-            div()
-                .id(format!("calc-tag-{tag}"))
-                .test_support()
-                .aria_label(tag)
-                .text_xs()
-                .px_2()
-                .py_1()
-                .rounded(palette.radius_sm)
-                .bg(tag_color.opacity(0.15))
-                .text_color(tag_color)
-                .child(tag),
-        )
+        .id(format!("calc-tag-{tag}"))
+        .test_support()
+        .aria_label(tag)
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color)
+        .child(tag.to_uppercase())
         .into_any_element()
+}
+
+/// The search row's leading icon for each mode.
+fn mode_icon(mode: LauncherMode) -> &'static [u8] {
+    match mode {
+        LauncherMode::Search => ICON_SEARCH,
+        LauncherMode::Files => ICON_FOLDER,
+        LauncherMode::Calculator => ICON_CALCULATOR,
+        LauncherMode::Clipboard => ICON_CLIPBOARD,
+    }
 }
 
 impl LauncherView {
@@ -510,13 +527,19 @@ impl LauncherView {
                 .child(settings::material_icon(ICON_CLOSE, palette.muted, 16.))
         });
 
-        let row = div()
+        let mut row = div()
             .id("search-row")
+            .test_support()
             .flex()
             .items_center()
-            .gap_2()
-            .px_6()
+            .gap_3()
+            .px_5()
             .py_4()
+            .child(settings::material_icon(
+                mode_icon(self.launcher.mode),
+                palette.muted,
+                20.,
+            ))
             .child(
                 Input::new(&self.input)
                     .id("search")
@@ -531,10 +554,21 @@ impl LauncherView {
                     .flex_1(),
             );
 
-        match clear {
-            Some(button) => row.child(button).into_any_element(),
-            None => row.into_any_element(),
+        if let Some(button) = clear {
+            row = row.child(button);
         }
+
+        row.child(
+            div()
+                .id("search-esc")
+                .test_support()
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.apply_action(AppAction::Hide, window, cx);
+                }))
+                .child(kbd_combo("Esc", palette)),
+        )
+        .into_any_element()
     }
 
     fn section_label(&self, cx: &App) -> AnyElement {
@@ -751,78 +785,126 @@ impl LauncherView {
             .child(div().text_sm().text_color(palette.muted).child(subtitle))
             .into_any_element()
     }
-    /// Fixed calculator card: expression and result with badges, edge to edge.
+    /// Calculator result band, edge to edge with no inner box. The
+    /// Expression and Result labels share one horizontal line; below
+    /// them the expression aligns left and the result aligns right at
+    /// the same font size, with a small arrow centered on a full-height
+    /// vertical hairline between them. When a history entry is selected
+    /// with Up/Down, the band previews that entry instead of the live
+    /// result.
     fn calculator_card(&self, window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
         let palette = Self::palette(cx);
-        let card_id = if self.launcher.calculator.result.is_some() {
+        let displayed = self
+            .launcher
+            .calculator
+            .history_selected
+            .and_then(|index| self.launcher.calculator.history.get(index))
+            .or(self.launcher.calculator.result.as_ref());
+        let card_id = if displayed.is_some() {
             "calc-result"
         } else {
             "calc-placeholder"
         };
 
+        let (expression, result, result_label_color) = if let Some(calc) = displayed {
+            (
+                expression_element(calc, palette, window).into_any_element(),
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_2xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(calc.primary.clone())
+                    .into_any_element(),
+                palette.accent,
+            )
+        } else {
+            (
+                div()
+                    .text_2xl()
+                    .text_color(palette.muted)
+                    .child("...")
+                    .into_any_element(),
+                div()
+                    .text_2xl()
+                    .text_color(palette.muted)
+                    .child("...")
+                    .into_any_element(),
+                palette.muted,
+            )
+        };
+
         let mut card = div()
             .id(card_id)
             .test_support()
+            .relative()
             .flex()
-            .items_center()
-            .justify_between()
-            .py_4()
-            .px_4()
-            .bg(palette.secondary)
-            .border_1()
-            .border_color(palette.border);
+            .flex_col()
+            .gap_2()
+            .py_5()
+            .px_5()
+            .bg(palette.secondary.opacity(0.35))
+            .border_b_1()
+            .border_color(palette.border)
+            // Full-height hairline at the band's horizontal center; the
+            // arrow in the values row sits on it.
+            .child(
+                div()
+                    .id("calc-center-divider")
+                    .test_support()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(relative(0.5))
+                    .ml(px(-0.5))
+                    .w(px(1.))
+                    .bg(palette.border),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .w_full()
+                    .child(calc_label("Expression", palette.muted))
+                    .child(calc_label("Result", result_label_color)),
+            )
+            // Three columns: expression | arrow | result. The middle
+            // column is a spacer; the arrow itself is in the overlay
+            // below, centered in the rectangle on both axes.
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .w_full()
+                    .child(div().flex_1().min_w_0().child(expression))
+                    .child(div().flex_none().w(px(44.)))
+                    .child(div().flex_1().min_w_0().flex().justify_end().child(result)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .id("calc-arrow")
+                            .test_support()
+                            .text_2xl()
+                            .text_color(palette.foreground.opacity(0.75))
+                            .child("→"),
+                    ),
+            );
 
-        if let Some(calc) = &self.launcher.calculator.result {
-            card = card
-                .aria_label(calc.primary.clone())
-                .child(div().flex_1().child(value_with_tag_element(
-                    "Expression",
-                    expression_element(calc, palette, window).into_any_element(),
-                    palette.warning,
-                    palette,
-                )))
-                .child(div().text_xl().text_color(palette.muted).child("→"))
-                .child(
-                    div().flex_1().justify_end().child(value_with_tag_element(
-                        "Result",
-                        div()
-                            .text_2xl()
-                            .child(calc.primary.clone())
-                            .into_any_element(),
-                        palette.foreground,
-                        palette,
-                    )),
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
+        if let Some(calc) = displayed {
+            card = card.aria_label(calc.primary.clone()).on_click(cx.listener(
+                |this, _, window, cx| {
                     this.apply_action(AppAction::CopyCalc, window, cx);
-                }));
-        } else {
-            card = card
-                .child(
-                    div().flex_1().child(value_with_tag_element(
-                        "Expression",
-                        div()
-                            .text_2xl()
-                            .text_color(palette.muted)
-                            .child("...")
-                            .into_any_element(),
-                        palette.muted,
-                        palette,
-                    )),
-                )
-                .child(div().text_xl().text_color(palette.muted).child("→"))
-                .child(
-                    div().flex_1().justify_end().child(value_with_tag_element(
-                        "Result",
-                        div()
-                            .text_2xl()
-                            .text_color(palette.muted)
-                            .child("...")
-                            .into_any_element(),
-                        palette.muted,
-                        palette,
-                    )),
-                );
+                },
+            ));
         }
 
         card.into_any_element()
@@ -833,12 +915,13 @@ impl LauncherView {
         let palette = Self::palette(cx);
 
         div()
-            .px_4()
-            .pt_2()
+            .px_5()
+            .pt_3()
             .pb_2()
-            .text_sm()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
             .text_color(palette.muted)
-            .child("History")
+            .child("HISTORY")
             .into_any_element()
     }
 
@@ -856,6 +939,8 @@ impl LauncherView {
                 .take(self.launcher.result_limit())
                 .enumerate()
             {
+                let selected = self.launcher.calculator.history_selected == Some(index);
+
                 body = body.child(
                     div()
                         .id(format!("history-{index}"))
@@ -865,11 +950,18 @@ impl LauncherView {
                         .items_center()
                         .justify_between()
                         .gap_4()
-                        .h(px(RESULT_ROW_HEIGHT))
-                        .px_4()
+                        .h(px(CALC_HISTORY_ROW_HEIGHT))
+                        .px_5()
                         .text_color(palette.foreground)
-                        .when(index % 2 == 1, |row| {
-                            row.bg(palette.secondary.opacity(0.35))
+                        // Same selection treatment as the result lists,
+                        // extended into the scrollbar gutter so the
+                        // highlight reaches the right edge.
+                        .when(selected, |row| {
+                            row.bg(palette.border)
+                                .border_l(px(3.))
+                                .border_color(palette.accent)
+                                .mr(px(-SCROLLBAR_GUTTER_WIDTH))
+                                .pr(px(20. + SCROLLBAR_GUTTER_WIDTH))
                         })
                         .hover(|style| style.bg(palette.secondary))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -880,15 +972,10 @@ impl LauncherView {
                                 .min_w_0()
                                 .truncate()
                                 .text_sm()
+                                .text_color(palette.muted)
                                 .child(entry.expression.clone()),
                         )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_sm()
-                                .text_color(palette.muted)
-                                .child(entry.primary.clone()),
-                        ),
+                        .child(div().flex_shrink_0().text_sm().child(entry.primary.clone())),
                 );
             }
         }

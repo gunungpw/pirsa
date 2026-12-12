@@ -25,9 +25,19 @@ static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 const ICON_SETTINGS: &[u8] = include_bytes!("../../../assets/material/settings.svg");
 const ICON_QUIT: &[u8] = include_bytes!("../../../assets/material/power_settings_new.svg");
 const ICON_CLOSE: &[u8] = include_bytes!("../../../assets/material/close.svg");
+const ICON_SEARCH: &[u8] = include_bytes!("../../../assets/material/search.svg");
+const ICON_FOLDER: &[u8] = include_bytes!("../../../assets/material/folder.svg");
+const ICON_CALCULATOR: &[u8] = include_bytes!("../../../assets/material/calculator.svg");
+const ICON_CLIPBOARD: &[u8] = include_bytes!("../../../assets/material/clipboard.svg");
 
 const RESULT_ROW_HEIGHT: f32 = 32.0;
 const RESULT_ROW_GAP: f32 = 1.0;
+/// Fixed calculator history row height, so keyboard navigation can
+/// compute the scroll offset without reading child layout.
+const CALC_HISTORY_ROW_HEIGHT: f32 = 44.0;
+/// Width reserved for the results scrollbar; selected rows extend into
+/// it so their highlight reaches the right edge.
+const SCROLLBAR_GUTTER_WIDTH: f32 = 8.0;
 const FILE_TYPE_WIDTH: f32 = 110.0;
 
 /// Content size of the launcher in search mode.
@@ -418,18 +428,23 @@ impl LauncherView {
     /// Rows have a fixed height, so the target offset can be computed without
     /// reading child layout.
     fn scroll_selected_into_view(&self) {
-        if self.launcher.mode == LauncherMode::Calculator {
-            return;
-        }
+        let (row_top, row_bottom) = if self.launcher.mode == LauncherMode::Calculator {
+            let Some(index) = self.launcher.calculator.history_selected else {
+                return;
+            };
+            let row_top = px(CALC_HISTORY_ROW_HEIGHT) * index as f32;
+            (row_top, row_top + px(CALC_HISTORY_ROW_HEIGHT))
+        } else {
+            let stride = px(RESULT_ROW_HEIGHT + RESULT_ROW_GAP);
+            let row_top = stride * self.launcher.selected as f32;
+            (row_top, row_top + px(RESULT_ROW_HEIGHT))
+        };
 
         let viewport = self.scroll.bounds().size.height;
         if viewport <= px(0.) {
             return;
         }
 
-        let stride = px(RESULT_ROW_HEIGHT + RESULT_ROW_GAP);
-        let row_top = stride * self.launcher.selected as f32;
-        let row_bottom = row_top + px(RESULT_ROW_HEIGHT);
         let current = -self.scroll.offset().y;
         let mut target = current;
 
@@ -528,11 +543,14 @@ pub(crate) fn load_font<T: Render>(choice: FontChoice, cx: &mut Context<'_, T>) 
     // the bytes to the text system only when they are ready.
     let name = choice.name();
     cx.spawn(async move |this, cx| {
-        let files = tokio::task::spawn_blocking(move || {
-            pirsa_platform::local_fonts().files_for_family(name)
-        })
-        .await
-        .unwrap_or_default();
+        // GPUI's executor does not run inside the Tokio runtime, so the
+        // blocking lookup goes through the explicit runtime handle
+        // (like Effect::Perform) instead of tokio::task::spawn_blocking,
+        // which panics without a reactor context.
+        let files = runtime()
+            .spawn_blocking(move || pirsa_platform::local_fonts().files_for_family(name))
+            .await
+            .unwrap_or_default();
 
         if files.is_empty() {
             return;
@@ -573,7 +591,6 @@ pub(crate) struct Palette {
     accent: Hsla,
     secondary: Hsla,
     danger: Hsla,
-    warning: Hsla,
     /// Small-surface radius (half the base tier), from the corner radius preset.
     radius_sm: Pixels,
     /// Base radius for controls and medium surfaces.
@@ -598,7 +615,6 @@ impl Palette {
             accent: theme.accent,
             secondary: theme.secondary,
             danger: theme.danger,
-            warning: theme.warning,
             radius_sm: radii.sm,
             radius_md: radii.md,
             radius_lg: radii.lg,

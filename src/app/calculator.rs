@@ -15,6 +15,7 @@ impl Launcher {
     pub(super) fn evaluate_calculator(&mut self) -> Task {
         self.calculator.result = None;
         self.calculator.error = None;
+        self.calculator.history_selected = None;
         self.selected = 0;
 
         if self.query.trim().is_empty() {
@@ -37,6 +38,10 @@ impl Launcher {
     }
 
     pub(super) fn copy_calc(&mut self) -> Task {
+        if let Some(index) = self.calculator.history_selected {
+            return self.copy_calc_history(index);
+        }
+
         let Some(calc) = &self.calculator.result else {
             return Task::none();
         };
@@ -46,6 +51,27 @@ impl Launcher {
         util::log("copied calculation result");
 
         Task::batch([Task::from(Effect::Clipboard(text)), self.hide()])
+    }
+
+    /// Moves the history selection by delta: Down walks from the live
+    /// result (position -1, history_selected is None) to the newest
+    /// entry and on to older ones; Up walks back toward the live
+    /// result. Clamped at both ends, like the result lists.
+    pub(super) fn navigate_calc_history(&mut self, delta: i32) {
+        let count = self.calculator.history.len().min(self.result_limit());
+
+        if count == 0 {
+            self.calculator.history_selected = None;
+            return;
+        }
+
+        let position = self
+            .calculator
+            .history_selected
+            .map_or(-1, |index| index as i32);
+        let position = (position + delta).clamp(-1, count as i32 - 1);
+
+        self.calculator.history_selected = (position >= 0).then_some(position as usize);
     }
 
     /// Copies a result selected from the calculator history.
@@ -86,6 +112,7 @@ impl Launcher {
         self.query.clear();
         self.calculator.result = None;
         self.calculator.error = None;
+        self.calculator.history_selected = None;
         self.cancel_file_search();
         self.rows.clear();
         self.selected = 0;
@@ -98,6 +125,7 @@ impl Launcher {
         self.query.clear();
         self.calculator.result = None;
         self.calculator.error = None;
+        self.calculator.history_selected = None;
         self.cancel_file_search();
         self.recompute();
         self.selected = 0;

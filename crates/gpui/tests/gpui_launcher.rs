@@ -168,6 +168,35 @@ fn calculator_renders_result_and_history(cx: &mut TestAppContext) {
         assert!(window.try_find("history-0").is_some());
         assert!(window.try_find("calc-tag-Expression").is_some());
         assert!(window.try_find("calc-tag-Result").is_some());
+        assert!(window.try_find("search-esc").is_some());
+        assert!(window.try_find("calc-center-divider").is_some());
+        // The arrow's center sits on the center hairline.
+        let arrow = window.find("calc-arrow").bounds();
+        let divider = window.find("calc-center-divider").bounds();
+        let arrow_center = arrow.origin.x + arrow.size.width / 2.;
+        let divider_center = divider.origin.x + divider.size.width / 2.;
+        assert!(
+            arrow_center <= divider_center + px(1.) && divider_center <= arrow_center + px(1.),
+            "arrow is centered on the divider: {arrow_center} vs {divider_center}"
+        );
+        // Vertically, the arrow is centered in the calculator rectangle.
+        let card = window.find("calc-result").bounds();
+        let arrow_center_y = arrow.origin.y + arrow.size.height / 2.;
+        let card_center_y = card.origin.y + card.size.height / 2.;
+        assert!(
+            arrow_center_y <= card_center_y + px(1.) && card_center_y <= arrow_center_y + px(1.),
+            "arrow is vertically centered in the card: {arrow_center_y} vs {card_center_y}"
+        );
+
+        // The labels share one horizontal line, expression left and
+        // result right.
+        let expression_label = window.find("calc-tag-Expression").bounds();
+        let result_label = window.find("calc-tag-Result").bounds();
+        assert_eq!(
+            expression_label.origin.y, result_label.origin.y,
+            "labels are on one line"
+        );
+        assert!(expression_label.origin.x < result_label.origin.x);
     })
     .unwrap();
 }
@@ -235,6 +264,13 @@ fn typing_updates_the_query(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.try_find("result-0").is_some());
         assert!(window.try_find("result-1").is_none());
+        // The selected row's highlight clamps to the right edge.
+        let row = window.find("result-0").bounds();
+        let header = window.find("search-row").bounds();
+        assert!(
+            row.right() >= header.right() - px(1.),
+            "selected highlight reaches the right edge: {row:?} vs {header:?}"
+        );
     })
     .unwrap();
 }
@@ -276,6 +312,62 @@ fn clicking_history_copies_and_hides(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.click("history-0", cx);
         assert!(!view.read(cx).launcher.visible);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn calculator_arrow_keys_navigate_history(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let mut older = calc_result();
+    older.expression = "1 + 1".to_owned();
+    older.primary = "2".to_owned();
+    older.copy_text = "2".to_owned();
+
+    let mut launcher = launcher_with_apps();
+    launcher.mode = LauncherMode::Calculator;
+    launcher.calculator.history = vec![calc_result(), older];
+
+    let (handle, view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("calc-placeholder").is_some());
+
+        window.press("down", cx);
+        assert_eq!(view.read(cx).launcher.calculator.history_selected, Some(0));
+        // The band previews the selected entry instead of the placeholder.
+        assert!(window.try_find("calc-result").is_some());
+        // The selected row's highlight reaches the right edge.
+        let row = window.find("history-0").bounds();
+        let card = window.find("calc-result").bounds();
+        assert!(
+            row.right() >= card.right() - px(1.),
+            "selected highlight clamps to the right edge: {row:?} vs {card:?}"
+        );
+
+        window.press("down", cx);
+        assert_eq!(view.read(cx).launcher.calculator.history_selected, Some(1));
+
+        window.press("up", cx);
+        assert_eq!(view.read(cx).launcher.calculator.history_selected, Some(0));
+
+        let input_focus = view.read(cx).input_focus(cx);
+        window.focus(&input_focus, cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, _window, cx| {
+        assert!(
+            !view.read(cx).launcher.visible,
+            "enter copies the selected entry"
+        );
     })
     .unwrap();
 }

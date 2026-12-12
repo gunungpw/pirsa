@@ -7,7 +7,7 @@ use gpui_kit::{AppContext, ScrollDelta, TestAppContext, point, px, size};
 use pirsa::app::{Launcher, SettingsAction, SettingsCategory};
 use pirsa_config::SearchScope;
 use pirsa_config::keybind::{BindingAction, KeyChord};
-use pirsa_config::settings::{CornerRadius, Settings, ThemeChoice};
+use pirsa_config::settings::{CornerRadius, FontChoice, Settings, ThemeChoice};
 use pirsa_gpui::{LauncherView, SettingsView, init};
 
 fn settings_view(
@@ -273,6 +273,27 @@ fn theme_preview_cards_apply_on_click(cx: &mut TestAppContext) {
         );
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn custom_font_change_loads_without_panicking(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
+    cx.update(init);
+    let (handle, view) = settings_view(cx);
+
+    let custom = FontChoice::custom("No Such Font For Test");
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        view.update(cx, |view, cx| {
+            view.apply_action(SettingsAction::FontChanged(custom), window, cx);
+        });
+        assert_eq!(view.read(cx).launcher.settings.font, custom);
+    })
+    .unwrap();
+
+    // The async font lookup runs to completion instead of panicking with
+    // "there is no reactor running" from tokio::task::spawn_blocking.
+    cx.run_until_parked();
 }
 
 #[gpui_kit::test]

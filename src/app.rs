@@ -443,6 +443,8 @@ pub struct CalculatorState {
     pub error: Option<String>,
     /// Completed calculations, newest first, shown under the live result.
     pub history: Vec<CalcResult>,
+    /// History entry selected with Up/Down; None is the live result.
+    pub history_selected: Option<usize>,
 }
 
 /// The application's complete state.
@@ -854,6 +856,11 @@ impl Launcher {
             AppAction::QueryChanged(query) => self.change_query(query),
             AppAction::ClearQuery => self.clear_query(),
             AppAction::Navigate(delta) => {
+                if self.mode == Mode::Calculator {
+                    self.navigate_calc_history(delta);
+                    return Task::none();
+                }
+
                 let total = self.selectable_count();
 
                 if total > 0 {
