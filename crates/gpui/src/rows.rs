@@ -393,7 +393,7 @@ pub(super) fn clipboard_row(
     palette: Palette,
     cx: &mut Context<'_, LauncherView>,
 ) -> AnyElement {
-    let preview: String = entry.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let preview = entry.preview().to_owned();
     let aria = preview.clone();
 
     div()

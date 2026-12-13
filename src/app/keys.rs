@@ -103,8 +103,7 @@ impl Launcher {
             )
         } else {
             self.settings.set_binding(action, chord);
-            self.persist_settings();
-            Task::none()
+            self.persist_settings()
         }
     }
 

@@ -174,6 +174,7 @@ impl TextIndex {
         }
 
         let mut accumulated: Option<HashMap<Slot, u32>> = None;
+        let single_word = words.len() == 1;
 
         for word in words {
             if Self::cancelled(cancel) {
@@ -183,8 +184,23 @@ impl TextIndex {
             let mut scores: HashMap<Slot, u32> = HashMap::new();
             if self.score_exact(word, &mut scores, max_candidates, cancel)
                 || self.score_prefix(word, &mut scores, max_candidates, cancel)
-                || self.score_substring(word, &mut scores, max_candidates, cancel)
-                || self.score_fuzzy(word, &mut scores, cancel)
+            {
+                return Vec::new();
+            }
+
+            // Single-word queries whose exact/prefix phases already filled
+            // the candidate cap cannot be changed by the score-1 phases:
+            // substring/fuzzy only add new slots at score 1 (or leave
+            // existing scores untouched), all ranking below the kept
+            // capful of score>=2 slots, so the top-K result is identical
+            // with or without them — skipping saves a whole-vocabulary
+            // scan per keystroke on common tokens. Multi-word queries
+            // keep the full phases: a score-1 hit on one word can still
+            // win the summed-score intersection.
+            let saturated = single_word && scores.len() >= max_candidates;
+            if !saturated
+                && (self.score_substring(word, &mut scores, max_candidates, cancel)
+                    || self.score_fuzzy(word, &mut scores, cancel))
             {
                 return Vec::new();
             }
@@ -546,6 +562,25 @@ mod tests {
 
         let hits = index.search("task slinger", 10);
         assert!(hits.iter().any(|candidate| candidate.slot == 0));
+    }
+
+    #[test]
+    fn saturated_single_word_keeps_only_exact_and_prefix_hits() {
+        let mut index = TextIndex::new();
+        index.insert(0, "alpha one");
+        index.insert(1, "alpha two");
+        index.insert(2, "xalpha three");
+
+        // Cap of 2 is already filled by the two exact hits, so the
+        // substring-only hit (score 1) cannot enter the result either way.
+        let hits = index.search("alpha", 2);
+        assert_eq!(hits.len(), 2);
+        assert!(hits.iter().all(|candidate| candidate.score >= 3));
+        assert!(!hits.iter().any(|candidate| candidate.slot == 2));
+
+        // With room to spare, the substring hit still shows up.
+        let hits = index.search("alpha", 10);
+        assert!(hits.iter().any(|candidate| candidate.slot == 2));
     }
     #[test]
     fn all_words_must_match() {

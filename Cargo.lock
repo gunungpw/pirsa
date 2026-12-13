@@ -5490,6 +5490,7 @@ dependencies = [
 name = "pirsa-core"
 version = "0.19.5"
 dependencies = [
+ "criterion 0.5.1",
  "pirsa-config",
  "pirsa-rank",
  "pirsa-search",

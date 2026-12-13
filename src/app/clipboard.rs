@@ -62,7 +62,7 @@ impl Launcher {
         let needle = self.query.trim().to_lowercase();
 
         for (index, entry) in self.clipboard.entries.iter().enumerate() {
-            if needle.is_empty() || entry.text.to_lowercase().contains(&needle) {
+            if needle.is_empty() || entry.contains_lowercase(&needle) {
                 self.rows.push(ResultRow::Clipboard(index));
             }
         }
@@ -77,18 +77,18 @@ impl Launcher {
     /// Records text placed on the system clipboard by another application.
     /// Re-copying an existing text moves it to the front; Pirsa's own
     /// writes and oversized or blank texts are ignored.
-    pub(super) fn record_clipboard(&mut self, text: String, sequence: u32) {
+    pub(super) fn record_clipboard(&mut self, text: String, sequence: u32) -> Task {
         let own_write = self.clipboard.own_write.as_ref() == Some(&text)
             && self.clipboard.own_write_sequence == Some(sequence);
 
         if own_write {
             self.clipboard.own_write = None;
             self.clipboard.own_write_sequence = None;
-            return;
+            return Task::none();
         }
 
         if text.trim().is_empty() || text.len() > CLIPBOARD_MAX_TEXT_BYTES {
-            return;
+            return Task::none();
         }
 
         let now = util::now_secs();
@@ -102,21 +102,18 @@ impl Launcher {
             entry.copied_at = now;
             self.clipboard.entries.insert(0, entry);
         } else {
-            self.clipboard.entries.insert(
-                0,
-                ClipboardEntry {
-                    text,
-                    copied_at: now,
-                },
-            );
+            self.clipboard
+                .entries
+                .insert(0, ClipboardEntry::new(text, now));
         }
 
         self.clipboard.entries.truncate(CLIPBOARD_LIMIT);
-        self.persist_clipboard();
+        let persist = self.persist_clipboard();
 
         if self.mode == Mode::Clipboard {
             self.refilter_clipboard();
         }
+        persist
     }
 
     /// Copies the history entry at `index` back to the system clipboard.
@@ -138,24 +135,55 @@ impl Launcher {
             return Task::none();
         };
 
+        let mut persist = Task::none();
         if index < self.clipboard.entries.len() {
             self.clipboard.entries.remove(index);
-            self.persist_clipboard();
+            persist = self.persist_clipboard();
             self.refilter_clipboard();
         }
 
-        Task::none()
+        persist
     }
 
-    pub(super) fn persist_clipboard(&mut self) {
-        let path = self.clipboard_path.clone().or_else(default_clipboard_path);
-        let Some(path) = path else {
+    /// Persists the history off the UI thread through the serialized
+    /// [`PersistState`] writer: capture bursts coalesce into at most one
+    /// follow-up write instead of a synchronous multi-hundred-KiB TOML
+    /// serialize on every clipboard poll hit.
+    pub(super) fn persist_clipboard(&mut self) -> Task {
+        if self
+            .clipboard_path
+            .clone()
+            .or_else(default_clipboard_path)
+            .is_none()
+        {
             util::log("could not save clipboard history: no data directory");
-            return;
-        };
-        if let Err(error) = save_clipboard_to(&path, &self.clipboard.entries) {
-            util::log(format!("could not save clipboard history: {error}"));
+            return Task::none();
         }
+
+        match self.clipboard_persist.request() {
+            Some(generation) => self.start_clipboard_write(generation),
+            None => Task::none(),
+        }
+    }
+
+    pub(super) fn start_clipboard_write(&mut self, generation: u64) -> Task {
+        let Some(path) = self.clipboard_path.clone().or_else(default_clipboard_path) else {
+            // The data directory vanished between request and follow-up:
+            // clear the in-flight marker so later saves can still start.
+            self.clipboard_persist.in_flight = None;
+            return Task::none();
+        };
+        let entries = self.clipboard.entries.clone();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    save_clipboard_to(&path, &entries).map_err(|error| error.to_string())
+                })
+                .await
+                .unwrap_or_else(|_| Err("clipboard save task failed".to_owned()))
+            },
+            move |result| Message::ClipboardPersistComplete { generation, result },
+        )
     }
 }
 
@@ -197,10 +225,7 @@ pub(super) fn load_clipboard_from(path: &Path) -> Vec<ClipboardEntry> {
                 Some(toml::Value::Integer(value)) => *value,
                 _ => 0,
             };
-            entries.push(ClipboardEntry {
-                text: text.clone(),
-                copied_at,
-            });
+            entries.push(ClipboardEntry::new(text.clone(), copied_at));
         }
     }
 
@@ -258,14 +283,8 @@ mod tests {
     #[test]
     fn history_round_trips_through_disk() {
         let entries = vec![
-            ClipboardEntry {
-                text: "first \"quoted\" text\nsecond line".to_owned(),
-                copied_at: 42,
-            },
-            ClipboardEntry {
-                text: "older".to_owned(),
-                copied_at: 7,
-            },
+            ClipboardEntry::new("first \"quoted\" text\nsecond line".to_owned(), 42),
+            ClipboardEntry::new("older".to_owned(), 7),
         ];
         let path = temp_path();
 

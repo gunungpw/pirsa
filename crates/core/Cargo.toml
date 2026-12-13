@@ -15,5 +15,12 @@ pirsa-config.workspace = true
 pirsa-rank.workspace = true
 pirsa-search.workspace = true
 
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "rank_apps"
+harness = false
+
 [lints]
 workspace = true

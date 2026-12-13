@@ -681,14 +681,8 @@ fn clipboard_delete_button_and_key_remove_the_selected_entry(cx: &mut TestAppCon
 
     let mut launcher = launcher_with_apps();
     launcher.set_clipboard_entries(vec![
-        pirsa::app::ClipboardEntry {
-            text: "first".to_owned(),
-            copied_at: 0,
-        },
-        pirsa::app::ClipboardEntry {
-            text: "second".to_owned(),
-            copied_at: 0,
-        },
+        pirsa::app::ClipboardEntry::new("first".to_owned(), 0),
+        pirsa::app::ClipboardEntry::new("second".to_owned(), 0),
     ]);
     launcher.set_mode(LauncherMode::Clipboard);
     launcher.set_rows(vec![ResultRow::Clipboard(0), ResultRow::Clipboard(1)]);
@@ -727,14 +721,8 @@ fn alt_j_toggles_clipboard_mode_and_renders_entries(cx: &mut TestAppContext) {
 
     let mut launcher = launcher_with_apps();
     launcher.set_clipboard_entries(vec![
-        pirsa::app::ClipboardEntry {
-            text: "first copied text".to_owned(),
-            copied_at: 0,
-        },
-        pirsa::app::ClipboardEntry {
-            text: "second copied text".to_owned(),
-            copied_at: 0,
-        },
+        pirsa::app::ClipboardEntry::new("first copied text".to_owned(), 0),
+        pirsa::app::ClipboardEntry::new("second copied text".to_owned(), 0),
     ]);
 
     let (handle, view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {

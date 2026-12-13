@@ -117,6 +117,40 @@ pub struct UsageRow {
 pub struct ClipboardEntry {
     pub text: String,
     pub copied_at: i64,
+    /// Lowercased text, computed once at capture so refiltering per
+    /// keystroke never re-lowercases (up to 256 KiB) every entry.
+    /// Not persisted: the history file stores only text/copied_at and
+    /// this is recomputed on load.
+    lowercase: String,
+    /// Whitespace-collapsed text for row rendering, also computed once
+    /// at capture instead of per row per frame. Not persisted.
+    preview: String,
+}
+
+impl ClipboardEntry {
+    #[must_use]
+    pub fn new(text: String, copied_at: i64) -> Self {
+        let lowercase = text.to_lowercase();
+        let preview = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        Self {
+            text,
+            copied_at,
+            lowercase,
+            preview,
+        }
+    }
+
+    #[must_use]
+    pub fn preview(&self) -> &str {
+        &self.preview
+    }
+
+    /// Whether `needle` (already lowercased by the caller) occurs in the
+    /// entry text, without allocating.
+    #[must_use]
+    pub fn contains_lowercase(&self, needle: &str) -> bool {
+        self.lowercase.contains(needle)
+    }
 }
 
 /// How many clipboard entries are kept.
@@ -449,6 +483,52 @@ pub struct CalculatorState {
     history_selected: Option<usize>,
 }
 
+/// Bookkeeping for one asynchronously persisted resource (settings file
+/// or clipboard history). Writes run off the UI thread, one at a time:
+/// a change requested while a write is in flight marks the state dirty
+/// instead of starting a competing write, and the completion handler
+/// starts one follow-up write with the latest snapshot. Rapid changes
+/// therefore coalesce into at most one extra write rather than a
+/// write-per-change (and never overwrite each other out of order).
+#[derive(Debug, Default)]
+pub struct PersistState {
+    generation: u64,
+    in_flight: Option<u64>,
+    dirty: bool,
+}
+
+impl PersistState {
+    /// Registers a change. Returns the generation to write when the
+    /// caller should start a write now, or `None` when a write is
+    /// already in flight (completion will schedule the follow-up).
+    fn request(&mut self) -> Option<u64> {
+        self.generation += 1;
+        if self.in_flight.is_some() {
+            self.dirty = true;
+            None
+        } else {
+            self.in_flight = Some(self.generation);
+            Some(self.generation)
+        }
+    }
+
+    /// Handles completion of the write for `generation`. Returns the
+    /// generation to write next when changes accumulated meanwhile.
+    fn complete(&mut self, generation: u64) -> Option<u64> {
+        if self.in_flight == Some(generation) {
+            self.in_flight = None;
+        }
+        if self.dirty && generation != self.generation {
+            self.dirty = false;
+            self.in_flight = Some(self.generation);
+            Some(self.generation)
+        } else {
+            self.dirty = false;
+            None
+        }
+    }
+}
+
 /// The application's complete state.
 #[allow(missing_debug_implementations)]
 pub struct Launcher {
@@ -492,6 +572,11 @@ pub struct Launcher {
     /// Explicit clipboard-history path, with the same rule as
     /// `config_path`.
     clipboard_path: Option<PathBuf>,
+    /// Serialized async writer state for `settings.toml` (settings +
+    /// file-search sections share the file-locked writer below).
+    settings_persist: PersistState,
+    /// Serialized async writer state for the clipboard history file.
+    clipboard_persist: PersistState,
 }
 
 impl CalculatorState {
@@ -807,6 +892,16 @@ pub enum Message {
         chord: KeyChord,
         status: HotkeyStatus,
     },
+    /// Result of an off-thread `settings.toml` write (see `PersistState`).
+    SettingsPersistComplete {
+        generation: u64,
+        result: Result<(), String>,
+    },
+    /// Result of an off-thread clipboard-history write.
+    ClipboardPersistComplete {
+        generation: u64,
+        result: Result<(), String>,
+    },
     /// Result of a file-index search for the current query.
     FileSearchComplete {
         generation: u64,
@@ -956,6 +1051,8 @@ impl Launcher {
             scan_generation: 0,
             config_path: persist.config,
             clipboard_path: persist.clipboard,
+            settings_persist: PersistState::default(),
+            clipboard_persist: PersistState::default(),
         }
     }
 
@@ -1034,15 +1131,14 @@ impl Launcher {
                         self.hotkey = status;
                     }
                     self.settings_ui.notice = None;
-                    self.persist_settings();
+                    self.persist_settings()
                 } else {
                     self.settings_ui.notice = Some(format!(
                         "{} is already in use; press another combination.",
                         chord.label()
                     ));
+                    Task::none()
                 }
-
-                Task::none()
             }
             Message::FileSearchComplete { generation, files } => {
                 if generation != self.file_search.generation {
@@ -1052,9 +1148,24 @@ impl Launcher {
                 self.apply_file_hits(files);
                 Task::none()
             }
-            Message::ClipboardCaptured { text, sequence } => {
-                self.record_clipboard(text, sequence);
-                Task::none()
+            Message::ClipboardCaptured { text, sequence } => self.record_clipboard(text, sequence),
+            Message::SettingsPersistComplete { generation, result } => {
+                if let Err(error) = &result {
+                    self.settings_ui.notice = Some(format!("Could not save settings: {error}"));
+                }
+                match self.settings_persist.complete(generation) {
+                    Some(next) => self.start_settings_write(next),
+                    None => Task::none(),
+                }
+            }
+            Message::ClipboardPersistComplete { generation, result } => {
+                if let Err(error) = &result {
+                    util::log(format!("could not save clipboard history: {error}"));
+                }
+                match self.clipboard_persist.complete(generation) {
+                    Some(next) => self.start_clipboard_write(next),
+                    None => Task::none(),
+                }
             }
             Message::UsageResolved { generation, labels } => {
                 if generation == self.settings_ui.usage_generation {

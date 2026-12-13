@@ -121,7 +121,7 @@ impl Launcher {
     /// Persists a scope edit. The running index keeps its old scope until the
     /// next start, so say so instead of pretending the change is live.
     pub(super) fn scope_changed(&mut self) -> Task {
-        self.persist_scope();
+        let persist = self.persist_scope();
         self.frecency = FrecencyConfig::from_scope(&self.scope);
         self.cancel_file_search();
         self.recompute();
@@ -131,61 +131,79 @@ impl Launcher {
             .index
             .as_ref()
             .map_or_else(IndexStatus::default, IndexHandle::status);
-        self.start_index_tick()
+        Task::batch([persist, self.start_index_tick()])
     }
 
-    /// Persists settings. Test/preview launchers carry an explicit temp
-    /// `config_path` (see `empty_with_scope`), so `save_to` is used there
-    /// and the installed app's `settings.toml` is never touched; production
-    /// launchers persist to the shared file.
-    pub(super) fn persist_settings(&mut self) {
-        let result = match &self.config_path {
-            Some(path) => self.settings.save_to(path),
-            None => self.settings.save(),
-        };
-        if let Err(error) = result {
-            self.settings_ui.notice = Some(format!("Could not save settings: {error}"));
+    /// Persists settings off the UI thread. Test/preview launchers carry
+    /// an explicit temp `config_path` (see `empty_with_scope`), so
+    /// `save_to` is used there and the installed app's `settings.toml`
+    /// is never touched; production launchers persist to the shared
+    /// file. Writes are serialized + coalesced by [`PersistState`]:
+    /// rapid changes during a write become one follow-up write with the
+    /// latest snapshot instead of competing writes racing on the lock.
+    pub(super) fn persist_settings(&mut self) -> Task {
+        self.request_settings_persist()
+    }
+
+    /// Same writer (and same file) for the `[file-search]` section.
+    pub(super) fn persist_scope(&mut self) -> Task {
+        self.request_settings_persist()
+    }
+
+    fn request_settings_persist(&mut self) -> Task {
+        match self.settings_persist.request() {
+            Some(generation) => self.start_settings_write(generation),
+            None => Task::none(),
         }
     }
 
-    /// Same isolation rule for the `[file-search]` section of settings.toml.
-    pub(super) fn persist_scope(&mut self) {
-        let result = match &self.config_path {
-            Some(path) => self.scope.save_to(path),
-            None => self.scope.save(),
-        };
-        if let Err(error) = result {
-            self.settings_ui.notice = Some(format!("Could not save settings: {error}"));
-        }
+    pub(super) fn start_settings_write(&mut self, generation: u64) -> Task {
+        let settings = self.settings.clone();
+        let scope = self.scope.clone();
+        let config_path = self.config_path.clone();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || -> Result<(), String> {
+                    match &config_path {
+                        Some(path) => {
+                            settings.save_to(path).map_err(|error| error.to_string())?;
+                            scope.save_to(path).map_err(|error| error.to_string())
+                        }
+                        None => {
+                            settings.save().map_err(|error| error.to_string())?;
+                            scope.save().map_err(|error| error.to_string())
+                        }
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| Err("settings save task failed".to_owned()))
+            },
+            move |result| Message::SettingsPersistComplete { generation, result },
+        )
     }
 
     pub(super) fn update_settings(&mut self, message: SettingsAction) -> Task {
         match message {
             SettingsAction::FontChanged(font) => {
                 self.settings.font = font;
-                self.persist_settings();
-                Task::from(Effect::LoadFont(font))
+                Task::batch([self.persist_settings(), Task::from(Effect::LoadFont(font))])
             }
             SettingsAction::AppNameFontChanged(font) => {
                 self.settings.app_name_font = font;
-                self.persist_settings();
-                Task::from(Effect::LoadFont(font))
+                Task::batch([self.persist_settings(), Task::from(Effect::LoadFont(font))])
             }
             SettingsAction::CategoryFontChanged(font) => {
                 self.settings.category_font = font;
-                self.persist_settings();
-                Task::from(Effect::LoadFont(font))
+                Task::batch([self.persist_settings(), Task::from(Effect::LoadFont(font))])
             }
             SettingsAction::ThemeChanged(theme) => {
                 self.settings.theme = theme;
                 self.theme = theme;
-                self.persist_settings();
-                Task::none()
+                self.persist_settings()
             }
             SettingsAction::CornerRadiusChanged(radius) => {
                 self.settings.corner_radius = radius;
-                self.persist_settings();
-                Task::none()
+                self.persist_settings()
             }
             SettingsAction::BindingRecordRequested(action) => {
                 self.settings_ui.recording = Some(action);
@@ -213,9 +231,8 @@ impl Launcher {
                 }
 
                 self.settings.clear_binding(action);
-                self.persist_settings();
                 self.settings_ui.notice = None;
-                Task::none()
+                self.persist_settings()
             }
             SettingsAction::Close => self.close_settings(),
             SettingsAction::DotFilesToggled(enabled) => {
@@ -267,8 +284,7 @@ impl Launcher {
                 // Only stores the new depth; the rebuild waits for release so a
                 // drag does not restart the indexer on every step.
                 self.scope.set_depth(depth);
-                self.persist_scope();
-                Task::none()
+                self.persist_scope()
             }
             SettingsAction::ScopeCommitted => self.scope_changed(),
 
@@ -302,8 +318,9 @@ impl Launcher {
     pub(super) fn open_settings(&mut self) -> Task {
         // A saved font may no longer be installed. Normalize before the
         // pickers are built so they only show working choices.
+        let mut persist = Task::none();
         if self.settings.use_available_fonts(available_fonts()) {
-            self.persist_settings();
+            persist = self.persist_settings();
             util::log("configured fonts are not installed; using available fonts");
         }
 
@@ -327,6 +344,6 @@ impl Launcher {
 
         // The open task runs first, so the settings window appears right away;
         // usage labels resolve in the background. The launcher is not hidden.
-        Task::batch([task, usage])
+        Task::batch([task, usage, persist])
     }
 }
