@@ -36,7 +36,7 @@ fn categories_switch_the_detail_pane(cx: &mut TestAppContext) {
 
         window.click("category-Keybindings", cx);
         assert_eq!(
-            view.read(cx).launcher.settings_ui.category,
+            view.read(cx).launcher.settings_ui().category(),
             SettingsCategory::Keybindings
         );
         assert!(window.try_find("binding-Settings").is_some());
@@ -64,7 +64,7 @@ fn recording_a_non_global_binding_updates_settings(cx: &mut TestAppContext) {
         assert_eq!(
             view.read(cx)
                 .launcher
-                .settings
+                .settings()
                 .binding(BindingAction::Settings),
             Some(&KeyChord::new("X").with_alt())
         );
@@ -78,7 +78,7 @@ fn duplicate_binding_shows_a_notice(cx: &mut TestAppContext) {
     cx.update(init);
     let mut launcher = Launcher::empty(Settings::default());
     launcher
-        .settings
+        .settings_mut()
         .set_binding(BindingAction::Settings, KeyChord::new("K").with_ctrl());
 
     let (handle, view) = open_window(cx, Some(size(px(780.), px(600.))), |window, cx| {
@@ -96,7 +96,7 @@ fn duplicate_binding_shows_a_notice(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     cx.update_window(handle.into(), |_, window, cx| {
-        let notice = view.read(cx).launcher.settings_ui.notice.clone();
+        let notice = view.read(cx).launcher.settings_ui().notice();
         assert!(notice.is_some_and(|text| text.contains("already assigned")));
         assert!(window.try_find("settings-notice").is_some());
     })
@@ -120,7 +120,7 @@ fn global_binding_cannot_be_cleared(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     cx.update_window(handle.into(), |_, _window, cx| {
-        let notice = view.read(cx).launcher.settings_ui.notice.clone();
+        let notice = view.read(cx).launcher.settings_ui().notice();
         assert!(notice.is_some_and(|text| text.contains("cannot be cleared")));
     })
     .unwrap();
@@ -137,8 +137,8 @@ fn theme_choice_updates_the_launcher(cx: &mut TestAppContext) {
         view.update(cx, |view, cx| {
             view.apply_action(SettingsAction::ThemeChanged(ThemeChoice::Nord), window, cx);
         });
-        assert_eq!(view.read(cx).launcher.settings.theme, ThemeChoice::Nord);
-        assert_eq!(view.read(cx).launcher.theme, ThemeChoice::Nord);
+        assert_eq!(view.read(cx).launcher.settings().theme, ThemeChoice::Nord);
+        assert_eq!(view.read(cx).launcher.theme(), ThemeChoice::Nord);
     })
     .unwrap();
 }
@@ -164,13 +164,13 @@ fn corner_radius_picker_applies_on_click(cx: &mut TestAppContext) {
 
         window.click("corner-radius-xl", cx);
         assert_eq!(
-            view.read(cx).launcher.settings.corner_radius,
+            view.read(cx).launcher.settings().corner_radius,
             CornerRadius::ExtraLarge
         );
 
         window.click("corner-radius-square", cx);
         assert_eq!(
-            view.read(cx).launcher.settings.corner_radius,
+            view.read(cx).launcher.settings().corner_radius,
             CornerRadius::Square
         );
     })
@@ -246,11 +246,14 @@ fn theme_preview_cards_apply_on_click(cx: &mut TestAppContext) {
         }
 
         window.click("theme-preview-dracula", cx);
-        assert_eq!(view.read(cx).launcher.settings.theme, ThemeChoice::Dracula);
-        assert_eq!(view.read(cx).launcher.theme, ThemeChoice::Dracula);
+        assert_eq!(
+            view.read(cx).launcher.settings().theme,
+            ThemeChoice::Dracula
+        );
+        assert_eq!(view.read(cx).launcher.theme(), ThemeChoice::Dracula);
 
         window.click("theme-preview-nord", cx);
-        assert_eq!(view.read(cx).launcher.settings.theme, ThemeChoice::Nord);
+        assert_eq!(view.read(cx).launcher.settings().theme, ThemeChoice::Nord);
 
         // Wheeling over the preview grid scrolls the grid only; the
         // settings page (Fonts below) stays put.
@@ -305,7 +308,7 @@ fn custom_font_change_loads_without_panicking(cx: &mut TestAppContext) {
         view.update(cx, |view, cx| {
             view.apply_action(SettingsAction::FontChanged(custom), window, cx);
         });
-        assert_eq!(view.read(cx).launcher.settings.font, custom);
+        assert_eq!(view.read(cx).launcher.settings().font, custom);
     })
     .unwrap();
 
@@ -323,10 +326,10 @@ fn maintenance_reset_flow_updates_state(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.click("category-Maintenance", cx);
         window.click("reset-usage", cx);
-        assert!(view.read(cx).launcher.settings_ui.confirm_reset);
+        assert!(view.read(cx).launcher.settings_ui().confirm_reset());
 
         window.click("reset-cancel", cx);
-        assert!(!view.read(cx).launcher.settings_ui.confirm_reset);
+        assert!(!view.read(cx).launcher.settings_ui().confirm_reset());
     })
     .unwrap();
 }
@@ -350,7 +353,7 @@ fn settings_view_starts_from_the_given_scope(cx: &mut TestAppContext) {
         window.click("category-File search", cx);
         window.render_frame(cx);
 
-        assert_eq!(view.read(cx).launcher.scope, expected);
+        assert_eq!(view.read(cx).launcher.scope(), &expected);
         assert!(window.try_find("include-D:\\Work").is_some());
         assert!(window.try_find("exclude-scratch").is_some());
     })
@@ -371,16 +374,16 @@ fn file_search_actions_update_scope(cx: &mut TestAppContext) {
         assert!(window.try_find("dot-list").is_some());
         assert!(window.try_find("dotfiles-toggle").is_some());
 
-        let depth = view.read(cx).launcher.scope.depth;
+        let depth = view.read(cx).launcher.scope().depth;
         view.update(cx, |view, cx| {
             view.apply_action(SettingsAction::DepthChanged(depth + 1), window, cx);
         });
-        assert_eq!(view.read(cx).launcher.scope.depth, depth + 1);
+        assert_eq!(view.read(cx).launcher.scope().depth, depth + 1);
 
         view.update(cx, |view, cx| {
             view.apply_action(SettingsAction::DotFilesToggled(false), window, cx);
         });
-        assert!(!view.read(cx).launcher.scope.skip_dotfiles);
+        assert!(!view.read(cx).launcher.scope().skip_dotfiles);
     })
     .unwrap();
 }
@@ -398,10 +401,10 @@ fn close_action_clears_recording(cx: &mut TestAppContext) {
                 window,
                 cx,
             );
-            assert!(view.launcher.settings_ui.recording.is_some());
+            assert!(view.launcher.settings_ui().recording().is_some());
 
             view.apply_action(SettingsAction::Close, window, cx);
-            assert!(view.launcher.settings_ui.recording.is_none());
+            assert!(view.launcher.settings_ui().recording().is_none());
         });
     })
     .unwrap();
@@ -488,7 +491,7 @@ fn settings_actions_forward_to_the_attached_launcher(cx: &mut TestAppContext) {
         // the settings-local fallback launcher was never updated.
         assert!(window.try_find("binding-Settings").is_some());
         assert_eq!(
-            view.read(cx).launcher.settings_ui.category,
+            view.read(cx).launcher.settings_ui().category(),
             SettingsCategory::Appearance
         );
     })
@@ -496,7 +499,7 @@ fn settings_actions_forward_to_the_attached_launcher(cx: &mut TestAppContext) {
 
     cx.update(|cx| {
         assert_eq!(
-            main_view.read(cx).launcher.settings_ui.category,
+            main_view.read(cx).launcher.settings_ui().category(),
             SettingsCategory::Keybindings
         );
     });

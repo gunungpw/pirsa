@@ -97,3 +97,49 @@ fn signal_notifier() -> &'static Notify {
 fn signal() {
     signal_notifier().notify_one();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_are_taken_exactly_once() {
+        // Drain any residual state from other tests in this binary, then
+        // exercise every producer in sequence (the flags are process-wide
+        // statics, so this must stay a single test).
+        let _ = take_requests();
+
+        request_show();
+        request_toggle();
+        request_calculator();
+        request_files();
+        request_clipboard();
+        request_settings();
+        request_quit();
+
+        assert_eq!(
+            take_requests(),
+            Requests {
+                show: true,
+                toggle: true,
+                calculator: true,
+                files: true,
+                clipboard: true,
+                settings: true,
+                quit: true,
+            }
+        );
+        assert_eq!(take_requests(), Requests::default(), "flags clear on take");
+
+        wake_waiters();
+        assert_eq!(
+            take_requests(),
+            Requests::default(),
+            "waking waiters must not fabricate a request"
+        );
+        assert!(
+            std::ptr::eq(subscribe(), subscribe()),
+            "subscribers share the one notifier"
+        );
+    }
+}

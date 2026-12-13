@@ -326,3 +326,203 @@ pub fn load_entries(db: &Database) -> Result<Vec<Arc<EntryMeta>>> {
 pub fn clear_usage(db: &Database) -> Result<()> {
     store::clear_usage(db)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use pirsa_config::search_scope::{CompiledScope, SearchScope};
+    use pirsa_rank::frecency::FrecencyConfig;
+
+    use super::*;
+
+    fn test_config(roots: Vec<PathBuf>) -> IndexConfig {
+        let scope = SearchScope {
+            exclude: Vec::new(),
+            skip_dotfiles: false,
+            depth: 8,
+            ..SearchScope::default()
+        };
+        IndexConfig {
+            roots,
+            compiled: Arc::new(CompiledScope::new(&scope)),
+            fingerprint: 1,
+            frecency: FrecencyConfig::default(),
+        }
+    }
+
+    fn test_db(directory: &Path) -> Database {
+        let db = store::open(&directory.join("index")).unwrap();
+        store::ensure_schema(&db).unwrap();
+        db
+    }
+
+    fn entry_for(path: &Path) -> Arc<EntryMeta> {
+        Arc::new(EntryMeta::from_path(
+            path,
+            &std::fs::metadata(path).unwrap(),
+            0,
+        ))
+    }
+
+    #[test]
+    fn restore_status_keeps_ready_phase_and_counts_the_snapshot() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("a.txt");
+        std::fs::write(&file, b"x").unwrap();
+
+        let snapshot = RwLock::new(Snapshot::new(vec![entry_for(&file)]));
+        let status = RwLock::new(IndexStatus {
+            phase: IndexPhase::Building,
+            entries: 999,
+        });
+
+        restore_status(&snapshot, &status, IndexPhase::Ready);
+        let state = *pirsa_config::util::read_recover(&status);
+        assert_eq!(state.phase, IndexPhase::Ready);
+        assert_eq!(state.entries, 1);
+
+        restore_status(&snapshot, &status, IndexPhase::Building);
+        let state = *pirsa_config::util::read_recover(&status);
+        assert_eq!(state.phase, IndexPhase::Failed);
+        assert_eq!(state.entries, 1);
+    }
+
+    #[test]
+    fn scan_without_an_existing_root_preserves_the_ready_index() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("kept.txt");
+        std::fs::write(&file, b"x").unwrap();
+
+        let db = test_db(directory.path());
+        let snapshot = RwLock::new(Snapshot::new(vec![entry_for(&file)]));
+        let usage = RwLock::new(HashMap::new());
+        let status = RwLock::new(IndexStatus {
+            phase: IndexPhase::Ready,
+            entries: 42,
+        });
+        let config = test_config(vec![directory.path().join("missing-drive")]);
+
+        scan(&config, &db, &snapshot, &usage, &status).unwrap();
+
+        assert_snapshot_len(&snapshot, 1);
+        let state = *pirsa_config::util::read_recover(&status);
+        assert_eq!(state.phase, IndexPhase::Ready);
+        assert_eq!(state.entries, 1);
+    }
+
+    #[test]
+    fn scan_without_an_existing_root_and_no_ready_history_marks_failed() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = test_db(directory.path());
+        let snapshot = RwLock::new(Snapshot::new(Vec::new()));
+        let usage = RwLock::new(HashMap::new());
+        let status = RwLock::new(IndexStatus {
+            phase: IndexPhase::Building,
+            entries: 0,
+        });
+        let config = test_config(vec![directory.path().join("missing-drive")]);
+
+        scan(&config, &db, &snapshot, &usage, &status).unwrap();
+
+        let state = *pirsa_config::util::read_recover(&status);
+        assert_eq!(state.phase, IndexPhase::Failed);
+        assert_eq!(state.entries, 0);
+    }
+
+    #[test]
+    fn apply_paths_inserts_then_removes_a_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("probe.txt");
+        std::fs::write(&file, b"probe").unwrap();
+
+        let db = test_db(directory.path());
+        let snapshot = RwLock::new(Snapshot::new(Vec::new()));
+        let usage = RwLock::new(HashMap::new());
+        let status = RwLock::new(IndexStatus::default());
+        let config = test_config(vec![root]);
+        let item = item_id(&path_key(&file));
+
+        apply_paths(
+            std::slice::from_ref(&file),
+            &config,
+            &db,
+            &snapshot,
+            &usage,
+            &status,
+        );
+        assert!(pirsa_config::util::read_recover(&snapshot).contains(&item));
+        assert_eq!(
+            pirsa_config::util::read_recover(&status).entries,
+            1,
+            "status entry count should follow the insert"
+        );
+
+        std::fs::remove_file(&file).unwrap();
+        apply_paths(&[file], &config, &db, &snapshot, &usage, &status);
+        assert!(!pirsa_config::util::read_recover(&snapshot).contains(&item));
+        assert_eq!(pirsa_config::util::read_recover(&status).entries, 0);
+    }
+
+    #[test]
+    fn prune_usage_removes_only_orphaned_file_items() {
+        let directory = tempfile::tempdir().unwrap();
+        let live_file = directory.path().join("live.txt");
+        std::fs::write(&live_file, b"x").unwrap();
+
+        let db = test_db(directory.path());
+        let snapshot = RwLock::new(Snapshot::new(vec![entry_for(&live_file)]));
+        let live = item_id(&path_key(&live_file));
+        let orphaned = item_id(&path_key(&directory.path().join("gone.txt")));
+        let app = ItemId::from("app:example");
+
+        let usage = RwLock::new(HashMap::from([
+            (live.clone(), UsageStats::default()),
+            (orphaned.clone(), UsageStats::default()),
+            (app.clone(), UsageStats::default()),
+        ]));
+
+        prune_usage(&db, &snapshot, &usage);
+
+        let usage = pirsa_config::util::read_recover(&usage);
+        assert!(usage.contains_key(&live), "live file usage must survive");
+        assert!(!usage.contains_key(&orphaned), "orphaned file usage pruned");
+        assert!(
+            usage.contains_key(&app),
+            "app usage is not file-index business"
+        );
+    }
+
+    #[test]
+    fn scan_entries_walks_persists_and_swaps_the_snapshot() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("root");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("a.txt"), b"a").unwrap();
+        std::fs::write(root.join("sub").join("b.txt"), b"b").unwrap();
+
+        let db = test_db(directory.path());
+        let snapshot = RwLock::new(Snapshot::new(Vec::new()));
+        let status = RwLock::new(IndexStatus::default());
+        let config = test_config(vec![root.clone()]);
+
+        let complete = scan_entries(&config, &db, &snapshot, &status).unwrap();
+
+        assert!(complete, "a fully readable root scans complete");
+        let snapshot_len = pirsa_config::util::read_recover(&snapshot).len();
+        assert!(snapshot_len >= 3, "root, subdir and files are indexed");
+        assert_eq!(
+            store::load_entries(&db).unwrap().len(),
+            snapshot_len,
+            "persisted entries match the live snapshot"
+        );
+        let item = item_id(&path_key(&root.join("a.txt")));
+        assert!(pirsa_config::util::read_recover(&snapshot).contains(&item));
+    }
+
+    fn assert_snapshot_len(snapshot: &RwLock<Snapshot>, expected: usize) {
+        assert_eq!(pirsa_config::util::read_recover(snapshot).len(), expected);
+    }
+}

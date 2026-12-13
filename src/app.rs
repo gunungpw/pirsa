@@ -356,28 +356,28 @@ impl From<Effect> for Task {
 #[derive(Debug, Default)]
 pub struct SettingsUiState {
     /// Native settings window id, once opened.
-    pub window: Option<WindowId>,
+    window: Option<WindowId>,
     /// Set as soon as an open is requested, before the window id arrives.
     /// Keeps the launcher visible while the settings window takes focus.
-    pub opening: bool,
+    opening: bool,
     /// Category shown in the settings window's right column.
-    pub category: SettingsCategory,
+    category: SettingsCategory,
     /// Most-used apps and files shown in Settings → Maintenance.
-    pub usage_rows: Vec<UsageRow>,
+    usage_rows: Vec<UsageRow>,
     /// Whether the maintenance pane is asking for reset confirmation.
-    pub confirm_reset: bool,
+    confirm_reset: bool,
     /// Generation for asynchronous usage-label resolution.
-    pub usage_generation: u64,
+    usage_generation: u64,
     /// Command currently capturing a recorded key sequence.
-    pub recording: Option<BindingAction>,
+    recording: Option<BindingAction>,
     /// Hotkey change currently round-tripping through the platform thread.
-    pub hotkey_pending: Option<KeyChord>,
+    hotkey_pending: Option<KeyChord>,
     /// Feedback shown inside the settings window, such as a rejected hotkey.
-    pub notice: Option<String>,
+    notice: Option<String>,
     /// In-progress excluded-name draft in File search settings.
-    pub exclude_draft: String,
+    exclude_draft: String,
     /// In-progress dot/tool-artifact draft in File search settings.
-    pub dot_name_draft: String,
+    dot_name_draft: String,
 }
 
 /// File-search state: indexed entries and filter, the durable index
@@ -385,22 +385,22 @@ pub struct SettingsUiState {
 #[derive(Debug)]
 pub struct FileSearchState {
     /// File and folder entries from the index, indexed by [`ResultRow::File`].
-    pub entries: Vec<FileEntry>,
+    entries: Vec<FileEntry>,
     /// Active filter in file-search mode.
-    pub filter: FileFilter,
+    filter: FileFilter,
     /// Durable file index, if it started.
-    pub index: Option<IndexHandle>,
+    index: Option<IndexHandle>,
     /// Scope fingerprint the running index was built with.
-    pub fingerprint: u64,
+    fingerprint: u64,
     /// Index build/ready status.
-    pub status: IndexStatus,
+    status: IndexStatus,
     /// Set when F5 arrives while a scan is running; runs once the scan lands.
-    pub rescan_queued: bool,
+    rescan_queued: bool,
     /// Monotonic token for the newest file-index search; older results are
     /// discarded.
-    pub generation: u64,
+    generation: u64,
     /// Cancellation token for the newest debounced/in-flight file search.
-    pub cancel: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
 }
 
 impl Default for FileSearchState {
@@ -423,13 +423,13 @@ impl Default for FileSearchState {
 pub struct ClipboardState {
     /// Captured clipboard texts, newest first, indexed by
     /// [`ResultRow::Clipboard`]. Persisted beside the index data.
-    pub entries: Vec<ClipboardEntry>,
+    entries: Vec<ClipboardEntry>,
     /// Last text Pirsa itself put on the clipboard, so capturing it back is
     /// a no-op instead of a duplicate history entry. A later external copy
     /// of the same text is recognized by its new sequence number.
-    pub own_write: Option<String>,
+    own_write: Option<String>,
     /// Clipboard sequence number recorded right after Pirsa's own write.
-    pub own_write_sequence: Option<u32>,
+    own_write_sequence: Option<u32>,
 }
 
 /// Calculator-mode state: the Fend engine, the live result and error for
@@ -438,60 +438,356 @@ pub struct ClipboardState {
 #[allow(missing_debug_implementations)]
 pub struct CalculatorState {
     /// Fend calculator, created lazily on the first calculator entry.
-    pub engine: Option<Calculator>,
+    engine: Option<Calculator>,
     /// Optional calculator result in calculator mode.
-    pub result: Option<CalcResult>,
+    result: Option<CalcResult>,
     /// Error from the calculator engine.
-    pub error: Option<String>,
+    error: Option<String>,
     /// Completed calculations, newest first, shown under the live result.
-    pub history: Vec<CalcResult>,
+    history: Vec<CalcResult>,
     /// History entry selected with Up/Down; None is the live result.
-    pub history_selected: Option<usize>,
+    history_selected: Option<usize>,
 }
 
 /// The application's complete state.
 #[allow(missing_debug_implementations)]
 pub struct Launcher {
-    pub apps: Vec<AppEntry>,
+    apps: Vec<AppEntry>,
     /// Rows for the active query: apps, or files and folders from the index.
-    pub rows: Vec<ResultRow>,
+    rows: Vec<ResultRow>,
     /// Which mode the launcher is showing.
-    pub mode: Mode,
+    mode: Mode,
     /// Calculator-mode state (engine, live result/error, history).
-    pub calculator: CalculatorState,
+    calculator: CalculatorState,
     /// Clipboard-history state (captured entries and own-write marker).
-    pub clipboard: ClipboardState,
+    clipboard: ClipboardState,
     /// Shared launch history for apps and files. The index persists it.
-    pub usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
+    usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
     /// Frecency tunables for app and file ranking.
-    pub frecency: FrecencyConfig,
+    frecency: FrecencyConfig,
     /// File-search state (entries, filter, index handle/status, tokens).
-    pub file_search: FileSearchState,
+    file_search: FileSearchState,
     /// File-search roots, exclusions, and index settings.
-    pub scope: SearchScope,
-    pub settings: Settings,
-    pub theme: ThemeChoice,
-    pub query: String,
-    pub selected: usize,
-    pub visible: bool,
-    pub focused: bool,
-    pub window_id: Option<WindowId>,
+    scope: SearchScope,
+    settings: Settings,
+    theme: ThemeChoice,
+    query: String,
+    selected: usize,
+    visible: bool,
+    focused: bool,
+    window_id: Option<WindowId>,
     /// Settings-window UI state (see [`SettingsUiState`]).
-    pub settings_ui: SettingsUiState,
-    pub hwnd: Option<isize>,
-    pub hotkey: HotkeyStatus,
-    pub error: Option<String>,
-    pub warning: Option<String>,
-    pub indexing: bool,
+    settings_ui: SettingsUiState,
+    hwnd: Option<isize>,
+    hotkey: HotkeyStatus,
+    error: Option<String>,
+    warning: Option<String>,
+    indexing: bool,
     /// Monotonic token for the newest scan; older results are discarded.
-    pub scan_generation: u64,
+    scan_generation: u64,
     /// Explicit `settings.toml` path for persistence. `Some` only for
     /// test/preview launchers from `empty_with_scope`, so they can never
     /// overwrite the installed app's settings; production uses `save()`.
-    pub config_path: Option<PathBuf>,
+    config_path: Option<PathBuf>,
     /// Explicit clipboard-history path, with the same rule as
     /// `config_path`.
-    pub clipboard_path: Option<PathBuf>,
+    clipboard_path: Option<PathBuf>,
+}
+
+impl CalculatorState {
+    #[must_use]
+    pub fn result(&self) -> Option<&CalcResult> {
+        self.result.as_ref()
+    }
+
+    #[must_use]
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    #[must_use]
+    pub fn history(&self) -> &[CalcResult] {
+        &self.history
+    }
+
+    #[must_use]
+    pub const fn history_selected(&self) -> Option<usize> {
+        self.history_selected
+    }
+}
+
+impl ClipboardState {
+    #[must_use]
+    pub fn entries(&self) -> &[ClipboardEntry] {
+        &self.entries
+    }
+}
+
+impl FileSearchState {
+    #[must_use]
+    pub fn entries(&self) -> &[FileEntry] {
+        &self.entries
+    }
+
+    #[must_use]
+    pub const fn filter(&self) -> FileFilter {
+        self.filter
+    }
+
+    #[must_use]
+    pub fn index(&self) -> &Option<IndexHandle> {
+        &self.index
+    }
+
+    #[must_use]
+    pub const fn status(&self) -> IndexStatus {
+        self.status
+    }
+}
+
+impl SettingsUiState {
+    #[must_use]
+    pub const fn window(&self) -> Option<WindowId> {
+        self.window
+    }
+
+    #[must_use]
+    pub const fn opening(&self) -> bool {
+        self.opening
+    }
+
+    #[must_use]
+    pub const fn category(&self) -> SettingsCategory {
+        self.category
+    }
+
+    #[must_use]
+    pub fn usage_rows(&self) -> &[UsageRow] {
+        &self.usage_rows
+    }
+
+    #[must_use]
+    pub const fn confirm_reset(&self) -> bool {
+        self.confirm_reset
+    }
+
+    #[must_use]
+    pub const fn recording(&self) -> Option<BindingAction> {
+        self.recording
+    }
+
+    #[must_use]
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    #[must_use]
+    pub fn exclude_draft(&self) -> &str {
+        &self.exclude_draft
+    }
+
+    #[must_use]
+    pub fn dot_name_draft(&self) -> &str {
+        &self.dot_name_draft
+    }
+}
+
+impl Launcher {
+    #[must_use]
+    pub fn apps(&self) -> &[AppEntry] {
+        &self.apps
+    }
+
+    #[must_use]
+    pub fn rows(&self) -> &[ResultRow] {
+        &self.rows
+    }
+
+    #[must_use]
+    pub const fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    #[must_use]
+    pub const fn calculator(&self) -> &CalculatorState {
+        &self.calculator
+    }
+
+    #[must_use]
+    pub const fn clipboard(&self) -> &ClipboardState {
+        &self.clipboard
+    }
+
+    #[must_use]
+    pub fn usage(&self) -> &Arc<RwLock<HashMap<ItemId, UsageStats>>> {
+        &self.usage
+    }
+
+    #[must_use]
+    pub const fn file_search(&self) -> &FileSearchState {
+        &self.file_search
+    }
+
+    #[must_use]
+    pub fn scope(&self) -> &SearchScope {
+        &self.scope
+    }
+
+    #[must_use]
+    pub const fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    #[must_use]
+    pub const fn theme(&self) -> ThemeChoice {
+        self.theme
+    }
+
+    #[must_use]
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    #[must_use]
+    pub const fn selected(&self) -> usize {
+        self.selected
+    }
+
+    #[must_use]
+    pub const fn visible(&self) -> bool {
+        self.visible
+    }
+
+    #[must_use]
+    pub const fn focused(&self) -> bool {
+        self.focused
+    }
+
+    #[must_use]
+    pub const fn settings_ui(&self) -> &SettingsUiState {
+        &self.settings_ui
+    }
+
+    #[must_use]
+    pub const fn hwnd(&self) -> Option<isize> {
+        self.hwnd
+    }
+
+    #[must_use]
+    pub const fn hotkey(&self) -> HotkeyStatus {
+        self.hotkey
+    }
+
+    #[must_use]
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    #[must_use]
+    pub fn warning(&self) -> Option<&str> {
+        self.warning.as_deref()
+    }
+
+    #[must_use]
+    pub const fn indexing(&self) -> bool {
+        self.indexing
+    }
+
+    /// Seeds the file-index state the settings window's local fallback
+    /// launcher needs to act on the live index (maintenance actions).
+    pub fn attach_index_state(
+        &mut self,
+        index: Option<IndexHandle>,
+        usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
+        status: IndexStatus,
+        apps: Vec<AppEntry>,
+    ) {
+        self.file_search.index = index;
+        self.usage = usage;
+        self.file_search.status = status;
+        self.apps = apps;
+    }
+
+    /// Marks the launcher window shown/hidden; focus follows visibility.
+    pub fn set_visible(&mut self, visible: bool) {
+        self.visible = visible;
+        self.focused = visible;
+    }
+
+    pub fn set_hwnd(&mut self, hwnd: Option<isize>) {
+        self.hwnd = hwnd;
+    }
+
+    pub fn record_clipboard_own_write(&mut self, sequence: u32) {
+        self.clipboard.own_write_sequence = Some(sequence);
+    }
+
+    pub fn set_settings_ui_opening(&mut self, opening: bool) {
+        self.settings_ui.opening = opening;
+    }
+
+    pub fn set_settings_ui_notice(&mut self, notice: Option<String>) {
+        self.settings_ui.notice = notice;
+    }
+
+    /// Mutable settings for callers that edit bindings/values through
+    /// `Settings`' own mutators (e.g. seeding a binding in tests).
+    pub fn settings_mut(&mut self) -> &mut Settings {
+        &mut self.settings
+    }
+
+    pub fn set_recording(&mut self, recording: Option<BindingAction>) {
+        self.settings_ui.recording = recording;
+    }
+
+    /// Replaces the settings/theme/scope triple after the settings window
+    /// edited its local copy (fallback path in `sync_launcher`).
+    pub fn apply_settings_triple(
+        &mut self,
+        settings: Settings,
+        theme: ThemeChoice,
+        scope: SearchScope,
+    ) {
+        self.settings = settings;
+        self.theme = theme;
+        self.scope = scope;
+    }
+
+    pub fn set_apps(&mut self, apps: Vec<AppEntry>) {
+        self.apps = apps;
+    }
+
+    pub fn set_rows(&mut self, rows: Vec<ResultRow>) {
+        self.rows = rows;
+    }
+
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+    }
+
+    pub fn set_query(&mut self, query: String) {
+        self.query = query;
+    }
+
+    pub fn set_calculator_result(&mut self, result: Option<CalcResult>) {
+        self.calculator.result = result;
+    }
+
+    pub fn set_calculator_history(&mut self, history: Vec<CalcResult>) {
+        self.calculator.history = history;
+    }
+
+    pub fn set_calculator_error(&mut self, error: Option<String>) {
+        self.calculator.error = error;
+    }
+
+    pub fn set_clipboard_entries(&mut self, entries: Vec<ClipboardEntry>) {
+        self.clipboard.entries = entries;
+    }
+
+    pub fn set_file_entries(&mut self, entries: Vec<FileEntry>) {
+        self.file_search.entries = entries;
+    }
 }
 
 #[derive(Debug, Clone)]

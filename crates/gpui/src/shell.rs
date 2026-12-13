@@ -59,7 +59,7 @@ impl Shell {
         let visible = self.start_visible;
 
         self.launcher_view.update(cx, |view, cx| {
-            view.launcher.hwnd = Some(hwnd);
+            view.launcher.set_hwnd(Some(hwnd));
             view.set_visible(visible, cx);
         });
 
@@ -255,21 +255,19 @@ impl Shell {
         let (settings, scope, file_index, usage, index_status, apps) = {
             let launcher = &self.launcher_view.read(cx).launcher;
             (
-                launcher.settings.clone(),
-                launcher.scope.clone(),
-                launcher.file_search.index.clone(),
-                launcher.usage.clone(),
-                launcher.file_search.status,
-                launcher.apps.clone(),
+                launcher.settings().clone(),
+                launcher.scope().clone(),
+                launcher.file_search().index().clone(),
+                launcher.usage().clone(),
+                launcher.file_search().status(),
+                launcher.apps().to_vec(),
             )
         };
         let opened = open_window(settings_options(cx), cx, |window, cx| {
             cx.new(|cx| {
                 let mut view = SettingsView::new(settings, scope, window, cx);
-                view.launcher.file_search.index = file_index;
-                view.launcher.usage = usage;
-                view.launcher.file_search.status = index_status;
-                view.launcher.apps = apps;
+                view.launcher
+                    .attach_index_state(file_index, usage, index_status, apps);
                 view
             })
         });
@@ -289,9 +287,9 @@ impl Shell {
                 self.launcher_view.update(cx, |view, cx| {
                     // The pending-open flag guards the launcher from hiding on
                     // focus loss; clear it when there is no window to focus.
-                    view.launcher.settings_ui.opening = false;
-                    view.launcher.settings_ui.notice =
-                        Some(format!("Could not open Settings: {error}"));
+                    view.launcher.set_settings_ui_opening(false);
+                    view.launcher
+                        .set_settings_ui_notice(Some(format!("Could not open Settings: {error}")));
                     cx.notify();
                 });
             }

@@ -38,19 +38,41 @@ pub fn open_path(path: &Path) -> Result<(), crate::PlatformError> {
     Ok(())
 }
 
+/// Explorer parses its own command line, so the path must be quoted as
+/// part of the argument: commas and spaces inside the path are otherwise
+/// treated as separators. Split out so the quoting can be tested without
+/// spawning Explorer.
+fn reveal_argument(path: &Path) -> String {
+    format!("/select,\"{}\"", path.display())
+}
+
 /// Reveals a file or folder in a new Explorer window with the item selected.
 pub fn reveal_path(path: &Path) -> Result<(), crate::PlatformError> {
-    // Explorer parses its own command line, so the path must be quoted as
-    // part of the argument: commas and spaces inside the path are otherwise
-    // treated as separators.
-    let argument = format!("/select,\"{}\"", path.display());
-
     std::process::Command::new("explorer")
-        .raw_arg(argument)
+        .raw_arg(reveal_argument(path))
         .spawn()
         .map(|_| ())
         .map_err(|error| crate::PlatformError::Process {
             program: "Explorer",
             message: error.to_string(),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::reveal_argument;
+
+    #[test]
+    fn reveal_argument_quotes_spaces_and_commas() {
+        assert_eq!(
+            reveal_argument(Path::new(r"C:\work\my project\a,b.txt")),
+            r#"/select,"C:\work\my project\a,b.txt""#
+        );
+        assert_eq!(
+            reveal_argument(Path::new(r"C:\plain\file.rs")),
+            r#"/select,"C:\plain\file.rs""#
+        );
+    }
 }

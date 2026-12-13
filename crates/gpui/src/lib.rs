@@ -280,7 +280,7 @@ impl EffectHost for LauncherView {
     }
 
     fn clipboard_written(&mut self, sequence: u32) {
-        self.launcher.clipboard.own_write_sequence = Some(sequence);
+        self.launcher.record_clipboard_own_write(sequence);
     }
 
     fn apply_task_message(&mut self, message: Message, cx: &mut Context<'_, Self>) {
@@ -297,7 +297,7 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let query = launcher.query.clone();
+        let query = launcher.query().to_owned();
         let hint_query = query.clone();
         let input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -323,13 +323,15 @@ impl LauncherView {
             );
 
         let activation_subscription = cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() || !this.launcher.visible || this.hiding {
+            if window.is_window_active() || !this.launcher.visible() || this.hiding {
                 return;
             }
 
             // Settings shares focus with the launcher. Losing focus to it (or
             // while it is opening) must not hide the launcher.
-            if this.launcher.settings_ui.opening || this.launcher.settings_ui.window.is_some() {
+            if this.launcher.settings_ui().opening()
+                || this.launcher.settings_ui().window().is_some()
+            {
                 return;
             }
 
@@ -378,7 +380,7 @@ impl LauncherView {
     /// platform's own resize callback was skipped while a window was borrowed.
     /// The test window has no native handle, so it falls back to GPUI's resize.
     fn resize_for_mode(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let (width, height) = match self.launcher.mode {
+        let (width, height) = match self.launcher.mode() {
             LauncherMode::Files => FILES_WINDOW_SIZE,
             LauncherMode::Calculator => CALCULATOR_WINDOW_SIZE,
             LauncherMode::Search | LauncherMode::Clipboard => LAUNCHER_WINDOW_SIZE,
@@ -404,8 +406,7 @@ impl LauncherView {
     }
 
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<'_, Self>) {
-        self.launcher.visible = visible;
-        self.launcher.focused = visible;
+        self.launcher.set_visible(visible);
 
         if visible {
             self.focus_input = true;
@@ -429,14 +430,14 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let was_mode = self.launcher.mode;
+        let was_mode = self.launcher.mode();
         let task = self.launcher.update(Message::Ui(action));
         self.scroll_selected_into_view();
         self.run_task(task, cx);
         self.sync_input(window, cx);
         self.refresh_empty_hint(window, cx);
 
-        if was_mode != self.launcher.mode {
+        if was_mode != self.launcher.mode() {
             self.resize_for_mode(window, cx);
         }
 
@@ -448,15 +449,15 @@ impl LauncherView {
     /// reading child layout. The scroll glides to the target over the next
     /// frames (started from `render`) instead of jumping.
     fn scroll_selected_into_view(&mut self) {
-        let (row_top, row_bottom) = if self.launcher.mode == LauncherMode::Calculator {
-            let Some(index) = self.launcher.calculator.history_selected else {
+        let (row_top, row_bottom) = if self.launcher.mode() == LauncherMode::Calculator {
+            let Some(index) = self.launcher.calculator().history_selected() else {
                 return;
             };
             let row_top = px(RESULT_ROW_HEIGHT) * index as f32;
             (row_top, row_top + px(RESULT_ROW_HEIGHT))
         } else {
             let stride = px(RESULT_ROW_HEIGHT + RESULT_ROW_GAP);
-            let row_top = stride * self.launcher.selected as f32;
+            let row_top = stride * self.launcher.selected() as f32;
             (row_top, row_top + px(RESULT_ROW_HEIGHT))
         };
 
@@ -506,11 +507,11 @@ impl LauncherView {
 
     /// Restarts the empty-hint delay whenever the query changes.
     fn refresh_empty_hint(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.launcher.query == self.hint_query {
+        if self.launcher.query() == self.hint_query {
             return;
         }
 
-        self.hint_query = self.launcher.query.clone();
+        self.hint_query = self.launcher.query().to_owned();
         self.hint_ready = false;
         self.hint_generation = self.hint_generation.wrapping_add(1);
         let generation = self.hint_generation;
@@ -544,8 +545,8 @@ impl LauncherView {
     }
 
     fn sync_input(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if &*self.input.read(cx).value() != self.launcher.query.as_str() {
-            let query = self.launcher.query.clone();
+        if &*self.input.read(cx).value() != self.launcher.query() {
+            let query = self.launcher.query().to_owned();
             self.input
                 .update(cx, |input, cx| input.set_value(query, window, cx));
         }

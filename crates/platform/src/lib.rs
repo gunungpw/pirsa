@@ -60,3 +60,25 @@ pub fn set_start_visible(visible: bool) {
 pub fn start_visible() -> bool {
     START_VISIBLE.load(Ordering::Relaxed)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::wide;
+
+    #[test]
+    fn wide_is_utf16_with_a_null_terminator() {
+        assert_eq!(wide(""), vec![0]);
+        assert_eq!(wide("ab"), vec![97, 98, 0]);
+        // Non-BMP input encodes as a surrogate pair before the terminator.
+        assert_eq!(wide("\u{1F600}"), vec![0xD83D, 0xDE00, 0]);
+    }
+
+    #[test]
+    fn wide_round_trips_through_from_utf16() {
+        let text = "C:\\café\\file.txt";
+        let encoded = wide(text);
+        assert_eq!(encoded.last(), Some(&0));
+        let decoded = String::from_utf16(&encoded[..encoded.len() - 1]).unwrap();
+        assert_eq!(decoded, text);
+    }
+}

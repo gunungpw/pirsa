@@ -64,11 +64,11 @@ impl Render for LauncherView {
 
         let palette = Self::palette(cx);
         let show_empty =
-            self.launcher.mode != LauncherMode::Calculator && self.launcher.rows.is_empty();
-        let has_scroll = if self.launcher.mode == LauncherMode::Calculator {
-            !self.launcher.calculator.history.is_empty()
+            self.launcher.mode() != LauncherMode::Calculator && self.launcher.rows().is_empty();
+        let has_scroll = if self.launcher.mode() == LauncherMode::Calculator {
+            !self.launcher.calculator().history().is_empty()
         } else {
-            !self.launcher.rows.is_empty()
+            !self.launcher.rows().is_empty()
         };
         // Only fade an edge that actually hides content, so the first row is
         // not dimmed while the list sits at the top.
@@ -132,26 +132,32 @@ impl Render for LauncherView {
             .text_color(palette.foreground)
             .child(self.search_row(cx))
             .child(div().h(px(1.)).w_full().bg(palette.border))
-            .when_some(self.launcher.error.clone(), |root, error| {
-                root.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .text_sm()
-                        .text_color(palette.danger)
-                        .child(error),
-                )
-            })
-            .when_some(self.launcher.warning.clone(), |root, warning| {
-                root.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .text_sm()
-                        .text_color(palette.muted)
-                        .child(warning),
-                )
-            })
+            .when_some(
+                self.launcher.error().map(ToOwned::to_owned),
+                |root, error| {
+                    root.child(
+                        div()
+                            .px_3()
+                            .py_1()
+                            .text_sm()
+                            .text_color(palette.danger)
+                            .child(error),
+                    )
+                },
+            )
+            .when_some(
+                self.launcher.warning().map(ToOwned::to_owned),
+                |root, warning| {
+                    root.child(
+                        div()
+                            .px_3()
+                            .py_1()
+                            .text_sm()
+                            .text_color(palette.muted)
+                            .child(warning),
+                    )
+                },
+            )
             .child(
                 div()
                     .flex()
@@ -160,19 +166,19 @@ impl Render for LauncherView {
                     .min_h_0()
                     .gap_2()
                     .py_3()
-                    .when(self.launcher.mode == LauncherMode::Calculator, |body| {
+                    .when(self.launcher.mode() == LauncherMode::Calculator, |body| {
                         body.pt_0().gap_0()
                     })
                     .when(
-                        self.launcher.mode != LauncherMode::Files
-                            && self.launcher.mode != LauncherMode::Calculator
-                            && self.launcher.mode != LauncherMode::Clipboard,
+                        self.launcher.mode() != LauncherMode::Files
+                            && self.launcher.mode() != LauncherMode::Calculator
+                            && self.launcher.mode() != LauncherMode::Clipboard,
                         |body| body.child(self.section_label(cx)),
                     )
-                    .when(self.launcher.mode == LauncherMode::Files, |body| {
+                    .when(self.launcher.mode() == LauncherMode::Files, |body| {
                         body.child(self.file_filter_bar(cx))
                     })
-                    .when(self.launcher.mode == LauncherMode::Calculator, |body| {
+                    .when(self.launcher.mode() == LauncherMode::Calculator, |body| {
                         body.child(self.calculator_card(window, cx))
                             .child(Self::history_header(cx))
                     })
@@ -224,7 +230,7 @@ impl Render for LauncherView {
                     .when(show_empty, |body| body.child(self.empty_state(cx))),
             )
             .child(div().h(px(1.)).w_full().bg(palette.border))
-            .child(Self::footer(self.launcher.mode, cx))
+            .child(Self::footer(self.launcher.mode(), cx))
     }
 }
 
@@ -278,10 +284,10 @@ pub(super) fn app_row(
         .on_click(cx.listener(move |this, _, window, cx| {
             // Resolve the key on click instead of allocating one per row per
             // frame; the row may have moved since it was painted.
-            let key = match this.launcher.rows.get(position) {
+            let key = match this.launcher.rows().get(position) {
                 Some(ResultRow::App(index)) => this
                     .launcher
-                    .apps
+                    .apps()
                     .get(*index)
                     .map(|app| app.search_key().to_owned()),
                 _ => None,
@@ -332,11 +338,11 @@ pub(super) fn file_row(
         .on_click(cx.listener(move |this, _, window, cx| {
             // Resolve the path on click instead of allocating one per row per
             // frame; the row may have moved since it was painted.
-            let path = match this.launcher.rows.get(position) {
+            let path = match this.launcher.rows().get(position) {
                 Some(ResultRow::File(index)) => this
                     .launcher
-                    .file_search
-                    .entries
+                    .file_search()
+                    .entries()
                     .get(*index)
                     .map(|file| file.path().to_path_buf()),
                 _ => None,
@@ -404,7 +410,7 @@ pub(super) fn clipboard_row(
         .when(selected, |row| selected_row(row, palette, 16.))
         .hover(|style| style.bg(palette.secondary))
         .on_click(cx.listener(move |this, _, window, cx| {
-            let entry_index = match this.launcher.rows.get(position) {
+            let entry_index = match this.launcher.rows().get(position) {
                 Some(ResultRow::Clipboard(index)) => Some(*index),
                 _ => None,
             };
@@ -491,6 +497,44 @@ fn mode_icon(mode: LauncherMode) -> &'static [u8] {
     }
 }
 
+/// Extra rows rendered beyond each viewport edge, so fast scrolls and the
+/// smooth-scroll animation do not pop rows in at the boundary.
+const OVERSCAN_ROWS: usize = 8;
+
+/// Inclusive-exclusive row range to render for a list of `total` rows,
+/// given the scroll position and viewport height in pixels. Rows have a
+/// fixed height plus gap, so no layout read is needed. The selected row is
+/// always included (keyboard navigation scrolls towards it while the
+/// animation is still catching up). An unknown viewport (height ≤ 0, first
+/// frame before layout) renders everything.
+fn visible_row_range(
+    total: usize,
+    scroll_position: f32,
+    viewport_height: f32,
+    selected: usize,
+) -> (usize, usize) {
+    if total == 0 {
+        return (0, 0);
+    }
+    if viewport_height <= 0. || !viewport_height.is_finite() {
+        return (0, total);
+    }
+
+    let stride = RESULT_ROW_HEIGHT + RESULT_ROW_GAP;
+    let position = scroll_position.max(0.);
+    let first_visible = (position / stride).floor() as usize;
+    let mut start = first_visible.saturating_sub(OVERSCAN_ROWS);
+    let last_visible = ((position + viewport_height) / stride).ceil() as usize;
+    let mut end = last_visible.saturating_add(OVERSCAN_ROWS).min(total);
+
+    if selected < total {
+        start = start.min(selected);
+        end = end.max(selected + 1);
+    }
+
+    (start.min(total), end.min(total))
+}
+
 impl LauncherView {
     fn palette(cx: &App) -> Palette {
         Palette::new(cx)
@@ -498,7 +542,7 @@ impl LauncherView {
 
     fn search_row(&self, cx: &mut Context<'_, Self>) -> AnyElement {
         let palette = Self::palette(cx);
-        let clear = (!self.launcher.query.is_empty()).then(|| {
+        let clear = (!self.launcher.query().is_empty()).then(|| {
             div()
                 .id("clear")
                 .test_support()
@@ -521,7 +565,7 @@ impl LauncherView {
             .px_5()
             .py_4()
             .child(settings::material_icon(
-                mode_icon(self.launcher.mode),
+                mode_icon(self.launcher.mode()),
                 palette.muted,
                 20.,
             ))
@@ -558,12 +602,12 @@ impl LauncherView {
 
     fn section_label(&self, cx: &App) -> AnyElement {
         let palette = Self::palette(cx);
-        let title = if self.launcher.indexing && self.launcher.apps.is_empty() {
+        let title = if self.launcher.indexing() && self.launcher.apps().is_empty() {
             "Indexing…".to_owned()
-        } else if self.launcher.query.trim().is_empty() {
-            format!("Applications ({})", self.launcher.apps.len())
+        } else if self.launcher.query().trim().is_empty() {
+            format!("Applications ({})", self.launcher.apps().len())
         } else {
-            format!("Results ({})", self.launcher.rows.len())
+            format!("Results ({})", self.launcher.rows().len())
         };
 
         div()
@@ -577,7 +621,7 @@ impl LauncherView {
                 div()
                     .text_xs()
                     .text_color(palette.muted)
-                    .font_family(self.launcher.settings.category_font.name().to_owned())
+                    .font_family(self.launcher.settings().category_font.name().to_owned())
                     .child(title),
             )
             .into_any_element()
@@ -589,7 +633,7 @@ impl LauncherView {
 
         for filter in FileFilter::ALL {
             let filter = *filter;
-            let selected = self.launcher.file_search.filter == filter;
+            let selected = self.launcher.file_search().filter() == filter;
 
             bar = bar.child(
                 div()
@@ -628,11 +672,11 @@ impl LauncherView {
     }
 
     fn body(&self, _window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
-        if self.launcher.mode == LauncherMode::Calculator {
+        if self.launcher.mode() == LauncherMode::Calculator {
             return self.calculator_history(cx);
         }
 
-        if self.launcher.rows.is_empty() {
+        if self.launcher.rows().is_empty() {
             return self.empty_state(cx);
         }
 
@@ -643,30 +687,46 @@ impl LauncherView {
         let palette = Self::palette(cx);
         let mut list = div().flex().flex_col().gap(px(RESULT_ROW_GAP));
 
-        for (position, row) in self.launcher.rows.iter().enumerate() {
-            let selected = position == self.launcher.selected;
+        // Windowing: with thousands of candidates only the rows near the
+        // viewport are built; spacer divs keep the total scroll height (and
+        // therefore the scrollbar geometry and row positions) unchanged.
+        let total = self.launcher.rows().len();
+        let (start, end) = visible_row_range(
+            total,
+            f32::from(self.scroll.position()),
+            f32::from(self.scroll.bounds().size.height),
+            self.launcher.selected(),
+        );
+        let stride = RESULT_ROW_HEIGHT + RESULT_ROW_GAP;
+        if start > 0 {
+            list = list.child(div().h(px(stride * start as f32)));
+        }
+
+        for (offset, row) in self.launcher.rows()[start..end].iter().enumerate() {
+            let position = start + offset;
+            let selected = position == self.launcher.selected();
 
             let row = match *row {
-                ResultRow::App(index) => self.launcher.apps.get(index).map(|app| {
+                ResultRow::App(index) => self.launcher.apps().get(index).map(|app| {
                     app_row(
                         app,
                         position,
                         selected,
                         palette,
-                        self.launcher.settings.app_name_font.name(),
+                        self.launcher.settings().app_name_font.name(),
                         cx,
                     )
                 }),
                 ResultRow::File(index) => self
                     .launcher
-                    .file_search
-                    .entries
+                    .file_search()
+                    .entries()
                     .get(index)
                     .map(|file| file_row(file, position, selected, palette, cx)),
                 ResultRow::Clipboard(index) => self
                     .launcher
-                    .clipboard
-                    .entries
+                    .clipboard()
+                    .entries()
                     .get(index)
                     .map(|entry| clipboard_row(entry, position, selected, palette, cx)),
             };
@@ -676,18 +736,22 @@ impl LauncherView {
             }
         }
 
+        if end < total {
+            list = list.child(div().h(px(stride * (total - end) as f32)));
+        }
+
         list.into_any_element()
     }
 
     fn empty_state(&self, cx: &App) -> AnyElement {
         let palette = Self::palette(cx);
-        let (title, subtitle) = if self.launcher.mode == LauncherMode::Files {
-            if self.launcher.indexing && self.launcher.file_search.entries.is_empty() {
+        let (title, subtitle) = if self.launcher.mode() == LauncherMode::Files {
+            if self.launcher.indexing() && self.launcher.file_search().entries().is_empty() {
                 (
                     "Indexing files…".to_owned(),
                     "Results will appear in a moment.".to_owned(),
                 )
-            } else if self.launcher.query.trim().is_empty() {
+            } else if self.launcher.query().trim().is_empty() {
                 (
                     "Search files and folders".to_owned(),
                     "Type a name to search your indexed files.".to_owned(),
@@ -702,47 +766,47 @@ impl LauncherView {
                     .into_any_element();
             } else {
                 (
-                    format!("No files match “{}”", self.launcher.query.trim()),
+                    format!("No files match “{}”", self.launcher.query().trim()),
                     "Try a different name or filter.".to_owned(),
                 )
             }
-        } else if self.launcher.mode == LauncherMode::Clipboard {
-            if self.launcher.clipboard.entries.is_empty() {
+        } else if self.launcher.mode() == LauncherMode::Clipboard {
+            if self.launcher.clipboard().entries().is_empty() {
                 (
                     "No clipboard history yet".to_owned(),
                     "Copy some text and it will appear here.".to_owned(),
                 )
             } else {
                 (
-                    format!("No entries match “{}”", self.launcher.query.trim()),
+                    format!("No entries match “{}”", self.launcher.query().trim()),
                     "Try a different search.".to_owned(),
                 )
             }
-        } else if self.launcher.indexing {
+        } else if self.launcher.indexing() {
             (
                 "Indexing Start Menu…".to_owned(),
                 "Apps will appear in a moment.".to_owned(),
             )
-        } else if self.launcher.apps.is_empty() {
+        } else if self.launcher.apps().is_empty() {
             (
                 "No apps indexed".to_owned(),
                 "Press F5 to scan the Start Menu again.".to_owned(),
             )
         } else {
             (
-                format!("No matches for “{}”", self.launcher.query.trim()),
+                format!("No matches for “{}”", self.launcher.query().trim()),
                 "Try a different name, or press Esc to close.".to_owned(),
             )
         };
 
-        let id = if self.launcher.mode == LauncherMode::Files {
-            if self.launcher.query.trim().is_empty() {
+        let id = if self.launcher.mode() == LauncherMode::Files {
+            if self.launcher.query().trim().is_empty() {
                 "empty-files-idle"
             } else {
                 "empty-files-no-match"
             }
-        } else if self.launcher.mode == LauncherMode::Clipboard {
-            if self.launcher.clipboard.entries.is_empty() {
+        } else if self.launcher.mode() == LauncherMode::Clipboard {
+            if self.launcher.clipboard().entries().is_empty() {
                 "empty-clipboard-idle"
             } else {
                 "empty-clipboard-no-match"
@@ -775,10 +839,10 @@ impl LauncherView {
         let palette = Self::palette(cx);
         let displayed = self
             .launcher
-            .calculator
-            .history_selected
-            .and_then(|index| self.launcher.calculator.history.get(index))
-            .or(self.launcher.calculator.result.as_ref());
+            .calculator()
+            .history_selected()
+            .and_then(|index| self.launcher.calculator().history().get(index))
+            .or(self.launcher.calculator().result());
         let card_id = if displayed.is_some() {
             "calc-result"
         } else {
@@ -916,9 +980,9 @@ impl LauncherView {
         let palette = Self::palette(cx);
         let mut body = div().flex().flex_col();
 
-        if !self.launcher.calculator.history.is_empty() {
-            for (index, entry) in self.launcher.calculator.history.iter().enumerate() {
-                let selected = self.launcher.calculator.history_selected == Some(index);
+        if !self.launcher.calculator().history().is_empty() {
+            for (index, entry) in self.launcher.calculator().history().iter().enumerate() {
+                let selected = self.launcher.calculator().history_selected() == Some(index);
 
                 body = body.child(
                     div()
@@ -1077,5 +1141,50 @@ impl LauncherView {
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::visible_row_range;
+
+    #[test]
+    fn empty_list_is_an_empty_range() {
+        assert_eq!(visible_row_range(0, 0., 300., 0), (0, 0));
+    }
+
+    #[test]
+    fn unknown_viewport_renders_everything() {
+        assert_eq!(visible_row_range(4000, 0., 0., 0), (0, 4000));
+    }
+
+    #[test]
+    fn top_of_list_renders_viewport_plus_overscan() {
+        // Stride is 33px: a 330px viewport shows 10 rows, plus 8 overscan.
+        let (start, end) = visible_row_range(4000, 0., 330., 0);
+        assert_eq!(start, 0);
+        assert_eq!(end, 18);
+    }
+
+    #[test]
+    fn scrolled_list_skips_rows_above_the_viewport() {
+        // 330px scrolled = row 10 at the top; overscan keeps 8 above it.
+        let (start, end) = visible_row_range(4000, 330., 330., 10);
+        assert_eq!(start, 2);
+        assert_eq!(end, 28);
+    }
+
+    #[test]
+    fn selected_row_is_always_rendered() {
+        let (start, end) = visible_row_range(4000, 0., 330., 500);
+        assert!(start <= 500);
+        assert!(end > 500);
+    }
+
+    #[test]
+    fn range_is_clamped_to_the_list() {
+        let (start, end) = visible_row_range(12, 10_000., 330., 0);
+        assert_eq!(end, 12);
+        assert!(start < end);
     }
 }

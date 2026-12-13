@@ -400,4 +400,69 @@ mod tests {
             "expected shell:AppsFolder to contribute at least one app"
         );
     }
+
+    #[test]
+    fn collect_shortcuts_filters_dedupes_and_buckets_by_folder() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("Programs");
+        let tools = root.join("Tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        for relative in ["Alpha.lnk", "notes.txt", "Desktop.lnk"] {
+            std::fs::write(root.join(relative), b"").unwrap();
+        }
+        std::fs::write(tools.join("Beta.url"), b"").unwrap();
+        std::fs::write(tools.join("Alpha.lnk"), b"").unwrap();
+
+        let mut apps = Vec::new();
+        let mut seen = HashSet::new();
+        let mut warnings = Vec::new();
+        collect_shortcuts(&root, &root, 0, &mut apps, &mut seen, &mut warnings);
+
+        let mut names: Vec<&str> = apps.iter().map(AppEntry::name).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["Alpha", "Beta"]);
+        assert!(warnings.is_empty(), "warnings: {warnings:?}");
+
+        let beta = apps.iter().find(|app| app.name() == "Beta").unwrap();
+        assert_eq!(beta.detail(), "Start Menu · Tools");
+    }
+
+    #[test]
+    fn collect_shortcuts_respects_the_depth_cap() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("Programs");
+        let deep = root
+            .join("a")
+            .join("b")
+            .join("c")
+            .join("d")
+            .join("e")
+            .join("f")
+            .join("g");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(root.join("Shallow.lnk"), b"").unwrap();
+        std::fs::write(deep.join("Deep.lnk"), b"").unwrap();
+
+        let mut apps = Vec::new();
+        let mut seen = HashSet::new();
+        let mut warnings = Vec::new();
+        collect_shortcuts(&root, &root, 0, &mut apps, &mut seen, &mut warnings);
+
+        let names: Vec<&str> = apps.iter().map(AppEntry::name).collect();
+        assert_eq!(names, ["Shallow"]);
+    }
+
+    #[test]
+    fn collect_shortcuts_reports_an_unreadable_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let missing = directory.path().join("missing");
+
+        let mut apps = Vec::new();
+        let mut seen = HashSet::new();
+        let mut warnings = Vec::new();
+        collect_shortcuts(&missing, &missing, 0, &mut apps, &mut seen, &mut warnings);
+
+        assert!(apps.is_empty());
+        assert_eq!(warnings.len(), 1);
+    }
 }

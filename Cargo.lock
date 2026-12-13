@@ -5549,6 +5549,7 @@ dependencies = [
  "pirsa-activation",
  "pirsa-config",
  "pirsa-core",
+ "tempfile",
  "tokio",
  "windows 0.62.2",
 ]

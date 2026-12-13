@@ -14,7 +14,7 @@ use pirsa_gpui::{LauncherView, init};
 
 fn launcher_with_apps() -> Launcher {
     let mut launcher = Launcher::empty(Settings::default());
-    launcher.apps = vec![
+    launcher.set_apps(vec![
         AppEntry::new(
             "Notepad".to_owned(),
             "Start Menu".to_owned(),
@@ -25,23 +25,25 @@ fn launcher_with_apps() -> Launcher {
             "Apps folder".to_owned(),
             LaunchTarget::Shell("test:calculator".to_owned()),
         ),
-    ];
-    launcher.rows = vec![ResultRow::App(0), ResultRow::App(1)];
+    ]);
+    launcher.set_rows(vec![ResultRow::App(0), ResultRow::App(1)]);
     launcher
 }
 
 fn launcher_with_many_apps(count: usize) -> Launcher {
     let mut launcher = Launcher::empty(Settings::default());
-    launcher.apps = (0..count)
-        .map(|index| {
-            AppEntry::new(
-                format!("Application {index}"),
-                "Start Menu".to_owned(),
-                LaunchTarget::Shell(format!("test:app{index}")),
-            )
-        })
-        .collect();
-    launcher.rows = (0..count).map(ResultRow::App).collect();
+    launcher.set_apps(
+        (0..count)
+            .map(|index| {
+                AppEntry::new(
+                    format!("Application {index}"),
+                    "Start Menu".to_owned(),
+                    LaunchTarget::Shell(format!("test:app{index}")),
+                )
+            })
+            .collect(),
+    );
+    launcher.set_rows((0..count).map(ResultRow::App).collect());
     launcher
 }
 fn calc_result() -> CalcResult {
@@ -75,7 +77,7 @@ fn renders_app_rows_and_filters_by_query(cx: &mut TestAppContext) {
         });
         window.render_frame(cx);
 
-        assert_eq!(view.read(cx).launcher.query, "note");
+        assert_eq!(view.read(cx).launcher.query(), "note");
         assert!(window.try_find("result-0").is_some());
         assert!(window.try_find("result-1").is_none());
     })
@@ -96,10 +98,10 @@ fn arrow_keys_move_the_selection(cx: &mut TestAppContext) {
         window.focus(&focus, cx);
 
         window.press("down", cx);
-        assert_eq!(view.read(cx).launcher.selected, 1);
+        assert_eq!(view.read(cx).launcher.selected(), 1);
 
         window.press("up", cx);
-        assert_eq!(view.read(cx).launcher.selected, 0);
+        assert_eq!(view.read(cx).launcher.selected(), 0);
     })
     .unwrap();
 }
@@ -109,9 +111,9 @@ fn activating_a_calculator_result_copies_and_hides(cx: &mut TestAppContext) {
     cx.update(init);
 
     let mut launcher = launcher_with_apps();
-    launcher.mode = LauncherMode::Calculator;
-    launcher.query = "2 + 2".to_owned();
-    launcher.calculator.result = Some(calc_result());
+    launcher.set_mode(LauncherMode::Calculator);
+    launcher.set_query("2 + 2".to_owned());
+    launcher.set_calculator_result(Some(calc_result()));
 
     let (handle, view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
@@ -123,7 +125,7 @@ fn activating_a_calculator_result_copies_and_hides(cx: &mut TestAppContext) {
             view.apply_action(AppAction::ActivateSelected, window, cx);
         });
         assert!(
-            !view.read(cx).launcher.visible,
+            !view.read(cx).launcher.visible(),
             "copy should hide the launcher"
         );
     })
@@ -143,7 +145,7 @@ fn escape_hides_the_launcher(cx: &mut TestAppContext) {
         let focus = view.read(cx).focus_handle().clone();
         window.focus(&focus, cx);
         window.press("escape", cx);
-        assert!(!view.read(cx).launcher.visible);
+        assert!(!view.read(cx).launcher.visible());
     })
     .unwrap();
 }
@@ -153,10 +155,10 @@ fn calculator_renders_result_and_history(cx: &mut TestAppContext) {
     cx.update(init);
 
     let mut launcher = launcher_with_apps();
-    launcher.mode = LauncherMode::Calculator;
-    launcher.query = "2 + 2".to_owned();
-    launcher.calculator.result = Some(calc_result());
-    launcher.calculator.history = vec![calc_result()];
+    launcher.set_mode(LauncherMode::Calculator);
+    launcher.set_query("2 + 2".to_owned());
+    launcher.set_calculator_result(Some(calc_result()));
+    launcher.set_calculator_history(vec![calc_result()]);
 
     let (handle, _view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
@@ -206,7 +208,7 @@ fn calculator_mode_has_no_section_label(cx: &mut TestAppContext) {
     cx.update(init);
 
     let mut launcher = launcher_with_apps();
-    launcher.mode = LauncherMode::Calculator;
+    launcher.set_mode(LauncherMode::Calculator);
 
     let (handle, _view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
@@ -225,9 +227,9 @@ fn typing_an_invalid_formula_shows_no_error(cx: &mut TestAppContext) {
     cx.update(init);
 
     let mut launcher = launcher_with_apps();
-    launcher.mode = LauncherMode::Calculator;
-    launcher.query = "2 /".to_owned();
-    launcher.calculator.error = Some("division by zero".to_owned());
+    launcher.set_mode(LauncherMode::Calculator);
+    launcher.set_query("2 /".to_owned());
+    launcher.set_calculator_error(Some("division by zero".to_owned()));
 
     let (handle, _view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
@@ -267,7 +269,7 @@ fn typing_updates_the_query(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     cx.update_window(handle.into(), |_, window, cx| {
-        assert_eq!(view.read(cx).launcher.query, "note");
+        assert_eq!(view.read(cx).launcher.query(), "note");
         window.render_frame(cx);
         assert!(window.try_find("result-0").is_some());
         assert!(window.try_find("result-1").is_none());
@@ -287,8 +289,8 @@ fn clicking_the_result_card_copies_and_hides(cx: &mut TestAppContext) {
     cx.update(init);
 
     let mut launcher = launcher_with_apps();
-    launcher.mode = LauncherMode::Calculator;
-    launcher.calculator.result = Some(calc_result());
+    launcher.set_mode(LauncherMode::Calculator);
+    launcher.set_calculator_result(Some(calc_result()));
 
     let (handle, view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
@@ -297,7 +299,7 @@ fn clicking_the_result_card_copies_and_hides(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.click("calc-result", cx);
-        assert!(!view.read(cx).launcher.visible);
+        assert!(!view.read(cx).launcher.visible());
     })
     .unwrap();
 }
@@ -307,9 +309,9 @@ fn clicking_history_copies_and_hides(cx: &mut TestAppContext) {
     cx.update(init);
 
     let mut launcher = launcher_with_apps();
-    launcher.mode = LauncherMode::Calculator;
-    launcher.calculator.result = Some(calc_result());
-    launcher.calculator.history = vec![calc_result()];
+    launcher.set_mode(LauncherMode::Calculator);
+    launcher.set_calculator_result(Some(calc_result()));
+    launcher.set_calculator_history(vec![calc_result()]);
 
     let (handle, view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
@@ -318,7 +320,7 @@ fn clicking_history_copies_and_hides(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.click("history-0", cx);
-        assert!(!view.read(cx).launcher.visible);
+        assert!(!view.read(cx).launcher.visible());
     })
     .unwrap();
 }
@@ -333,8 +335,8 @@ fn calculator_arrow_keys_navigate_history(cx: &mut TestAppContext) {
     older.copy_text = "2".to_owned();
 
     let mut launcher = launcher_with_apps();
-    launcher.mode = LauncherMode::Calculator;
-    launcher.calculator.history = vec![calc_result(), older];
+    launcher.set_mode(LauncherMode::Calculator);
+    launcher.set_calculator_history(vec![calc_result(), older]);
 
     let (handle, view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
@@ -345,7 +347,10 @@ fn calculator_arrow_keys_navigate_history(cx: &mut TestAppContext) {
         assert!(window.try_find("calc-placeholder").is_some());
 
         window.press("down", cx);
-        assert_eq!(view.read(cx).launcher.calculator.history_selected, Some(0));
+        assert_eq!(
+            view.read(cx).launcher.calculator().history_selected(),
+            Some(0)
+        );
         // The band previews the selected entry instead of the placeholder.
         assert!(window.try_find("calc-result").is_some());
         // The selected row's highlight reaches the right edge.
@@ -357,10 +362,16 @@ fn calculator_arrow_keys_navigate_history(cx: &mut TestAppContext) {
         );
 
         window.press("down", cx);
-        assert_eq!(view.read(cx).launcher.calculator.history_selected, Some(1));
+        assert_eq!(
+            view.read(cx).launcher.calculator().history_selected(),
+            Some(1)
+        );
 
         window.press("up", cx);
-        assert_eq!(view.read(cx).launcher.calculator.history_selected, Some(0));
+        assert_eq!(
+            view.read(cx).launcher.calculator().history_selected(),
+            Some(0)
+        );
 
         let input_focus = view.read(cx).input_focus(cx);
         window.focus(&input_focus, cx);
@@ -372,7 +383,7 @@ fn calculator_arrow_keys_navigate_history(cx: &mut TestAppContext) {
 
     cx.update_window(handle.into(), |_, _window, cx| {
         assert!(
-            !view.read(cx).launcher.visible,
+            !view.read(cx).launcher.visible(),
             "enter copies the selected entry"
         );
     })
@@ -384,10 +395,10 @@ fn calculator_expression_renders(cx: &mut TestAppContext) {
     cx.update(init);
 
     let mut launcher = launcher_with_apps();
-    launcher.mode = LauncherMode::Calculator;
+    launcher.set_mode(LauncherMode::Calculator);
     let mut result = calc_result();
     result.expression = "2 inch + 3 foot".to_owned();
-    launcher.calculator.result = Some(result);
+    launcher.set_calculator_result(Some(result));
 
     let (handle, _view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
@@ -430,7 +441,7 @@ fn footer_settings_icon_requests_settings(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.click("footer-settings", cx);
-        assert!(view.read(cx).launcher.settings_ui.opening);
+        assert!(view.read(cx).launcher.settings_ui().opening());
     })
     .unwrap();
 }
@@ -448,7 +459,7 @@ fn calculator_action_toggles_calculator(cx: &mut TestAppContext) {
         view.update(cx, |view, cx| {
             view.apply_action(AppAction::ToggleCalculator, window, cx);
         });
-        assert_eq!(view.read(cx).launcher.mode, LauncherMode::Calculator);
+        assert_eq!(view.read(cx).launcher.mode(), LauncherMode::Calculator);
         window.bounds_changed(cx);
         assert_eq!(window.viewport_size(), size(px(780.), px(560.)));
         window.render_frame(cx);
@@ -456,7 +467,7 @@ fn calculator_action_toggles_calculator(cx: &mut TestAppContext) {
         view.update(cx, |view, cx| {
             view.apply_action(AppAction::ToggleCalculator, window, cx);
         });
-        assert_eq!(view.read(cx).launcher.mode, LauncherMode::Search);
+        assert_eq!(view.read(cx).launcher.mode(), LauncherMode::Search);
         window.bounds_changed(cx);
         assert_eq!(window.viewport_size(), size(px(780.), px(480.)));
     })
@@ -517,7 +528,7 @@ fn arrow_keys_scroll_the_selected_row_into_view(cx: &mut TestAppContext) {
             window.render_frame(cx);
         }
 
-        assert_eq!(view.read(cx).launcher.selected, 30);
+        assert_eq!(view.read(cx).launcher.selected(), 30);
         // Scrolled down: content is now hidden above the viewport.
         assert!(window.try_find("scroll-fade-top").is_some());
 
@@ -575,15 +586,15 @@ fn wheel_scrolling_animates_and_settles(cx: &mut TestAppContext) {
             (before - after - px(160.)).abs() < px(1.5),
             "wheel settles at the full delta: {after:?} vs {before:?}"
         );
-        assert_eq!(view.read(cx).launcher.selected, 0);
+        assert_eq!(view.read(cx).launcher.selected(), 0);
     })
     .unwrap();
 }
 
 fn launcher_with_files() -> Launcher {
     let mut launcher = launcher_with_apps();
-    launcher.mode = LauncherMode::Files;
-    launcher.file_search.entries = vec![
+    launcher.set_mode(LauncherMode::Files);
+    launcher.set_file_entries(vec![
         FileEntry::new(
             std::path::PathBuf::from(r"C:\work\Projects"),
             "Projects".to_owned(),
@@ -600,8 +611,8 @@ fn launcher_with_files() -> Launcher {
             0,
             "png".into(),
         ),
-    ];
-    launcher.rows = vec![ResultRow::File(0), ResultRow::File(1)];
+    ]);
+    launcher.set_rows(vec![ResultRow::File(0), ResultRow::File(1)]);
     launcher
 }
 
@@ -632,9 +643,9 @@ fn no_match_hint_waits_for_typing_to_settle(cx: &mut TestAppContext) {
     cx.update(init);
 
     let mut launcher = launcher_with_apps();
-    launcher.mode = LauncherMode::Files;
-    launcher.rows.clear();
-    launcher.file_search.entries.clear();
+    launcher.set_mode(LauncherMode::Files);
+    launcher.set_rows(Vec::new());
+    launcher.set_file_entries(Vec::new());
 
     let (handle, view) = open_window(cx, Some(size(px(1024.), px(600.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
@@ -669,7 +680,7 @@ fn clipboard_delete_button_and_key_remove_the_selected_entry(cx: &mut TestAppCon
     cx.update(init);
 
     let mut launcher = launcher_with_apps();
-    launcher.clipboard.entries = vec![
+    launcher.set_clipboard_entries(vec![
         pirsa::app::ClipboardEntry {
             text: "first".to_owned(),
             copied_at: 0,
@@ -678,9 +689,9 @@ fn clipboard_delete_button_and_key_remove_the_selected_entry(cx: &mut TestAppCon
             text: "second".to_owned(),
             copied_at: 0,
         },
-    ];
-    launcher.mode = LauncherMode::Clipboard;
-    launcher.rows = vec![ResultRow::Clipboard(0), ResultRow::Clipboard(1)];
+    ]);
+    launcher.set_mode(LauncherMode::Clipboard);
+    launcher.set_rows(vec![ResultRow::Clipboard(0), ResultRow::Clipboard(1)]);
 
     let (handle, view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
@@ -696,8 +707,8 @@ fn clipboard_delete_button_and_key_remove_the_selected_entry(cx: &mut TestAppCon
         assert_eq!(
             view.read(cx)
                 .launcher
-                .clipboard
-                .entries
+                .clipboard()
+                .entries()
                 .iter()
                 .map(|e| e.text.as_str())
                 .collect::<Vec<_>>(),
@@ -706,7 +717,7 @@ fn clipboard_delete_button_and_key_remove_the_selected_entry(cx: &mut TestAppCon
 
         window.click("footer-delete-clipboard", cx);
         window.render_frame(cx);
-        assert!(view.read(cx).launcher.clipboard.entries.is_empty());
+        assert!(view.read(cx).launcher.clipboard().entries().is_empty());
     })
     .unwrap();
 }
@@ -715,7 +726,7 @@ fn alt_j_toggles_clipboard_mode_and_renders_entries(cx: &mut TestAppContext) {
     cx.update(init);
 
     let mut launcher = launcher_with_apps();
-    launcher.clipboard.entries = vec![
+    launcher.set_clipboard_entries(vec![
         pirsa::app::ClipboardEntry {
             text: "first copied text".to_owned(),
             copied_at: 0,
@@ -724,7 +735,7 @@ fn alt_j_toggles_clipboard_mode_and_renders_entries(cx: &mut TestAppContext) {
             text: "second copied text".to_owned(),
             copied_at: 0,
         },
-    ];
+    ]);
 
     let (handle, view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
@@ -736,7 +747,7 @@ fn alt_j_toggles_clipboard_mode_and_renders_entries(cx: &mut TestAppContext) {
         window.focus(&focus, cx);
 
         window.press("alt-j", cx);
-        assert_eq!(view.read(cx).launcher.mode, LauncherMode::Clipboard);
+        assert_eq!(view.read(cx).launcher.mode(), LauncherMode::Clipboard);
         window.render_frame(cx);
         window.bounds_changed(cx);
         // Clipboard reuses the search window size.
@@ -746,7 +757,7 @@ fn alt_j_toggles_clipboard_mode_and_renders_entries(cx: &mut TestAppContext) {
         assert!(window.try_find("footer-delete-clipboard").is_some());
 
         window.press("alt-j", cx);
-        assert_eq!(view.read(cx).launcher.mode, LauncherMode::Search);
+        assert_eq!(view.read(cx).launcher.mode(), LauncherMode::Search);
     })
     .unwrap();
 }
@@ -756,11 +767,11 @@ fn clipboard_mode_shows_empty_history_state(cx: &mut TestAppContext) {
     cx.update(init);
 
     let mut launcher = launcher_with_apps();
-    launcher.mode = LauncherMode::Clipboard;
-    launcher.rows.clear();
+    launcher.set_mode(LauncherMode::Clipboard);
+    launcher.set_rows(Vec::new());
     // The library under test loads the real history file (no cfg(test)
     // there), so start from empty explicitly.
-    launcher.clipboard.entries.clear();
+    launcher.set_clipboard_entries(Vec::new());
 
     let (handle, _view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
         cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
@@ -796,13 +807,13 @@ fn alt_l_toggles_file_mode(cx: &mut TestAppContext) {
         window.focus(&focus, cx);
 
         window.press("alt-l", cx);
-        assert_eq!(view.read(cx).launcher.mode, LauncherMode::Files);
+        assert_eq!(view.read(cx).launcher.mode(), LauncherMode::Files);
         window.render_frame(cx);
         window.bounds_changed(cx);
         assert_eq!(window.viewport_size(), size(px(1024.), px(600.)));
 
         window.press("alt-l", cx);
-        assert_eq!(view.read(cx).launcher.mode, LauncherMode::Search);
+        assert_eq!(view.read(cx).launcher.mode(), LauncherMode::Search);
         window.render_frame(cx);
         window.bounds_changed(cx);
         assert_eq!(window.viewport_size(), size(px(780.), px(480.)));

@@ -39,16 +39,16 @@ struct SettingsSnapshot {
 impl SettingsSnapshot {
     fn of(launcher: &Launcher) -> Self {
         Self {
-            settings: launcher.settings.clone(),
-            scope: launcher.scope.clone(),
-            settings_category: launcher.settings_ui.category,
-            settings_notice: launcher.settings_ui.notice.clone(),
-            recording: launcher.settings_ui.recording,
-            index_status: launcher.file_search.status,
-            usage_rows: launcher.settings_ui.usage_rows.clone(),
-            confirm_reset_usage: launcher.settings_ui.confirm_reset,
-            exclude_draft: launcher.settings_ui.exclude_draft.clone(),
-            dot_name_draft: launcher.settings_ui.dot_name_draft.clone(),
+            settings: launcher.settings().clone(),
+            scope: launcher.scope().clone(),
+            settings_category: launcher.settings_ui().category(),
+            settings_notice: launcher.settings_ui().notice().map(ToOwned::to_owned),
+            recording: launcher.settings_ui().recording(),
+            index_status: launcher.file_search().status(),
+            usage_rows: launcher.settings_ui().usage_rows().to_vec(),
+            confirm_reset_usage: launcher.settings_ui().confirm_reset(),
+            exclude_draft: launcher.settings_ui().exclude_draft().to_owned(),
+            dot_name_draft: launcher.settings_ui().dot_name_draft().to_owned(),
         }
     }
 }
@@ -98,9 +98,9 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let font = launcher.settings.font;
-        let app_name_font = launcher.settings.app_name_font;
-        let category_font = launcher.settings.category_font;
+        let font = launcher.settings().font;
+        let app_name_font = launcher.settings().app_name_font;
+        let category_font = launcher.settings().category_font;
 
         let font_choices = pirsa::app::available_fonts();
         let font_items = font_choices
@@ -144,8 +144,8 @@ impl SettingsView {
             .searchable(true)
         });
 
-        let exclude = launcher.settings_ui.exclude_draft.clone();
-        let dot = launcher.settings_ui.dot_name_draft.clone();
+        let exclude = launcher.settings_ui().exclude_draft().to_owned();
+        let dot = launcher.settings_ui().dot_name_draft().to_owned();
 
         let exclude_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -407,17 +407,15 @@ impl SettingsView {
         let Some(view) = self.launcher_view.as_ref().and_then(WeakEntity::upgrade) else {
             return;
         };
-        let settings = self.launcher.settings.clone();
-        let theme = self.launcher.theme;
-        let scope = self.launcher.scope.clone();
-        let recording = self.launcher.settings_ui.recording;
-        let notice = self.launcher.settings_ui.notice.clone();
+        let settings = self.launcher.settings().clone();
+        let theme = self.launcher.theme();
+        let scope = self.launcher.scope().clone();
+        let recording = self.launcher.settings_ui().recording();
+        let notice = self.launcher.settings_ui().notice().map(ToOwned::to_owned);
         view.update(cx, |view, cx| {
-            view.launcher.settings = settings;
-            view.launcher.theme = theme;
-            view.launcher.scope = scope;
-            view.launcher.settings_ui.recording = recording;
-            view.launcher.settings_ui.notice = notice;
+            view.launcher.apply_settings_triple(settings, theme, scope);
+            view.launcher.set_recording(recording);
+            view.launcher.set_settings_ui_notice(notice);
             cx.notify();
         });
     }

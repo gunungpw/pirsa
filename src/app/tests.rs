@@ -1118,3 +1118,153 @@ fn showing_while_visible_keeps_the_query() {
     assert!(launcher.visible);
     assert_eq!(launcher.query, "term");
 }
+
+fn launcher_with_one_app() -> Launcher {
+    let mut launcher = launcher_with_results(1);
+    launcher.apps = vec![AppEntry::new(
+        "Notepad".to_owned(),
+        "Start Menu".to_owned(),
+        LaunchTarget::Shell("test:notepad".to_owned()),
+    )];
+    launcher
+}
+
+#[test]
+fn activate_with_an_unknown_key_does_nothing() {
+    let mut launcher = launcher_with_one_app();
+
+    let effects = launcher.activate("missing-key").into_effects();
+
+    assert!(effects.is_empty());
+}
+
+#[test]
+fn activate_row_out_of_range_does_nothing() {
+    let mut launcher = launcher_with_one_app();
+
+    assert!(launcher.activate_row(99).into_effects().is_empty());
+    assert!(launcher.activate_number(99).into_effects().is_empty());
+}
+
+#[test]
+fn activate_number_and_selected_launch_through_a_perform_effect() {
+    let mut launcher = launcher_with_one_app();
+
+    let effects = launcher.activate_number(1).into_effects();
+    assert_eq!(effects.len(), 1);
+    assert!(matches!(effects[0], Effect::Perform(_)));
+
+    let effects = launcher.activate_selected().into_effects();
+    assert_eq!(effects.len(), 1);
+    assert!(matches!(effects[0], Effect::Perform(_)));
+}
+
+#[test]
+fn clear_query_resets_query_selection_and_error() {
+    let mut launcher = launcher_with_results(2);
+    launcher.query = "abc".to_owned();
+    launcher.selected = 1;
+    launcher.error = Some("stale".to_owned());
+
+    let _ = launcher.update(Message::Ui(AppAction::ClearQuery));
+
+    assert_eq!(launcher.query, "");
+    assert_eq!(launcher.selected, 0);
+    assert_eq!(launcher.error, None);
+}
+
+#[test]
+fn launch_complete_success_hides_and_failure_surfaces_the_error() {
+    let mut launcher = launcher_with_results(0);
+    launcher.visible = true;
+
+    let _ = launcher.update(Message::LaunchComplete {
+        key: "app:notepad".to_owned(),
+        name: "Notepad".to_owned(),
+        result: Ok(()),
+    });
+    assert!(!launcher.visible, "a successful launch hides the launcher");
+
+    launcher.visible = true;
+    let _ = launcher.update(Message::LaunchComplete {
+        key: "app:notepad".to_owned(),
+        name: "Notepad".to_owned(),
+        result: Err(pirsa_platform::PlatformError::Shell {
+            operation: "start",
+            code: 5,
+            message: "boom".to_owned(),
+        }),
+    });
+    assert!(launcher.visible, "a failed launch keeps the launcher open");
+    let error = launcher.error.as_deref().unwrap_or_default();
+    assert!(error.contains("Could not launch Notepad"), "error: {error}");
+    assert!(error.contains("boom"), "error: {error}");
+}
+
+#[test]
+fn open_path_complete_success_hides_and_failure_names_the_file() {
+    let mut launcher = launcher_with_results(0);
+    launcher.visible = true;
+
+    let _ = launcher.update(Message::OpenPathComplete {
+        path: PathBuf::from(r"C:\work\shot.png"),
+        result: Ok(()),
+    });
+    assert!(!launcher.visible);
+
+    launcher.visible = true;
+    let _ = launcher.update(Message::OpenPathComplete {
+        path: PathBuf::from(r"C:\work\shot.png"),
+        result: Err(pirsa_platform::PlatformError::Shell {
+            operation: "open",
+            code: 5,
+            message: "nope".to_owned(),
+        }),
+    });
+    assert!(launcher.visible);
+    let error = launcher.error.as_deref().unwrap_or_default();
+    assert!(error.contains("shot.png"), "error: {error}");
+}
+
+#[test]
+fn window_ready_while_hidden_records_the_window_without_effects() {
+    let mut launcher = launcher_with_results(0);
+    launcher.visible = false;
+    let id = WindowId::next();
+
+    let effects = launcher
+        .update(Message::WindowReady(id, 4242))
+        .into_effects();
+
+    assert_eq!(launcher.window_id, Some(id));
+    assert_eq!(launcher.hwnd, Some(4242));
+    assert!(effects.is_empty());
+}
+
+#[test]
+fn folder_picked_none_is_a_noop_and_some_adds_the_include() {
+    let mut launcher = launcher_with_results(0);
+    let before = launcher.scope.include.len();
+
+    let effects = launcher.update(Message::FolderPicked(None)).into_effects();
+    assert!(effects.is_empty());
+    assert_eq!(launcher.scope.include.len(), before);
+
+    let picked = PathBuf::from(r"C:\work\new-root");
+    let _ = launcher.update(Message::FolderPicked(Some(picked.clone())));
+    assert!(launcher.scope.include.contains(&picked));
+}
+
+#[test]
+fn begin_scan_bumps_the_generation_and_marks_indexing() {
+    let mut launcher = launcher_with_results(0);
+    assert_eq!(launcher.scan_generation, 0);
+    assert!(!launcher.indexing);
+
+    let effects = launcher.begin_scan().into_effects();
+
+    assert_eq!(launcher.scan_generation, 1);
+    assert!(launcher.indexing);
+    assert_eq!(effects.len(), 1);
+    assert!(matches!(effects[0], Effect::Perform(_)));
+}
