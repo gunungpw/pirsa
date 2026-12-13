@@ -228,7 +228,7 @@ pub fn get_meta(db: &Database, key: &str) -> Result<Option<String>> {
     Ok(db.lock()?.meta.get(key).cloned())
 }
 
-#[cfg(test)] // used by the test helpers below
+/// Sets a metadata key, journaled like every other store mutation.
 pub fn set_meta(db: &Database, key: &str, value: &str) -> Result<()> {
     let mut state = db.lock()?;
     append(
@@ -350,10 +350,28 @@ pub fn replace_entries(
     complete: bool,
 ) -> Result<()> {
     let mut state = db.lock()?;
-    state.entries = entries
+
+    // Snapshot the values being replaced so a failed persist can roll
+    // memory back to match the (still current) on-disk generation instead
+    // of leaving memory, snapshot, and disk permanently diverged.
+    let previous_entries = std::mem::replace(
+        &mut state.entries,
+        entries
+            .iter()
+            .map(|entry| (entry.item_id.clone(), std::sync::Arc::clone(entry)))
+            .collect(),
+    );
+    let meta_keys = [
+        META_INDEX_COMPLETE,
+        META_FINGERPRINT,
+        META_LAST_FULL_SCAN,
+        META_ROOTS,
+    ];
+    let previous_meta: Vec<Option<String>> = meta_keys
         .iter()
-        .map(|entry| (entry.item_id.clone(), std::sync::Arc::clone(entry)))
+        .map(|key| state.meta.get(*key).cloned())
         .collect();
+
     state.meta.insert(
         META_INDEX_COMPLETE.to_owned(),
         if complete { "1" } else { "0" }.to_owned(),
@@ -372,7 +390,20 @@ pub fn replace_entries(
     }
     state.meta.insert(META_ROOTS.to_owned(), stored_roots);
 
-    db.persist_generation(&mut state)?;
+    if let Err(error) = db.persist_generation(&mut state) {
+        state.entries = previous_entries;
+        for (key, previous) in meta_keys.iter().zip(previous_meta) {
+            match previous {
+                Some(value) => {
+                    state.meta.insert((*key).to_owned(), value);
+                }
+                None => {
+                    state.meta.remove(*key);
+                }
+            }
+        }
+        return Err(error);
+    }
     Ok(())
 }
 

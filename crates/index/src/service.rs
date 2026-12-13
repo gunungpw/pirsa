@@ -113,13 +113,34 @@ fn drain_latest_search(
     latest
 }
 
-fn flush_usage(db: &Database, pending: &mut Vec<(ItemId, UsageStats)>) {
+/// Flushes pending usage rows. A failed flush requeues its rows for the
+/// next trigger instead of dropping history on the floor; after three
+/// consecutive failures the batch is dropped with a log line so a broken
+/// store cannot spin the flush timer forever. `failures` resets on success.
+fn flush_usage(db: &Database, pending: &mut Vec<(ItemId, UsageStats)>, failures: &mut u32) {
     if pending.is_empty() {
         return;
     }
     let rows = std::mem::take(pending);
-    if let Err(error) = store::store_usage(db, &rows) {
-        pirsa_config::util::log(format!("could not save launch usage: {error:#}"));
+    match store::store_usage(db, &rows) {
+        Ok(()) => *failures = 0,
+        Err(error) => {
+            *failures += 1;
+            if *failures >= 3 {
+                pirsa_config::util::log(format!(
+                    "could not save launch usage after {} attempts, dropping {} rows: {error:#}",
+                    *failures,
+                    rows.len()
+                ));
+                *failures = 0;
+            } else {
+                pirsa_config::util::log(format!(
+                    "could not save launch usage (attempt {}), will retry: {error:#}",
+                    *failures
+                ));
+                pending.extend(rows);
+            }
+        }
     }
 }
 
@@ -324,9 +345,29 @@ async fn run(
     };
 
     {
+        // Merge rather than or_insert: a launch recorded through the
+        // handle before this seed runs already created a fresh entry in
+        // the shared map, and or_insert would silently discard the
+        // persisted history for that item.
+        use std::collections::hash_map::Entry;
+
         let mut map = pirsa_config::util::write_recover(&usage);
         for (item_id, stats) in loaded_usage {
-            map.entry(item_id).or_insert(stats);
+            match map.entry(item_id) {
+                Entry::Vacant(slot) => {
+                    slot.insert(stats);
+                }
+                Entry::Occupied(mut slot) => {
+                    let current = slot.get_mut();
+                    current.launch_count = current.launch_count.saturating_add(stats.launch_count);
+                    current.first_seen = if current.first_seen == 0 {
+                        stats.first_seen
+                    } else {
+                        current.first_seen.min(stats.first_seen)
+                    };
+                    current.last_used = current.last_used.max(stats.last_used);
+                }
+            }
         }
     }
 
@@ -343,6 +384,7 @@ async fn run(
     // for the next apply pass.
     let scanning = Arc::new(AtomicBool::new(false));
     let pending_paths: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
+    let apply_queue = Arc::new(crate::scan::ApplyQueue::new());
 
     let complete = match store::get_meta(&db, store::META_INDEX_COMPLETE) {
         Ok(value) => value.as_deref() == Some("1"),
@@ -375,12 +417,39 @@ async fn run(
             status.clone(),
             scanning.clone(),
             pending_paths.clone(),
+            apply_queue.clone(),
         );
     }
 
     let (watch_tx, watch_rx) = mpsc::unbounded_channel();
     let watcher = match watcher::start(&config.roots, Arc::clone(&config.compiled), watch_tx) {
-        Ok(watcher) => Some(watcher),
+        Ok((watcher, failed_roots)) => {
+            if !failed_roots.is_empty() {
+                // An unwatched root serves stale entries indefinitely, so
+                // surface it: mark the stored index incomplete (the next
+                // start rescans) and downgrade an already-ready status.
+                let failed = failed_roots
+                    .iter()
+                    .map(|root| root.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                pirsa_config::util::log(format!(
+                    "file watcher is not watching {} root(s) ({failed}); \
+                     contents there can go stale until the next scan",
+                    failed_roots.len()
+                ));
+                if let Err(error) = store::set_meta(&db, store::META_INDEX_COMPLETE, "0") {
+                    pirsa_config::util::log(format!(
+                        "could not mark the index incomplete after partial watcher failure: {error:#}"
+                    ));
+                }
+                let mut state = pirsa_config::util::write_recover(&status);
+                if state.phase == IndexPhase::Ready {
+                    state.phase = IndexPhase::Failed;
+                }
+            }
+            Some(watcher)
+        }
         Err(error) => {
             pirsa_config::util::log(format!("could not start the file watcher: {error}"));
             None
@@ -394,6 +463,7 @@ async fn run(
     // The in-memory usage map is updated at record time, so ranking never
     // waits for this; only durability is batched.
     let mut pending_usage: Vec<(ItemId, UsageStats)> = Vec::new();
+    let mut flush_failures: u32 = 0;
 
     'command_loop: loop {
         let command = if let Some(command) = deferred.pop_front() {
@@ -412,7 +482,7 @@ async fn run(
                 () = tokio::time::sleep(std::time::Duration::from_millis(
                     USAGE_FLUSH_WINDOW_MS,
                 )) => {
-                    flush_usage(&db, &mut pending_usage);
+                    flush_usage(&db, &mut pending_usage, &mut flush_failures);
                     continue 'command_loop;
                 }
             }
@@ -479,7 +549,7 @@ async fn run(
             Command::Usage(rows) => {
                 pending_usage.extend(rows);
                 if pending_usage.len() >= USAGE_FLUSH_BATCH {
-                    flush_usage(&db, &mut pending_usage);
+                    flush_usage(&db, &mut pending_usage, &mut flush_failures);
                 }
             }
             Command::ResolveLabels { item_ids, reply } => {
@@ -508,13 +578,21 @@ async fn run(
                 });
             }
             Command::ResetUsage => {
-                flush_usage(&db, &mut pending_usage);
+                flush_usage(&db, &mut pending_usage, &mut flush_failures);
+                // Clearing is intentional: never let a failed flush
+                // resurrect the history afterwards. Also clear the shared
+                // in-memory map here, not only at request time — a usage
+                // seed landing after the handle-side clear would otherwise
+                // repopulate it while the database stays cleared.
+                pending_usage.clear();
+                flush_failures = 0;
+                pirsa_config::util::write_recover(&usage).clear();
                 if let Err(error) = store::clear_usage(&db) {
                     pirsa_config::util::log(format!("could not clear launch history: {error:#}"));
                 }
             }
             Command::Rebuild => {
-                flush_usage(&db, &mut pending_usage);
+                flush_usage(&db, &mut pending_usage, &mut flush_failures);
                 spawn_scan(
                     config.clone(),
                     db.clone(),
@@ -523,25 +601,40 @@ async fn run(
                     status.clone(),
                     scanning.clone(),
                     pending_paths.clone(),
+                    apply_queue.clone(),
                 );
             }
             Command::ApplyPaths(paths) => {
-                flush_usage(&db, &mut pending_usage);
-                if scanning.load(Ordering::Relaxed) {
-                    pirsa_config::util::lock_recover(&pending_paths).extend(paths);
-                } else {
-                    spawn_apply(
-                        paths,
-                        config.clone(),
-                        db.clone(),
-                        snapshot.clone(),
-                        usage.clone(),
-                        status.clone(),
-                    );
+                flush_usage(&db, &mut pending_usage, &mut flush_failures);
+                // While a scan runs, paths wait in the pending queue for
+                // the scan's drain. Reading the flag under the same lock
+                // that extends the queue pairs with the scan's
+                // clear-flag-then-drain sequence: arrivals after the flag
+                // clears drain the queue themselves, so no batch is
+                // stranded and the serialized apply queue keeps FIFO order.
+                let was_scanning = {
+                    let mut pending = pirsa_config::util::lock_recover(&pending_paths);
+                    pending.extend(paths);
+                    scanning.load(Ordering::Relaxed)
+                };
+                if !was_scanning {
+                    let drained =
+                        std::mem::take(&mut *pirsa_config::util::lock_recover(&pending_paths));
+                    if !drained.is_empty() {
+                        spawn_apply(
+                            &apply_queue,
+                            drained,
+                            config.clone(),
+                            db.clone(),
+                            snapshot.clone(),
+                            usage.clone(),
+                            status.clone(),
+                        );
+                    }
                 }
             }
             Command::Shutdown => {
-                flush_usage(&db, &mut pending_usage);
+                flush_usage(&db, &mut pending_usage, &mut flush_failures);
                 break 'command_loop;
             }
         }

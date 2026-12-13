@@ -124,11 +124,17 @@ impl Shell {
                 if sequence == 0 || sequence == last {
                     continue;
                 }
-                last = sequence;
 
-                shell
+                // Advance `last` only after a successful capture: if the
+                // read fails (clipboard locked by another app) or a newer
+                // copy intervened, the next poll must retry instead of
+                // permanently skipping this entry.
+                let captured = shell
                     .update(cx, |shell, cx| shell.capture_clipboard(sequence, cx))
-                    .ok();
+                    .unwrap_or(false);
+                if captured {
+                    last = sequence;
+                }
             }
         })
         .detach();
@@ -227,14 +233,22 @@ impl Shell {
 
     /// Reads the current clipboard text on the UI thread (where GPUI owns
     /// clipboard access) and hands it to the state machine.
-    fn capture_clipboard(&mut self, sequence: u32, cx: &mut Context<'_, Self>) {
+    fn capture_clipboard(&mut self, sequence: u32, cx: &mut Context<'_, Self>) -> bool {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-            return;
+            return false;
         };
+
+        // A newer copy may have landed while reading; the text then
+        // belongs to a later sequence than the one reported, so fail the
+        // capture and let the next poll take the current contents.
+        if pirsa_platform::clipboard::sequence() != sequence {
+            return false;
+        }
 
         self.launcher_view.update(cx, |view, cx| {
             view.apply_captured_clipboard(text, sequence, cx);
         });
+        true
     }
 
     fn open_settings(&mut self, cx: &mut Context<'_, Self>) {

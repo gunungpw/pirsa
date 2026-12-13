@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::MetaFile;
+use crate::model::{EntriesFile, MetaFile};
 use crate::snapshot::{read_bincode, write_bincode_atomic};
 use pirsa_rank::ids::{app_item_id, file_item_id as item_id, path_key};
 
@@ -250,6 +250,59 @@ fn structurally_corrupt_snapshot_does_not_block_open() {
         })
         .expect("persisted entries snapshot");
     retry_write(&entries_path, b"PR");
+
+    let db = reopen_with_retry(&directory.path().join("index"));
+    assert!(load_entries(&db).unwrap().is_empty());
+    assert_eq!(
+        get_meta(&db, META_INDEX_COMPLETE).unwrap().as_deref(),
+        Some("0")
+    );
+}
+
+#[test]
+fn corrupt_meta_still_salvages_the_usage_snapshot() {
+    let (directory, db) = temp_db();
+    let stats = UsageStats {
+        launch_count: 4,
+        first_seen: 10,
+        last_used: 20,
+    };
+    let item = app_item_id("salvaged-app");
+    // Persist a snapshot that contains the usage row, then break meta.bin
+    // so it can no longer be decoded at all.
+    replace_entries(&db, &[entry("report.txt")], &[], "fp", 1, true).unwrap();
+    store_usage(&db, &[(item.clone(), stats)]).unwrap();
+    replace_entries(&db, &[entry("report.txt")], &[], "fp", 2, true).unwrap();
+    let store_dir = db.directory.clone();
+    drop(db);
+
+    retry_write(&store_dir.join("meta.bin"), b"PR");
+
+    let db = reopen_with_retry(&directory.path().join("index"));
+    let usage = load_usage(&db).unwrap();
+    assert_eq!(usage.get(&item), Some(&stats));
+}
+
+#[test]
+fn generation_mismatched_entries_snapshot_is_discarded() {
+    let (directory, db) = temp_db();
+    replace_entries(&db, &[entry("report.txt")], &[], "fp", 1, true).unwrap();
+    let store_dir = db.directory.clone();
+    drop(db);
+
+    let entries_path = fs::read_dir(&store_dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("entries-"))
+        })
+        .expect("persisted entries snapshot");
+    let mut file: EntriesFile = read_bincode(&entries_path).unwrap().unwrap();
+    file.generation += 1000;
+    let encoded = bincode::serde::encode_to_vec(&file, bincode::config::standard()).unwrap();
+    retry_write(&entries_path, &encoded);
 
     let db = reopen_with_retry(&directory.path().join("index"));
     assert!(load_entries(&db).unwrap().is_empty());

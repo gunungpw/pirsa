@@ -244,11 +244,7 @@ pub fn data_directory() -> Option<PathBuf> {
 }
 
 /// Writes `body` to `temporary`, then atomically renames it over `destination`.
-pub(crate) fn write_atomic(
-    temporary: &Path,
-    destination: &Path,
-    body: &[u8],
-) -> std::io::Result<()> {
+pub fn write_atomic(temporary: &Path, destination: &Path, body: &[u8]) -> std::io::Result<()> {
     {
         let mut file = File::create(temporary)?;
         file.write_all(body)?;

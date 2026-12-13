@@ -32,10 +32,14 @@ pub fn claim() -> bool {
             last_error != ERROR_ALREADY_EXISTS
         }
         Err(error) => {
+            // Fail closed: proceeding without the mutex can run a second
+            // instance concurrently (the store/config locks only degrade
+            // it). Returning false makes the caller signal any existing
+            // instance and exit, same as the already-exists path.
             log(format!(
-                "could not create the single-instance mutex: {error}; continuing"
+                "could not create the single-instance mutex: {error}; refusing to start"
             ));
-            true
+            false
         }
     }
 }

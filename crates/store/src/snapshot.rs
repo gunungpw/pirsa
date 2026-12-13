@@ -9,6 +9,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use pirsa_config::util;
+use pirsa_rank::frecency::UsageStats;
+use pirsa_rank::ids::ItemId;
 
 use super::journal::replay;
 use super::model::{EntriesFile, MetaFile, UsageFile};
@@ -36,6 +38,20 @@ pub(crate) fn write_bincode_atomic(path: &Path, value: &impl Serialize) -> Resul
 }
 
 pub(crate) fn read_bincode<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    // Check the size before reading: the decode limit below never sees
+    // the allocation, so an oversized file must be rejected up front and
+    // treated like a missing/corrupt one (forcing a rescan).
+    if let Ok(metadata) = fs::metadata(path)
+        && metadata.len() > MAX_READ_BYTES as u64
+    {
+        util::log(format!(
+            "ignoring oversized store file {} ({} bytes)",
+            path.display(),
+            metadata.len()
+        ));
+        return Ok(None);
+    }
+
     match fs::read(path) {
         Ok(bytes) => match bincode::serde::decode_from_slice(
             &bytes,
@@ -90,9 +106,47 @@ pub(crate) fn fresh_store(directory: &Path) -> Result<Store> {
     })
 }
 
+/// Finds the newest valid usage snapshot in `directory`, preferring the
+/// highest generation suffix. Used when `meta.bin` is missing/corrupt or
+/// describes an old format: the usage file may still be intact even
+/// though the meta pointer to it is not.
+fn salvage_usage(directory: &Path) -> HashMap<ItemId, UsageStats> {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return HashMap::new();
+    };
+
+    let mut generations: Vec<u64> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let suffix = name.strip_prefix("usage-")?.strip_suffix(".bin")?;
+            suffix.parse().ok()
+        })
+        .collect();
+    generations.sort_unstable_by(|a, b| b.cmp(a));
+
+    for generation in generations {
+        let path = directory.join(format!("usage-{generation}.bin"));
+        if let Ok(Some(usage)) = read_bincode::<UsageFile>(&path)
+            && usage.magic == MAGIC
+            && usage.format == FORMAT_VERSION
+            && usage.generation == generation
+        {
+            return usage.usage.into_iter().collect();
+        }
+    }
+
+    HashMap::new()
+}
+
 pub(crate) fn load_state(directory: &Path) -> Result<Store> {
     let Some(meta_file) = read_bincode::<MetaFile>(&directory.join("meta.bin"))? else {
-        return fresh_store(directory);
+        // Missing/corrupt meta: entries are rescanned anyway, but launch
+        // history in a surviving usage snapshot must not be discarded
+        // just because the pointer file is unreadable.
+        let mut store = fresh_store(directory)?;
+        store.usage = salvage_usage(directory);
+        return Ok(store);
     };
 
     let generation = meta_file.generation;
@@ -105,40 +159,35 @@ pub(crate) fn load_state(directory: &Path) -> Result<Store> {
         // cleaned up, so a crash here still leaves a consistent store.
         util::log("file index format changed; starting a fresh generation");
         let mut store = fresh_store(directory)?;
-
-        if meta_file.magic == MAGIC
-            && let Ok(Some(usage)) =
-                read_bincode::<UsageFile>(&directory.join(format!("usage-{generation}.bin")))
-            && usage.magic == MAGIC
-            && usage.format == FORMAT_VERSION
-        {
-            store.usage = usage.usage.into_iter().collect();
-        }
+        store.usage = salvage_usage(directory);
 
         return Ok(store);
     }
 
     let entries_file =
         read_bincode::<EntriesFile>(&directory.join(format!("entries-{generation}.bin")))?;
-    let entries_valid = entries_file
-        .as_ref()
-        .is_some_and(|file| file.magic == MAGIC && file.format == FORMAT_VERSION);
+    let entries_valid = entries_file.as_ref().is_some_and(|file| {
+        file.magic == MAGIC && file.format == FORMAT_VERSION && file.generation == generation
+    });
     if !entries_valid {
         util::log("file index snapshot is missing or unsupported; forcing a rescan");
     }
     let entries = entries_file
-        .filter(|file| file.magic == MAGIC && file.format == FORMAT_VERSION)
+        .filter(|file| {
+            file.magic == MAGIC && file.format == FORMAT_VERSION && file.generation == generation
+        })
         .map_or_else(Vec::new, |file| file.entries);
 
     let usage_file = read_bincode::<UsageFile>(&directory.join(format!("usage-{generation}.bin")))?;
-    if usage_file
-        .as_ref()
-        .is_some_and(|file| file.magic != MAGIC || file.format != FORMAT_VERSION)
-    {
+    if usage_file.as_ref().is_some_and(|file| {
+        file.magic != MAGIC || file.format != FORMAT_VERSION || file.generation != generation
+    }) {
         util::log("file index usage snapshot is unsupported; discarding it");
     }
     let usage = usage_file
-        .filter(|file| file.magic == MAGIC && file.format == FORMAT_VERSION)
+        .filter(|file| {
+            file.magic == MAGIC && file.format == FORMAT_VERSION && file.generation == generation
+        })
         .map_or_else(Vec::new, |file| file.usage);
 
     let journal_path = directory.join(format!("journal-{generation}.bin"));

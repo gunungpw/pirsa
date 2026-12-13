@@ -1,11 +1,16 @@
 //! Clipboard mode: history capture, filtering, copying, and persistence.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
 
 /// File name of the persisted clipboard history, beside the file index.
 const CLIPBOARD_HISTORY_FILE: &str = "clipboard-history.toml";
+
+/// Distinguishes concurrent save temp files (async persistence can have
+/// more than one write in flight).
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl Launcher {
     pub(super) fn enter_clipboard(&mut self) {
@@ -229,10 +234,12 @@ pub(super) fn save_clipboard_to(path: &Path, entries: &[ClipboardEntry]) -> std:
         std::fs::create_dir_all(parent)?;
     }
 
-    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
-    std::fs::write(&temporary, body)?;
-    let _ = std::fs::remove_file(path);
-    std::fs::rename(&temporary, path)
+    let temporary = path.with_extension(format!(
+        "{}.{}.tmp",
+        std::process::id(),
+        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    util::write_atomic(&temporary, path, body.as_bytes())
 }
 #[cfg(test)]
 mod tests {

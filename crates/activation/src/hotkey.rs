@@ -106,7 +106,7 @@ pub async fn set(action: BindingAction, chord: KeyChord) -> HotkeyStatus {
     }
 
     let (sender, receiver) = oneshot::channel();
-    pending().push_back((action, chord, sender));
+    pending().push_back((action, chord.clone(), sender));
 
     // SAFETY: `thread_id` is the hotkey thread's id published in
     // THREAD_ID; the message carries no pointers (chord data travels
@@ -115,9 +115,10 @@ pub async fn set(action: BindingAction, chord: KeyChord) -> HotkeyStatus {
         unsafe { PostThreadMessageW(thread_id, CHANGE_HOTKEY_MESSAGE, WPARAM(0), LPARAM(0)) };
 
     if let Err(error) = posted {
-        // The queued request stays: the next successful post wakes the
-        // thread, which drains the queue (its reply goes nowhere if this
-        // caller already returned).
+        // Cancel the queued request: leaving it behind would execute the
+        // change whenever the thread next wakes, after this caller has
+        // already been told it failed and may have rolled back its state.
+        cancel_pending(action, &chord);
         log(format!(
             "could not ask the hotkey thread to change: {error}"
         ));
@@ -127,13 +128,27 @@ pub async fn set(action: BindingAction, chord: KeyChord) -> HotkeyStatus {
     match tokio::time::timeout(CHANGE_TIMEOUT, receiver).await {
         Ok(Ok(status)) => status,
         Ok(Err(_)) => {
+            cancel_pending(action, &chord);
             log("the hotkey thread dropped its change reply");
             HotkeyStatus::Unavailable
         }
         Err(_) => {
+            cancel_pending(action, &chord);
             log("hotkey thread did not answer the change request");
             HotkeyStatus::Unavailable
         }
+    }
+}
+
+/// Removes the oldest still-queued request for `(action, chord)`, if any.
+/// A request the hotkey thread already popped is unaffected (it is being
+/// executed and its reply simply goes nowhere).
+fn cancel_pending(action: BindingAction, chord: &KeyChord) {
+    let mut queue = pending();
+    if let Some(position) = queue.iter().position(|(queued_action, queued_chord, _)| {
+        queued_action == &action && queued_chord == chord
+    }) {
+        let _ = queue.remove(position);
     }
 }
 
@@ -511,28 +526,30 @@ mod tests {
     }
 
     #[test]
-    fn pending_requests_queue_in_arrival_order() {
+    fn cancel_pending_removes_only_the_matching_request() {
         pending().clear();
-        let (first_sender, _first_receiver) = oneshot::channel();
-        let (second_sender, _second_receiver) = oneshot::channel();
-        pending().push_back((
-            BindingAction::ToggleLauncher,
-            KeyChord::new("K").with_ctrl(),
-            first_sender,
-        ));
-        pending().push_back((
-            BindingAction::Calculator,
-            KeyChord::new("C").with_ctrl(),
-            second_sender,
-        ));
+        for (action, key) in [
+            (BindingAction::ToggleLauncher, "K"),
+            (BindingAction::Calculator, "C"),
+            (BindingAction::FileSearch, "F"),
+        ] {
+            let (sender, _receiver) = oneshot::channel();
+            pending().push_back((action, KeyChord::new(key).with_ctrl(), sender));
+        }
 
-        let first = pending().pop_front().expect("first queued request");
-        let second = pending().pop_front().expect("second queued request");
-        assert_eq!(first.0, BindingAction::ToggleLauncher);
-        assert_eq!(first.1, KeyChord::new("K").with_ctrl());
-        assert_eq!(second.0, BindingAction::Calculator);
-        assert_eq!(second.1, KeyChord::new("C").with_ctrl());
-        assert!(pending().is_empty());
+        cancel_pending(BindingAction::Calculator, &KeyChord::new("C").with_ctrl());
+
+        let actions: Vec<BindingAction> = pending().iter().map(|(action, _, _)| *action).collect();
+        assert_eq!(
+            actions,
+            [BindingAction::ToggleLauncher, BindingAction::FileSearch]
+        );
+
+        // Cancelling an absent request is a no-op.
+        cancel_pending(BindingAction::Calculator, &KeyChord::new("C").with_ctrl());
+        assert_eq!(pending().len(), 2);
+
+        pending().clear();
     }
 
     #[test]

@@ -42,6 +42,19 @@ pub(crate) fn append(state: &mut Store, record: &JournalRecord) -> Result<()> {
 }
 
 pub(crate) fn replay(path: &Path, store: &mut Store) -> Result<u64> {
+    // An oversized journal is treated as empty (the caller truncates it
+    // to the valid length, here zero) instead of allocating it whole.
+    if let Ok(metadata) = fs::metadata(path)
+        && metadata.len() > MAX_READ_BYTES as u64
+    {
+        pirsa_config::util::log(format!(
+            "ignoring oversized journal {} ({} bytes)",
+            path.display(),
+            metadata.len()
+        ));
+        return Ok(0);
+    }
+
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),

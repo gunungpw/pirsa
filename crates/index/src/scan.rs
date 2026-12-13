@@ -1,6 +1,6 @@
 //! Full scans and incremental path application for the file index.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -28,6 +28,7 @@ pub(crate) fn spawn_scan(
     status: Arc<RwLock<IndexStatus>>,
     scanning: Arc<AtomicBool>,
     pending: Arc<Mutex<Vec<PathBuf>>>,
+    apply_queue: Arc<ApplyQueue>,
 ) {
     if scanning.swap(true, Ordering::SeqCst) {
         return;
@@ -51,8 +52,6 @@ pub(crate) fn spawn_scan(
         })
         .await;
 
-        scanning.store(false, Ordering::SeqCst);
-
         let failed = match &result {
             Ok(Ok(())) => false,
             Ok(Err(error)) => {
@@ -74,9 +73,25 @@ pub(crate) fn spawn_scan(
             }
         }
 
-        let pending_paths = std::mem::take(&mut *pirsa_config::util::lock_recover(&pending));
-        if !pending_paths.is_empty() {
-            spawn_apply(pending_paths, config, db, snapshot, usage, status);
+        // Clear the flag first, then drain: ApplyPaths arrivals during the
+        // drain observe scanning==false and drain the pending queue
+        // themselves (see the service loop), so batches can neither be
+        // stranded nor applied out of order relative to the drain.
+        scanning.store(false, Ordering::SeqCst);
+        loop {
+            let pending_paths = std::mem::take(&mut *pirsa_config::util::lock_recover(&pending));
+            if pending_paths.is_empty() {
+                break;
+            }
+            spawn_apply(
+                &apply_queue,
+                pending_paths,
+                config.clone(),
+                db.clone(),
+                snapshot.clone(),
+                usage.clone(),
+                status.clone(),
+            );
         }
     });
 }
@@ -181,7 +196,33 @@ pub(crate) fn restore_status(
     };
 }
 
+/// FIFO queue serializing incremental path application. Concurrent
+/// fire-and-forget applies could interleave inserts/removes and resurrect
+/// deleted files (or lose updates), so batches run one at a time in
+/// arrival order. The worker-active flag lives under the same mutex as
+/// the queue: enqueuing either flips it and spawns the worker, or the
+/// already-running worker is guaranteed to see the batch when it pops.
+#[derive(Debug)]
+pub(crate) struct ApplyQueue {
+    state: Mutex<ApplyQueueState>,
+}
+
+#[derive(Debug, Default)]
+struct ApplyQueueState {
+    batches: VecDeque<Vec<PathBuf>>,
+    worker_active: bool,
+}
+
+impl ApplyQueue {
+    pub(crate) fn new() -> Self {
+        Self {
+            state: Mutex::new(ApplyQueueState::default()),
+        }
+    }
+}
+
 pub(crate) fn spawn_apply(
+    queue: &Arc<ApplyQueue>,
     paths: Vec<PathBuf>,
     config: IndexConfig,
     db: Arc<Database>,
@@ -189,11 +230,45 @@ pub(crate) fn spawn_apply(
     usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
     status: Arc<RwLock<IndexStatus>>,
 ) {
+    let spawn_worker = {
+        let mut state = pirsa_config::util::lock_recover(&queue.state);
+        state.batches.push_back(paths);
+        if state.worker_active {
+            false
+        } else {
+            state.worker_active = true;
+            true
+        }
+    };
+
+    if !spawn_worker {
+        return;
+    }
+
+    let queue = Arc::clone(queue);
     tokio::spawn(async move {
-        let _ = tokio::task::spawn_blocking(move || {
-            apply_paths(&paths, &config, &db, &snapshot, &usage, &status);
-        })
-        .await;
+        loop {
+            let batch = {
+                let mut state = pirsa_config::util::lock_recover(&queue.state);
+                match state.batches.pop_front() {
+                    Some(batch) => batch,
+                    None => {
+                        state.worker_active = false;
+                        break;
+                    }
+                }
+            };
+
+            let config = config.clone();
+            let db = db.clone();
+            let snapshot = snapshot.clone();
+            let usage = usage.clone();
+            let status = status.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                apply_paths(&batch, &config, &db, &snapshot, &usage, &status);
+            })
+            .await;
+        }
     });
 }
 
