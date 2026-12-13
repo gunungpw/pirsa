@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use common::open_window;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext, TestAppContext, px, size};
+use gpui_kit::{AppContext, ScrollDelta, TestAppContext, point, px, size};
 
 use pirsa::app::{AppAction, Launcher, LauncherMode};
 use pirsa_calc::{CalcKind, CalcResult};
@@ -497,7 +497,7 @@ fn arrow_keys_scroll_the_selected_row_into_view(cx: &mut TestAppContext) {
     cx.update(init);
 
     let (handle, view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
-        cx.new(|cx| LauncherView::with_launcher(launcher_with_many_apps(24), window, cx))
+        cx.new(|cx| LauncherView::with_launcher(launcher_with_many_apps(40), window, cx))
     });
 
     cx.update_window(handle.into(), |_, window, cx| {
@@ -505,21 +505,77 @@ fn arrow_keys_scroll_the_selected_row_into_view(cx: &mut TestAppContext) {
         let focus = view.read(cx).focus_handle().clone();
         window.focus(&focus, cx);
 
-        for _ in 0..20 {
+        for _ in 0..30 {
             window.press("down", cx);
             window.render_frame(cx);
         }
 
-        assert_eq!(view.read(cx).launcher.selected, 20);
+        // The scroll into view animates over frames; drive the test
+        // window's frame loop until it settles.
+        for _ in 0..40 {
+            window.simulate_next_frame(cx);
+            window.render_frame(cx);
+        }
+
+        assert_eq!(view.read(cx).launcher.selected, 30);
         // Scrolled down: content is now hidden above the viewport.
         assert!(window.try_find("scroll-fade-top").is_some());
 
-        let row = window.try_find("result-20").expect("selected row");
+        let row = window.try_find("result-30").expect("selected row");
         assert!(
             row.visible(),
             "selected row should be scrolled into view, bounds: {:?}",
             row.bounds()
         );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn wheel_scrolling_animates_and_settles(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let (handle, view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher_with_many_apps(24), window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+
+        let before = window.find("result-0").bounds().origin.y;
+        window.scroll(
+            "results-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-160.))),
+            cx,
+        );
+
+        // One frame in, the list is on its way but has not jumped the
+        // full wheel delta yet.
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+        let mid = window.find("result-0").bounds().origin.y;
+        assert!(
+            mid < before,
+            "wheel starts moving the list up right away: {mid:?} vs {before:?}"
+        );
+        assert!(
+            mid > before - px(160.),
+            "wheel does not jump the full delta in one frame: {mid:?} vs {before:?}"
+        );
+
+        // Given enough frames the animation settles on the full delta,
+        // without moving the keyboard selection.
+        for _ in 0..40 {
+            window.simulate_next_frame(cx);
+            window.render_frame(cx);
+        }
+        let after = window.find("result-0").bounds().origin.y;
+        assert!(
+            (before - after - px(160.)).abs() < px(1.5),
+            "wheel settles at the full delta: {after:?} vs {before:?}"
+        );
+        assert_eq!(view.read(cx).launcher.selected, 0);
     })
     .unwrap();
 }

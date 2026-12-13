@@ -19,21 +19,29 @@ impl SettingsView {
                 .child(
                     // Fixed height so the 44 previews scroll inside this
                     // area instead of stretching the settings page. The
-                    // overflow_y_scrollbar wrapper (same pattern as the
-                    // File Search lists) captures the wheel over the grid
-                    // and draws a visible scrollbar.
+                    // smooth scroller captures the wheel over the grid,
+                    // animates to it, and draws a visible scrollbar.
                     div()
                         .id("theme-preview-scroll")
                         .test_support()
                         .h(px(256.))
                         .overflow_hidden()
+                        .relative()
                         .child(
                             div()
                                 .id("theme-preview-inner")
-                                .size_full()
-                                .overflow_y_scrollbar()
+                                .absolute()
+                                .inset_0()
+                                .overflow_y_scroll()
+                                .track_scroll(self.scroller(SettingsScroll::ThemePreview).handle())
+                                .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                                    this.on_wheel(SettingsScroll::ThemePreview, event, window, cx);
+                                }))
                                 .child(theme_preview_grid(selected, palette, cx)),
-                        ),
+                        )
+                        .child(base::Scrollbar::vertical(
+                            self.scroller(SettingsScroll::ThemePreview).handle(),
+                        )),
                 ),
         );
 

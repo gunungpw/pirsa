@@ -223,13 +223,16 @@ impl Launcher {
         }
 
         let usage = util::read_recover(&self.usage);
+        // No result cap: every match is listed and the view scrolls.
+        // (An empty query is still limited inside `rank_apps` by the
+        // frecency config's top-N, as configured.)
         let hits = search::rank_apps(
             &self.apps,
             &self.query,
             &usage,
             &self.frecency,
             self.scan_generation,
-            self.result_limit(),
+            usize::MAX,
         );
         drop(usage);
 
@@ -245,15 +248,9 @@ impl Launcher {
         }
     }
 
-    /// Number of rows that fit on screen.
-    #[allow(clippy::unused_self)]
-    #[must_use]
-    pub fn result_limit(&self) -> usize {
-        MAX_RESULTS
-    }
-
-    /// Number of visible app or file rows.
+    /// Number of selectable rows: every row in the list. The list
+    /// scrolls, so selection is not capped at the rows on screen.
     pub(super) fn selectable_count(&self) -> usize {
-        self.rows.len().min(self.result_limit())
+        self.rows.len()
     }
 }

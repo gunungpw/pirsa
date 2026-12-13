@@ -261,6 +261,7 @@ fn theme_preview_cards_apply_on_click(cx: &mut TestAppContext) {
             ScrollDelta::Pixels(point(px(0.), px(-160.))),
             cx,
         );
+        window.simulate_next_frame(cx);
         window.render_frame(cx);
         assert!(
             window.find("theme-preview-light").bounds().origin.y < grid_before,
@@ -270,6 +271,23 @@ fn theme_preview_cards_apply_on_click(cx: &mut TestAppContext) {
             window.find("font-select").bounds().origin.y,
             page_before,
             "settings page did not scroll"
+        );
+
+        // The grid glides to the wheel delta over the next frames and
+        // settles on it, still without moving the page.
+        for _ in 0..40 {
+            window.simulate_next_frame(cx);
+            window.render_frame(cx);
+        }
+        let settled = window.find("theme-preview-light").bounds().origin.y;
+        assert!(
+            (grid_before - settled - px(160.)).abs() < px(1.5),
+            "preview grid settles at the wheel delta: {settled:?} vs {grid_before:?}"
+        );
+        assert_eq!(
+            window.find("font-select").bounds().origin.y,
+            page_before,
+            "settings page did not scroll while the grid settled"
         );
     })
     .unwrap();

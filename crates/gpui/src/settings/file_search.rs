@@ -94,10 +94,13 @@ impl SettingsView {
                         ),
                     )
                     .child(scope_table(
+                        SettingsScroll::Include,
+                        self.scroller(SettingsScroll::Include).handle(),
                         "include-list",
                         include_rows,
                         "No folders added.",
                         palette,
+                        cx,
                     )),
             )
             // Excluded names.
@@ -125,10 +128,13 @@ impl SettingsView {
                             ),
                     )
                     .child(scope_table(
+                        SettingsScroll::Exclude,
+                        self.scroller(SettingsScroll::Exclude).handle(),
                         "exclude-list",
                         exclude_rows,
                         "No excluded names.",
                         palette,
+                        cx,
                     )),
             )
             // Dot and tool artifacts.
@@ -161,10 +167,13 @@ impl SettingsView {
                             )),
                     )
                     .child(scope_table(
+                        SettingsScroll::Dot,
+                        self.scroller(SettingsScroll::Dot).handle(),
                         "dot-list",
                         dot_rows,
                         "No artifact names.",
                         palette,
+                        cx,
                     )),
             )
             // Depth.
@@ -249,11 +258,15 @@ fn removable_row(
 }
 
 /// A bordered list that shares the leftover height and scrolls on its own.
+/// The wheel glides through the list's smooth scroller instead of jumping.
 fn scope_table(
+    which: SettingsScroll,
+    scroll_handle: &ScrollHandle,
     id: &'static str,
     rows: Vec<AnyElement>,
     empty: &'static str,
     palette: Palette,
+    cx: &mut Context<'_, SettingsView>,
 ) -> AnyElement {
     let body = if rows.is_empty() {
         div()
@@ -278,13 +291,20 @@ fn scope_table(
         .border_color(palette.border)
         .bg(palette.secondary)
         .overflow_hidden()
+        .relative()
         .child(
             div()
                 .id(format!("{id}-scroll"))
-                .size_full()
-                .overflow_y_scrollbar()
+                .absolute()
+                .inset_0()
+                .overflow_y_scroll()
+                .track_scroll(scroll_handle)
+                .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
+                    this.on_wheel(which, event, window, cx);
+                }))
                 .child(body),
         )
+        .child(base::Scrollbar::vertical(scroll_handle))
         .into_any_element()
 }
 

@@ -58,7 +58,7 @@ impl Launcher {
     /// entry and on to older ones; Up walks back toward the live
     /// result. Clamped at both ends, like the result lists.
     pub(super) fn navigate_calc_history(&mut self, delta: i32) {
-        let count = self.calculator.history.len().min(self.result_limit());
+        let count = self.calculator.history.len();
 
         if count == 0 {
             self.calculator.history_selected = None;

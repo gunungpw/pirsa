@@ -4,7 +4,6 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::searchable_list::SearchableVec;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -15,7 +14,7 @@ use pirsa_config::keybind::{BindingAction, KeyChord};
 use pirsa_config::search_scope::{IndexPhase, IndexStatus, SearchScope};
 use pirsa_config::settings::{CornerRadius, Settings, ThemeChoice};
 
-use super::{ICON_CLOSE, ICON_FOLDER, LauncherView, Palette};
+use super::{ICON_CLOSE, ICON_FOLDER, LauncherView, Palette, smooth_scroll::SmoothScroller};
 
 const ICON_PALETTE: &[u8] = include_bytes!("../../../../assets/material/palette.svg");
 const ICON_KEYBOARD: &[u8] = include_bytes!("../../../../assets/material/keyboard.svg");
@@ -66,6 +65,22 @@ pub struct SettingsView {
     launcher_view: Option<WeakEntity<LauncherView>>,
     _subscriptions: Vec<Subscription>,
     focus_capture: bool,
+    page_scroll: SmoothScroller,
+    theme_scroll: SmoothScroller,
+    include_scroll: SmoothScroller,
+    exclude_scroll: SmoothScroller,
+    dot_scroll: SmoothScroller,
+}
+
+/// Which settings scroll container a wheel event or animation tick
+/// belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SettingsScroll {
+    Page,
+    ThemePreview,
+    Include,
+    Exclude,
+    Dot,
 }
 
 impl SettingsView {
@@ -231,6 +246,11 @@ impl SettingsView {
                 category_font_subscription,
             ],
             focus_capture: false,
+            page_scroll: SmoothScroller::new(),
+            theme_scroll: SmoothScroller::new(),
+            include_scroll: SmoothScroller::new(),
+            exclude_scroll: SmoothScroller::new(),
+            dot_scroll: SmoothScroller::new(),
         }
     }
 
@@ -240,6 +260,70 @@ impl SettingsView {
         match self.launcher_view.as_ref().and_then(WeakEntity::upgrade) {
             Some(view) => SettingsSnapshot::of(&view.read(cx).launcher),
             None => SettingsSnapshot::of(&self.launcher),
+        }
+    }
+
+    fn scroller(&self, which: SettingsScroll) -> &SmoothScroller {
+        match which {
+            SettingsScroll::Page => &self.page_scroll,
+            SettingsScroll::ThemePreview => &self.theme_scroll,
+            SettingsScroll::Include => &self.include_scroll,
+            SettingsScroll::Exclude => &self.exclude_scroll,
+            SettingsScroll::Dot => &self.dot_scroll,
+        }
+    }
+
+    fn scroller_mut(&mut self, which: SettingsScroll) -> &mut SmoothScroller {
+        match which {
+            SettingsScroll::Page => &mut self.page_scroll,
+            SettingsScroll::ThemePreview => &mut self.theme_scroll,
+            SettingsScroll::Include => &mut self.include_scroll,
+            SettingsScroll::Exclude => &mut self.exclude_scroll,
+            SettingsScroll::Dot => &mut self.dot_scroll,
+        }
+    }
+
+    /// Wheel over a settings scroll container: GPUI has already applied
+    /// the delta to the offset, so the scroller undoes it and glides to
+    /// the destination instead. The next render starts the tick loop.
+    fn on_wheel(
+        &mut self,
+        which: SettingsScroll,
+        event: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        // Keep a consumed wheel over a nested list (theme previews, file
+        // search tables) from scrolling the ancestor page as well; at the
+        // list's limits the delta chains up to the page instead.
+        if self.scroller_mut(which).wheel_event(event, window) {
+            cx.stop_propagation();
+        }
+        cx.notify();
+    }
+
+    /// Starts a tick loop for every scroller with an animation in flight.
+    /// Called from `render`, which always has a window.
+    fn schedule_scroll_ticks(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        for which in [
+            SettingsScroll::Page,
+            SettingsScroll::ThemePreview,
+            SettingsScroll::Include,
+            SettingsScroll::Exclude,
+            SettingsScroll::Dot,
+        ] {
+            self.scroller_mut(which)
+                .set_reduced_motion(cx.reduce_motion());
+            let needs_tick = self.scroller_mut(which).request_tick();
+            if needs_tick {
+                super::smooth_scroll::schedule_tick(cx, window, move |this, _window, cx| {
+                    let running = this.scroller_mut(which).tick();
+                    if running {
+                        cx.notify();
+                    }
+                    running
+                });
+            }
         }
     }
 
@@ -502,6 +586,8 @@ impl super::EffectHost for SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        self.schedule_scroll_ticks(window, cx);
+
         if self.focus_capture {
             window.focus(&self.capture, cx);
             self.focus_capture = false;
@@ -582,13 +668,31 @@ impl Render for SettingsView {
                                 .flex_1()
                                 .min_h_0()
                                 .overflow_hidden()
+                                .relative()
                                 .child(
                                     div()
-                                        .size_full()
-                                        .overflow_y_scrollbar()
-                                        .p_5()
-                                        .child(self.detail(&snapshot, palette, cx)),
+                                        .id("settings-scroll-area")
+                                        .absolute()
+                                        .inset_0()
+                                        .overflow_y_scroll()
+                                        .track_scroll(self.scroller(SettingsScroll::Page).handle())
+                                        .on_scroll(cx.listener(
+                                            |this, event: &ScrollEvent, window, cx| {
+                                                this.on_wheel(
+                                                    SettingsScroll::Page,
+                                                    event,
+                                                    window,
+                                                    cx,
+                                                );
+                                            },
+                                        ))
+                                        .child(
+                                            div().p_5().child(self.detail(&snapshot, palette, cx)),
+                                        ),
                                 )
+                                .child(base::Scrollbar::vertical(
+                                    self.scroller(SettingsScroll::Page).handle(),
+                                ))
                                 .into_any_element()
                         },
                     )

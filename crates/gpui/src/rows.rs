@@ -57,6 +57,11 @@ impl Render for LauncherView {
             self.focus_input = false;
         }
 
+        self.scroll.set_reduced_motion(cx.reduce_motion());
+        if self.scroll.request_tick() {
+            Self::schedule_scroll_tick(window, cx);
+        }
+
         let palette = Self::palette(cx);
         let show_empty =
             self.launcher.mode != LauncherMode::Calculator && self.launcher.rows.is_empty();
@@ -160,6 +165,7 @@ impl Render for LauncherView {
                                 .child(
                                     div()
                                         .id("results-scroll")
+                                        .test_support()
                                         .absolute()
                                         .inset_0()
                                         .overflow_y_scroll()
@@ -168,26 +174,12 @@ impl Render for LauncherView {
                                         } else {
                                             px(0.)
                                         })
-                                        .track_scroll(&self.scroll)
-                                        .on_scroll({
-                                            let view = cx.entity().downgrade();
-                                            move |_, _, cx| {
-                                                view.update(cx, |this, cx| {
-                                                    let offset = this.scroll.offset().y;
-                                                    let max = this.scroll.max_offset().y;
-                                                    let top = offset < px(-0.5);
-                                                    let bottom =
-                                                        max > px(0.5) && offset > -max + px(0.5);
-
-                                                    if top != this.fade_top
-                                                        || bottom != this.fade_bottom
-                                                    {
-                                                        cx.notify();
-                                                    }
-                                                })
-                                                .ok();
-                                            }
-                                        })
+                                        .track_scroll(self.scroll.handle())
+                                        .on_scroll(cx.listener(
+                                            |this, event: &ScrollEvent, window, cx| {
+                                                this.on_results_scroll_wheel(event, window, cx);
+                                            },
+                                        ))
                                         .child(self.body(window, cx)),
                                 )
                                 .when(has_scroll, |area| {
@@ -198,7 +190,7 @@ impl Render for LauncherView {
                                         area.child(scroll_fade(palette, false))
                                     })
                                     .child(
-                                        base::Scrollbar::vertical(&self.scroll)
+                                        base::Scrollbar::vertical(self.scroll.handle())
                                             .mode(base::ScrollbarMode::Always)
                                             .styles(|styles| {
                                                 styles
@@ -631,13 +623,7 @@ impl LauncherView {
         let palette = Self::palette(cx);
         let mut list = div().flex().flex_col().gap(px(RESULT_ROW_GAP));
 
-        for (position, row) in self
-            .launcher
-            .rows
-            .iter()
-            .take(self.launcher.result_limit())
-            .enumerate()
-        {
+        for (position, row) in self.launcher.rows.iter().enumerate() {
             let selected = position == self.launcher.selected;
 
             let row = match *row {
@@ -911,14 +897,7 @@ impl LauncherView {
         let mut body = div().flex().flex_col();
 
         if !self.launcher.calculator.history.is_empty() {
-            for (index, entry) in self
-                .launcher
-                .calculator
-                .history
-                .iter()
-                .take(self.launcher.result_limit())
-                .enumerate()
-            {
+            for (index, entry) in self.launcher.calculator.history.iter().enumerate() {
                 let selected = self.launcher.calculator.history_selected == Some(index);
 
                 body = body.child(

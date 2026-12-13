@@ -91,6 +91,8 @@ actions!(
 
 mod theme;
 use theme::{apply_corner_radius, apply_font, apply_theme};
+mod smooth_scroll;
+use smooth_scroll::SmoothScroller;
 mod rows;
 mod settings;
 mod shell;
@@ -182,7 +184,7 @@ pub struct LauncherView {
     _subscriptions: Vec<Subscription>,
     focus: FocusHandle,
     focus_input: bool,
-    scroll: ScrollHandle,
+    scroll: SmoothScroller,
     hiding: bool,
     /// Whether the results viewport has content hidden above or below.
     fade_top: bool,
@@ -327,7 +329,7 @@ impl LauncherView {
             _subscriptions: vec![subscription, activation_subscription],
             focus,
             focus_input: true,
-            scroll: ScrollHandle::new(),
+            scroll: SmoothScroller::new(),
             hiding: false,
             fade_top: false,
             fade_bottom: false,
@@ -423,8 +425,9 @@ impl LauncherView {
 
     /// Keeps the keyboard-selected row inside the visible part of the list.
     /// Rows have a fixed height, so the target offset can be computed without
-    /// reading child layout.
-    fn scroll_selected_into_view(&self) {
+    /// reading child layout. The scroll glides to the target over the next
+    /// frames (started from `render`) instead of jumping.
+    fn scroll_selected_into_view(&mut self) {
         let (row_top, row_bottom) = if self.launcher.mode == LauncherMode::Calculator {
             let Some(index) = self.launcher.calculator.history_selected else {
                 return;
@@ -442,7 +445,7 @@ impl LauncherView {
             return;
         }
 
-        let current = -self.scroll.offset().y;
+        let current = self.scroll.position();
         let mut target = current;
 
         if row_top < current {
@@ -452,8 +455,33 @@ impl LauncherView {
         }
 
         if (target - current).abs() > px(0.5) {
-            self.scroll.set_offset(point(px(0.), -target));
+            self.scroll.scroll_to(target);
         }
+    }
+
+    /// Runs one step of the results-list scroll animation per frame until
+    /// it settles. Started from `render`, which always has a window.
+    fn schedule_scroll_tick(window: &mut Window, cx: &mut Context<'_, Self>) {
+        smooth_scroll::schedule_tick(cx, window, |this, _window, cx| {
+            let running = this.scroll.tick();
+            if running {
+                cx.notify();
+            }
+            running
+        });
+    }
+
+    /// Wheel over the results: GPUI has already applied the delta to the
+    /// offset by the time this runs, so the scroller undoes it and glides
+    /// to the destination instead. The next render starts the tick loop.
+    fn on_results_scroll_wheel(
+        &mut self,
+        event: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.scroll.wheel_event(event, window);
+        cx.notify();
     }
 
     /// Restarts the empty-hint delay whenever the query changes.
@@ -658,7 +686,9 @@ pub(crate) fn kbd_combo(label: &str, palette: Palette) -> AnyElement {
 mod tests {
     use gpui_kit::TestAppContext;
     use gpui_kit::component::Theme;
-    use gpui_kit::px;
+    use gpui_kit::{point, px};
+
+    use super::smooth_scroll::SmoothScroller;
     use pirsa_config::settings::{CornerRadius, ThemeChoice};
 
     #[test]
@@ -732,5 +762,102 @@ mod tests {
             );
             seen.push(colors);
         }
+    }
+
+    fn settle_scroll(scroller: &mut SmoothScroller) {
+        for _ in 0..200 {
+            if !scroller.tick() {
+                return;
+            }
+        }
+        panic!("scroll animation did not settle");
+    }
+
+    #[test]
+    fn smooth_scroll_to_chases_the_target_over_frames() {
+        let mut scroller = SmoothScroller::new();
+        scroller.scroll_to(px(100.));
+
+        assert!(scroller.tick(), "first tick is still animating");
+        let mid = scroller.position();
+        assert!(
+            mid > px(0.) && mid < px(100.),
+            "first tick moves part-way, got {mid:?}"
+        );
+
+        settle_scroll(&mut scroller);
+        assert_eq!(scroller.position(), px(100.));
+        assert!(!scroller.tick(), "settled scroller stays idle");
+    }
+
+    #[test]
+    fn smooth_wheel_undoes_the_native_delta_then_settles_on_it() {
+        let mut scroller = SmoothScroller::new();
+        // GPUI's built-in handler applies the delta first: scrolling down
+        // by 160px moves offset.y to -160.
+        scroller.handle().set_offset(point(px(0.), px(-160.)));
+        scroller.wheel(px(-160.));
+
+        assert_eq!(
+            scroller.position(),
+            px(0.),
+            "pre-delta position is restored in the same dispatch"
+        );
+
+        settle_scroll(&mut scroller);
+        assert_eq!(scroller.position(), px(160.));
+    }
+
+    #[test]
+    fn smooth_wheel_accumulates_onto_an_animation_in_flight() {
+        let mut scroller = SmoothScroller::new();
+        scroller.handle().set_offset(point(px(0.), px(-160.)));
+        scroller.wheel(px(-160.));
+        assert!(scroller.tick());
+        assert!(scroller.tick());
+
+        // Another notch while still gliding: GPUI applies it on top of
+        // the animated position.
+        let animated = scroller.position();
+        scroller
+            .handle()
+            .set_offset(point(px(0.), -(animated + px(160.))));
+        scroller.wheel(px(-160.));
+
+        settle_scroll(&mut scroller);
+        assert_eq!(scroller.position(), px(320.));
+    }
+
+    #[test]
+    fn smooth_wheel_up_at_the_top_stays_put() {
+        let mut scroller = SmoothScroller::new();
+        scroller.handle().set_offset(point(px(0.), px(160.)));
+        assert!(!scroller.wheel(px(160.)), "clamped wheel is not consumed");
+
+        assert_eq!(scroller.position(), px(0.));
+        assert!(!scroller.tick(), "no animation towards a clamped target");
+    }
+
+    #[test]
+    fn smooth_external_offset_change_cancels_the_chase() {
+        let mut scroller = SmoothScroller::new();
+        scroller.scroll_to(px(200.));
+        assert!(scroller.tick());
+
+        // A scrollbar drag (or relayout clamp) moves the offset directly.
+        scroller.handle().set_offset(point(px(0.), px(-50.)));
+
+        assert!(!scroller.tick(), "animation gives up");
+        assert_eq!(scroller.position(), px(50.), "external position stands");
+    }
+
+    #[test]
+    fn smooth_reduced_motion_snaps_straight_to_the_target() {
+        let mut scroller = SmoothScroller::new();
+        scroller.set_reduced_motion(true);
+        scroller.scroll_to(px(100.));
+
+        assert!(!scroller.tick(), "reduced motion does not animate");
+        assert_eq!(scroller.position(), px(100.));
     }
 }

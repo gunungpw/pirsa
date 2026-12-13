@@ -23,13 +23,11 @@ impl Launcher {
         let cancel = Arc::new(AtomicBool::new(false));
         self.file_search.cancel = Arc::clone(&cancel);
 
-        // A filtered mode throws away non-matching hits, so ask for a few
-        // extra; unfiltered mode only needs the rows that can be displayed.
-        let limit = if self.file_search.filter == FileFilter::All {
-            self.result_limit()
-        } else {
-            self.result_limit() * 4
-        };
+        // Ask for every hit (the index clamps to its own 5,000-hit cap):
+        // the type filter is applied client-side in `refilter_files`, so
+        // a small top-N would hide matches ranked below it, and the list
+        // scrolls instead of showing only the first screenful.
+        let limit = usize::MAX;
 
         Task::perform(
             async move {

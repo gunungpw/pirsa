@@ -124,7 +124,6 @@ pub const CLIPBOARD_LIMIT: usize = 50;
 /// Clipboard texts larger than this are not captured, to bound the history
 /// file and keep rows readable.
 pub const CLIPBOARD_MAX_TEXT_BYTES: usize = 256 * 1024;
-pub const MAX_RESULTS: usize = 24;
 const SCOPE_RESTART_NOTICE: &str = "Restart Pirsa to apply file-index scope changes.";
 /// Number of rows in the Settings → Maintenance most-used list.
 const SETTINGS_USAGE_LIMIT: usize = 10;

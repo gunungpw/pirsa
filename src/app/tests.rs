@@ -38,10 +38,10 @@ fn confirm_hotkey(launcher: &mut Launcher, action: BindingAction, chord: KeyChor
 
 #[test]
 fn navigation_stays_within_visible_rows() {
-    let mut launcher = launcher_with_results(MAX_RESULTS + 8);
+    let mut launcher = launcher_with_results(32);
 
     let _ = launcher.update(Message::Ui(AppAction::Navigate(100)));
-    assert_eq!(launcher.selected, MAX_RESULTS - 1);
+    assert_eq!(launcher.selected, 31);
 
     let _ = launcher.update(Message::Ui(AppAction::Navigate(-100)));
     assert_eq!(launcher.selected, 0);
@@ -506,6 +506,34 @@ fn plain_queries_search_apps_only() {
     assert!(
         launcher.file_search.entries.is_empty(),
         "plain queries search apps only"
+    );
+}
+
+#[test]
+fn searching_returns_every_match_not_just_the_first_screenful() {
+    let mut launcher = launcher_with_results(0);
+    for index in 0..40 {
+        launcher.apps.push(AppEntry::new(
+            format!("Report {index}"),
+            "Start Menu".to_owned(),
+            LaunchTarget::Shell(format!("test:report{index}")),
+        ));
+    }
+    launcher.apps.push(AppEntry::new(
+        "Terminal".to_owned(),
+        "Start Menu".to_owned(),
+        LaunchTarget::Shell("test:terminal".to_owned()),
+    ));
+
+    let _ = launcher.change_query("report".to_owned());
+
+    assert_eq!(launcher.rows.len(), 40, "every match is listed, not capped");
+    assert_eq!(launcher.selectable_count(), 40);
+
+    let _ = launcher.update(Message::Ui(AppAction::Navigate(100)));
+    assert_eq!(
+        launcher.selected, 39,
+        "selection reaches past the old 24-row cap"
     );
 }
 
