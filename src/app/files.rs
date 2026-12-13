@@ -15,7 +15,12 @@ impl Launcher {
         let Some(index) = self.file_search.index.clone() else {
             return Task::none();
         };
-        let generation = self.file_search.generation;
+        // Every new search supersedes the previous one: bump the generation
+        // so a late reply for an older term cannot overwrite fresher rows,
+        // and cancel the outgoing request.
+        let generation = self.file_search.generation.wrapping_add(1);
+        self.file_search.generation = generation;
+        self.file_search.cancel.store(true, Ordering::Relaxed);
 
         // The token is registered with the launcher immediately, so a
         // newer keystroke cancels this search during its debounce sleep

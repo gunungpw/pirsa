@@ -185,10 +185,9 @@ impl SettingsView {
                         .gap_2()
                         .child(div().text_sm().child("Depth"))
                         .child(Button::new("depth-minus").label("−").compact().on_click(
-                            cx.listener(|this, _, window, cx| {
-                                let depth = this.launcher.scope.depth.saturating_sub(1);
+                            cx.listener(move |this, _, window, cx| {
                                 this.apply_action(
-                                    SettingsAction::DepthChanged(depth as u8),
+                                    SettingsAction::DepthChanged(depth.saturating_sub(1)),
                                     window,
                                     cx,
                                 );
@@ -196,10 +195,9 @@ impl SettingsView {
                         ))
                         .child(div().text_sm().w(px(20.)).child(depth.to_string()))
                         .child(Button::new("depth-plus").label("+").compact().on_click(
-                            cx.listener(|this, _, window, cx| {
-                                let depth = this.launcher.scope.depth.saturating_add(1);
+                            cx.listener(move |this, _, window, cx| {
                                 this.apply_action(
-                                    SettingsAction::DepthChanged(depth as u8),
+                                    SettingsAction::DepthChanged(depth.saturating_add(1)),
                                     window,
                                     cx,
                                 );

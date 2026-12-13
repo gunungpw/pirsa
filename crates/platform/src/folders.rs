@@ -1,5 +1,6 @@
 //! Opening files and folders in their default Windows handler.
 
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -30,11 +31,7 @@ pub fn open_path(path: &Path) -> Result<(), crate::PlatformError> {
     let code = result.0 as isize;
 
     if code <= 32 {
-        return Err(crate::PlatformError::Shell {
-            operation: "open",
-            code,
-            message: std::io::Error::last_os_error().to_string(),
-        });
+        return Err(crate::PlatformError::shell("open", code));
     }
 
     log(format!("opened {target}"));
@@ -43,10 +40,13 @@ pub fn open_path(path: &Path) -> Result<(), crate::PlatformError> {
 
 /// Reveals a file or folder in a new Explorer window with the item selected.
 pub fn reveal_path(path: &Path) -> Result<(), crate::PlatformError> {
-    let argument = format!("/select,{}", path.display());
+    // Explorer parses its own command line, so the path must be quoted as
+    // part of the argument: commas and spaces inside the path are otherwise
+    // treated as separators.
+    let argument = format!("/select,\"{}\"", path.display());
 
     std::process::Command::new("explorer")
-        .arg(argument)
+        .raw_arg(argument)
         .spawn()
         .map(|_| ())
         .map_err(|error| crate::PlatformError::Process {

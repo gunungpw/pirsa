@@ -26,6 +26,22 @@ pub enum PlatformError {
     },
 }
 
+impl PlatformError {
+    /// Builds a `Shell` error from a `ShellExecuteW` return code.
+    ///
+    /// `ShellExecuteW` reports failures through its return value, not the
+    /// thread's last-error value, so the message must come from `code`.
+    #[must_use]
+    pub fn shell(operation: &'static str, code: isize) -> Self {
+        let os_code = i32::try_from(code).unwrap_or_default();
+        Self::Shell {
+            operation,
+            code,
+            message: std::io::Error::from_raw_os_error(os_code).to_string(),
+        }
+    }
+}
+
 impl fmt::Display for PlatformError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -69,6 +85,18 @@ mod tests {
         assert_eq!(
             process.to_string(),
             "Windows could not start Explorer: denied"
+        );
+    }
+
+    #[test]
+    fn shell_errors_describe_the_returned_code() {
+        let PlatformError::Shell { message, .. } = PlatformError::shell("open", 2) else {
+            panic!("expected a shell error");
+        };
+
+        assert!(
+            message.contains("os error 2"),
+            "message should come from the ShellExecuteW code, got: {message}"
         );
     }
 }

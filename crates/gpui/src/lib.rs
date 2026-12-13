@@ -107,10 +107,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("up", NavigateUp, None),
         KeyBinding::new("down", NavigateDown, None),
         KeyBinding::new("escape", Hide, None),
-        KeyBinding::new("tab", OpenSettings, None),
-        KeyBinding::new("ctrl-,", OpenSettings, None),
-        KeyBinding::new("ctrl-q", Quit, None),
-        KeyBinding::new("f5", Refresh, None),
         KeyBinding::new("alt-l", ToggleFiles, None),
         KeyBinding::new("alt-j", ToggleClipboard, None),
         KeyBinding::new("delete", DeleteClipboard, None),
@@ -157,6 +153,14 @@ pub(crate) fn bind_configured_keys(settings: &Settings, cx: &mut App) {
         Box::new(ToggleClipboard),
         cx,
     );
+    bind_configured_key(
+        settings,
+        BindingAction::Settings,
+        Box::new(OpenSettings),
+        cx,
+    );
+    bind_configured_key(settings, BindingAction::Quit, Box::new(Quit), cx);
+    bind_configured_key(settings, BindingAction::Refresh, Box::new(Refresh), cx);
 }
 
 fn bind_configured_key(
@@ -210,6 +214,9 @@ pub(crate) enum WindowCommand {
 pub(crate) trait EffectHost {
     fn focus_for_effect(&mut self);
     fn window_command(&mut self, command: WindowCommand);
+    /// Called after Pirsa writes text to the clipboard, with the clipboard
+    /// sequence number that write produced.
+    fn clipboard_written(&mut self, _sequence: u32) {}
     fn apply_task_message(&mut self, message: Message, cx: &mut Context<'_, Self>)
     where
         Self: Sized;
@@ -223,7 +230,10 @@ pub(crate) fn execute_task<T: EffectHost + Render>(
     for effect in task.into_effects() {
         match effect {
             Effect::Exit => cx.quit(),
-            Effect::Clipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Effect::Clipboard(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                host.clipboard_written(pirsa_platform::clipboard::sequence());
+            }
             Effect::FocusInput | Effect::EnsureFocusLater => host.focus_for_effect(),
             Effect::LoadFont(choice) => load_font(choice, cx),
             Effect::Perform(future) => {
@@ -269,6 +279,10 @@ impl EffectHost for LauncherView {
         });
     }
 
+    fn clipboard_written(&mut self, sequence: u32) {
+        self.launcher.clipboard.own_write_sequence = Some(sequence);
+    }
+
     fn apply_task_message(&mut self, message: Message, cx: &mut Context<'_, Self>) {
         self.apply_message(message, cx);
     }
@@ -310,6 +324,12 @@ impl LauncherView {
 
         let activation_subscription = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() || !this.launcher.visible || this.hiding {
+                return;
+            }
+
+            // Settings shares focus with the launcher. Losing focus to it (or
+            // while it is opening) must not hide the launcher.
+            if this.launcher.settings_ui.opening || this.launcher.settings_ui.window.is_some() {
                 return;
             }
 
@@ -510,8 +530,15 @@ impl LauncherView {
 
     /// Applies a captured clipboard text without a window borrow: the
     /// query does not change, so no input sync or resize is needed.
-    pub fn apply_captured_clipboard(&mut self, text: String, cx: &mut Context<'_, Self>) {
-        let task = self.launcher.update(Message::ClipboardCaptured(text));
+    pub fn apply_captured_clipboard(
+        &mut self,
+        text: String,
+        sequence: u32,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let task = self
+            .launcher
+            .update(Message::ClipboardCaptured { text, sequence });
         self.run_task(task, cx);
         cx.notify();
     }
@@ -686,10 +713,41 @@ pub(crate) fn kbd_combo(label: &str, palette: Palette) -> AnyElement {
 mod tests {
     use gpui_kit::TestAppContext;
     use gpui_kit::component::Theme;
-    use gpui_kit::{point, px};
+    use gpui_kit::{KeyBinding, point, px};
 
     use super::smooth_scroll::SmoothScroller;
-    use pirsa_config::settings::{CornerRadius, ThemeChoice};
+    use pirsa_config::BindingAction;
+    use pirsa_config::settings::{CornerRadius, Settings, ThemeChoice};
+
+    #[gpui_kit::test]
+    fn default_local_chords_render_as_valid_gpui_keystrokes(cx: &mut TestAppContext) {
+        let settings = Settings::default();
+
+        for action in [
+            BindingAction::FileSearch,
+            BindingAction::Clipboard,
+            BindingAction::Settings,
+            BindingAction::Quit,
+            BindingAction::Refresh,
+        ] {
+            let chord = settings.binding(action).expect("default binding");
+            let keystroke = super::gpui_keystroke(chord);
+            let result = cx.update(|cx| {
+                KeyBinding::load(
+                    &keystroke,
+                    Box::new(super::OpenSettings),
+                    None,
+                    false,
+                    None,
+                    cx,
+                )
+            });
+            assert!(
+                result.is_ok(),
+                "{keystroke} should be a valid GPUI keystroke"
+            );
+        }
+    }
 
     #[test]
     fn runtime_runs_tokio_time() {

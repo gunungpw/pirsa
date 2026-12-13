@@ -266,7 +266,7 @@ impl Launcher {
             SettingsAction::DepthChanged(depth) => {
                 // Only stores the new depth; the rebuild waits for release so a
                 // drag does not restart the indexer on every step.
-                self.scope.set_depth(depth as usize);
+                self.scope.set_depth(depth);
                 self.persist_scope();
                 Task::none()
             }

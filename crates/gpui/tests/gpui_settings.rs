@@ -373,7 +373,7 @@ fn file_search_actions_update_scope(cx: &mut TestAppContext) {
 
         let depth = view.read(cx).launcher.scope.depth;
         view.update(cx, |view, cx| {
-            view.apply_action(SettingsAction::DepthChanged((depth + 1) as u8), window, cx);
+            view.apply_action(SettingsAction::DepthChanged(depth + 1), window, cx);
         });
         assert_eq!(view.read(cx).launcher.scope.depth, depth + 1);
 

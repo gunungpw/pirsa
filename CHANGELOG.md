@@ -121,6 +121,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - App and file search now match substrings inside a token, so typing
   `slinger` finds TaskSlinger and `linger` finds it too.
+- A configured file-search root that is offline during a scan no longer
+  disappears from every later start: the partial index stays marked incomplete
+  and is rescanned on the next launch, and its launch history is kept.
+- A structurally corrupt index snapshot now forces a rescan instead of
+  disabling file search until the store folder is deleted by hand. Index
+  format upgrades write the new generation before deleting the old one.
+- File watcher changes are flushed within 500 ms even when changes keep
+  arriving, and exact-token searches stop at the requested candidate limit.
+- Changing a global shortcut now also unregisters the clipboard chord, and the
+  in-app Settings, Quit, and Refresh keys follow the configured bindings
+  (Alt+, for Settings by default).
+- Clipboard history records an external re-copy of the same text, and failed
+  launches or opens are shown in the launcher instead of only being logged.
+- The Settings depth buttons keep working after the first click, and opening
+  Settings no longer hides the launcher.
+- Revealing a file in Explorer handles paths with commas or spaces, and
+  ShellExecute failures report the real Windows error.
+- Config saves sync to disk before the atomic rename, and an empty
+  file-search include list falls back to the user profile.
 
 ## [0.19.5] - 2026-12-08
 

@@ -127,7 +127,7 @@ impl ConfigLock {
         let file = OpenOptions::new()
             .create(true)
             .write(true)
-            .truncate(true)
+            .truncate(false)
             .open(&lock_path)
             .map_err(|error| ConfigError::Write(format!("{}: {error}", lock_path.display())))?;
 

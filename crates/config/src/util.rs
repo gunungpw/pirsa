@@ -137,9 +137,14 @@ pub fn is_noise_name(normalized: &str) -> bool {
 /// rank item-id builders, whose agreement correctness depends on.
 #[must_use]
 pub fn path_key(path: &Path) -> String {
-    path.to_string_lossy()
+    path_key_text(&path.to_string_lossy())
+}
+
+/// Like [`path_key`], for an already-decoded path string.
+#[must_use]
+pub fn path_key_text(text: &str) -> String {
+    text.trim_end_matches(['\\', '/'])
         .replace('/', "\\")
-        .trim_end_matches('\\')
         .to_lowercase()
 }
 
@@ -248,6 +253,9 @@ pub(crate) fn write_atomic(
         let mut file = File::create(temporary)?;
         file.write_all(body)?;
         file.flush()?;
+        // Durability before the rename: a crash must not leave the rename
+        // visible with empty or partially written content.
+        file.sync_all()?;
     }
 
     std::fs::rename(temporary, destination).inspect_err(|_| {

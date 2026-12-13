@@ -69,6 +69,9 @@ struct SearchState {
 /// the idle window below. One flush is one journal append + sync.
 const USAGE_FLUSH_BATCH: usize = 64;
 const USAGE_FLUSH_WINDOW_MS: u64 = 250;
+/// Watcher events are coalesced for this long, measured from the first
+/// pending event so a continuous stream cannot postpone the flush forever.
+const WATCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// A search that has been received but not yet dispatched to the worker.
 struct PendingSearch {
@@ -555,27 +558,48 @@ fn spawn_debounce(
 ) {
     tokio::spawn(async move {
         let mut pending: BTreeSet<PathBuf> = BTreeSet::new();
+        // Deadline measured from the first pending event, so a steady stream
+        // of changes cannot starve the flush forever.
+        let mut deadline: Option<tokio::time::Instant> = None;
 
         loop {
-            match tokio::time::timeout(std::time::Duration::from_millis(500), watch_rx.recv()).await
-            {
-                Ok(Some(paths)) => {
-                    pending.extend(paths);
-                    if pending.len() >= 4_096 {
-                        let paths = std::mem::take(&mut pending).into_iter().collect();
-                        let _ = command_tx.send(Command::ApplyPaths(paths));
-                    }
+            let received = if let Some(at) = deadline {
+                if let Ok(received) = tokio::time::timeout_at(at, watch_rx.recv()).await {
+                    received
+                } else {
+                    flush_watch(&mut pending, &command_tx);
+                    deadline = None;
+                    continue;
                 }
-                Ok(None) => break,
-                Err(_) => {
-                    if !pending.is_empty() {
-                        let paths = std::mem::take(&mut pending).into_iter().collect();
-                        let _ = command_tx.send(Command::ApplyPaths(paths));
-                    }
-                }
+            } else {
+                watch_rx.recv().await
+            };
+
+            let Some(paths) = received else {
+                flush_watch(&mut pending, &command_tx);
+                break;
+            };
+
+            if pending.is_empty() {
+                deadline = Some(tokio::time::Instant::now() + WATCH_DEBOUNCE);
+            }
+            pending.extend(paths);
+
+            if pending.len() >= 4_096 {
+                flush_watch(&mut pending, &command_tx);
+                deadline = None;
             }
         }
     });
+}
+
+fn flush_watch(pending: &mut BTreeSet<PathBuf>, command_tx: &mpsc::UnboundedSender<Command>) {
+    if pending.is_empty() {
+        return;
+    }
+
+    let paths = std::mem::take(pending).into_iter().collect();
+    let _ = command_tx.send(Command::ApplyPaths(paths));
 }
 
 fn mark_idle(status: &RwLock<IndexStatus>) {

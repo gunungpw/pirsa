@@ -132,6 +132,26 @@ impl Render for LauncherView {
             .text_color(palette.foreground)
             .child(self.search_row(cx))
             .child(div().h(px(1.)).w_full().bg(palette.border))
+            .when_some(self.launcher.error.clone(), |root, error| {
+                root.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_sm()
+                        .text_color(palette.danger)
+                        .child(error),
+                )
+            })
+            .when_some(self.launcher.warning.clone(), |root, warning| {
+                root.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_sm()
+                        .text_color(palette.muted)
+                        .child(warning),
+                )
+            })
             .child(
                 div()
                     .flex()

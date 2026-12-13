@@ -264,7 +264,7 @@ pub enum SettingsAction {
     ExcludeDraftChanged(String),
     ExcludeAdded,
     ExcludeRemoved(String),
-    DepthChanged(u8),
+    DepthChanged(usize),
     DotFilesToggled(bool),
     DotNameDraftChanged(String),
     DotNameAdded,
@@ -425,8 +425,11 @@ pub struct ClipboardState {
     /// [`ResultRow::Clipboard`]. Persisted beside the index data.
     pub entries: Vec<ClipboardEntry>,
     /// Last text Pirsa itself put on the clipboard, so capturing it back is
-    /// a no-op instead of a duplicate history entry.
+    /// a no-op instead of a duplicate history entry. A later external copy
+    /// of the same text is recognized by its new sequence number.
     pub own_write: Option<String>,
+    /// Clipboard sequence number recorded right after Pirsa's own write.
+    pub own_write_sequence: Option<u32>,
 }
 
 /// Calculator-mode state: the Fend engine, the live result and error for
@@ -528,8 +531,12 @@ pub enum Message {
     },
     /// Periodic refresh while the file index is building.
     IndexTick,
-    /// Text newly placed on the system clipboard by another application.
-    ClipboardCaptured(String),
+    /// Text newly placed on the system clipboard by another application,
+    /// with the clipboard sequence number observed for that change.
+    ClipboardCaptured {
+        text: String,
+        sequence: u32,
+    },
     /// Indexed display paths for the usage list.
     UsageResolved {
         generation: u64,
@@ -626,6 +633,7 @@ impl Launcher {
             clipboard: ClipboardState {
                 entries: clipboard_entries,
                 own_write: None,
+                own_write_sequence: None,
             },
             usage,
             frecency,
@@ -748,8 +756,8 @@ impl Launcher {
                 self.apply_file_hits(files);
                 Task::none()
             }
-            Message::ClipboardCaptured(text) => {
-                self.record_clipboard(text);
+            Message::ClipboardCaptured { text, sequence } => {
+                self.record_clipboard(text, sequence);
                 Task::none()
             }
             Message::UsageResolved { generation, labels } => {

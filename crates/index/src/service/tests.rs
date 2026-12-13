@@ -219,3 +219,69 @@ async fn coalesced_usage_flushes_on_shutdown() {
     assert_eq!(usage.len(), 71);
     assert!(usage.contains_key("file:c:\\bench\\final.txt"));
 }
+
+#[test]
+fn scan_with_an_offline_root_is_marked_incomplete() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("notes.md"), b"notes").unwrap();
+    let missing = directory.path().join("offline-drive");
+
+    let scope = SearchScope {
+        exclude: Vec::new(),
+        skip_dotfiles: false,
+        depth: 8,
+        ..SearchScope::default()
+    };
+    let config = IndexConfig {
+        roots: vec![root, missing],
+        compiled: Arc::new(CompiledScope::new(&scope)),
+        fingerprint: 1,
+        frecency: FrecencyConfig::default(),
+    };
+    let db_path = directory.path().join("index");
+
+    crate::reindex(db_path.clone(), config).unwrap();
+
+    let db = crate::open_database(&db_path).unwrap();
+    assert_eq!(
+        store::get_meta(&db, store::META_INDEX_COMPLETE)
+            .unwrap()
+            .as_deref(),
+        Some("0"),
+        "a partial scan must stay incomplete so the next launch rescans"
+    );
+    assert!(!crate::load_entries(&db).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn debounce_flushes_at_a_fixed_deadline_under_continuous_events() {
+    let (watch_tx, watch_rx) = mpsc::unbounded_channel();
+    let (command_tx, mut command_rx) = mpsc::unbounded_channel();
+    spawn_debounce(watch_rx, command_tx);
+
+    let sender = tokio::spawn(async move {
+        for index in 0..20 {
+            if watch_tx
+                .send(vec![PathBuf::from(format!("C:\\root\\file{index}.txt"))])
+                .is_err()
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    });
+
+    let command = tokio::time::timeout(std::time::Duration::from_millis(1_200), command_rx.recv())
+        .await
+        .expect("a continuous event stream must still flush on the deadline")
+        .expect("the debouncer should send a command");
+
+    match command {
+        Command::ApplyPaths(paths) => assert!(!paths.is_empty()),
+        _ => panic!("expected ApplyPaths from the debouncer"),
+    }
+
+    sender.abort();
+}

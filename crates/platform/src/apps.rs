@@ -91,11 +91,7 @@ pub fn launch(app: &AppEntry) -> Result<(), crate::PlatformError> {
 
     let code = result.0 as isize;
     if code <= 32 {
-        return Err(crate::PlatformError::Shell {
-            operation: "start",
-            code,
-            message: std::io::Error::last_os_error().to_string(),
-        });
+        return Err(crate::PlatformError::shell("start", code));
     }
 
     log(format!("launched {} via {}", app.name(), target));

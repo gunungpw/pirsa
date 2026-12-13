@@ -104,22 +104,29 @@ pub(crate) fn scan(
 
     let result = scan_entries(config, db, snapshot, status);
 
-    if result.is_err() {
-        restore_status(snapshot, status, previous.phase);
+    match &result {
+        Ok(complete) => {
+            if *complete {
+                prune_usage(db, snapshot, usage);
+            } else {
+                pirsa_config::util::log(
+                    "file index is incomplete: a search root was unavailable during the scan",
+                );
+            }
+
+            let count = pirsa_config::util::read_recover(snapshot).len() as u64;
+            let mut state = pirsa_config::util::write_recover(status);
+            state.entries = count;
+            state.phase = IndexPhase::Ready;
+
+            if *complete {
+                pirsa_config::util::log(format!("file index ready: {count} entries"));
+            }
+        }
+        Err(_) => restore_status(snapshot, status, previous.phase),
     }
 
-    if result.is_ok() {
-        prune_usage(db, snapshot, usage);
-
-        let count = pirsa_config::util::read_recover(snapshot).len() as u64;
-        let mut state = pirsa_config::util::write_recover(status);
-        state.entries = count;
-        state.phase = IndexPhase::Ready;
-
-        pirsa_config::util::log(format!("file index ready: {count} entries"));
-    }
-
-    result
+    result.map(|_| ())
 }
 
 pub(crate) fn scan_entries(
@@ -127,11 +134,11 @@ pub(crate) fn scan_entries(
     db: &Database,
     snapshot: &RwLock<Snapshot>,
     status: &RwLock<IndexStatus>,
-) -> Result<()> {
+) -> Result<bool> {
     let mut entries: Vec<Arc<EntryMeta>> = Vec::new();
     let mut total = 0_u64;
 
-    walker::walk(&config.roots, &config.compiled, |entry| {
+    let report = walker::walk(&config.roots, &config.compiled, |entry| {
         entries.push(Arc::new(entry));
         total += 1;
 
@@ -141,18 +148,21 @@ pub(crate) fn scan_entries(
         }
     });
 
+    let complete = report.is_complete(config.roots.len());
+
     store::replace_entries(
         db,
         &entries,
         &config.roots,
         &config.fingerprint.to_string(),
         store::now_secs(),
+        complete,
     )?;
 
     let next = Snapshot::new(entries);
     *pirsa_config::util::write_recover(snapshot) = next;
 
-    Ok(())
+    Ok(complete)
 }
 
 pub(crate) fn restore_status(

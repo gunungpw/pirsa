@@ -26,8 +26,10 @@ pub(crate) enum JournalRecord {
 
 pub(crate) fn append(state: &mut Store, record: &JournalRecord) -> Result<()> {
     let payload = bincode::serde::encode_to_vec(record, bincode::config::standard())?;
+    let len = u32::try_from(payload.len())
+        .map_err(|_| anyhow::anyhow!("journal record is too large to encode"))?;
     let mut frame = Vec::with_capacity(8 + payload.len());
-    frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    frame.extend_from_slice(&len.to_le_bytes());
     frame.extend_from_slice(&checksum(&payload).to_le_bytes());
     frame.extend_from_slice(&payload);
 

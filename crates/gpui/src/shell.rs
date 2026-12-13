@@ -126,7 +126,9 @@ impl Shell {
                 }
                 last = sequence;
 
-                shell.update(cx, Shell::capture_clipboard).ok();
+                shell
+                    .update(cx, |shell, cx| shell.capture_clipboard(sequence, cx))
+                    .ok();
             }
         })
         .detach();
@@ -225,13 +227,13 @@ impl Shell {
 
     /// Reads the current clipboard text on the UI thread (where GPUI owns
     /// clipboard access) and hands it to the state machine.
-    fn capture_clipboard(&mut self, cx: &mut Context<'_, Self>) {
+    fn capture_clipboard(&mut self, sequence: u32, cx: &mut Context<'_, Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
 
         self.launcher_view.update(cx, |view, cx| {
-            view.apply_captured_clipboard(text, cx);
+            view.apply_captured_clipboard(text, sequence, cx);
         });
     }
 
@@ -285,6 +287,9 @@ impl Shell {
             }
             Err(error) => {
                 self.launcher_view.update(cx, |view, cx| {
+                    // The pending-open flag guards the launcher from hiding on
+                    // focus loss; clear it when there is no window to focus.
+                    view.launcher.settings_ui.opening = false;
                     view.launcher.settings_ui.notice =
                         Some(format!("Could not open Settings: {error}"));
                     cx.notify();

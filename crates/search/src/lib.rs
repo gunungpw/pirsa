@@ -181,7 +181,7 @@ impl TextIndex {
             }
 
             let mut scores: HashMap<Slot, u32> = HashMap::new();
-            if self.score_exact(word, &mut scores, cancel)
+            if self.score_exact(word, &mut scores, max_candidates, cancel)
                 || self.score_prefix(word, &mut scores, max_candidates, cancel)
                 || self.score_substring(word, &mut scores, max_candidates, cancel)
                 || self.score_fuzzy(word, &mut scores, cancel)
@@ -239,6 +239,7 @@ impl TextIndex {
         &self,
         word: &str,
         scores: &mut HashMap<Slot, u32>,
+        limit: usize,
         cancel: Option<&AtomicBool>,
     ) -> bool {
         let Some(&id) = self.token_ids.get(word) else {
@@ -254,6 +255,10 @@ impl TextIndex {
                     .entry(slot)
                     .and_modify(|score| *score = (*score).max(3))
                     .or_insert(3);
+
+                if scores.len() >= limit {
+                    break;
+                }
             }
         }
         false
@@ -583,5 +588,16 @@ mod tests {
         assert!(index.search("alpha", 10).is_empty());
         assert_eq!(index.search("beta", 10)[0].slot, 0);
         assert_eq!(index.live_len(), 1);
+    }
+
+    #[test]
+    fn exact_matches_stop_at_the_candidate_limit() {
+        let mut index = TextIndex::new();
+        for slot in 0..200 {
+            index.insert(slot, &format!("shared {slot}"));
+        }
+
+        assert!(index.search("shared", 10).len() <= 10);
+        assert_eq!(index.search("shared", 1).len(), 1);
     }
 }

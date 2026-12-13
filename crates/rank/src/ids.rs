@@ -128,22 +128,14 @@ pub fn file_item_id(path_key: &str) -> ItemId {
     ItemId(Arc::from(format!("file:{path_key}")))
 }
 
-/// Stable usage id for a file, built directly from a display path in one
-/// allocation. Equivalent to `file_item_id(&path_key(path))` for the path
-/// the display was derived from, without the intermediate strings.
+/// Stable usage id for a file, built directly from a display path.
+///
+/// Delegates to the same normalization used by [`path_key`], so the id
+/// recorded at insert time and the id used to remove a path can never
+/// differ (for example on non-ASCII case folding).
 #[must_use]
 pub fn file_item_id_from_display(display: &str) -> ItemId {
-    let trimmed = display.trim_end_matches(['\\', '/']);
-    let mut id = String::with_capacity(trimmed.len() + 5);
-    id.push_str("file:");
-    for character in trimmed.chars() {
-        if character == '/' {
-            id.push('\\');
-        } else {
-            id.extend(character.to_lowercase());
-        }
-    }
-    ItemId(Arc::from(id))
+    file_item_id(&pirsa_config::util::path_key_text(display))
 }
 
 /// Normalized path key: lower case, backslash separators, no trailing slash.
@@ -168,6 +160,17 @@ mod tests {
         assert_eq!(
             file_item_id_from_display("C:/Work/Reports/"),
             "file:c:\\work\\reports"
+        );
+    }
+
+    #[test]
+    fn display_and_path_ids_agree_on_non_ascii_case_folding() {
+        let display = "C:/ΟΔΟΣ/Straße.txt";
+        let path = Path::new(display);
+
+        assert_eq!(
+            file_item_id_from_display(display),
+            file_item_id(&path_key(path))
         );
     }
 }

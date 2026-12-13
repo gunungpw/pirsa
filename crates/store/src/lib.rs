@@ -231,11 +231,11 @@ pub fn get_meta(db: &Database, key: &str) -> Result<Option<String>> {
 #[cfg(test)] // used by the test helpers below
 pub fn set_meta(db: &Database, key: &str, value: &str) -> Result<()> {
     let mut state = db.lock()?;
-    state.meta.insert(key.to_owned(), value.to_owned());
     append(
         &mut state,
         &JournalRecord::Meta(key.to_owned(), value.to_owned()),
     )?;
+    state.meta.insert(key.to_owned(), value.to_owned());
     db.maybe_compact(&mut state)?;
     Ok(())
 }
@@ -261,11 +261,12 @@ pub fn store_usage(db: &Database, rows: &[(ItemId, UsageStats)]) -> Result<()> {
 
     let mut state = db.lock()?;
 
+    append(&mut state, &JournalRecord::Usage(rows.to_vec()))?;
+
     for (item_id, stats) in rows {
         state.usage.insert(item_id.clone(), *stats);
     }
 
-    append(&mut state, &JournalRecord::Usage(rows.to_vec()))?;
     db.maybe_compact(&mut state)?;
     Ok(())
 }
@@ -273,8 +274,8 @@ pub fn store_usage(db: &Database, rows: &[(ItemId, UsageStats)]) -> Result<()> {
 /// Removes every usage row in one commit.
 pub fn clear_usage(db: &Database) -> Result<()> {
     let mut state = db.lock()?;
-    state.usage.clear();
     append(&mut state, &JournalRecord::ClearUsage)?;
+    state.usage.clear();
     db.maybe_compact(&mut state)?;
     Ok(())
 }
@@ -287,11 +288,12 @@ pub fn remove_usage(db: &Database, item_ids: &[ItemId]) -> Result<()> {
 
     let mut state = db.lock()?;
 
+    append(&mut state, &JournalRecord::RemoveUsage(item_ids.to_vec()))?;
+
     for item_id in item_ids {
         state.usage.remove(item_id);
     }
 
-    append(&mut state, &JournalRecord::RemoveUsage(item_ids.to_vec()))?;
     db.maybe_compact(&mut state)?;
     Ok(())
 }
@@ -319,11 +321,12 @@ pub fn remove_paths(db: &Database, roots: &[ItemId]) -> Result<Vec<ItemId>> {
         return Ok(removed);
     }
 
+    append(&mut state, &JournalRecord::Remove(removed.clone()))?;
+
     for id in &removed {
         state.entries.remove(id.as_str());
     }
 
-    append(&mut state, &JournalRecord::Remove(removed.clone()))?;
     db.maybe_compact(&mut state)?;
 
     Ok(removed)
@@ -344,15 +347,17 @@ pub fn replace_entries(
     roots: &[PathBuf],
     fingerprint: &str,
     now: i64,
+    complete: bool,
 ) -> Result<()> {
     let mut state = db.lock()?;
     state.entries = entries
         .iter()
         .map(|entry| (entry.item_id.clone(), std::sync::Arc::clone(entry)))
         .collect();
-    state
-        .meta
-        .insert(META_INDEX_COMPLETE.to_owned(), "1".to_owned());
+    state.meta.insert(
+        META_INDEX_COMPLETE.to_owned(),
+        if complete { "1" } else { "0" }.to_owned(),
+    );
     state
         .meta
         .insert(META_FINGERPRINT.to_owned(), fingerprint.to_owned());
@@ -379,13 +384,14 @@ pub fn insert_entries(db: &Database, entries: &[std::sync::Arc<EntryMeta>]) -> R
 
     let mut state = db.lock()?;
 
+    append(&mut state, &JournalRecord::Insert(entries.to_vec()))?;
+
     for entry in entries {
         state
             .entries
             .insert(entry.item_id.clone(), std::sync::Arc::clone(entry));
     }
 
-    append(&mut state, &JournalRecord::Insert(entries.to_vec()))?;
     db.maybe_compact(&mut state)?;
     Ok(())
 }

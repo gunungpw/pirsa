@@ -200,9 +200,9 @@ fn the_clipboard_hotkey_toggles_modes() {
 #[test]
 fn clipboard_history_records_dedupes_and_filters() {
     let mut launcher = launcher_with_results(0);
-    launcher.record_clipboard("alpha text".to_owned());
-    launcher.record_clipboard("beta text".to_owned());
-    launcher.record_clipboard("alpha text".to_owned());
+    launcher.record_clipboard("alpha text".to_owned(), 1);
+    launcher.record_clipboard("beta text".to_owned(), 2);
+    launcher.record_clipboard("alpha text".to_owned(), 3);
 
     assert_eq!(launcher.clipboard.entries.len(), 2);
     assert_eq!(launcher.clipboard.entries[0].text, "alpha text");
@@ -226,18 +226,25 @@ fn clipboard_history_records_dedupes_and_filters() {
 fn clipboard_ignores_blank_oversized_and_own_writes() {
     let mut launcher = launcher_with_results(0);
 
-    launcher.record_clipboard("   ".to_owned());
-    launcher.record_clipboard("x".repeat(CLIPBOARD_MAX_TEXT_BYTES + 1));
+    launcher.record_clipboard("   ".to_owned(), 1);
+    launcher.record_clipboard("x".repeat(CLIPBOARD_MAX_TEXT_BYTES + 1), 2);
     assert!(launcher.clipboard.entries.is_empty());
 
-    launcher.record_clipboard("hello".to_owned());
+    launcher.record_clipboard("hello".to_owned(), 3);
     let copied_at = launcher.clipboard.entries[0].copied_at;
     let _ = launcher.copy_clipboard_entry(0);
-    launcher.record_clipboard("hello".to_owned());
+    launcher.clipboard.own_write_sequence = Some(4);
+    launcher.record_clipboard("hello".to_owned(), 4);
 
     assert_eq!(launcher.clipboard.entries.len(), 1);
     // The suppressed own write must not refresh the timestamp.
     assert_eq!(launcher.clipboard.entries[0].copied_at, copied_at);
+
+    // An external re-copy of the same text has a new sequence number and
+    // must be recorded rather than mistaken for Pirsa's own write.
+    launcher.record_clipboard("hello".to_owned(), 5);
+    assert_eq!(launcher.clipboard.entries.len(), 1);
+    assert_eq!(launcher.clipboard.entries[0].text, "hello");
 }
 #[test]
 fn calculator_mode_uses_native_fend_results() {
@@ -673,9 +680,7 @@ fn a_scope_change_asks_for_a_restart_until_reverted() {
         "the settings window must say the running index still uses the old scope"
     );
 
-    let _ = launcher.update(Message::Settings(SettingsAction::DepthChanged(
-        original as u8,
-    )));
+    let _ = launcher.update(Message::Settings(SettingsAction::DepthChanged(original)));
     let _ = launcher.update(Message::Settings(SettingsAction::ScopeCommitted));
 
     assert!(!launcher.scope_dirty());

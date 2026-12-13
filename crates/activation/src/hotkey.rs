@@ -40,6 +40,13 @@ const TOGGLE_HOTKEY_ID: i32 = 0x4C55;
 const CALCULATOR_HOTKEY_ID: i32 = 0x4C56;
 const FILES_HOTKEY_ID: i32 = 0x4C57;
 const CLIPBOARD_HOTKEY_ID: i32 = 0x4C58;
+/// Every id the hotkey thread can register; unregistration must cover all.
+const HOTKEY_IDS: [i32; 4] = [
+    TOGGLE_HOTKEY_ID,
+    CALCULATOR_HOTKEY_ID,
+    FILES_HOTKEY_ID,
+    CLIPBOARD_HOTKEY_ID,
+];
 const CHANGE_HOTKEY_MESSAGE: u32 = WM_APP + 1;
 const CHANGE_TIMEOUT: Duration = Duration::from_millis(1_500);
 
@@ -330,9 +337,9 @@ impl HotkeyRegistrar for WinHotkeyRegistrar {
         // SAFETY: plain UnregisterHotKey calls for ids this thread owns;
         // a not-registered id fails harmlessly and is ignored.
         unsafe {
-            let _ = UnregisterHotKey(None, TOGGLE_HOTKEY_ID);
-            let _ = UnregisterHotKey(None, CALCULATOR_HOTKEY_ID);
-            let _ = UnregisterHotKey(None, FILES_HOTKEY_ID);
+            for id in HOTKEY_IDS {
+                let _ = UnregisterHotKey(None, id);
+            }
         }
     }
 }
@@ -534,6 +541,12 @@ mod tests {
         let (modifiers, key) = binding(&chord).unwrap();
         assert_eq!(modifiers, MOD_ALT);
         assert_eq!(key, 0x20);
+    }
+
+    #[test]
+    fn unregistration_covers_every_registerable_hotkey() {
+        assert!(HOTKEY_IDS.contains(&CLIPBOARD_HOTKEY_ID));
+        assert_eq!(HOTKEY_IDS.len(), 4);
     }
 
     #[test]

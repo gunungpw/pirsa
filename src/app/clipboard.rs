@@ -72,9 +72,13 @@ impl Launcher {
     /// Records text placed on the system clipboard by another application.
     /// Re-copying an existing text moves it to the front; Pirsa's own
     /// writes and oversized or blank texts are ignored.
-    pub(super) fn record_clipboard(&mut self, text: String) {
-        if self.clipboard.own_write.as_ref() == Some(&text) {
+    pub(super) fn record_clipboard(&mut self, text: String, sequence: u32) {
+        let own_write = self.clipboard.own_write.as_ref() == Some(&text)
+            && self.clipboard.own_write_sequence == Some(sequence);
+
+        if own_write {
             self.clipboard.own_write = None;
+            self.clipboard.own_write_sequence = None;
             return;
         }
 

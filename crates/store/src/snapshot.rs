@@ -37,13 +37,21 @@ pub(crate) fn write_bincode_atomic(path: &Path, value: &impl Serialize) -> Resul
 
 pub(crate) fn read_bincode<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     match fs::read(path) {
-        Ok(bytes) => Ok(Some(
-            bincode::serde::decode_from_slice(
-                &bytes,
-                bincode::config::standard().with_limit::<MAX_READ_BYTES>(),
-            )?
-            .0,
-        )),
+        Ok(bytes) => match bincode::serde::decode_from_slice(
+            &bytes,
+            bincode::config::standard().with_limit::<MAX_READ_BYTES>(),
+        ) {
+            Ok((value, _)) => Ok(Some(value)),
+            Err(error) => {
+                // A structurally corrupt snapshot must behave like a missing
+                // one: force a rescan instead of refusing to open the store.
+                util::log(format!(
+                    "ignoring unreadable store file {}: {error}",
+                    path.display()
+                ));
+                Ok(None)
+            }
+        },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
     }
@@ -92,7 +100,10 @@ pub(crate) fn load_state(directory: &Path) -> Result<Store> {
     if meta_file.magic != MAGIC || meta_file.format != FORMAT_VERSION {
         // A changed on-disk record layout makes old entries unreadable. Start
         // a fresh generation so the next scan rebuilds them, but keep any
-        // usage rows, which have their own stable encoding.
+        // usage rows, which have their own stable encoding. Generation 0 makes
+        // `Database::open` persist the new generation before any old files are
+        // cleaned up, so a crash here still leaves a consistent store.
+        util::log("file index format changed; starting a fresh generation");
         let mut store = fresh_store(directory)?;
 
         if meta_file.magic == MAGIC
@@ -104,7 +115,6 @@ pub(crate) fn load_state(directory: &Path) -> Result<Store> {
             store.usage = usage.usage.into_iter().collect();
         }
 
-        store.generation = generation.wrapping_add(1);
         return Ok(store);
     }
 
@@ -166,6 +176,9 @@ pub(crate) fn load_state(directory: &Path) -> Result<Store> {
         // Ignore a torn tail left by a crash. Truncate through a fresh
         // write handle: SetEndOfFile via the append-mode journal handle
         // is denied on Windows, which would fail every recovery open.
+        util::log(format!(
+            "truncating file index journal after {valid} of {actual} bytes"
+        ));
         let truncating = OpenOptions::new().write(true).open(&journal_path)?;
         truncating.set_len(valid)?;
     }

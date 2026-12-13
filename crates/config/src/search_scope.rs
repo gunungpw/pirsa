@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::ConfigError;
 pub use crate::drives::{IndexPhase, IndexStatus};
-use crate::util::path_key;
+use crate::util::{log, path_key};
 use toml::{Table, Value};
 
 pub const MIN_DEPTH: usize = 1;
@@ -288,6 +288,9 @@ impl SearchScope {
             scope.dot_names = default_dot_names();
         }
         if legacy_drives || !saw_include {
+            scope.include = vec![profile_dir()];
+        } else if scope.include.is_empty() {
+            log("file-search include list is empty; falling back to the user profile");
             scope.include = vec![profile_dir()];
         }
 

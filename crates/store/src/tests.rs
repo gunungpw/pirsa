@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::MetaFile;
-use crate::snapshot::read_bincode;
+use crate::snapshot::{read_bincode, write_bincode_atomic};
 use pirsa_rank::ids::{app_item_id, file_item_id as item_id, path_key};
 
 fn temp_db() -> (tempfile::TempDir, Database) {
@@ -35,6 +35,7 @@ fn replace_entries_updates_index_and_metadata_together() {
         std::slice::from_ref(&root),
         "fingerprint-2",
         123,
+        true,
     )
     .unwrap();
 
@@ -46,6 +47,22 @@ fn replace_entries_updates_index_and_metadata_together() {
         Some("fingerprint-2")
     );
     assert_eq!(load_roots(&db).unwrap(), vec![root]);
+    assert_eq!(
+        get_meta(&db, META_INDEX_COMPLETE).unwrap().as_deref(),
+        Some("1")
+    );
+}
+
+#[test]
+fn incomplete_scan_is_not_marked_complete() {
+    let (_directory, db) = temp_db();
+
+    replace_entries(&db, &[entry("partial.txt")], &[], "fp", 1, false).unwrap();
+
+    assert_eq!(
+        get_meta(&db, META_INDEX_COMPLETE).unwrap().as_deref(),
+        Some("0")
+    );
 }
 
 #[test]
@@ -191,7 +208,7 @@ fn retry_append(path: &Path, bytes: &[u8]) {
 #[test]
 fn corrupt_snapshot_is_discarded_and_index_marked_incomplete() {
     let (directory, db) = temp_db();
-    replace_entries(&db, &[entry("report.txt")], &[], "fp", 1).unwrap();
+    replace_entries(&db, &[entry("report.txt")], &[], "fp", 1, true).unwrap();
     let store_dir = db.directory.clone();
     drop(db);
 
@@ -213,6 +230,78 @@ fn corrupt_snapshot_is_discarded_and_index_marked_incomplete() {
     assert_eq!(
         get_meta(&db, META_INDEX_COMPLETE).unwrap().as_deref(),
         Some("0")
+    );
+}
+
+#[test]
+fn structurally_corrupt_snapshot_does_not_block_open() {
+    let (directory, db) = temp_db();
+    replace_entries(&db, &[entry("report.txt")], &[], "fp", 1, true).unwrap();
+    let store_dir = db.directory.clone();
+    drop(db);
+
+    let entries_path = fs::read_dir(&store_dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("entries-"))
+        })
+        .expect("persisted entries snapshot");
+    retry_write(&entries_path, b"PR");
+
+    let db = reopen_with_retry(&directory.path().join("index"));
+    assert!(load_entries(&db).unwrap().is_empty());
+    assert_eq!(
+        get_meta(&db, META_INDEX_COMPLETE).unwrap().as_deref(),
+        Some("0")
+    );
+}
+
+#[test]
+fn format_migration_persists_a_consistent_generation() {
+    let (directory, db) = temp_db();
+    let stats = UsageStats {
+        launch_count: 3,
+        first_seen: 10,
+        last_used: 20,
+    };
+    store_usage(&db, &[(ItemId::from("app:Notepad"), stats)]).unwrap();
+    // Force a compaction so the usage row reaches the snapshot file, which is
+    // what a format migration is allowed to preserve.
+    replace_entries(&db, &[entry("report.txt")], &[], "fp", 1, true).unwrap();
+    let store_dir = db.directory.clone();
+    drop(db);
+
+    let meta_path = store_dir.join("meta.bin");
+    let mut meta = read_bincode::<MetaFile>(&meta_path).unwrap().unwrap();
+    meta.format = 2;
+    write_bincode_atomic(&meta_path, &meta).unwrap();
+
+    let db = reopen_with_retry(&directory.path().join("index"));
+    assert_eq!(
+        load_usage(&db).unwrap().get("app:Notepad").copied(),
+        Some(stats)
+    );
+
+    let persisted = read_bincode::<MetaFile>(&meta_path).unwrap().unwrap();
+    assert_ne!(persisted.format, 2);
+    for name in ["entries", "usage", "journal"] {
+        assert!(
+            store_dir
+                .join(format!("{name}-{}.bin", persisted.generation))
+                .exists(),
+            "{name} snapshot for the migrated generation should exist"
+        );
+    }
+    drop(db);
+
+    // The cleanup that runs on the next open must keep the new generation.
+    let db = reopen_with_retry(&directory.path().join("index"));
+    assert_eq!(
+        load_usage(&db).unwrap().get("app:Notepad").copied(),
+        Some(stats)
     );
 }
 

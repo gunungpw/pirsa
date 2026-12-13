@@ -1,6 +1,7 @@
 //! Full scans and single-directory reconciliation using the ignore walker.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use ignore::{ParallelVisitor, ParallelVisitorBuilder, WalkBuilder, WalkState};
@@ -37,19 +38,47 @@ pub fn is_excluded_tree(path: &Path, scope: &CompiledScope) -> bool {
     })
 }
 
+/// Outcome of a walk, used to decide whether the index may be marked
+/// complete.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WalkReport {
+    /// Roots that existed and were handed to the walker.
+    pub roots_walked: usize,
+    /// Whether any root or entry could not be read.
+    pub errors: bool,
+}
+
+impl WalkReport {
+    /// Whether every configured root was walked without errors.
+    #[must_use]
+    pub fn is_complete(self, configured_roots: usize) -> bool {
+        !self.errors && self.roots_walked == configured_roots
+    }
+}
+
 /// Walks every configured root, yielding file and directory metadata.
 ///
 /// The ignore crate supplies .gitignore handling. Dot/tool artifacts, explicit
 /// exclusions, and Windows system directories are applied through filter_entry,
 /// and symlinks/junctions are not followed.
-pub fn walk(roots: &[PathBuf], scope: &Arc<CompiledScope>, mut sink: impl FnMut(EntryMeta)) {
+pub fn walk(
+    roots: &[PathBuf],
+    scope: &Arc<CompiledScope>,
+    mut sink: impl FnMut(EntryMeta),
+) -> WalkReport {
+    let mut report = WalkReport::default();
+
     for root in roots {
         if !root.exists() {
             continue;
         }
 
-        walk_one(root, scope, &mut sink);
+        let walked = walk_one(root, scope, &mut sink);
+        report.roots_walked += walked.roots_walked;
+        report.errors |= walked.errors;
     }
+
+    report
 }
 
 /// Whether the entry's own name is skipped. Parents were already pruned
@@ -70,9 +99,16 @@ fn is_self_excluded(path: &Path, scope: &CompiledScope) -> bool {
 
 /// Walks one directory tree. Used by watcher reconciliation for a new or
 /// renamed directory.
-pub fn walk_one(root: &Path, scope: &Arc<CompiledScope>, sink: &mut impl FnMut(EntryMeta)) {
+pub fn walk_one(
+    root: &Path,
+    scope: &Arc<CompiledScope>,
+    sink: &mut impl FnMut(EntryMeta),
+) -> WalkReport {
     if is_excluded_tree(root, scope) {
-        return;
+        return WalkReport {
+            roots_walked: 1,
+            errors: false,
+        };
     }
 
     let mut builder = WalkBuilder::new(root);
@@ -99,8 +135,10 @@ pub fn walk_one(root: &Path, scope: &Arc<CompiledScope>, sink: &mut impl FnMut(E
     builder.threads(WALK_THREADS);
     let now = pirsa_store::now_secs();
     let collected = Arc::new(Mutex::new(Vec::new()));
+    let errors = Arc::new(AtomicBool::new(false));
     let mut collect_builder = CollectBuilder {
         shared: Arc::clone(&collected),
+        errors: Arc::clone(&errors),
         now,
     };
     builder.build_parallel().visit(&mut collect_builder);
@@ -108,6 +146,11 @@ pub fn walk_one(root: &Path, scope: &Arc<CompiledScope>, sink: &mut impl FnMut(E
     let mut entries = pirsa_config::util::lock_recover(&collected);
     for entry in entries.drain(..) {
         sink(entry);
+    }
+
+    WalkReport {
+        roots_walked: 1,
+        errors: errors.load(Ordering::Relaxed),
     }
 }
 
@@ -117,6 +160,7 @@ const WALK_THREADS: usize = 4;
 
 struct CollectBuilder {
     shared: Arc<Mutex<Vec<EntryMeta>>>,
+    errors: Arc<AtomicBool>,
     now: i64,
 }
 
@@ -124,6 +168,7 @@ impl<'s> ParallelVisitorBuilder<'s> for CollectBuilder {
     fn build(&mut self) -> Box<dyn ParallelVisitor + 's> {
         Box::new(CollectVisitor {
             shared: Arc::clone(&self.shared),
+            errors: Arc::clone(&self.errors),
             local: Vec::new(),
             now: self.now,
         })
@@ -132,8 +177,15 @@ impl<'s> ParallelVisitorBuilder<'s> for CollectBuilder {
 
 struct CollectVisitor {
     shared: Arc<Mutex<Vec<EntryMeta>>>,
+    errors: Arc<AtomicBool>,
     local: Vec<EntryMeta>,
     now: i64,
+}
+
+impl CollectVisitor {
+    fn mark_error(&self) {
+        self.errors.store(true, Ordering::Relaxed);
+    }
 }
 
 impl Drop for CollectVisitor {
@@ -143,6 +195,8 @@ impl Drop for CollectVisitor {
         }
         if let Ok(mut shared) = self.shared.lock() {
             shared.append(&mut self.local);
+        } else {
+            self.mark_error();
         }
     }
 }
@@ -150,6 +204,7 @@ impl Drop for CollectVisitor {
 impl ParallelVisitor for CollectVisitor {
     fn visit(&mut self, result: Result<ignore::DirEntry, ignore::Error>) -> WalkState {
         let Ok(entry) = result else {
+            self.mark_error();
             return WalkState::Continue;
         };
 
@@ -159,6 +214,7 @@ impl ParallelVisitor for CollectVisitor {
         }
 
         let Some(file_type) = entry.file_type() else {
+            self.mark_error();
             return WalkState::Continue;
         };
 
@@ -167,6 +223,7 @@ impl ParallelVisitor for CollectVisitor {
         }
 
         let Ok(metadata) = entry.metadata() else {
+            self.mark_error();
             return WalkState::Continue;
         };
 
@@ -272,5 +329,21 @@ mod tests {
             Path::new("C:\\Users\\me\\Documents\\notes.txt"),
             &scope
         ));
+    }
+
+    #[test]
+    fn missing_roots_make_the_walk_incomplete() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("notes.txt"), b"x").unwrap();
+
+        let complete = walk(std::slice::from_ref(&root), &scope(), |_| {});
+        assert!(complete.is_complete(1));
+
+        let missing = root.join("missing");
+        let report = walk(&[root, missing], &scope(), |_| {});
+        assert_eq!(report.roots_walked, 1);
+        assert!(!report.is_complete(2));
     }
 }
