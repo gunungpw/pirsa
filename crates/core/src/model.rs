@@ -87,27 +87,16 @@ pub struct FileEntry {
     path: PathBuf,
     name: String,
     is_dir: bool,
-    size: u64,
-    modified: u64,
     usage_key: ItemId,
 }
 
 impl FileEntry {
     #[must_use]
-    pub fn new(
-        path: PathBuf,
-        name: String,
-        is_dir: bool,
-        size: u64,
-        modified: u64,
-        usage_key: ItemId,
-    ) -> Self {
+    pub fn new(path: PathBuf, name: String, is_dir: bool, usage_key: ItemId) -> Self {
         Self {
             path,
             name,
             is_dir,
-            size,
-            modified,
             usage_key,
         }
     }
@@ -125,16 +114,6 @@ impl FileEntry {
     #[must_use]
     pub fn is_dir(&self) -> bool {
         self.is_dir
-    }
-
-    #[must_use]
-    pub fn size(&self) -> u64 {
-        self.size
-    }
-
-    #[must_use]
-    pub fn modified(&self) -> u64 {
-        self.modified
     }
 
     /// Stable key used by the persistent usage table.
@@ -346,8 +325,6 @@ mod tests {
             PathBuf::from(format!(r"C:\work\{name}")),
             name.to_owned(),
             is_dir,
-            0,
-            0,
             name.into(),
         )
     }

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use pirsa_config::util;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
 use pirsa_rank::ids::ItemId;
-use pirsa_rank::matching::{combined_score, match_tier};
+use pirsa_rank::matching::{combined_score, match_tier, top_k};
 use pirsa_search::TextIndex;
 
 use crate::model::AppEntry;
@@ -108,7 +108,7 @@ pub fn rank_apps<S: std::hash::BuildHasher>(
         let limit = limit.min(config.empty_query_top_n);
         // (raw, normalized, position): one usage lookup per app, then
         // top-K selection instead of sorting the whole list.
-        let mut hits: Vec<(f64, f64, usize)> = apps
+        let hits: Vec<(f64, f64, usize)> = apps
             .iter()
             .enumerate()
             .map(|(position, app)| {
@@ -127,11 +127,7 @@ pub fn rank_apps<S: std::hash::BuildHasher>(
                 .total_cmp(&left.0)
                 .then_with(|| left.2.cmp(&right.2))
         };
-        if limit > 0 && hits.len() > limit {
-            hits.select_nth_unstable_by(limit, &order);
-            hits.truncate(limit);
-        }
-        hits.sort_by(&order);
+        let hits = top_k(hits, limit, order);
 
         return hits
             .into_iter()
@@ -145,7 +141,7 @@ pub fn rank_apps<S: std::hash::BuildHasher>(
 
     let needle = term.to_lowercase();
 
-    let mut hits = {
+    let hits = {
         let search = cached_index(apps, generation);
         let candidates = search.index.search(&needle, 4_000);
         let mut hits = Vec::with_capacity(candidates.len());
@@ -181,12 +177,7 @@ pub fn rank_apps<S: std::hash::BuildHasher>(
                 .cmp(apps[right.index].search_key())
         })
     };
-    if hits.len() > limit {
-        hits.select_nth_unstable_by(limit, &order);
-        hits.truncate(limit);
-    }
-    hits.sort_by(&order);
-    hits
+    top_k(hits, limit, order)
 }
 
 #[cfg(test)]

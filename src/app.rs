@@ -33,6 +33,8 @@ pub enum Mode {
 
 pub use Mode as LauncherMode;
 
+pub(crate) use settings::top_usage_rows;
+
 /// The active filter in file-search mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FileFilter {
@@ -178,6 +180,10 @@ impl WindowId {
     }
 }
 
+/// Keyboard modifiers for one key event. Four flags mirror
+/// `KeyChord`'s fields one-to-one, so the excessive-bools allow is
+/// deliberate.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Modifiers {
     pub control: bool,
@@ -821,23 +827,6 @@ impl Launcher {
         &mut self.settings
     }
 
-    pub fn set_recording(&mut self, recording: Option<BindingAction>) {
-        self.settings_ui.recording = recording;
-    }
-
-    /// Replaces the settings/theme/scope triple after the settings window
-    /// edited its local copy (fallback path in `sync_launcher`).
-    pub fn apply_settings_triple(
-        &mut self,
-        settings: Settings,
-        theme: ThemeChoice,
-        scope: SearchScope,
-    ) {
-        self.settings = settings;
-        self.theme = theme;
-        self.scope = scope;
-    }
-
     pub fn set_apps(&mut self, apps: Vec<AppEntry>) {
         self.apps = apps;
     }
@@ -1107,6 +1096,9 @@ impl Launcher {
         (launcher, task)
     }
 
+    // One linear dispatch over every message kind; splitting it would
+    // scatter the routing the state machine owns.
+    #[allow(clippy::too_many_lines)]
     pub fn update(&mut self, message: Message) -> Task {
         match message {
             Message::Ui(message) => self.update_ui(message),

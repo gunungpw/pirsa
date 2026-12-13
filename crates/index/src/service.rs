@@ -313,6 +313,10 @@ pub fn start(db_path: PathBuf, config: IndexConfig) -> IndexHandle {
     handle
 }
 
+// The command loop is one linear state machine (open/seed/scan/watch,
+// then receive/dispatch); splitting it would scatter the ordering
+// invariants it owns, so length is allowed here specifically.
+#[allow(clippy::too_many_lines)]
 async fn run(
     db_path: PathBuf,
     config: IndexConfig,
@@ -409,16 +413,16 @@ async fn run(
         state.phase = IndexPhase::Ready;
         state.entries = count as u64;
     } else {
-        spawn_scan(
-            config.clone(),
-            db.clone(),
-            snapshot.clone(),
-            usage.clone(),
-            status.clone(),
-            scanning.clone(),
-            pending_paths.clone(),
-            apply_queue.clone(),
-        );
+        spawn_scan(ScanJob {
+            config: config.clone(),
+            db: db.clone(),
+            snapshot: snapshot.clone(),
+            usage: usage.clone(),
+            status: status.clone(),
+            scanning: scanning.clone(),
+            pending: pending_paths.clone(),
+            apply_queue: apply_queue.clone(),
+        });
     }
 
     let (watch_tx, watch_rx) = mpsc::unbounded_channel();
@@ -593,16 +597,16 @@ async fn run(
             }
             Command::Rebuild => {
                 flush_usage(&db, &mut pending_usage, &mut flush_failures);
-                spawn_scan(
-                    config.clone(),
-                    db.clone(),
-                    snapshot.clone(),
-                    usage.clone(),
-                    status.clone(),
-                    scanning.clone(),
-                    pending_paths.clone(),
-                    apply_queue.clone(),
-                );
+                spawn_scan(ScanJob {
+                    config: config.clone(),
+                    db: db.clone(),
+                    snapshot: snapshot.clone(),
+                    usage: usage.clone(),
+                    status: status.clone(),
+                    scanning: scanning.clone(),
+                    pending: pending_paths.clone(),
+                    apply_queue: apply_queue.clone(),
+                });
             }
             Command::ApplyPaths(paths) => {
                 flush_usage(&db, &mut pending_usage, &mut flush_failures);
@@ -643,7 +647,7 @@ async fn run(
     drop(watcher);
 }
 
-use crate::scan::{spawn_apply, spawn_scan};
+use crate::scan::{ScanJob, spawn_apply, spawn_scan};
 
 fn spawn_debounce(
     mut watch_rx: mpsc::UnboundedReceiver<Vec<PathBuf>>,

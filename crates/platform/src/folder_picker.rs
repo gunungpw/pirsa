@@ -15,7 +15,11 @@ use crate::com::ComApartment;
 /// Must run on a thread with its own STA apartment; the caller drives it from
 /// the async task, which uses a blocking thread.
 pub fn pick() -> Option<PathBuf> {
-    let _com = ComApartment::new();
+    let com = ComApartment::new();
+    if !com.is_initialized() {
+        log("folder picker unavailable: COM apartment could not be initialized");
+        return None;
+    }
 
     // SAFETY (whole block): COM initialized above on this thread; the
     // dialog/item are COM objects owned by locals; the GetDisplayName

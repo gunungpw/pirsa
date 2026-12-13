@@ -1,6 +1,34 @@
 //! Settings actions, scope persistence, usage lists, and the settings window.
 
+use pirsa_rank::matching::top_k;
+
 use super::*;
+
+/// Top usage rows by frecency raw score, borrowed from the usage map
+/// (no id clones until the survivors are known). Shared by the
+/// Settings → Maintenance list and the `--top-usage` CLI so the ranking
+/// cannot drift between them. Returns `(score, item, launches,
+/// last_used)` best-first, at most `limit` rows.
+#[must_use]
+pub(crate) fn top_usage_rows<'a>(
+    usage: &'a HashMap<ItemId, UsageStats>,
+    config: &FrecencyConfig,
+    limit: usize,
+) -> Vec<(f64, &'a ItemId, u32, i64)> {
+    let now = util::now_secs();
+    let rows: Vec<(f64, &ItemId, u32, i64)> = usage
+        .iter()
+        .map(|(item_id, stats)| {
+            (
+                frecency::raw(stats, now, config),
+                item_id,
+                stats.launch_count,
+                stats.last_used,
+            )
+        })
+        .collect();
+    top_k(rows, limit, |left, right| right.0.total_cmp(&left.0))
+}
 
 impl Launcher {
     /// Rebuilds the current file index from scratch.
@@ -61,33 +89,11 @@ impl Launcher {
 
     /// Builds the most-used rows, using resolved paths for files when available.
     pub(super) fn apply_usage_rows(&mut self, labels: &HashMap<ItemId, String>) {
-        let now = util::now_secs();
         let usage = util::read_recover(&self.usage);
 
-        // Borrow ids and select the top rows before cloning anything;
-        // the full usage map can be far larger than the displayed list.
-        let mut rows: Vec<(f64, &ItemId, u32)> = usage
-            .iter()
-            .map(|(item_id, stats)| {
-                (
-                    frecency::raw(stats, now, &self.frecency),
-                    item_id,
-                    stats.launch_count,
-                )
-            })
-            .collect();
-
-        let order =
-            |left: &(f64, &ItemId, u32), right: &(f64, &ItemId, u32)| right.0.total_cmp(&left.0);
-        if rows.len() > SETTINGS_USAGE_LIMIT {
-            rows.select_nth_unstable_by(SETTINGS_USAGE_LIMIT, &order);
-            rows.truncate(SETTINGS_USAGE_LIMIT);
-        }
-        rows.sort_by(&order);
-
-        self.settings_ui.usage_rows = rows
+        self.settings_ui.usage_rows = top_usage_rows(&usage, &self.frecency, SETTINGS_USAGE_LIMIT)
             .into_iter()
-            .map(|(_, item_id, launches)| UsageRow {
+            .map(|(_, item_id, launches, _)| UsageRow {
                 label: usage_label(item_id, labels, &self.apps),
                 launches,
             })
@@ -95,21 +101,10 @@ impl Launcher {
     }
 
     pub(super) fn top_usage_ids(&self) -> Vec<ItemId> {
-        let now = util::now_secs();
         let usage = util::read_recover(&self.usage);
-        let mut rows: Vec<(f64, &ItemId)> = usage
-            .iter()
-            .map(|(item_id, stats)| (frecency::raw(stats, now, &self.frecency), item_id))
-            .collect();
-
-        let order = |left: &(f64, &ItemId), right: &(f64, &ItemId)| right.0.total_cmp(&left.0);
-        if rows.len() > SETTINGS_USAGE_LIMIT {
-            rows.select_nth_unstable_by(SETTINGS_USAGE_LIMIT, &order);
-            rows.truncate(SETTINGS_USAGE_LIMIT);
-        }
-        rows.sort_by(&order);
-        rows.into_iter()
-            .map(|(_, item_id)| item_id.clone())
+        top_usage_rows(&usage, &self.frecency, SETTINGS_USAGE_LIMIT)
+            .into_iter()
+            .map(|(_, item_id, _, _)| item_id.clone())
             .collect()
     }
 
@@ -132,6 +127,21 @@ impl Launcher {
             .as_ref()
             .map_or_else(IndexStatus::default, IndexHandle::status);
         Task::batch([persist, self.start_index_tick()])
+    }
+
+    /// Copies the settings triple plus recording/notice from another
+    /// launcher. This is the one hand-maintained field list for the
+    /// settings-window fallback sync (see `sync_launcher` in the GPUI
+    /// settings view): new synced fields must be added here, in the
+    /// crate that owns the fields.
+    pub fn copy_settings_from(&mut self, other: &Launcher) {
+        self.settings = other.settings.clone();
+        self.theme = other.theme;
+        self.scope = other.scope.clone();
+        self.settings_ui.recording = other.settings_ui.recording;
+        self.settings_ui
+            .notice
+            .clone_from(&other.settings_ui.notice);
     }
 
     /// Persists settings off the UI thread. Test/preview launchers carry
@@ -164,15 +174,12 @@ impl Launcher {
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || -> Result<(), String> {
-                    match &config_path {
-                        Some(path) => {
-                            settings.save_to(path).map_err(|error| error.to_string())?;
-                            scope.save_to(path).map_err(|error| error.to_string())
-                        }
-                        None => {
-                            settings.save().map_err(|error| error.to_string())?;
-                            scope.save().map_err(|error| error.to_string())
-                        }
+                    if let Some(path) = &config_path {
+                        settings.save_to(path).map_err(|error| error.to_string())?;
+                        scope.save_to(path).map_err(|error| error.to_string())
+                    } else {
+                        settings.save().map_err(|error| error.to_string())?;
+                        scope.save().map_err(|error| error.to_string())
                     }
                 })
                 .await
@@ -182,6 +189,8 @@ impl Launcher {
         )
     }
 
+    // One arm per settings action; the linear dispatch is the point.
+    #[allow(clippy::too_many_lines)]
     pub(super) fn update_settings(&mut self, message: SettingsAction) -> Task {
         match message {
             SettingsAction::FontChanged(font) => {

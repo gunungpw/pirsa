@@ -4,6 +4,11 @@ use std::fmt;
 use std::str::FromStr;
 
 /// A key combination, such as Alt+Space or Ctrl+Alt+K.
+///
+/// Four modifier bools are the storage representation itself, so the
+/// struct-level allow is deliberate (a Modifiers newtype would churn
+/// every construction/parsing site for no invariant gain).
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct KeyChord {
     pub ctrl: bool,
@@ -48,6 +53,28 @@ impl KeyChord {
     pub fn with_logo(mut self) -> Self {
         self.logo = true;
         self
+    }
+
+    /// Applies whichever modifiers are set, in builder order — the one
+    /// place conversions from platform key events funnel through, so
+    /// chord construction cannot drift between the recorder paths.
+    #[must_use]
+    #[allow(clippy::fn_params_excessive_bools)] // one param per modifier field
+    pub fn with_modifiers(self, ctrl: bool, alt: bool, shift: bool, logo: bool) -> Self {
+        let mut chord = self;
+        if ctrl {
+            chord = chord.with_ctrl();
+        }
+        if alt {
+            chord = chord.with_alt();
+        }
+        if shift {
+            chord = chord.with_shift();
+        }
+        if logo {
+            chord = chord.with_logo();
+        }
+        chord
     }
 
     #[must_use]

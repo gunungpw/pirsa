@@ -221,7 +221,11 @@ fn collect_apps_folder(
     // and enumerator are COM objects owned by locals for the loop; Next
     // writes into the initialized `buffer` slot and `fetched` is checked
     // before the item is taken.
-    let _com = ComApartment::new();
+    let com = ComApartment::new();
+    if !com.is_initialized() {
+        warnings.push("COM is unavailable on this thread; shell:AppsFolder skipped".to_owned());
+        return;
+    }
 
     let folder: IShellItem =
         match unsafe { SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None) } {

@@ -305,10 +305,16 @@ fn load_icon(instance: HINSTANCE) -> HICON {
 }
 
 fn copy_text(destination: &mut [u16], text: &str) {
-    let encoded: Vec<u16> = text
+    let mut encoded: Vec<u16> = text
         .encode_utf16()
         .take(destination.len().saturating_sub(1))
         .collect();
+
+    // Never split a surrogate pair at the truncation boundary: a lone
+    // trailing high surrogate renders as a replacement character.
+    if matches!(encoded.last(), Some(unit) if (0xD800..=0xDBFF).contains(unit)) {
+        encoded.pop();
+    }
 
     destination[..encoded.len()].copy_from_slice(&encoded);
 
@@ -339,5 +345,17 @@ mod tests {
 
         assert_eq!(&buffer[..3], &[0x50, 0x69, 0x72]);
         assert_eq!(buffer[3], 0);
+    }
+
+    #[test]
+    fn tray_tooltip_truncation_never_splits_a_surrogate_pair() {
+        let mut buffer = [1_u16; 4];
+
+        // "ab" + emoji encodes to 4 units; capacity is 3, so the pair
+        // must be dropped whole rather than leaving a lone surrogate.
+        copy_text(&mut buffer, "ab\u{1F600}");
+
+        assert_eq!(&buffer[..2], &[b'a' as u16, b'b' as u16]);
+        assert_eq!(buffer[2], 0);
     }
 }

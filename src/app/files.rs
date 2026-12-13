@@ -121,23 +121,15 @@ impl Launcher {
 
     pub(super) fn enter_files(&mut self) -> Task {
         self.remember_calc();
-        self.mode = Mode::Files;
+        self.switch_mode(Mode::Files);
         self.file_search.filter = FileFilter::All;
-        self.query.clear();
-        self.calculator.result = None;
-        self.calculator.error = None;
-        self.cancel_file_search();
-        self.selected = 0;
         Task::from(Effect::FocusInput)
     }
 
     pub(super) fn leave_files(&mut self) -> Task {
-        self.mode = Mode::Search;
+        self.switch_mode(Mode::Search);
         self.file_search.filter = FileFilter::All;
-        self.query.clear();
-        self.cancel_file_search();
         self.recompute();
-        self.selected = 0;
         Task::from(Effect::FocusInput)
     }
 

@@ -93,6 +93,7 @@ mod theme;
 use theme::{apply_corner_radius, apply_font, apply_theme};
 mod smooth_scroll;
 use smooth_scroll::SmoothScroller;
+mod calc_rows;
 mod rows;
 mod settings;
 mod shell;
@@ -182,6 +183,9 @@ fn bind_configured_key(
 }
 
 #[allow(missing_debug_implementations)]
+// View-local state flags (focus request, hiding, scroll fades); grouping
+// them into an enum would obscure independent transitions.
+#[allow(clippy::struct_excessive_bools)]
 pub struct LauncherView {
     pub launcher: Launcher,
     input: Entity<InputState>,

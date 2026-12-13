@@ -8,7 +8,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{ERROR_SUCCESS, GetLastError, HWND, RECT, SetLastError};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromWindow,
 };
@@ -66,7 +66,14 @@ pub fn hide_from_taskbar(raw: isize) {
     // SAFETY: `hwnd` was validated with IsWindow above; the style value
     // is read and written back during this call only.
     unsafe {
+        SetLastError(ERROR_SUCCESS);
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        // A zero return also signals failure; only overwrite the style
+        // when the read demonstrably succeeded.
+        if style == 0 && GetLastError() != ERROR_SUCCESS {
+            log("could not read window style; not hiding from taskbar");
+            return;
+        }
         let style = (style | WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_APPWINDOW.0 as isize);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
     }

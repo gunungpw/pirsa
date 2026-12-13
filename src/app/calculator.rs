@@ -5,11 +5,10 @@ use super::*;
 impl Launcher {
     /// Creates the Fend engine on first use, so leaving calculator mode
     /// untouched keeps launcher startup cheap.
-    pub(super) fn ensure_calculator(&mut self) -> bool {
+    pub(super) fn ensure_calculator(&mut self) {
         if self.calculator.engine.is_none() {
             self.calculator.engine = Some(Calculator::new());
         }
-        true
     }
 
     pub(super) fn evaluate_calculator(&mut self) -> Task {
@@ -22,9 +21,7 @@ impl Launcher {
             return Task::none();
         }
 
-        if !self.ensure_calculator() {
-            return Task::none();
-        }
+        self.ensure_calculator();
 
         if let Some(calculator) = self.calculator.engine.as_mut() {
             match calculator.evaluate(&self.query) {
@@ -108,27 +105,14 @@ impl Launcher {
     }
 
     pub(super) fn enter_calculator(&mut self) {
-        self.mode = Mode::Calculator;
-        self.query.clear();
-        self.calculator.result = None;
-        self.calculator.error = None;
-        self.calculator.history_selected = None;
-        self.cancel_file_search();
-        self.rows.clear();
-        self.selected = 0;
-        let _ = self.ensure_calculator();
+        self.switch_mode(Mode::Calculator);
+        self.ensure_calculator();
     }
 
     pub(super) fn leave_calculator(&mut self) {
         self.remember_calc();
-        self.mode = Mode::Search;
-        self.query.clear();
-        self.calculator.result = None;
-        self.calculator.error = None;
-        self.calculator.history_selected = None;
-        self.cancel_file_search();
+        self.switch_mode(Mode::Search);
         self.recompute();
-        self.selected = 0;
     }
 
     pub(super) fn toggle_calculator(&mut self) -> Task {

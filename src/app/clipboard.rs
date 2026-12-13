@@ -15,23 +15,13 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 impl Launcher {
     pub(super) fn enter_clipboard(&mut self) {
         self.remember_calc();
-        self.mode = Mode::Clipboard;
-        self.query.clear();
-        self.calculator.result = None;
-        self.calculator.error = None;
-        self.cancel_file_search();
-        self.selected = 0;
+        self.switch_mode(Mode::Clipboard);
         self.refilter_clipboard();
     }
 
     pub(super) fn leave_clipboard(&mut self) -> Task {
-        self.mode = Mode::Search;
-        self.query.clear();
-        self.calculator.result = None;
-        self.calculator.error = None;
-        self.cancel_file_search();
+        self.switch_mode(Mode::Search);
         self.recompute();
-        self.selected = 0;
         Task::from(Effect::FocusInput)
     }
 

@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 
 use pirsa_config::search_scope::SearchScope;
 use pirsa_config::util;
-use pirsa_rank::frecency::{self, FrecencyConfig};
+use pirsa_rank::frecency::FrecencyConfig;
 use pirsa_rank::ids::ItemId;
 
 /// Runs a maintenance command when the process was started with one.
@@ -133,27 +133,13 @@ fn top_usage(limit: usize) -> Result<()> {
     let usage = pirsa_index::load_usage(&db)?;
     let entries = pirsa_index::load_entries(&db)?;
     let config = FrecencyConfig::from_scope(&SearchScope::load());
-    let now = util::now_secs();
 
     let names: std::collections::HashMap<ItemId, String> = entries
         .into_iter()
         .map(|entry| (entry.item_id.clone(), entry.display.clone()))
         .collect();
 
-    let mut rows: Vec<(f64, ItemId, u32, i64)> = usage
-        .iter()
-        .map(|(item_id, stats)| {
-            (
-                frecency::raw(stats, now, &config),
-                item_id.clone(),
-                stats.launch_count,
-                stats.last_used,
-            )
-        })
-        .collect();
-
-    rows.sort_by(|left, right| right.0.total_cmp(&left.0));
-    rows.truncate(limit);
+    let rows = crate::app::top_usage_rows(&usage, &config, limit);
 
     if rows.is_empty() {
         println!("No usage recorded.");
@@ -161,7 +147,7 @@ fn top_usage(limit: usize) -> Result<()> {
     }
 
     for (raw, item_id, count, last_used) in rows {
-        let label = names.get(&item_id).map_or(item_id.as_str(), String::as_str);
+        let label = names.get(item_id).map_or(item_id.as_str(), String::as_str);
         println!("{raw:8.3}  {count:>6}  {last_used:>10}  {label}");
     }
 

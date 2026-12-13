@@ -5,6 +5,8 @@ use super::*;
 const ICON_DELETE: &[u8] = include_bytes!("../../../../assets/material/delete.svg");
 
 impl SettingsView {
+    // One cohesive pane builder (roots list, exclusions, depth, toggles).
+    #[allow(clippy::too_many_lines)]
     pub(super) fn file_search(
         &self,
         snapshot: &SettingsSnapshot,

@@ -33,36 +33,22 @@ pub fn normalize_name(value: &str) -> String {
     normalized.trim().to_owned()
 }
 
-/// Precomputed text used by the fuzzy ranker.
+/// Precomputed normalized text for app search.
 ///
-/// Normalizing every application name and detail on every keystroke was the
-/// largest avoidable cost in the search path. `SearchText` computes the
-/// normalized string, character vector, and acronym once, when the app is
-/// indexed.
+/// Normalizing every application name on every keystroke was the largest
+/// avoidable cost in the search path, so the normalized form is computed
+/// once, when the app is indexed. (Earlier character/acronym caches were
+/// removed once the matcher moved to the token index: nothing read them.)
 #[derive(Debug, Clone)]
 pub struct SearchText {
     normalized: String,
-    characters: Vec<char>,
-    acronym: String,
-    acronym_len: usize,
 }
 
 impl SearchText {
     #[must_use]
     pub fn new(value: &str) -> Self {
-        let normalized = normalize_name(value);
-        let characters: Vec<char> = normalized.chars().collect();
-        let acronym: String = normalized
-            .split_whitespace()
-            .filter_map(|word| word.chars().next())
-            .collect();
-        let acronym_len = acronym.chars().count();
-
         Self {
-            normalized,
-            characters,
-            acronym,
-            acronym_len,
+            normalized: normalize_name(value),
         }
     }
 
@@ -72,29 +58,8 @@ impl SearchText {
     }
 
     #[must_use]
-    pub fn characters(&self) -> &[char] {
-        &self.characters
-    }
-
-    #[must_use]
-    pub fn acronym(&self) -> &str {
-        &self.acronym
-    }
-
-    #[must_use]
-    pub fn acronym_len(&self) -> usize {
-        self.acronym_len
-    }
-
-    /// Number of characters in the normalized text, not bytes.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.characters.len()
-    }
-
-    #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.characters.is_empty()
+        self.normalized.is_empty()
     }
 }
 
@@ -298,10 +263,6 @@ mod tests {
         let text = SearchText::new("Visual Studio Code");
 
         assert_eq!(text.normalized(), "visual studio code");
-        assert_eq!(text.acronym(), "vsc");
-        assert_eq!(text.acronym_len(), 3);
-        assert_eq!(text.len(), 18);
-        assert_eq!(text.characters().first(), Some(&'v'));
         assert!(!text.is_empty());
         assert!(SearchText::new("!!").is_empty());
     }

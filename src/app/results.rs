@@ -3,6 +3,20 @@
 use super::*;
 
 impl Launcher {
+    /// Shared reset for every mode switch: set the mode, drop the query
+    /// and any calculator result, cancel in-flight file search, and
+    /// reset the selection. Mode-specific entry work (filter reset,
+    /// refilter, recompute) stays with the individual enter/leave fns.
+    pub(super) fn switch_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+        self.query.clear();
+        self.calculator.result = None;
+        self.calculator.error = None;
+        self.calculator.history_selected = None;
+        self.cancel_file_search();
+        self.selected = 0;
+    }
+
     pub(super) fn change_query(&mut self, query: String) -> Task {
         self.query = query;
         self.error = None;

@@ -1,5 +1,22 @@
 //! Match strength tiers for display names.
 
+use std::cmp::Ordering;
+
+/// Keeps the first `limit` items under `order` (best first), then sorts
+/// the survivors. `select_nth_unstable_by` + truncate avoids sorting
+/// candidates that cannot be displayed; this is the shared form of the
+/// idiom every ranking path uses. `limit == 0` means "no limit" (keeps
+/// and sorts everything), matching the historical call-site guards.
+#[must_use]
+pub fn top_k<T>(mut items: Vec<T>, limit: usize, order: impl Fn(&T, &T) -> Ordering) -> Vec<T> {
+    if limit > 0 && items.len() > limit {
+        items.select_nth_unstable_by(limit, &order);
+        items.truncate(limit);
+    }
+    items.sort_unstable_by(order);
+    items
+}
+
 /// Combined ranking score: match tier dominates (each tier is spaced
 /// wider than the maximum below-tier terms), then the capped text score,
 /// then the bounded frecency boost. Shared by app and file ranking so the
@@ -31,6 +48,15 @@ pub fn match_tier(name: &str, needle: &str) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn top_k_keeps_and_sorts_the_best_items() {
+        let descending = |left: &u32, right: &u32| right.cmp(left);
+        assert_eq!(top_k(vec![3, 1, 4, 1, 5], 3, descending), [5, 4, 3]);
+        assert_eq!(top_k(vec![3, 1, 4], 10, descending), [4, 3, 1]);
+        assert_eq!(top_k(vec![3, 1, 4], 0, descending), [4, 3, 1]);
+        assert_eq!(top_k(Vec::<u32>::new(), 4, descending), Vec::<u32>::new());
+    }
 
     #[test]
     fn exact_match_beats_prefix_and_partial_matches() {

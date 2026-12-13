@@ -599,16 +599,12 @@ fn launcher_with_files() -> Launcher {
             std::path::PathBuf::from(r"C:\work\Projects"),
             "Projects".to_owned(),
             true,
-            0,
-            0,
             "dir".into(),
         ),
         FileEntry::new(
             std::path::PathBuf::from(r"C:\work\shot.png"),
             "shot.png".to_owned(),
             false,
-            0,
-            0,
             "png".into(),
         ),
     ]);

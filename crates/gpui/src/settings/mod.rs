@@ -93,6 +93,8 @@ impl SettingsView {
         Self::with_launcher(Launcher::empty_with_scope(settings, scope), window, cx)
     }
 
+    // Constructor wiring every settings control in one pass.
+    #[allow(clippy::too_many_lines)]
     pub fn with_launcher(
         launcher: Launcher,
         window: &mut Window,
@@ -407,15 +409,8 @@ impl SettingsView {
         let Some(view) = self.launcher_view.as_ref().and_then(WeakEntity::upgrade) else {
             return;
         };
-        let settings = self.launcher.settings().clone();
-        let theme = self.launcher.theme();
-        let scope = self.launcher.scope().clone();
-        let recording = self.launcher.settings_ui().recording();
-        let notice = self.launcher.settings_ui().notice().map(ToOwned::to_owned);
         view.update(cx, |view, cx| {
-            view.launcher.apply_settings_triple(settings, theme, scope);
-            view.launcher.set_recording(recording);
-            view.launcher.set_settings_ui_notice(notice);
+            view.launcher.copy_settings_from(&self.launcher);
             cx.notify();
         });
     }
@@ -583,6 +578,8 @@ impl super::EffectHost for SettingsView {
 }
 
 impl Render for SettingsView {
+    // Single root-layout assembly for the settings window.
+    #[allow(clippy::too_many_lines)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         self.schedule_scroll_ticks(window, cx);
 
@@ -789,18 +786,10 @@ fn chord_from_keystroke(keystroke: &Keystroke) -> Option<KeyChord> {
         return None;
     }
 
-    let mut chord = KeyChord::new(&keystroke.key);
-    if keystroke.modifiers.control {
-        chord = chord.with_ctrl();
-    }
-    if keystroke.modifiers.alt {
-        chord = chord.with_alt();
-    }
-    if keystroke.modifiers.shift {
-        chord = chord.with_shift();
-    }
-    if keystroke.modifiers.platform {
-        chord = chord.with_logo();
-    }
-    Some(chord)
+    Some(KeyChord::new(&keystroke.key).with_modifiers(
+        keystroke.modifiers.control,
+        keystroke.modifiers.alt,
+        keystroke.modifiers.shift,
+        keystroke.modifiers.platform,
+    ))
 }

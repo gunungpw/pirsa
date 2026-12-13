@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use pirsa_core::FileEntry;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
 use pirsa_rank::ids::ItemId;
-use pirsa_rank::matching::{combined_score, match_tier};
+use pirsa_rank::matching::{combined_score, match_tier, top_k};
 use pirsa_search::TextIndex;
 
 use pirsa_store::EntryMeta;
@@ -61,6 +61,12 @@ impl Snapshot {
         };
 
         for entry in entries {
+            // Duplicate ids (e.g. the same folder reached through two
+            // roots or a junction) keep only their first slot; indexing
+            // both would double-count `live` and return duplicate hits.
+            if snapshot.index.contains_key(&entry.item_id) {
+                continue;
+            }
             let slot = snapshot.entries.len() as u32;
             snapshot.names.insert(slot, &entry.name);
             snapshot.paths.insert(slot, entry.path_key());
@@ -318,7 +324,7 @@ impl Snapshot {
         now: i64,
     ) -> Vec<FileEntry> {
         let top = limit.min(config.empty_query_top_n).max(1);
-        let mut used: Vec<(f64, &EntryMeta)> = self
+        let used: Vec<(f64, &EntryMeta)> = self
             .entries
             .iter()
             .flatten()
@@ -329,11 +335,7 @@ impl Snapshot {
             })
             .collect();
 
-        if used.len() > top {
-            used.select_nth_unstable_by(top, used_order);
-            used.truncate(top);
-        }
-        used.sort_by(used_order);
+        let used = top_k(used, top, used_order);
 
         let mut result: Vec<FileEntry> = used
             .into_iter()
@@ -349,7 +351,7 @@ impl Snapshot {
             .iter()
             .map(|entry| entry.usage_key().clone())
             .collect();
-        let mut rest: Vec<&EntryMeta> = self
+        let rest: Vec<&EntryMeta> = self
             .entries
             .iter()
             .flatten()
@@ -358,17 +360,7 @@ impl Snapshot {
             .collect();
 
         let remaining = top - result.len();
-        if rest.len() > remaining {
-            rest.select_nth_unstable_by(remaining, |left, right| {
-                right
-                    .mtime
-                    .cmp(&left.mtime)
-                    .then_with(|| right.indexed_at.cmp(&left.indexed_at))
-                    .then_with(|| left.item_id.cmp(&right.item_id))
-            });
-            rest.truncate(remaining);
-        }
-        rest.sort_by(|left, right| {
+        let rest = top_k(rest, remaining, |left, right| {
             right
                 .mtime
                 .cmp(&left.mtime)
@@ -396,8 +388,6 @@ fn file_entry(meta: &EntryMeta) -> FileEntry {
         PathBuf::from(&meta.display),
         meta.name.clone(),
         meta.is_dir,
-        meta.size,
-        meta.mtime.max(0) as u64,
         meta.item_id.clone(),
     )
 }

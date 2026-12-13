@@ -20,16 +20,31 @@ use pirsa_store::EntryMeta;
 use super::IndexConfig;
 use crate::search::Snapshot;
 
-pub(crate) fn spawn_scan(
-    config: IndexConfig,
-    db: Arc<Database>,
-    snapshot: Arc<RwLock<Snapshot>>,
-    usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
-    status: Arc<RwLock<IndexStatus>>,
-    scanning: Arc<AtomicBool>,
-    pending: Arc<Mutex<Vec<PathBuf>>>,
-    apply_queue: Arc<ApplyQueue>,
-) {
+/// Everything a background scan needs, bundled so `spawn_scan` stays
+/// under the argument-count lint as the shared index state grows.
+pub(crate) struct ScanJob {
+    pub config: IndexConfig,
+    pub db: Arc<Database>,
+    pub snapshot: Arc<RwLock<Snapshot>>,
+    pub usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
+    pub status: Arc<RwLock<IndexStatus>>,
+    pub scanning: Arc<AtomicBool>,
+    pub pending: Arc<Mutex<Vec<PathBuf>>>,
+    pub apply_queue: Arc<ApplyQueue>,
+}
+
+pub(crate) fn spawn_scan(job: ScanJob) {
+    let ScanJob {
+        config,
+        db,
+        snapshot,
+        usage,
+        status,
+        scanning,
+        pending,
+        apply_queue,
+    } = job;
+
     if scanning.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -250,13 +265,11 @@ pub(crate) fn spawn_apply(
         loop {
             let batch = {
                 let mut state = pirsa_config::util::lock_recover(&queue.state);
-                match state.batches.pop_front() {
-                    Some(batch) => batch,
-                    None => {
-                        state.worker_active = false;
-                        break;
-                    }
-                }
+                let Some(batch) = state.batches.pop_front() else {
+                    state.worker_active = false;
+                    break;
+                };
+                batch
             };
 
             let config = config.clone();
@@ -349,6 +362,12 @@ pub(crate) fn apply_paths(
     state.entries = count;
 }
 
+/// Upper bound on tracked usage rows. File orphans are pruned exactly,
+/// but app/file items that still exist accumulate forever without a
+/// bound; past this many rows the least-recently-used entries are
+/// evicted (their launch counts restart from zero if launched again).
+const MAX_TRACKED_USAGE: usize = 8_192;
+
 pub(crate) fn prune_usage(
     db: &Database,
     snapshot: &RwLock<Snapshot>,
@@ -357,18 +376,36 @@ pub(crate) fn prune_usage(
     let snapshot = pirsa_config::util::read_recover(snapshot);
     let mut usage = pirsa_config::util::write_recover(usage);
 
-    let orphaned: Vec<ItemId> = usage
+    let mut removed: Vec<ItemId> = usage
         .keys()
         .filter(|item| item.starts_with("file:") && !snapshot.contains(item))
         .cloned()
         .collect();
 
-    for item in &orphaned {
+    for item in &removed {
         usage.remove(item);
+    }
+
+    let excess = usage.len().saturating_sub(MAX_TRACKED_USAGE);
+    if excess > 0 {
+        let mut by_age: Vec<(i64, ItemId)> = usage
+            .iter()
+            .map(|(item_id, stats)| (stats.last_used, item_id.clone()))
+            .collect();
+        by_age.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+        let victims: Vec<ItemId> = by_age
+            .into_iter()
+            .take(excess)
+            .map(|(_, item_id)| item_id)
+            .collect();
+        for item in &victims {
+            usage.remove(item);
+        }
+        removed.extend(victims);
     }
     drop(usage);
 
-    if let Err(error) = store::remove_usage(db, &orphaned) {
+    if let Err(error) = store::remove_usage(db, &removed) {
         pirsa_config::util::log(format!("could not prune old usage: {error:#}"));
     }
 }
@@ -567,6 +604,37 @@ mod tests {
         assert!(
             usage.contains_key(&app),
             "app usage is not file-index business"
+        );
+    }
+
+    #[test]
+    fn prune_usage_caps_the_map_evicting_the_oldest() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = test_db(directory.path());
+        let snapshot = RwLock::new(Snapshot::new(Vec::new()));
+
+        let mut entries = HashMap::new();
+        for index in 0..(MAX_TRACKED_USAGE + 3) {
+            entries.insert(
+                ItemId::from(format!("app:item{index}")),
+                UsageStats {
+                    launch_count: 1,
+                    first_seen: 0,
+                    last_used: index as i64,
+                },
+            );
+        }
+        let usage = RwLock::new(entries);
+
+        prune_usage(&db, &snapshot, &usage);
+
+        let usage = pirsa_config::util::read_recover(&usage);
+        assert_eq!(usage.len(), MAX_TRACKED_USAGE);
+        assert!(!usage.contains_key(&ItemId::from("app:item0")));
+        assert!(!usage.contains_key(&ItemId::from("app:item2")));
+        assert!(
+            usage.contains_key(&ItemId::from(format!("app:item{}", MAX_TRACKED_USAGE + 2))),
+            "newest entries survive the cap"
         );
     }
 

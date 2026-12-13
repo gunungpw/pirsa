@@ -551,7 +551,7 @@ fn file_entry(path: &str, is_dir: bool) -> FileEntry {
         .map_or_default(|name| name.to_string_lossy().into_owned());
     let key = path.to_string_lossy().to_lowercase();
 
-    FileEntry::new(path, name, is_dir, 0, 0, format!("path:{key}").into())
+    FileEntry::new(path, name, is_dir, format!("path:{key}").into())
 }
 
 #[test]
@@ -1050,24 +1050,18 @@ fn file_filters_rebuild_rows() {
             PathBuf::from(r"C:\work\Projects"),
             "Projects".to_owned(),
             true,
-            0,
-            0,
             "dir".into(),
         ),
         FileEntry::new(
             PathBuf::from(r"C:\work\shot.png"),
             "shot.png".to_owned(),
             false,
-            0,
-            0,
             "png".into(),
         ),
         FileEntry::new(
             PathBuf::from(r"C:\work\main.rs"),
             "main.rs".to_owned(),
             false,
-            0,
-            0,
             "rs".into(),
         ),
     ];
@@ -1267,4 +1261,30 @@ fn begin_scan_bumps_the_generation_and_marks_indexing() {
     assert!(launcher.indexing);
     assert_eq!(effects.len(), 1);
     assert!(matches!(effects[0], Effect::Perform(_)));
+}
+
+#[test]
+fn font_changed_emits_load_font_and_async_persist() {
+    use pirsa_config::settings::FontChoice;
+
+    let mut launcher = launcher_with_results(0);
+    let custom = FontChoice::custom("No Such Font For Test");
+
+    let effects = launcher
+        .update(Message::Settings(SettingsAction::FontChanged(custom)))
+        .into_effects();
+
+    assert_eq!(launcher.settings.font, custom);
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::LoadFont(font) if *font == custom)),
+        "a custom font change must request the font load"
+    );
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Perform(_))),
+        "the settings write must be an async perform effect, not inline IO"
+    );
 }

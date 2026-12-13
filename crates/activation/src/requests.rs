@@ -19,6 +19,9 @@ static SIGNAL: OnceLock<Notify> = OnceLock::new();
 
 /// Requests collected from the hotkey thread, a second launcher process, or the
 /// installer. Reading them clears each flag, so a request is handled once.
+/// Seven flags are the request vocabulary itself (one per producer), so
+/// the excessive-bools allow is deliberate.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Requests {
     pub show: bool,
