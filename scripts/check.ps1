@@ -1,6 +1,8 @@
 # Runs the local quality gate: formatting, lints, and the test suite.
 #
 # Pirsa has no GitHub CI, so this is the canonical pre-commit check.
+# Decision (recorded in PERFORMANCE.md): no hosted CI for this solo,
+# Windows-only GPUI project; dependency auditing is opt-in via -Audit.
 #
 # Tip: run `cargo check --workspace --all-targets` rather than `cargo check -p
 # pirsa-gpui --lib` when you also run nextest. Nextest enables gpui-kit's
@@ -10,6 +12,8 @@
 param(
     # Verify against the declared MSRV toolchain (rust-version in Cargo.toml).
     [switch]$Msrv,
+    # Run cargo audit when available (warns and skips when not installed).
+    [switch]$Audit,
     # The MSRV toolchain to use with -Msrv.
     [string]$MsrvToolchain = '1.100.1'
 )
@@ -37,6 +41,19 @@ try {
     cargo nextest run --workspace --locked
     if ($LASTEXITCODE -ne 0) {
         throw 'Tests failed.'
+    }
+
+    if ($Audit) {
+        Write-Host '== cargo audit ==' -ForegroundColor Cyan
+        if (Get-Command cargo-audit -ErrorAction SilentlyContinue) {
+            cargo audit
+            if ($LASTEXITCODE -ne 0) {
+                throw 'cargo audit reported vulnerabilities or errors.'
+            }
+        }
+        else {
+            Write-Warning 'cargo-audit is not installed; run: cargo install cargo-audit --locked'
+        }
     }
 
     if ($Msrv) {

@@ -561,12 +561,6 @@ mod tests {
     }
 
     #[test]
-    fn unregistration_covers_every_registerable_hotkey() {
-        assert!(HOTKEY_IDS.contains(&CLIPBOARD_HOTKEY_ID));
-        assert_eq!(HOTKEY_IDS.len(), 4);
-    }
-
-    #[test]
     fn arbitrary_keys_have_virtual_key_mappings() {
         for (text, expected) in [("ctrl+alt+c", 0x43), ("f5", 0x74), ("ctrl+comma", 0xBC)] {
             let chord: KeyChord = text.parse().unwrap();

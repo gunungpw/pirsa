@@ -247,14 +247,14 @@ mod tests {
 
     #[test]
     fn a_real_font_yields_its_family() {
-        let Some(windows) = std::env::var_os("WINDIR") else {
-            return;
-        };
+        let windows = std::env::var_os("WINDIR").expect("WINDIR is set on Windows test hosts");
         let path = PathBuf::from(windows).join("Fonts").join("segoeui.ttf");
 
-        if !path.is_file() {
-            return;
-        }
+        assert!(
+            path.is_file(),
+            "segoeui.ttf ships with every Windows client: {}",
+            path.display()
+        );
 
         assert!(
             families_in_file(&path)
@@ -265,13 +265,13 @@ mod tests {
 
     #[test]
     fn nested_font_files_are_discovered() {
-        let Some(windows) = std::env::var_os("WINDIR") else {
-            return;
-        };
+        let windows = std::env::var_os("WINDIR").expect("WINDIR is set on Windows test hosts");
         let source = PathBuf::from(windows).join("Fonts").join("segoeui.ttf");
-        if !source.is_file() {
-            return;
-        }
+        assert!(
+            source.is_file(),
+            "segoeui.ttf ships with every Windows client: {}",
+            source.display()
+        );
 
         let directory =
             std::env::temp_dir().join(format!("pirsa-local-fonts-{}", std::process::id()));

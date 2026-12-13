@@ -47,15 +47,18 @@ flowchart LR
     Activation --> Win32
 ```
 
-The binary crate owns application state. Platform-specific code, the index,
-the calculator, and the view layer live in separate crates so that focused
-changes stay fast to compile.
+The root `pirsa` library crate owns application state (the `Launcher`
+state machine and CLI maintenance commands) with no GUI dependency. The
+GPUI shell, views, and the `pirsa.exe` binary itself live in
+`pirsa-gpui`; platform-specific code, the index, and the calculator live
+in their own crates so focused changes stay fast to compile.
 
 ## Crate map
 
 | Crate | Responsibility |
 | --- | --- |
-| `pirsa` (binary) | Startup, GPUI shell, launcher/settings views, launcher state and messages, settings wiring, maintenance commands. |
+| `pirsa` (library) | Launcher state machine and messages, settings wiring, maintenance (CLI) commands. No GUI dependency. |
+| `pirsa-gpui` | GPUI shell, launcher/settings views, and the `pirsa.exe` binary (`src/main.rs`). |
 | `pirsa-activation` | Global hotkeys, single instance, tray icon, and the process-wide request queue. |
 | `pirsa-config` | Single `settings.toml` reader/writer, settings and key-binding types, file-search scope, window placement, and shared utilities. No Windows or GUI deps. |
 | `pirsa-rank` | Frecency scoring, match-strength tiers, and stable app/file usage ids. Depends on `pirsa-config`. |
@@ -71,8 +74,8 @@ Dependency direction is intentionally one-way: `pirsa-config` is the bottom
 layer, `pirsa-rank` and `pirsa-core` build on it, `pirsa-store` builds on
 `pirsa-rank`, `pirsa-fs` builds on `pirsa-config` and `pirsa-store`, and
 `pirsa-index` builds on both. `pirsa-activation` builds on `pirsa-config` and
-`pirsa-core`; `pirsa-platform` builds on both. `pirsa-core` has no Windows or GUI dependency, the `gpui` module has no direct
-Windows FFI of its own, and `pirsa-calc` does not pull Fend into `pirsa-core`.
+`pirsa-core`; `pirsa-platform` builds on both. `pirsa-core` has no Windows or GUI dependency, `pirsa-gpui` has no direct
+Windows FFI of its own (it goes through `pirsa-platform`/`pirsa-activation`), and `pirsa-calc` does not pull Fend into `pirsa-core`.
 
 ### Crate dependency graph
 
@@ -98,11 +101,13 @@ flowchart TD
     Platform["pirsa-platform"] --> Activation
     Platform --> Core
 
-    Gpui["GPUI shell + views"] --> Core
+    Gpui["pirsa-gpui<br/>GPUI shell + views + pirsa.exe"] --> Core
     Gpui --> Calc
+    Gpui --> App
+    Gpui --> Activation
+    Gpui --> Platform
 
-    App["pirsa binary"] --> Gpui
-    App --> Index
+    App["pirsa (state library)"] --> Index
     App --> Platform
     App --> Activation
     App --> Config
@@ -152,8 +157,9 @@ App ranking uses an in-memory text index over app names. Every query word
 must match an exact token, a prefix, or a one-edit prefix; `pirsa-core`
 combines the text score with the match tier and frecency and returns the best
 rows.
-The launcher shows at most twelve results. Ctrl+1..9, Ctrl+0, Ctrl+-, and
-Ctrl+= select rows 1..12 directly.
+The launcher lists every ranked result in a scrolling list (rendering is
+windowed to the viewport). Ctrl+1..9, Ctrl+0, Ctrl+-, and Ctrl+= select
+rows 1..12 directly.
 
 ### File search
 

@@ -384,7 +384,10 @@ mod tests {
     }
 
     #[test]
-    fn apps_folder_is_enumerated_at_runtime() {
+    fn apps_folder_scan_returns_well_formed_entries() {
+        // The host's app count varies (clean installs may have few), so
+        // assert the invariants scan() guarantees instead of a count:
+        // every entry is named and search keys are unique (deduped).
         let result = scan();
         let from_folder = result
             .apps
@@ -400,9 +403,18 @@ mod tests {
         );
 
         assert!(
-            from_folder > 0,
-            "expected shell:AppsFolder to contribute at least one app"
+            result.apps.iter().all(|app| !app.name().trim().is_empty()),
+            "every scanned app has a name"
         );
+
+        let mut keys: Vec<String> = result
+            .apps
+            .iter()
+            .map(|app| app.search_key().to_owned())
+            .collect();
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), result.apps.len(), "search keys are unique");
     }
 
     #[test]

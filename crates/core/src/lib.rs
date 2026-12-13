@@ -9,7 +9,6 @@
 pub mod model;
 pub mod results;
 pub mod search;
-pub mod text;
 
 pub use model::{AppEntry, FileCategory, FileEntry, HotkeyStatus, LaunchTarget, ScanResult};
 pub use results::ResultRow;

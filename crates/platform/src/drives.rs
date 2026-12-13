@@ -136,14 +136,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn listing_does_not_panic_without_drives() {
-        // The real list on CI depends on the machine; the call must simply work.
+    fn listing_has_unique_uppercase_letters_with_kind_labels() {
+        // The concrete drives depend on the machine, but the shape is
+        // invariant: at most 26 drives, each a unique uppercase letter
+        // with a non-empty kind label, sorted by letter (list() sorts).
         let drives = list();
 
+        assert!(drives.len() <= 26);
         assert!(
             drives
                 .iter()
                 .all(|drive| drive.info.letter.is_ascii_uppercase())
+        );
+        assert!(
+            drives
+                .iter()
+                .all(|drive| !drive.info.kind.label().is_empty())
+        );
+
+        let mut letters: Vec<char> = drives.iter().map(|drive| drive.info.letter).collect();
+        let count = letters.len();
+        letters.dedup();
+        assert_eq!(letters.len(), count, "drive letters are unique");
+        assert!(
+            drives
+                .windows(2)
+                .all(|pair| pair[0].info.letter < pair[1].info.letter),
+            "drives are sorted by letter"
         );
     }
 

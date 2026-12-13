@@ -60,7 +60,7 @@ function New-PirsaShortcut {
 }
 
 # Named events belong to the running process, not to .NET, so use the Win32
-# APIs directly. This mirrors what the app does in src/platform/instance.rs.
+# APIs directly. This mirrors what the app does in crates/activation/src/instance.rs.
 function Initialize-NativeMethods {
     if ('Pirsa.Install.NativeMethods' -as [type]) {
         return $true

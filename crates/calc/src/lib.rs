@@ -4,7 +4,34 @@
 //! only used by the dedicated calculator mode, so fend's native syntax and
 //! semantics are preserved exactly.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
 use fend_core::Context;
+
+/// Per-keystroke evaluation budget. Calculator mode evaluates on every
+/// keystroke on the UI thread; without a bound, an expression like
+/// `10^10^10` makes fend compute a number with ten billion digits and
+/// freezes the launcher forever (verified by probe). 250 ms is orders
+/// of magnitude over normal expressions (microseconds) while keeping
+/// the worst-case hitch to a few dropped frames.
+const EVALUATE_BUDGET: Duration = Duration::from_millis(250);
+
+/// fend interrupt that trips once the evaluation deadline passes.
+struct DeadlineInterrupt {
+    deadline: Instant,
+    tripped: AtomicBool,
+}
+
+impl fend_core::Interrupt for DeadlineInterrupt {
+    fn should_interrupt(&self) -> bool {
+        let hit = Instant::now() >= self.deadline;
+        if hit {
+            self.tripped.store(true, Ordering::Relaxed);
+        }
+        hit
+    }
+}
 
 /// What kind of result the calculator produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,7 +109,11 @@ impl Calculator {
             return CalcOutcome::Empty;
         }
 
-        match fend_core::evaluate(input, &mut self.context) {
+        let interrupt = DeadlineInterrupt {
+            deadline: Instant::now() + EVALUATE_BUDGET,
+            tripped: AtomicBool::new(false),
+        };
+        match fend_core::evaluate_with_interrupt(input, &mut self.context, &interrupt) {
             Ok(result) => {
                 let raw = result.get_main_result().trim().to_owned();
                 // Fend prefixes inexact results with "approx. "; Pirsa shows
@@ -105,7 +136,11 @@ impl Calculator {
                     copy_text: primary,
                 })
             }
-            Err(error) => CalcOutcome::Error(error),
+            Err(error) => CalcOutcome::Error(if interrupt.tripped.load(Ordering::Relaxed) {
+                "That calculation took too long and was stopped.".to_owned()
+            } else {
+                error
+            }),
         }
     }
 }
@@ -197,5 +232,73 @@ mod tests {
             other => panic!("expected a math result, got {other:?}"),
         };
         assert_eq!(approximate.kind, CalcKind::Math);
+    }
+
+    #[test]
+    fn approx_prefix_is_stripped_from_the_display_value() {
+        let mut calculator = Calculator::new();
+
+        // sin(1) is irrational, so fend reports it with an "approx. "
+        // prefix that Pirsa must strip before showing/copying.
+        let result = match calculator.evaluate("sin(1)") {
+            CalcOutcome::Result(result) => result,
+            other => panic!("expected a result, got {other:?}"),
+        };
+
+        assert!(
+            !result.primary.starts_with("approx."),
+            "primary: {}",
+            result.primary
+        );
+        assert!(
+            result.primary.parse::<f64>().is_ok(),
+            "primary should be a plain number: {}",
+            result.primary
+        );
+        assert_eq!(result.kind, CalcKind::Math);
+    }
+
+    #[test]
+    fn percentage_output_is_math_not_a_unit() {
+        let mut calculator = Calculator::new();
+
+        let result = match calculator.evaluate("50%") {
+            CalcOutcome::Result(result) => result,
+            other => panic!("expected a result, got {other:?}"),
+        };
+
+        assert_eq!(result.kind, CalcKind::Math);
+    }
+
+    #[test]
+    fn assignment_returns_the_value_and_binds_it() {
+        let mut calculator = Calculator::new();
+
+        // fend reports the assigned value as the main result, so an
+        // assignment statement is a normal Math result here (and the
+        // variable stays bound for later expressions).
+        assert_eq!(value(&mut calculator, "answer = 42"), "42");
+        assert_eq!(value(&mut calculator, "answer"), "42");
+    }
+
+    #[test]
+    fn large_exponents_evaluate_exactly() {
+        let mut calculator = Calculator::new();
+
+        assert_eq!(value(&mut calculator, "2^64"), "18446744073709551616");
+    }
+
+    #[test]
+    fn pathological_exponent_is_interrupted_by_the_deadline() {
+        let mut calculator = Calculator::new();
+
+        // 10^(10^10) has ten billion digits; unbounded evaluation would
+        // never return. The deadline interrupt must stop it promptly
+        // and leave the calculator usable for the next expression.
+        assert!(matches!(
+            calculator.evaluate("10^10^10"),
+            CalcOutcome::Error(message) if message.contains("too long")
+        ));
+        assert_eq!(value(&mut calculator, "2 + 2"), "4");
     }
 }

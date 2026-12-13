@@ -332,11 +332,14 @@ Resolved in the dependencies pass (decisions recorded):
   Cargo.toml, `scripts/check.ps1` default, DESIGN.md) and added
   `clippy.toml` with the same `msrv`. No `rust-toolchain.toml` pin:
   1.100.1 is the floor, newer toolchains remain welcome.
-- **CI:** none, by decision. DESIGN.md no longer claims a workflow or
-  a doctest step (there are no doctests); `scripts/check.ps1` is the
-  canonical gate and now passes `--locked` to clippy, nextest, the
-  MSRV check, and `install.ps1`'s release build. `cargo audit` was
-  skipped by decision (not installed; re-add deliberately if wanted).
+- **CI:** none, by decision (solo project; the GPUI suite is
+  Windows-only and heavyweight for hosted runners). DESIGN.md no longer
+  claims a workflow or a doctest step (there are no doctests);
+  `scripts/check.ps1` is the canonical gate and passes `--locked` to
+  clippy, nextest, the MSRV check, and `install.ps1`'s release build.
+  `cargo audit` is available via `check.ps1 -Audit` (warns and skips
+  when `cargo-audit` is not installed) — run it deliberately when
+  updating dependencies; it is not part of the default gate.
 - **`bincode`:** migrated 1.3 → 2 (`serde` feature, standard config)
   with `FORMAT_VERSION`/`SCHEMA_VERSION` bumped to 3 and a 1 GiB read
   limit on snapshot/journal decoding. Pre-migration files fail the
@@ -351,8 +354,11 @@ Resolved in the dependencies pass (decisions recorded):
   count (68) and release size (31 MB) unchanged, since `x11`/
   `web-threads` pull no Windows code. Kept as hygiene. Fontdb bumped
   0.23 → 0.24, collapsing that duplicate.
-- **`release-opt`:** skipped by decision; profile and docs untouched
-  (except the now-accurate `panic = "unwind"` wording in DESIGN.md).
+- **`release-opt`:** the profile exists in `Cargo.toml` (fat LTO,
+  `codegen-units = 1`, inherited from `release`) for deliberate
+  size/speed experiments; it is not the shipped build and the default
+  release profile above remains the target. (An earlier note here said
+  "skipped by decision; profile untouched" — that was stale.)
 - **Workspace dependencies centralized:** `notify`, `tempfile`, and
   `winresource` hoisted into `[workspace.dependencies]`. Tokio's
   `macros` stays a normal dependency of `pirsa-index` (its lib uses
