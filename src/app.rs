@@ -857,21 +857,6 @@ impl Launcher {
         self.indexing
     }
 
-    /// Seeds the file-index state the settings window's local fallback
-    /// launcher needs to act on the live index (maintenance actions).
-    pub fn attach_index_state(
-        &mut self,
-        index: Option<IndexHandle>,
-        usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
-        status: IndexStatus,
-        apps: Vec<AppEntry>,
-    ) {
-        self.file_search.index = index;
-        self.usage = usage;
-        self.file_search.status = status;
-        self.apps = apps;
-    }
-
     /// Marks the launcher window shown/hidden; focus follows visibility.
     pub fn set_visible(&mut self, visible: bool) {
         self.visible = visible;

@@ -34,12 +34,12 @@ impl LauncherView {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let palette = Self::palette(cx);
-        let displayed = self
-            .launcher
+        let launcher = self.launcher();
+        let displayed = launcher
             .calculator()
             .history_selected()
-            .and_then(|index| self.launcher.calculator().history().get(index))
-            .or(self.launcher.calculator().result());
+            .and_then(|index| launcher.calculator().history().get(index))
+            .or(launcher.calculator().result());
         let card_id = if displayed.is_some() {
             "calc-result"
         } else {
@@ -177,9 +177,9 @@ impl LauncherView {
         let palette = Self::palette(cx);
         let mut body = div().flex().flex_col();
 
-        if !self.launcher.calculator().history().is_empty() {
-            for (index, entry) in self.launcher.calculator().history().iter().enumerate() {
-                let selected = self.launcher.calculator().history_selected() == Some(index);
+        if !self.launcher().calculator().history().is_empty() {
+            for (index, entry) in self.launcher().calculator().history().iter().enumerate() {
+                let selected = self.launcher().calculator().history_selected() == Some(index);
 
                 body = body.child(
                     div()

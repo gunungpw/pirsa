@@ -7,6 +7,9 @@ use std::thread;
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::HBRUSH;
+use windows::Win32::System::DataExchange::{
+    AddClipboardFormatListener, RemoveClipboardFormatListener,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
@@ -18,14 +21,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LR_SHARED, LoadIconW, LoadImageW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage,
     RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
     TRACK_POPUP_MENU_FLAGS, TrackPopupMenu, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_APP, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASS_STYLES,
-    WNDCLASSW,
+    WM_APP, WM_CLIPBOARDUPDATE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+    WNDCLASS_STYLES, WNDCLASSW,
 };
 use windows::core::{PCWSTR, w};
 
 use pirsa_config::util::log;
 
-use crate::{request_quit, request_settings, request_show};
+use crate::{request_clipboard_changed, request_quit, request_settings, request_show};
 
 const TRAY_ID: u32 = 1;
 const CALLBACK_MESSAGE: u32 = WM_APP + 1;
@@ -140,6 +143,13 @@ fn run() {
     TRAY_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
 
     add_icon(hwnd, instance);
+    // SAFETY: `hwnd` is the live window created on this thread above; the
+    // registration is removed below before the window is destroyed.
+    if let Err(error) = unsafe { AddClipboardFormatListener(hwnd) } {
+        log(format!(
+            "could not register the clipboard listener; clipboard history will not update automatically: {error}"
+        ));
+    }
     log("tray window created");
 
     let mut message = MSG::default();
@@ -157,6 +167,8 @@ fn run() {
         }
     }
 
+    // SAFETY: `hwnd` is the tray window created above; removal is idempotent.
+    let _ = unsafe { RemoveClipboardFormatListener(hwnd) };
     remove_icon(hwnd);
     TRAY_HWND.store(0, Ordering::Relaxed);
     log("tray icon stopped");
@@ -188,6 +200,10 @@ unsafe extern "system" fn window_proc(
                 _ => {}
             }
 
+            LRESULT(0)
+        }
+        WM_CLIPBOARDUPDATE => {
+            request_clipboard_changed();
             LRESULT(0)
         }
         WM_DESTROY => {

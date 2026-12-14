@@ -77,7 +77,7 @@ fn renders_app_rows_and_filters_by_query(cx: &mut TestAppContext) {
         });
         window.render_frame(cx);
 
-        assert_eq!(view.read(cx).launcher.query(), "note");
+        assert_eq!(view.read(cx).launcher().query(), "note");
         assert!(window.try_find("result-0").is_some());
         assert!(window.try_find("result-1").is_none());
     })
@@ -98,10 +98,10 @@ fn arrow_keys_move_the_selection(cx: &mut TestAppContext) {
         window.focus(&focus, cx);
 
         window.press("down", cx);
-        assert_eq!(view.read(cx).launcher.selected(), 1);
+        assert_eq!(view.read(cx).launcher().selected(), 1);
 
         window.press("up", cx);
-        assert_eq!(view.read(cx).launcher.selected(), 0);
+        assert_eq!(view.read(cx).launcher().selected(), 0);
     })
     .unwrap();
 }
@@ -125,7 +125,7 @@ fn activating_a_calculator_result_copies_and_hides(cx: &mut TestAppContext) {
             view.apply_action(AppAction::ActivateSelected, window, cx);
         });
         assert!(
-            !view.read(cx).launcher.visible(),
+            !view.read(cx).launcher().visible(),
             "copy should hide the launcher"
         );
     })
@@ -145,7 +145,7 @@ fn escape_hides_the_launcher(cx: &mut TestAppContext) {
         let focus = view.read(cx).focus_handle().clone();
         window.focus(&focus, cx);
         window.press("escape", cx);
-        assert!(!view.read(cx).launcher.visible());
+        assert!(!view.read(cx).launcher().visible());
     })
     .unwrap();
 }
@@ -269,7 +269,7 @@ fn typing_updates_the_query(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     cx.update_window(handle.into(), |_, window, cx| {
-        assert_eq!(view.read(cx).launcher.query(), "note");
+        assert_eq!(view.read(cx).launcher().query(), "note");
         window.render_frame(cx);
         assert!(window.try_find("result-0").is_some());
         assert!(window.try_find("result-1").is_none());
@@ -299,7 +299,7 @@ fn clicking_the_result_card_copies_and_hides(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.click("calc-result", cx);
-        assert!(!view.read(cx).launcher.visible());
+        assert!(!view.read(cx).launcher().visible());
     })
     .unwrap();
 }
@@ -320,7 +320,7 @@ fn clicking_history_copies_and_hides(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.click("history-0", cx);
-        assert!(!view.read(cx).launcher.visible());
+        assert!(!view.read(cx).launcher().visible());
     })
     .unwrap();
 }
@@ -348,7 +348,7 @@ fn calculator_arrow_keys_navigate_history(cx: &mut TestAppContext) {
 
         window.press("down", cx);
         assert_eq!(
-            view.read(cx).launcher.calculator().history_selected(),
+            view.read(cx).launcher().calculator().history_selected(),
             Some(0)
         );
         // The band previews the selected entry instead of the placeholder.
@@ -363,13 +363,13 @@ fn calculator_arrow_keys_navigate_history(cx: &mut TestAppContext) {
 
         window.press("down", cx);
         assert_eq!(
-            view.read(cx).launcher.calculator().history_selected(),
+            view.read(cx).launcher().calculator().history_selected(),
             Some(1)
         );
 
         window.press("up", cx);
         assert_eq!(
-            view.read(cx).launcher.calculator().history_selected(),
+            view.read(cx).launcher().calculator().history_selected(),
             Some(0)
         );
 
@@ -383,7 +383,7 @@ fn calculator_arrow_keys_navigate_history(cx: &mut TestAppContext) {
 
     cx.update_window(handle.into(), |_, _window, cx| {
         assert!(
-            !view.read(cx).launcher.visible(),
+            !view.read(cx).launcher().visible(),
             "enter copies the selected entry"
         );
     })
@@ -441,7 +441,7 @@ fn footer_settings_icon_requests_settings(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.click("footer-settings", cx);
-        assert!(view.read(cx).launcher.settings_ui().opening());
+        assert!(view.read(cx).launcher().settings_ui().opening());
     })
     .unwrap();
 }
@@ -459,7 +459,7 @@ fn calculator_action_toggles_calculator(cx: &mut TestAppContext) {
         view.update(cx, |view, cx| {
             view.apply_action(AppAction::ToggleCalculator, window, cx);
         });
-        assert_eq!(view.read(cx).launcher.mode(), LauncherMode::Calculator);
+        assert_eq!(view.read(cx).launcher().mode(), LauncherMode::Calculator);
         window.bounds_changed(cx);
         assert_eq!(window.viewport_size(), size(px(780.), px(560.)));
         window.render_frame(cx);
@@ -467,7 +467,7 @@ fn calculator_action_toggles_calculator(cx: &mut TestAppContext) {
         view.update(cx, |view, cx| {
             view.apply_action(AppAction::ToggleCalculator, window, cx);
         });
-        assert_eq!(view.read(cx).launcher.mode(), LauncherMode::Search);
+        assert_eq!(view.read(cx).launcher().mode(), LauncherMode::Search);
         window.bounds_changed(cx);
         assert_eq!(window.viewport_size(), size(px(780.), px(480.)));
     })
@@ -528,7 +528,7 @@ fn arrow_keys_scroll_the_selected_row_into_view(cx: &mut TestAppContext) {
             window.render_frame(cx);
         }
 
-        assert_eq!(view.read(cx).launcher.selected(), 30);
+        assert_eq!(view.read(cx).launcher().selected(), 30);
         // Scrolled down: content is now hidden above the viewport.
         assert!(window.try_find("scroll-fade-top").is_some());
 
@@ -586,7 +586,7 @@ fn wheel_scrolling_animates_and_settles(cx: &mut TestAppContext) {
             (before - after - px(160.)).abs() < px(1.5),
             "wheel settles at the full delta: {after:?} vs {before:?}"
         );
-        assert_eq!(view.read(cx).launcher.selected(), 0);
+        assert_eq!(view.read(cx).launcher().selected(), 0);
     })
     .unwrap();
 }
@@ -696,7 +696,7 @@ fn clipboard_delete_button_and_key_remove_the_selected_entry(cx: &mut TestAppCon
         window.render_frame(cx);
         assert_eq!(
             view.read(cx)
-                .launcher
+                .launcher()
                 .clipboard()
                 .entries()
                 .iter()
@@ -707,7 +707,7 @@ fn clipboard_delete_button_and_key_remove_the_selected_entry(cx: &mut TestAppCon
 
         window.click("footer-delete-clipboard", cx);
         window.render_frame(cx);
-        assert!(view.read(cx).launcher.clipboard().entries().is_empty());
+        assert!(view.read(cx).launcher().clipboard().entries().is_empty());
     })
     .unwrap();
 }
@@ -731,7 +731,7 @@ fn alt_j_toggles_clipboard_mode_and_renders_entries(cx: &mut TestAppContext) {
         window.focus(&focus, cx);
 
         window.press("alt-j", cx);
-        assert_eq!(view.read(cx).launcher.mode(), LauncherMode::Clipboard);
+        assert_eq!(view.read(cx).launcher().mode(), LauncherMode::Clipboard);
         window.render_frame(cx);
         window.bounds_changed(cx);
         // Clipboard reuses the search window size.
@@ -741,7 +741,7 @@ fn alt_j_toggles_clipboard_mode_and_renders_entries(cx: &mut TestAppContext) {
         assert!(window.try_find("footer-delete-clipboard").is_some());
 
         window.press("alt-j", cx);
-        assert_eq!(view.read(cx).launcher.mode(), LauncherMode::Search);
+        assert_eq!(view.read(cx).launcher().mode(), LauncherMode::Search);
     })
     .unwrap();
 }
@@ -815,7 +815,7 @@ fn long_file_lists_render_only_the_visible_window(cx: &mut TestAppContext) {
             window.press("down", cx);
             window.render_frame(cx);
         }
-        assert_eq!(view.read(cx).launcher.selected(), 60);
+        assert_eq!(view.read(cx).launcher().selected(), 60);
 
         // The scroll into view animates over frames; drive the test
         // window's frame loop until it settles.
@@ -848,13 +848,13 @@ fn ctrl_w_e_cycles_the_file_filter_in_the_view(cx: &mut TestAppContext) {
 
         window.press("ctrl-w", cx);
         assert_eq!(
-            view.read(cx).launcher.file_search().filter(),
+            view.read(cx).launcher().file_search().filter(),
             pirsa::app::FileFilter::Folders
         );
 
         window.press("ctrl-e", cx);
         assert_eq!(
-            view.read(cx).launcher.file_search().filter(),
+            view.read(cx).launcher().file_search().filter(),
             pirsa::app::FileFilter::All
         );
     })
@@ -875,13 +875,13 @@ fn alt_l_toggles_file_mode(cx: &mut TestAppContext) {
         window.focus(&focus, cx);
 
         window.press("alt-l", cx);
-        assert_eq!(view.read(cx).launcher.mode(), LauncherMode::Files);
+        assert_eq!(view.read(cx).launcher().mode(), LauncherMode::Files);
         window.render_frame(cx);
         window.bounds_changed(cx);
         assert_eq!(window.viewport_size(), size(px(1024.), px(600.)));
 
         window.press("alt-l", cx);
-        assert_eq!(view.read(cx).launcher.mode(), LauncherMode::Search);
+        assert_eq!(view.read(cx).launcher().mode(), LauncherMode::Search);
         window.render_frame(cx);
         window.bounds_changed(cx);
         assert_eq!(window.viewport_size(), size(px(780.), px(480.)));

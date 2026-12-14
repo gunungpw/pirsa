@@ -38,14 +38,29 @@ pub const META_FINGERPRINT: &str = "fingerprint";
 pub const META_LAST_FULL_SCAN: &str = "last_full_scan";
 pub const META_ROOTS: &str = "roots";
 
+/// One-shot failure injection points used by the store's transaction tests.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fault {
+    /// Fail after the journal frame reached the file (before sync success),
+    /// exercising the append rollback path.
+    AppendAfterWrite,
+    /// Fail after new-generation snapshots were written but before `meta.bin`
+    /// was replaced, exercising generation cleanup and rollback.
+    CompactBeforeMeta,
+}
+
 pub(crate) struct Store {
     pub(crate) generation: u64,
     pub(crate) entries: HashMap<ItemId, std::sync::Arc<EntryMeta>>,
     pub(crate) usage: HashMap<ItemId, UsageStats>,
     pub(crate) meta: HashMap<String, String>,
     pub(crate) journal: File,
+    pub(crate) journal_path: PathBuf,
     pub(crate) journal_len: u64,
     pub(crate) snapshot_len: u64,
+    #[cfg(test)]
+    pub(crate) fault: Option<Fault>,
 }
 
 /// An open store with its in-memory state and exclusive writer lock.
@@ -71,53 +86,84 @@ impl Database {
     fn persist_generation(&self, state: &mut Store) -> Result<()> {
         let next = state.generation + 1;
 
+        let entries_path = self.directory.join(format!("entries-{next}.bin"));
+        let usage_path = self.directory.join(format!("usage-{next}.bin"));
+        let journal_path = self.directory.join(format!("journal-{next}.bin"));
+        let meta_path = self.directory.join("meta.bin");
+
         // Borrowed views serialize the in-memory entries directly instead
         // of deep-cloning every string first; the encoded form is
         // identical to the owned file structs used for reading.
-        let entries: Vec<&EntryMeta> = state.entries.values().map(|entry| &**entry).collect();
-        let usage: Vec<(&ItemId, &UsageStats)> = state.usage.iter().collect();
+        let snapshots = (|| -> Result<()> {
+            let entries: Vec<&EntryMeta> = state.entries.values().map(|entry| &**entry).collect();
+            let usage: Vec<(&ItemId, &UsageStats)> = state.usage.iter().collect();
+            write_bincode_atomic(
+                &entries_path,
+                &EntriesRef {
+                    magic: MAGIC,
+                    format: FORMAT_VERSION,
+                    generation: next,
+                    entries: &entries,
+                },
+            )?;
+            write_bincode_atomic(
+                &usage_path,
+                &UsageRef {
+                    magic: MAGIC,
+                    format: FORMAT_VERSION,
+                    generation: next,
+                    usage: &usage,
+                },
+            )?;
+            Ok(())
+        })();
 
-        let entries_path = self.directory.join(format!("entries-{next}.bin"));
-        let usage_path = self.directory.join(format!("usage-{next}.bin"));
-        write_bincode_atomic(
-            &entries_path,
-            &EntriesRef {
-                magic: MAGIC,
-                format: FORMAT_VERSION,
-                generation: next,
-                entries: &entries,
-            },
-        )?;
-        write_bincode_atomic(
-            &usage_path,
-            &UsageRef {
-                magic: MAGIC,
-                format: FORMAT_VERSION,
-                generation: next,
-                usage: &usage,
-            },
-        )?;
+        if let Err(error) = snapshots {
+            self.cleanup_generation_files(next);
+            return Err(error);
+        }
 
-        let journal_path = self.directory.join(format!("journal-{next}.bin"));
-        let journal = OpenOptions::new()
+        let journal = match OpenOptions::new()
             .create(true)
             .read(true)
             .append(true)
-            .open(&journal_path)?;
+            .open(&journal_path)
+        {
+            Ok(journal) => journal,
+            Err(error) => {
+                self.cleanup_generation_files(next);
+                return Err(error.into());
+            }
+        };
 
-        write_bincode_atomic(
-            &self.directory.join("meta.bin"),
+        #[cfg(test)]
+        if state.fault == Some(Fault::CompactBeforeMeta) {
+            state.fault = None;
+            drop(journal);
+            self.cleanup_generation_files(next);
+            return Err(anyhow::anyhow!(
+                "injected compaction failure before meta update"
+            ));
+        }
+
+        if let Err(error) = write_bincode_atomic(
+            &meta_path,
             &MetaRef {
                 magic: MAGIC,
                 format: FORMAT_VERSION,
                 generation: next,
                 meta: &state.meta,
             },
-        )?;
+        ) {
+            drop(journal);
+            self.cleanup_generation_files(next);
+            return Err(error);
+        }
 
         let old = state.generation;
         state.generation = next;
         state.journal = journal;
+        state.journal_path = journal_path;
         state.journal_len = 0;
         state.snapshot_len = fs::metadata(&entries_path).map_or(0, |metadata| metadata.len());
 
@@ -130,14 +176,44 @@ impl Database {
         Ok(())
     }
 
-    fn maybe_compact(&self, state: &mut Store) -> Result<()> {
+    fn cleanup_generation_files(&self, generation: u64) {
+        let managed = [
+            self.directory.join(format!("entries-{generation}.bin")),
+            self.directory.join(format!("entries-{generation}.tmp")),
+            self.directory.join(format!("usage-{generation}.bin")),
+            self.directory.join(format!("usage-{generation}.tmp")),
+            self.directory.join(format!("journal-{generation}.bin")),
+            self.directory.join("meta.tmp"),
+        ];
+        for path in managed {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    /// Compaction is a background optimization over an already-durable
+    /// journal record; a failure keeps the old generation + journal intact
+    /// and is logged so the caller's mutation still succeeds.
+    fn maybe_compact(&self, state: &mut Store) {
         let threshold = JOURNAL_COMPACT_BYTES.max(state.snapshot_len / 10);
 
-        if state.journal_len > threshold {
-            self.persist_generation(state)?;
+        if state.journal_len > threshold
+            && let Err(error) = self.persist_generation(state)
+        {
+            util::log(format!(
+                "could not compact the file index; keeping the journal: {error:#}"
+            ));
         }
+    }
 
-        Ok(())
+    #[cfg(test)]
+    pub(crate) fn arm_fault(&self, fault: Fault) {
+        self.lock().expect("store lock").fault = Some(fault);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn force_next_compaction(&self) {
+        let mut state = self.lock().expect("store lock");
+        state.journal_len = JOURNAL_COMPACT_BYTES.max(state.snapshot_len / 10) + 1;
     }
 
     fn cleanup_stale(&self, state: &Store) {
@@ -212,16 +288,34 @@ pub fn ensure_schema(db: &Database) -> Result<()> {
 
     // Entry records are derived data; drop and rebuild them. Usage survives a
     // schema bump because UsageStats has its own versioned encoding.
-    state.entries.clear();
+    let previous_entries = std::mem::take(&mut state.entries);
+    let previous_schema = state.meta.get(META_SCHEMA_VERSION).cloned();
+    let previous_complete = state.meta.get(META_INDEX_COMPLETE).cloned();
     state
         .meta
         .insert(META_SCHEMA_VERSION.to_owned(), SCHEMA_VERSION.to_string());
     state
         .meta
         .insert(META_INDEX_COMPLETE.to_owned(), "0".to_owned());
-    db.persist_generation(&mut state)?;
+    if let Err(error) = db.persist_generation(&mut state) {
+        state.entries = previous_entries;
+        restore_meta(&mut state.meta, META_SCHEMA_VERSION, previous_schema);
+        restore_meta(&mut state.meta, META_INDEX_COMPLETE, previous_complete);
+        return Err(error);
+    }
 
     Ok(())
+}
+
+fn restore_meta(meta: &mut HashMap<String, String>, key: &str, previous: Option<String>) {
+    match previous {
+        Some(value) => {
+            meta.insert(key.to_owned(), value);
+        }
+        None => {
+            meta.remove(key);
+        }
+    }
 }
 
 pub fn get_meta(db: &Database, key: &str) -> Result<Option<String>> {
@@ -236,7 +330,7 @@ pub fn set_meta(db: &Database, key: &str, value: &str) -> Result<()> {
         &JournalRecord::Meta(key.to_owned(), value.to_owned()),
     )?;
     state.meta.insert(key.to_owned(), value.to_owned());
-    db.maybe_compact(&mut state)?;
+    db.maybe_compact(&mut state);
     Ok(())
 }
 
@@ -267,7 +361,7 @@ pub fn store_usage(db: &Database, rows: &[(ItemId, UsageStats)]) -> Result<()> {
         state.usage.insert(item_id.clone(), *stats);
     }
 
-    db.maybe_compact(&mut state)?;
+    db.maybe_compact(&mut state);
     Ok(())
 }
 
@@ -276,7 +370,7 @@ pub fn clear_usage(db: &Database) -> Result<()> {
     let mut state = db.lock()?;
     append(&mut state, &JournalRecord::ClearUsage)?;
     state.usage.clear();
-    db.maybe_compact(&mut state)?;
+    db.maybe_compact(&mut state);
     Ok(())
 }
 
@@ -294,7 +388,7 @@ pub fn remove_usage(db: &Database, item_ids: &[ItemId]) -> Result<()> {
         state.usage.remove(item_id);
     }
 
-    db.maybe_compact(&mut state)?;
+    db.maybe_compact(&mut state);
     Ok(())
 }
 
@@ -327,7 +421,7 @@ pub fn remove_paths(db: &Database, roots: &[ItemId]) -> Result<Vec<ItemId>> {
         state.entries.remove(id.as_str());
     }
 
-    db.maybe_compact(&mut state)?;
+    db.maybe_compact(&mut state);
 
     Ok(removed)
 }
@@ -393,14 +487,7 @@ pub fn replace_entries(
     if let Err(error) = db.persist_generation(&mut state) {
         state.entries = previous_entries;
         for (key, previous) in meta_keys.iter().zip(previous_meta) {
-            match previous {
-                Some(value) => {
-                    state.meta.insert((*key).to_owned(), value);
-                }
-                None => {
-                    state.meta.remove(*key);
-                }
-            }
+            restore_meta(&mut state.meta, key, previous);
         }
         return Err(error);
     }
@@ -423,7 +510,7 @@ pub fn insert_entries(db: &Database, entries: &[std::sync::Arc<EntryMeta>]) -> R
             .insert(entry.item_id.clone(), std::sync::Arc::clone(entry));
     }
 
-    db.maybe_compact(&mut state)?;
+    db.maybe_compact(&mut state);
     Ok(())
 }
 

@@ -151,6 +151,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Index-status polling is single-flight with a no-progress timeout: a stalled
   or dead index worker marks the build failed and stops ticking instead of
   multiplying 400 ms timer chains.
+- Store mutations are transactional: a failed journal append truncates the
+  frame back to its starting length and leaves memory unchanged, compaction
+  failures are logged without failing an already-journaled mutation and clean
+  up partial generation files, and `ensure_schema`/`replace_entries` roll back
+  on persist failure. One-shot fault injection covers each mutation.
+- The Settings window shares the main launcher state instead of owning a
+  second fallback `Launcher`; settings and file-search scope are borrowed per
+  render rather than cloned each frame.
+- Clipboard capture uses a Win32 clipboard-format listener on the tray window
+  (`WM_CLIPBOARDUPDATE`) instead of a 750 ms polling loop, so copied text is
+  captured promptly without idle wakeups.
 
 ## [0.19.5] - 2026-12-08
 

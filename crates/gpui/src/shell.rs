@@ -37,6 +37,9 @@ pub struct Shell {
     launcher_hwnd: isize,
     settings_hwnd: isize,
     start_visible: bool,
+    /// Sequence number of the last clipboard change handled, so coalesced
+    /// listener events for one copy are captured once.
+    last_clipboard_sequence: u32,
 }
 
 impl Shell {
@@ -48,6 +51,7 @@ impl Shell {
             launcher_hwnd: 0,
             settings_hwnd: 0,
             start_visible,
+            last_clipboard_sequence: 0,
         }
     }
 
@@ -59,7 +63,7 @@ impl Shell {
         let visible = self.start_visible;
 
         self.launcher_view.update(cx, |view, cx| {
-            view.launcher.set_hwnd(Some(hwnd));
+            view.launcher_mut().set_hwnd(Some(hwnd));
             view.set_visible(visible, cx);
         });
 
@@ -110,34 +114,10 @@ impl Shell {
         })
         .detach();
 
-        // Clipboard capture: GPUI has no change notification, so poll the
-        // clipboard sequence number and read new text on the UI thread.
-        cx.spawn(async move |shell, cx| {
-            let mut last = pirsa_platform::clipboard::sequence();
-
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(750))
-                    .await;
-                let sequence = pirsa_platform::clipboard::sequence();
-
-                if sequence == 0 || sequence == last {
-                    continue;
-                }
-
-                // Advance `last` only after a successful capture: if the
-                // read fails (clipboard locked by another app) or a newer
-                // copy intervened, the next poll must retry instead of
-                // permanently skipping this entry.
-                let captured = shell
-                    .update(cx, |shell, cx| shell.capture_clipboard(sequence, cx))
-                    .unwrap_or(false);
-                if captured {
-                    last = sequence;
-                }
-            }
-        })
-        .detach();
+        // The tray window registers AddClipboardFormatListener and posts a
+        // request on WM_CLIPBOARDUPDATE; read the new text on the UI thread
+        // when that request is drained (no polling loop).
+        self.last_clipboard_sequence = pirsa_platform::clipboard::sequence();
         self.drain_commands(cx);
         self.handle_requests(cx);
     }
@@ -163,6 +143,16 @@ impl Shell {
 
         if requests.settings {
             self.open_settings(cx);
+        }
+
+        if requests.clipboard_changed {
+            let sequence = pirsa_platform::clipboard::sequence();
+            if sequence != 0
+                && sequence != self.last_clipboard_sequence
+                && self.capture_clipboard(sequence, cx)
+            {
+                self.last_clipboard_sequence = sequence;
+            }
         }
 
         if requests.toggle {
@@ -262,28 +252,11 @@ impl Shell {
             return;
         }
 
-        // Seed the settings view's fallback launcher with the live index
-        // wiring (shared handles, not copies of state) so even a frame
-        // rendered before attach_launcher forwards actions shows the
-        // real index status and usage.
-        let (settings, scope, file_index, usage, index_status, apps) = {
-            let launcher = &self.launcher_view.read(cx).launcher;
-            (
-                launcher.settings().clone(),
-                launcher.scope().clone(),
-                launcher.file_search().index().clone(),
-                launcher.usage().clone(),
-                launcher.file_search().status(),
-                launcher.apps().to_vec(),
-            )
-        };
+        // Both windows reference the one shared launcher state; Settings
+        // renders and updates that state directly instead of keeping a copy.
+        let shared = self.launcher_view.read(cx).launcher_state();
         let opened = open_window(settings_options(cx), cx, |window, cx| {
-            cx.new(|cx| {
-                let mut view = SettingsView::new(settings, scope, window, cx);
-                view.launcher
-                    .attach_index_state(file_index, usage, index_status, apps);
-                view
-            })
+            cx.new(|cx| SettingsView::with_shared_launcher(shared, window, cx))
         });
 
         match opened {
@@ -301,8 +274,9 @@ impl Shell {
                 self.launcher_view.update(cx, |view, cx| {
                     // The pending-open flag guards the launcher from hiding on
                     // focus loss; clear it when there is no window to focus.
-                    view.launcher.set_settings_ui_opening(false);
-                    view.launcher
+                    let mut launcher = view.launcher_mut();
+                    launcher.set_settings_ui_opening(false);
+                    launcher
                         .set_settings_ui_notice(Some(format!("Could not open Settings: {error}")));
                     cx.notify();
                 });

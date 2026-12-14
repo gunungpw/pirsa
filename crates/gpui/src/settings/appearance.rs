@@ -1,8 +1,12 @@
 use super::*;
 
 impl SettingsView {
-    pub(super) fn appearance(&self, palette: Palette, cx: &mut Context<'_, Self>) -> AnyElement {
-        let snapshot = self.snapshot(cx);
+    pub(super) fn appearance(
+        &self,
+        snapshot: &SettingsSnapshot<'_>,
+        palette: Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
         let selected = snapshot.settings.theme;
         let corner_radius = snapshot.settings.corner_radius;
         let mut pane = div().flex().flex_col().gap_5().flex_1();

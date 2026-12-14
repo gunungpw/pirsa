@@ -1,8 +1,10 @@
 //! Clipboard change detection.
 //!
-//! GPUI offers no clipboard-change notification, so callers poll the
-//! clipboard sequence number: it increases on every clipboard change and
-//! reading it does not touch the clipboard contents or ownership.
+//! Change notifications come from the Win32 clipboard-format listener on the
+//! tray window (`pirsa_activation`), which posts a shell request on
+//! `WM_CLIPBOARDUPDATE`. The shell then reads this sequence number: it
+//! increases on every clipboard change and reading it does not touch the
+//! clipboard contents or ownership.
 
 use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
 

@@ -4,7 +4,7 @@ impl SettingsView {
     #[allow(clippy::unused_self)]
     pub(super) fn maintenance(
         &self,
-        snapshot: &SettingsSnapshot,
+        snapshot: &SettingsSnapshot<'_>,
         palette: Palette,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
@@ -48,7 +48,7 @@ impl SettingsView {
                     .child("No usage yet."),
             );
         } else {
-            for row in &snapshot.usage_rows {
+            for row in snapshot.usage_rows {
                 usage = usage.child(
                     div()
                         .flex()

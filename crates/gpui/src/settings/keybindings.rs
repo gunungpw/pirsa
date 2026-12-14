@@ -7,7 +7,7 @@ impl SettingsView {
     #[allow(clippy::unused_self)]
     pub(super) fn keybindings(
         &self,
-        snapshot: &SettingsSnapshot,
+        snapshot: &SettingsSnapshot<'_>,
         palette: Palette,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {

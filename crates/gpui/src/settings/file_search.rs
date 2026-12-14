@@ -9,11 +9,11 @@ impl SettingsView {
     #[allow(clippy::too_many_lines)]
     pub(super) fn file_search(
         &self,
-        snapshot: &SettingsSnapshot,
+        snapshot: &SettingsSnapshot<'_>,
         palette: Palette,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
-        let scope = &snapshot.scope;
+        let scope = snapshot.scope;
 
         let mut include_rows = Vec::new();
         for path in &scope.include {

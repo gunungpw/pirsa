@@ -14,8 +14,9 @@ use pirsa_core::HotkeyStatus;
 
 pub use hotkey::status as hotkey_status;
 pub use requests::{
-    Requests, request_calculator, request_clipboard, request_files, request_quit, request_settings,
-    request_show, request_toggle, subscribe, take_requests, wake_waiters,
+    Requests, request_calculator, request_clipboard, request_clipboard_changed, request_files,
+    request_quit, request_settings, request_show, request_toggle, subscribe, take_requests,
+    wake_waiters,
 };
 
 /// Claims the single instance and starts the tray and global hotkeys.

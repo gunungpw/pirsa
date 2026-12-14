@@ -14,12 +14,13 @@ static FILES_REQUESTED: AtomicBool = AtomicBool::new(false);
 static CLIPBOARD_REQUESTED: AtomicBool = AtomicBool::new(false);
 static SHOW_REQUESTED: AtomicBool = AtomicBool::new(false);
 static SETTINGS_REQUESTED: AtomicBool = AtomicBool::new(false);
+static CLIPBOARD_CHANGED_REQUESTED: AtomicBool = AtomicBool::new(false);
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 static SIGNAL: OnceLock<Notify> = OnceLock::new();
 
-/// Requests collected from the hotkey thread, a second launcher process, or the
-/// installer. Reading them clears each flag, so a request is handled once.
-/// Seven flags are the request vocabulary itself (one per producer), so
+/// Requests collected from the hotkey thread, the clipboard listener, a second
+/// launcher process, or the installer. Reading them clears each flag, so a
+/// request is handled once. The flags are the request vocabulary itself, so
 /// the excessive-bools allow is deliberate.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +30,7 @@ pub struct Requests {
     pub calculator: bool,
     pub files: bool,
     pub clipboard: bool,
+    pub clipboard_changed: bool,
     pub settings: bool,
     pub quit: bool,
 }
@@ -63,6 +65,13 @@ pub fn request_settings() {
     signal();
 }
 
+/// Posted by the Win32 clipboard-format listener when the system clipboard
+/// changes; the shell then reads the new text on the UI thread.
+pub fn request_clipboard_changed() {
+    CLIPBOARD_CHANGED_REQUESTED.store(true, Ordering::SeqCst);
+    signal();
+}
+
 pub fn request_quit() {
     QUIT_REQUESTED.store(true, Ordering::SeqCst);
     signal();
@@ -88,6 +97,7 @@ pub fn take_requests() -> Requests {
         calculator: CALC_REQUESTED.swap(false, Ordering::SeqCst),
         files: FILES_REQUESTED.swap(false, Ordering::SeqCst),
         clipboard: CLIPBOARD_REQUESTED.swap(false, Ordering::SeqCst),
+        clipboard_changed: CLIPBOARD_CHANGED_REQUESTED.swap(false, Ordering::SeqCst),
         settings: SETTINGS_REQUESTED.swap(false, Ordering::SeqCst),
         quit: QUIT_REQUESTED.swap(false, Ordering::SeqCst),
     }
@@ -117,6 +127,7 @@ mod tests {
         request_calculator();
         request_files();
         request_clipboard();
+        request_clipboard_changed();
         request_settings();
         request_quit();
 
@@ -128,6 +139,7 @@ mod tests {
                 calculator: true,
                 files: true,
                 clipboard: true,
+                clipboard_changed: true,
                 settings: true,
                 quit: true,
             }

@@ -343,13 +343,15 @@ Calculator mode is separate from app/file search. App names such as
 `1Password`, `7-Zip`, `4K`, and `5G` are never parsed as expressions.
 
 Clipboard mode (`src/app/clipboard.rs`) is the fourth mode, opened by the
-Clipboard binding (default `Alt+J`, global). The shell polls the Win32
-clipboard sequence number (`pirsa-platform::clipboard::sequence`), reads new
-text on the UI thread via GPUI, and the state machine dedupes (re-copying
-moves an entry to the front), caps history at 50 entries / 256 KB per entry,
-suppresses Pirsa's own writes, and persists to
-`clipboard-history.toml` beside the index data. Selecting an entry copies it
-back through the existing `Effect::Clipboard` path.
+Clipboard binding (default `Alt+J`, global). The tray window registers a
+Win32 clipboard-format listener (`AddClipboardFormatListener`) and posts a
+shell request on `WM_CLIPBOARDUPDATE`; the shell reads the clipboard sequence
+number (`pirsa-platform::clipboard::sequence`) and new text on the UI thread
+via GPUI, with no polling loop. The state machine dedupes (re-copying moves an
+entry to the front), caps history at 50 entries / 256 KB per entry, suppresses
+Pirsa's own writes, and persists to `clipboard-history.toml` beside the index
+data. Selecting an entry copies it back through the existing
+`Effect::Clipboard` path.
 
 The result band sits at the top of calculator mode with no inner box:
 `EXPRESSION` (muted) and `RESULT` (theme accent) labels share one horizontal
@@ -413,7 +415,10 @@ window, large-surface, and control radii together — `m` matches the
 previous fixed radii — and applies immediately like the theme. Scope changes that alter the index are
 saved immediately but require a restart, and the settings window says so.
 
-The settings window opens without hiding the launcher. An open request is
+The settings window opens without hiding the launcher. Both windows share the
+single `Launcher` state handle (`Rc<RefCell<Launcher>>` on the UI thread); the
+settings view borrows settings, scope, and other fields for each render
+instead of cloning them or keeping a second launcher copy. An open request is
 tracked before the window id arrives so focus events from the new window do
 not close the launcher, and delayed launcher focus checks are skipped while
 Settings is open.
@@ -551,7 +556,7 @@ crates/
       lib.rs           startup and platform re-exports
       apps.rs          Start Menu + shell:AppsFolder scanning, ShellExecute,
                          icon extraction via IShellItemImageFactory
-      clipboard.rs     clipboard sequence-number polling
+      clipboard.rs     clipboard sequence-number helper (listener in activation/tray)
       com.rs           RAII STA COM apartment guard
       console.rs       console attachment for maintenance commands
       drives.rs        drive enumeration

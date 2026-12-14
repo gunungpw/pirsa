@@ -12,7 +12,7 @@ use pirsa_rank::ids::ItemId;
 
 use super::Store;
 use super::model::EntryMeta;
-use super::snapshot::{MAX_READ_BYTES, checksum};
+use super::snapshot::{MAX_READ_BYTES, checksum, truncate_journal};
 
 #[derive(Serialize, Deserialize)]
 pub(crate) enum JournalRecord {
@@ -33,10 +33,36 @@ pub(crate) fn append(state: &mut Store, record: &JournalRecord) -> Result<()> {
     frame.extend_from_slice(&checksum(&payload).to_le_bytes());
     frame.extend_from_slice(&payload);
 
-    state.journal.write_all(&frame)?;
-    state.journal.flush()?;
-    state.journal.sync_data()?;
-    state.journal_len += frame.len() as u64;
+    let start_len = state.journal_len;
+    let written = (|| -> Result<()> {
+        state.journal.write_all(&frame)?;
+        state.journal.flush()?;
+        state.journal.sync_data()?;
+        Ok(())
+    })();
+
+    #[cfg(test)]
+    let written = match written {
+        Ok(()) if state.fault == Some(super::Fault::AppendAfterWrite) => {
+            state.fault = None;
+            Err(anyhow::anyhow!("injected journal append failure"))
+        }
+        other => other,
+    };
+
+    if let Err(error) = written {
+        // A failed append must not leave a frame (or a torn tail) behind:
+        // otherwise later records land after corrupt bytes and are lost on
+        // replay, or a record the caller was told failed gets replayed.
+        if let Err(rollback) = truncate_journal(&state.journal_path, start_len) {
+            pirsa_config::util::log(format!(
+                "could not roll back journal after append failure: {rollback}"
+            ));
+        }
+        return Err(error);
+    }
+
+    state.journal_len = start_len + frame.len() as u64;
 
     Ok(())
 }

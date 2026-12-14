@@ -8,6 +8,7 @@ use gpui_kit::component::searchable_list::SearchableVec;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::rc::Rc;
 
 use pirsa::app::{Launcher, Message, SettingsAction, SettingsCategory, Task, UsageRow};
 use pirsa_config::keybind::{BindingAction, KeyChord};
@@ -20,48 +21,50 @@ const ICON_PALETTE: &[u8] = include_bytes!("../../../../assets/material/palette.
 const ICON_KEYBOARD: &[u8] = include_bytes!("../../../../assets/material/keyboard.svg");
 const ICON_BUILD: &[u8] = include_bytes!("../../../../assets/material/build.svg");
 
-/// Owned copy of the launcher state the settings render reads. Built per
-/// render from the attached main launcher when present (production), else
-/// from the local fallback launcher (tests/previews without attach).
-struct SettingsSnapshot {
-    settings: Settings,
-    scope: SearchScope,
+/// Borrowed view of the shared launcher state used for one settings render.
+/// Holds references rather than cloning `Settings` and `SearchScope` every
+/// frame; views read the same single `Launcher` the shell owns.
+struct SettingsSnapshot<'a> {
+    settings: &'a Settings,
+    scope: &'a SearchScope,
     settings_category: SettingsCategory,
-    settings_notice: Option<String>,
+    settings_notice: Option<&'a str>,
     recording: Option<BindingAction>,
     index_status: IndexStatus,
-    usage_rows: Vec<UsageRow>,
+    usage_rows: &'a [UsageRow],
     confirm_reset_usage: bool,
-    exclude_draft: String,
-    dot_name_draft: String,
+    exclude_draft: &'a str,
+    dot_name_draft: &'a str,
 }
 
-impl SettingsSnapshot {
-    fn of(launcher: &Launcher) -> Self {
+impl<'a> SettingsSnapshot<'a> {
+    fn of(launcher: &'a Launcher) -> Self {
         Self {
-            settings: launcher.settings().clone(),
-            scope: launcher.scope().clone(),
+            settings: launcher.settings(),
+            scope: launcher.scope(),
             settings_category: launcher.settings_ui().category(),
-            settings_notice: launcher.settings_ui().notice().map(ToOwned::to_owned),
+            settings_notice: launcher.settings_ui().notice(),
             recording: launcher.settings_ui().recording(),
             index_status: launcher.file_search().status(),
-            usage_rows: launcher.settings_ui().usage_rows().to_vec(),
+            usage_rows: launcher.settings_ui().usage_rows(),
             confirm_reset_usage: launcher.settings_ui().confirm_reset(),
-            exclude_draft: launcher.settings_ui().exclude_draft().to_owned(),
-            dot_name_draft: launcher.settings_ui().dot_name_draft().to_owned(),
+            exclude_draft: launcher.settings_ui().exclude_draft(),
+            dot_name_draft: launcher.settings_ui().dot_name_draft(),
         }
     }
 }
 
 #[allow(missing_debug_implementations)]
 pub struct SettingsView {
-    pub launcher: Launcher,
+    launcher: super::LauncherState,
     capture: FocusHandle,
     exclude_input: Entity<InputState>,
     dot_input: Entity<InputState>,
     font_select: Entity<SelectState<SearchableVec<String>>>,
     app_name_font_select: Entity<SelectState<SearchableVec<String>>>,
     category_font_select: Entity<SelectState<SearchableVec<String>>>,
+    /// Only used to notify the main launcher view to repaint; state itself
+    /// lives in the shared `launcher` handle.
     launcher_view: Option<WeakEntity<LauncherView>>,
     _subscriptions: Vec<Subscription>,
     focus_capture: bool,
@@ -93,16 +96,33 @@ impl SettingsView {
         Self::with_launcher(Launcher::empty_with_scope(settings, scope), window, cx)
     }
 
-    // Constructor wiring every settings control in one pass.
-    #[allow(clippy::too_many_lines)]
     pub fn with_launcher(
         launcher: Launcher,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let font = launcher.settings().font;
-        let app_name_font = launcher.settings().app_name_font;
-        let category_font = launcher.settings().category_font;
+        Self::with_shared_launcher(super::shared_launcher(launcher), window, cx)
+    }
+
+    /// Production constructor: both the settings window and the main
+    /// launcher view reference the same launcher state.
+    // Constructor wiring every settings control in one pass.
+    #[allow(clippy::too_many_lines)]
+    pub fn with_shared_launcher(
+        launcher: super::LauncherState,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        let (font, app_name_font, category_font, exclude, dot) = {
+            let state = launcher.borrow();
+            (
+                state.settings().font,
+                state.settings().app_name_font,
+                state.settings().category_font,
+                state.settings_ui().exclude_draft().to_owned(),
+                state.settings_ui().dot_name_draft().to_owned(),
+            )
+        };
 
         let font_choices = pirsa::app::available_fonts();
         let font_items = font_choices
@@ -145,9 +165,6 @@ impl SettingsView {
             )
             .searchable(true)
         });
-
-        let exclude = launcher.settings_ui().exclude_draft().to_owned();
-        let dot = launcher.settings_ui().dot_name_draft().to_owned();
 
         let exclude_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -256,13 +273,16 @@ impl SettingsView {
         }
     }
 
-    /// The effective launcher state: the attached main launcher in
-    /// production, the local fallback launcher in tests/previews.
-    fn snapshot(&self, cx: &App) -> SettingsSnapshot {
-        match self.launcher_view.as_ref().and_then(WeakEntity::upgrade) {
-            Some(view) => SettingsSnapshot::of(&view.read(cx).launcher),
-            None => SettingsSnapshot::of(&self.launcher),
-        }
+    /// The shared launcher state handle.
+    #[must_use]
+    pub fn launcher_state(&self) -> super::LauncherState {
+        Rc::clone(&self.launcher)
+    }
+
+    /// Read-only borrow of the shared launcher state.
+    #[must_use]
+    pub fn launcher(&self) -> std::cell::Ref<'_, Launcher> {
+        self.launcher.borrow()
     }
 
     fn scroller(&self, which: SettingsScroll) -> &SmoothScroller {
@@ -349,34 +369,8 @@ impl SettingsView {
             SettingsAction::CornerRadiusChanged(radius) => Some(*radius),
             _ => None,
         };
-        if let Some(main) = self.launcher_view.as_ref().and_then(WeakEntity::upgrade) {
-            // Production path: the main launcher owns the state, including
-            // the file index the maintenance pane acts on. Forward the
-            // action and let its executor run the effects.
-            main.update(cx, |view, cx| {
-                view.apply_settings_action(action, window, cx);
-            });
-            if let Some(theme) = theme {
-                super::apply_theme(theme, cx);
-            }
-            if close {
-                super::shell::request(super::shell::ShellCommand::CloseSettings);
-            }
-            if request_capture {
-                self.focus_capture = true;
-            }
-            if let Some(font) = font {
-                super::apply_font(font, cx);
-            }
-            if let Some(radius) = corner_radius {
-                super::apply_corner_radius(radius, cx);
-            }
-            self.sync_inputs(window, cx);
-            cx.notify();
-            return;
-        }
 
-        let task = self.launcher.update(Message::Settings(action));
+        let task = self.launcher.borrow_mut().update(Message::Settings(action));
 
         if let Some(theme) = theme {
             super::apply_theme(theme, cx);
@@ -397,7 +391,7 @@ impl SettingsView {
             super::apply_corner_radius(radius, cx);
         }
         self.sync_inputs(window, cx);
-        self.sync_launcher(cx);
+        self.notify_launcher(cx);
         cx.notify();
     }
 
@@ -405,29 +399,32 @@ impl SettingsView {
         self.launcher_view = Some(launcher_view);
     }
 
-    fn sync_launcher(&self, cx: &mut Context<'_, Self>) {
-        let Some(view) = self.launcher_view.as_ref().and_then(WeakEntity::upgrade) else {
-            return;
-        };
-        view.update(cx, |view, cx| {
-            view.launcher.copy_settings_from(&self.launcher);
-            cx.notify();
-        });
+    /// Tells the main launcher view (if present) to repaint after a shared
+    /// state update; it reads the same state directly on its next frame.
+    fn notify_launcher(&self, cx: &mut Context<'_, Self>) {
+        if let Some(view) = self.launcher_view.as_ref().and_then(WeakEntity::upgrade) {
+            view.update(cx, |_, cx| cx.notify());
+        }
     }
 
     fn sync_inputs(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let snapshot = self.snapshot(cx);
+        let (exclude_draft, dot_name_draft) = {
+            let launcher = self.launcher.borrow();
+            let snapshot = SettingsSnapshot::of(&launcher);
+            (
+                snapshot.exclude_draft.to_owned(),
+                snapshot.dot_name_draft.to_owned(),
+            )
+        };
 
-        if &*self.exclude_input.read(cx).value() != snapshot.exclude_draft.as_str() {
-            let value = snapshot.exclude_draft.clone();
+        if *self.exclude_input.read(cx).value() != exclude_draft {
             self.exclude_input
-                .update(cx, |input, cx| input.set_value(value, window, cx));
+                .update(cx, |input, cx| input.set_value(exclude_draft, window, cx));
         }
 
-        if &*self.dot_input.read(cx).value() != snapshot.dot_name_draft.as_str() {
-            let value = snapshot.dot_name_draft.clone();
+        if *self.dot_input.read(cx).value() != dot_name_draft {
             self.dot_input
-                .update(cx, |input, cx| input.set_value(value, window, cx));
+                .update(cx, |input, cx| input.set_value(dot_name_draft, window, cx));
         }
     }
 
@@ -436,9 +433,9 @@ impl SettingsView {
     }
 
     fn apply_message(&mut self, message: Message, cx: &mut Context<'_, Self>) {
-        let task = self.launcher.update(message);
+        let task = self.launcher.borrow_mut().update(message);
         self.run_task(task, cx);
-        self.sync_launcher(cx);
+        self.notify_launcher(cx);
         cx.notify();
     }
 
@@ -448,7 +445,7 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(action) = self.snapshot(cx).recording else {
+        let Some(action) = self.launcher.borrow().settings_ui().recording() else {
             return;
         };
 
@@ -471,7 +468,7 @@ impl SettingsView {
     }
 
     fn nav(
-        snapshot: &SettingsSnapshot,
+        snapshot: &SettingsSnapshot<'_>,
         palette: Palette,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
@@ -532,12 +529,12 @@ impl SettingsView {
 
     fn detail(
         &self,
-        snapshot: &SettingsSnapshot,
+        snapshot: &SettingsSnapshot<'_>,
         palette: Palette,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         match snapshot.settings_category {
-            SettingsCategory::Appearance => self.appearance(palette, cx),
+            SettingsCategory::Appearance => self.appearance(snapshot, palette, cx),
             SettingsCategory::Keybindings => self.keybindings(snapshot, palette, cx),
             SettingsCategory::FileSearch => self.file_search(snapshot, palette, cx),
             SettingsCategory::Maintenance => self.maintenance(snapshot, palette, cx),
@@ -589,9 +586,10 @@ impl Render for SettingsView {
         }
 
         let palette = Palette::new(cx);
-        let snapshot = self.snapshot(cx);
+        let launcher = self.launcher.borrow();
+        let snapshot = SettingsSnapshot::of(&launcher);
         let recording = snapshot.recording;
-        let notice = snapshot.settings_notice.clone();
+        let notice = snapshot.settings_notice.map(ToOwned::to_owned);
 
         div()
             .id("settings-root")

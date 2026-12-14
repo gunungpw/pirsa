@@ -16,6 +16,14 @@ use super::journal::replay;
 use super::model::{EntriesFile, MetaFile, UsageFile};
 use super::{META_INDEX_COMPLETE, META_SCHEMA_VERSION, SCHEMA_VERSION, Store};
 
+/// Truncates the journal back to a known-good length. Windows denies
+/// `SetEndOfFile` on an append-mode handle, so a fresh write handle is used.
+pub(crate) fn truncate_journal(path: &Path, len: u64) -> Result<()> {
+    let file = OpenOptions::new().write(true).open(path)?;
+    file.set_len(len)?;
+    Ok(())
+}
+
 pub(crate) const MAGIC: [u8; 4] = *b"PRSA";
 /// On-disk record format v3: bincode 2 standard config. v2 files
 /// (bincode 1) fail the format check on load, entries are rescanned,
@@ -28,13 +36,19 @@ pub(crate) const JOURNAL_COMPACT_BYTES: u64 = 1024 * 1024;
 /// over `path`, so a crash never leaves a torn snapshot at `path`.
 pub(crate) fn write_bincode_atomic(path: &Path, value: &impl Serialize) -> Result<()> {
     let temporary = path.with_extension("tmp");
-    {
-        let mut file = File::create(&temporary)?;
-        bincode::serde::encode_into_std_write(value, &mut file, bincode::config::standard())?;
-        file.sync_all()?;
+    let result = (|| -> Result<()> {
+        {
+            let mut file = File::create(&temporary)?;
+            bincode::serde::encode_into_std_write(value, &mut file, bincode::config::standard())?;
+            file.sync_all()?;
+        }
+        fs::rename(&temporary, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
     }
-    fs::rename(&temporary, path)?;
-    Ok(())
+    result
 }
 
 pub(crate) fn read_bincode<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
@@ -101,8 +115,11 @@ pub(crate) fn fresh_store(directory: &Path) -> Result<Store> {
             (META_INDEX_COMPLETE.to_owned(), "0".to_owned()),
         ]),
         journal,
+        journal_path,
         journal_len: 0,
         snapshot_len: 0,
+        #[cfg(test)]
+        fault: None,
     })
 }
 
@@ -215,21 +232,21 @@ pub(crate) fn load_state(directory: &Path) -> Result<Store> {
         usage: usage.into_iter().collect(),
         meta,
         journal,
+        journal_path: journal_path.clone(),
         journal_len: 0,
         snapshot_len,
+        #[cfg(test)]
+        fault: None,
     };
 
     let valid = replay(&journal_path, &mut store)?;
 
     if valid < actual {
-        // Ignore a torn tail left by a crash. Truncate through a fresh
-        // write handle: SetEndOfFile via the append-mode journal handle
-        // is denied on Windows, which would fail every recovery open.
+        // Ignore a torn tail left by a crash.
         util::log(format!(
             "truncating file index journal after {valid} of {actual} bytes"
         ));
-        let truncating = OpenOptions::new().write(true).open(&journal_path)?;
-        truncating.set_len(valid)?;
+        truncate_journal(&journal_path, valid)?;
     }
     store.journal_len = valid;
 

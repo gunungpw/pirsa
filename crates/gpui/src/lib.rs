@@ -4,6 +4,8 @@
 //! translating GPUI events into `AppAction` / `SettingsAction`.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -13,9 +15,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use pirsa::app::{
-    AppAction, Effect, FileFilter, Launcher, LauncherMode, Message, SettingsAction, Task,
-};
+use pirsa::app::{AppAction, Effect, FileFilter, Launcher, LauncherMode, Message, Task};
 use pirsa_config::settings::{CornerRadius, FontChoice, Settings, ThemeChoice};
 use pirsa_config::{BindingAction, KeyChord};
 use pirsa_core::{AppEntry, LaunchTarget, ResultRow};
@@ -196,12 +196,21 @@ fn bind_configured_key(
     }
 }
 
+/// The one launcher state shared by the launcher and settings views.
+pub type LauncherState = Rc<RefCell<Launcher>>;
+
+/// Wraps a launcher for sharing between views on the UI thread.
+#[must_use]
+pub fn shared_launcher(launcher: Launcher) -> LauncherState {
+    Rc::new(RefCell::new(launcher))
+}
+
 #[allow(missing_debug_implementations)]
 // View-local state flags (focus request, hiding, scroll fades); grouping
 // them into an enum would obscure independent transitions.
 #[allow(clippy::struct_excessive_bools)]
 pub struct LauncherView {
-    pub launcher: Launcher,
+    launcher: LauncherState,
     input: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
     focus: FocusHandle,
@@ -298,7 +307,9 @@ impl EffectHost for LauncherView {
     }
 
     fn clipboard_written(&mut self, sequence: u32) {
-        self.launcher.record_clipboard_own_write(sequence);
+        self.launcher
+            .borrow_mut()
+            .record_clipboard_own_write(sequence);
     }
 
     fn apply_task_message(&mut self, message: Message, cx: &mut Context<'_, Self>) {
@@ -315,7 +326,15 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let query = launcher.query().to_owned();
+        Self::with_shared_launcher(Rc::new(RefCell::new(launcher)), window, cx)
+    }
+
+    pub fn with_shared_launcher(
+        launcher: LauncherState,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        let query = launcher.borrow().query().to_owned();
         let hint_query = query.clone();
         let input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -341,15 +360,14 @@ impl LauncherView {
             );
 
         let activation_subscription = cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() || !this.launcher.visible() || this.hiding {
-                return;
-            }
-
-            // Settings shares focus with the launcher. Losing focus to it (or
-            // while it is opening) must not hide the launcher.
-            if this.launcher.settings_ui().opening()
-                || this.launcher.settings_ui().window().is_some()
-            {
+            let hidden_or_busy = {
+                let launcher = this.launcher.borrow();
+                !launcher.visible()
+                    || this.hiding
+                    || launcher.settings_ui().opening()
+                    || launcher.settings_ui().window().is_some()
+            };
+            if window.is_window_active() || hidden_or_busy {
                 return;
             }
 
@@ -379,6 +397,26 @@ impl LauncherView {
         }
     }
 
+    /// The shared launcher state, for views that must observe/update the
+    /// same state instead of keeping a second `Launcher`.
+    #[must_use]
+    pub fn launcher_state(&self) -> LauncherState {
+        Rc::clone(&self.launcher)
+    }
+
+    /// Read-only borrow of the shared launcher state.
+    #[must_use]
+    pub fn launcher(&self) -> std::cell::Ref<'_, Launcher> {
+        self.launcher.borrow()
+    }
+
+    /// Mutable borrow of the shared launcher state, for shell/state update
+    /// calls that are not exposed through the view's action methods.
+    #[must_use]
+    pub(crate) fn launcher_mut(&self) -> std::cell::RefMut<'_, Launcher> {
+        self.launcher.borrow_mut()
+    }
+
     pub(crate) fn start(&mut self, boot: Task, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.run_task(boot, cx);
         self.sync_input(window, cx);
@@ -398,7 +436,7 @@ impl LauncherView {
     /// platform's own resize callback was skipped while a window was borrowed.
     /// The test window has no native handle, so it falls back to GPUI's resize.
     fn resize_for_mode(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let (width, height) = match self.launcher.mode() {
+        let (width, height) = match self.launcher.borrow().mode() {
             LauncherMode::Files => FILES_WINDOW_SIZE,
             LauncherMode::Calculator => CALCULATOR_WINDOW_SIZE,
             LauncherMode::Search | LauncherMode::Clipboard => LAUNCHER_WINDOW_SIZE,
@@ -424,7 +462,7 @@ impl LauncherView {
     }
 
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<'_, Self>) {
-        self.launcher.set_visible(visible);
+        self.launcher.borrow_mut().set_visible(visible);
 
         if visible {
             self.focus_input = true;
@@ -448,14 +486,14 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let was_mode = self.launcher.mode();
-        let task = self.launcher.update(Message::Ui(action));
+        let was_mode = self.launcher.borrow().mode();
+        let task = self.launcher.borrow_mut().update(Message::Ui(action));
         self.scroll_selected_into_view();
         self.run_task(task, cx);
         self.sync_input(window, cx);
         self.refresh_empty_hint(window, cx);
 
-        if was_mode != self.launcher.mode() {
+        if was_mode != self.launcher.borrow().mode() {
             self.resize_for_mode(window, cx);
         }
 
@@ -467,16 +505,19 @@ impl LauncherView {
     /// reading child layout. The scroll glides to the target over the next
     /// frames (started from `render`) instead of jumping.
     fn scroll_selected_into_view(&mut self) {
-        let (row_top, row_bottom) = if self.launcher.mode() == LauncherMode::Calculator {
-            let Some(index) = self.launcher.calculator().history_selected() else {
-                return;
-            };
-            let row_top = px(RESULT_ROW_HEIGHT) * index as f32;
-            (row_top, row_top + px(RESULT_ROW_HEIGHT))
-        } else {
-            let stride = px(RESULT_ROW_HEIGHT + RESULT_ROW_GAP);
-            let row_top = stride * self.launcher.selected() as f32;
-            (row_top, row_top + px(RESULT_ROW_HEIGHT))
+        let (row_top, row_bottom) = {
+            let launcher = self.launcher.borrow();
+            if launcher.mode() == LauncherMode::Calculator {
+                let Some(index) = launcher.calculator().history_selected() else {
+                    return;
+                };
+                let row_top = px(RESULT_ROW_HEIGHT) * index as f32;
+                (row_top, row_top + px(RESULT_ROW_HEIGHT))
+            } else {
+                let stride = px(RESULT_ROW_HEIGHT + RESULT_ROW_GAP);
+                let row_top = stride * launcher.selected() as f32;
+                (row_top, row_top + px(RESULT_ROW_HEIGHT))
+            }
         };
 
         let viewport = self.scroll.bounds().size.height;
@@ -525,11 +566,12 @@ impl LauncherView {
 
     /// Restarts the empty-hint delay whenever the query changes.
     fn refresh_empty_hint(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.launcher.query() == self.hint_query {
+        let query = self.launcher.borrow().query().to_owned();
+        if query == self.hint_query {
             return;
         }
 
-        self.hint_query = self.launcher.query().to_owned();
+        self.hint_query = query;
         self.hint_ready = false;
         self.hint_generation = self.hint_generation.wrapping_add(1);
         let generation = self.hint_generation;
@@ -557,14 +599,15 @@ impl LauncherView {
     ) {
         let task = self
             .launcher
+            .borrow_mut()
             .update(Message::ClipboardCaptured { text, sequence });
         self.run_task(task, cx);
         cx.notify();
     }
 
     fn sync_input(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if &*self.input.read(cx).value() != self.launcher.query() {
-            let query = self.launcher.query().to_owned();
+        let query = self.launcher.borrow().query().to_owned();
+        if *self.input.read(cx).value() != query {
             self.input
                 .update(cx, |input, cx| input.set_value(query, window, cx));
         }
@@ -575,24 +618,9 @@ impl LauncherView {
     }
 
     fn apply_message(&mut self, message: Message, cx: &mut Context<'_, Self>) {
-        let task = self.launcher.update(message);
+        let task = self.launcher.borrow_mut().update(message);
         self.scroll_selected_into_view();
         execute_task(self, task, cx);
-        cx.notify();
-    }
-
-    /// Settings actions forwarded from the settings window (see
-    /// `SettingsView::apply_action`): the main launcher owns the state,
-    /// including the file index the maintenance pane acts on.
-    pub(crate) fn apply_settings_action(
-        &mut self,
-        action: SettingsAction,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let task = self.launcher.update(Message::Settings(action));
-        self.run_task(task, cx);
-        self.sync_input(window, cx);
         cx.notify();
     }
 }

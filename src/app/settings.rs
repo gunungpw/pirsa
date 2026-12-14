@@ -131,21 +131,6 @@ impl Launcher {
         Task::batch([persist, self.start_index_tick()])
     }
 
-    /// Copies the settings triple plus recording/notice from another
-    /// launcher. This is the one hand-maintained field list for the
-    /// settings-window fallback sync (see `sync_launcher` in the GPUI
-    /// settings view): new synced fields must be added here, in the
-    /// crate that owns the fields.
-    pub fn copy_settings_from(&mut self, other: &Launcher) {
-        self.settings = other.settings.clone();
-        self.theme = other.theme;
-        self.scope = other.scope.clone();
-        self.settings_ui.recording = other.settings_ui.recording;
-        self.settings_ui
-            .notice
-            .clone_from(&other.settings_ui.notice);
-    }
-
     /// Persists settings off the UI thread. Test/preview launchers carry
     /// an explicit temp `config_path` (see `empty_with_scope`), so
     /// `save_to` is used there and the installed app's `settings.toml`

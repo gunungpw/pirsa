@@ -441,6 +441,228 @@ fn second_open_while_locked_fails() {
     assert!(open(&directory.path().join("index")).is_ok());
 }
 
+fn usage(launch_count: u32) -> UsageStats {
+    UsageStats {
+        launch_count,
+        first_seen: 10,
+        last_used: 20,
+    }
+}
+
+#[test]
+fn failed_journal_append_rolls_back_every_mutation() {
+    let directory = tempfile::tempdir().unwrap();
+    let db_path = directory.path().join("index");
+    let db = reopen_with_retry(&db_path);
+    ensure_schema(&db).unwrap();
+    insert_entries(&db, &[entry("keep.txt")]).unwrap();
+    let keep_usage = ItemId::from("app:keep");
+    let keep_stats = usage(2);
+    store_usage(&db, &[(keep_usage.clone(), keep_stats)]).unwrap();
+    set_meta(&db, "probe", "original").unwrap();
+
+    let (baseline_journal_len, baseline_file_len) = {
+        let state = db.state.lock().unwrap();
+        (
+            state.journal_len,
+            fs::metadata(&state.journal_path).unwrap().len(),
+        )
+    };
+    let assert_unchanged = |db: &Database| {
+        let entries = load_entries(db).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "keep.txt");
+        assert_eq!(
+            load_usage(db).unwrap().get(&keep_usage).copied(),
+            Some(keep_stats)
+        );
+        assert_eq!(get_meta(db, "probe").unwrap().as_deref(), Some("original"));
+        let state = db.state.lock().unwrap();
+        assert_eq!(state.journal_len, baseline_journal_len);
+        assert_eq!(
+            fs::metadata(&state.journal_path).unwrap().len(),
+            baseline_file_len
+        );
+    };
+
+    db.arm_fault(Fault::AppendAfterWrite);
+    assert!(insert_entries(&db, &[entry("ghost.txt")]).is_err());
+    assert_unchanged(&db);
+
+    db.arm_fault(Fault::AppendAfterWrite);
+    assert!(remove_path(&db, "file:c:\\work\\keep.txt").is_err());
+    assert_unchanged(&db);
+
+    db.arm_fault(Fault::AppendAfterWrite);
+    assert!(store_usage(&db, &[(ItemId::from("app:ghost"), usage(5))]).is_err());
+    assert_unchanged(&db);
+
+    db.arm_fault(Fault::AppendAfterWrite);
+    assert!(remove_usage(&db, std::slice::from_ref(&keep_usage)).is_err());
+    assert_unchanged(&db);
+
+    db.arm_fault(Fault::AppendAfterWrite);
+    assert!(clear_usage(&db).is_err());
+    assert_unchanged(&db);
+
+    db.arm_fault(Fault::AppendAfterWrite);
+    assert!(set_meta(&db, "probe", "ghost").is_err());
+    assert_unchanged(&db);
+
+    // After the failed append + rollback the journal must still accept and
+    // replay a later successful record.
+    insert_entries(&db, &[entry("after.txt")]).unwrap();
+    drop(db);
+
+    let reopened = reopen_with_retry(&db_path);
+    let mut names: Vec<String> = load_entries(&reopened)
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.name.clone())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["after.txt", "keep.txt"]);
+    assert_eq!(
+        load_usage(&reopened).unwrap().get(&keep_usage).copied(),
+        Some(keep_stats)
+    );
+    assert_eq!(
+        get_meta(&reopened, "probe").unwrap().as_deref(),
+        Some("original")
+    );
+}
+
+#[test]
+fn compaction_failure_keeps_each_mutation_committed_and_replayable() {
+    let directory = tempfile::tempdir().unwrap();
+    let db_path = directory.path().join("index");
+    let db = reopen_with_retry(&db_path);
+    ensure_schema(&db).unwrap();
+    insert_entries(&db, &[entry("keep.txt")]).unwrap();
+    let keep_usage = ItemId::from("app:keep");
+    store_usage(&db, &[(keep_usage.clone(), usage(2))]).unwrap();
+    set_meta(&db, "probe", "v1").unwrap();
+    let generation = db.state.lock().unwrap().generation;
+
+    let assert_old_generation = |db: &Database| {
+        assert_eq!(db.state.lock().unwrap().generation, generation);
+        assert!(
+            !db.directory
+                .join(format!("entries-{}.bin", generation + 1))
+                .exists(),
+            "a failed compaction must not leave new-generation files behind"
+        );
+        assert!(!db.directory.join("meta.tmp").exists());
+    };
+
+    db.force_next_compaction();
+    db.arm_fault(Fault::CompactBeforeMeta);
+    insert_entries(&db, &[entry("new.txt")]).unwrap();
+    assert_old_generation(&db);
+    assert_eq!(load_entries(&db).unwrap().len(), 2);
+
+    db.force_next_compaction();
+    db.arm_fault(Fault::CompactBeforeMeta);
+    store_usage(&db, &[(ItemId::from("app:new"), usage(1))]).unwrap();
+    assert_old_generation(&db);
+
+    db.force_next_compaction();
+    db.arm_fault(Fault::CompactBeforeMeta);
+    remove_usage(&db, std::slice::from_ref(&keep_usage)).unwrap();
+    assert_old_generation(&db);
+
+    db.force_next_compaction();
+    db.arm_fault(Fault::CompactBeforeMeta);
+    set_meta(&db, "probe", "v2").unwrap();
+    assert_old_generation(&db);
+
+    db.force_next_compaction();
+    db.arm_fault(Fault::CompactBeforeMeta);
+    remove_paths(&db, &[ItemId::from("file:c:\\work\\keep.txt")]).unwrap();
+    assert_old_generation(&db);
+
+    db.force_next_compaction();
+    db.arm_fault(Fault::CompactBeforeMeta);
+    clear_usage(&db).unwrap();
+    assert_old_generation(&db);
+    drop(db);
+
+    let reopened = reopen_with_retry(&db_path);
+    let names: Vec<String> = load_entries(&reopened)
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.name.clone())
+        .collect();
+    assert_eq!(names, ["new.txt"]);
+    assert!(load_usage(&reopened).unwrap().is_empty());
+    assert_eq!(get_meta(&reopened, "probe").unwrap().as_deref(), Some("v2"));
+}
+
+#[test]
+fn replace_entries_and_ensure_schema_roll_back_on_persist_failure() {
+    let directory = tempfile::tempdir().unwrap();
+    let db_path = directory.path().join("index");
+    let db = reopen_with_retry(&db_path);
+    ensure_schema(&db).unwrap();
+    insert_entries(&db, &[entry("keep.txt")]).unwrap();
+    let keep_usage = ItemId::from("app:keep");
+    store_usage(&db, &[(keep_usage.clone(), usage(2))]).unwrap();
+    let generation = db.state.lock().unwrap().generation;
+
+    db.arm_fault(Fault::CompactBeforeMeta);
+    assert!(
+        replace_entries(
+            &db,
+            &[entry("replacement.txt")],
+            &[PathBuf::from("C:\\root")],
+            "fp2",
+            42,
+            true,
+        )
+        .is_err()
+    );
+    let entries = load_entries(&db).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "keep.txt");
+    assert_eq!(get_meta(&db, "fingerprint").unwrap(), None);
+    assert_eq!(
+        load_usage(&db).unwrap().get(&keep_usage).copied(),
+        Some(usage(2))
+    );
+    assert_eq!(db.state.lock().unwrap().generation, generation);
+    assert!(
+        !db.directory
+            .join(format!("entries-{}.bin", generation + 1))
+            .exists()
+    );
+
+    set_meta(&db, META_SCHEMA_VERSION, "1").unwrap();
+    db.arm_fault(Fault::CompactBeforeMeta);
+    assert!(ensure_schema(&db).is_err());
+    assert_eq!(load_entries(&db).unwrap()[0].name, "keep.txt");
+    assert_eq!(
+        get_meta(&db, META_SCHEMA_VERSION).unwrap().as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        get_meta(&db, META_INDEX_COMPLETE).unwrap().as_deref(),
+        Some("0")
+    );
+    assert_eq!(db.state.lock().unwrap().generation, generation);
+    drop(db);
+
+    let reopened = reopen_with_retry(&db_path);
+    assert_eq!(load_entries(&reopened).unwrap()[0].name, "keep.txt");
+    assert_eq!(
+        load_usage(&reopened).unwrap().get(&keep_usage).copied(),
+        Some(usage(2))
+    );
+    assert_eq!(
+        get_meta(&reopened, META_SCHEMA_VERSION).unwrap().as_deref(),
+        Some("1")
+    );
+}
+
 #[test]
 fn item_id_encoding_matches_plain_string() {
     // ItemId serializes as a plain str, so rows written by older builds
