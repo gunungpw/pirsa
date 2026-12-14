@@ -32,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   together and applies immediately; Medium matches the previous fixed
   radii.
 
+### Added
+
+- Next/Previous file filter keybindings in Settings → Keybindings (default
+  Ctrl+W forward, Ctrl+E backward) for cycling the Files mode filter chips.
+  Each keybinding row also gained a small Reset button (with a more compact
+  row layout) that restores the action's default combination.
+
 ### Changed
 
 - The launcher search row's leading icon now matches the active mode

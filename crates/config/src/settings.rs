@@ -445,20 +445,10 @@ impl fmt::Display for CornerRadius {
 pub type Bindings = HashMap<BindingAction, KeyChord>;
 
 fn default_bindings() -> Bindings {
-    [
-        (
-            BindingAction::ToggleLauncher,
-            KeyChord::new("Space").with_alt(),
-        ),
-        (BindingAction::Calculator, KeyChord::new("K").with_alt()),
-        (BindingAction::FileSearch, KeyChord::new("L").with_alt()),
-        (BindingAction::Clipboard, KeyChord::new("J").with_alt()),
-        (BindingAction::Settings, KeyChord::new(",").with_alt()),
-        (BindingAction::Quit, KeyChord::new("Q").with_ctrl()),
-        (BindingAction::Refresh, KeyChord::new("F5")),
-    ]
-    .into_iter()
-    .collect()
+    BindingAction::ALL
+        .iter()
+        .filter_map(|action| action.default_chord().map(|chord| (*action, chord)))
+        .collect()
 }
 
 /// User appearance settings.

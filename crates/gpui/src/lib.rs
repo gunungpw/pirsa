@@ -85,6 +85,8 @@ actions!(
         ToggleFiles,
         ToggleClipboard,
         DeleteClipboard,
+        NextFileFilter,
+        PrevFileFilter,
         RevealSelected
     ]
 );
@@ -140,7 +142,7 @@ fn gpui_keystroke(chord: &KeyChord) -> String {
 }
 
 /// Binds the configured launcher-local keys on top of the defaults.
-pub(crate) fn bind_configured_keys(settings: &Settings, cx: &mut App) {
+pub fn bind_configured_keys(settings: &Settings, cx: &mut App) {
     bind_configured_key(
         settings,
         BindingAction::FileSearch,
@@ -151,6 +153,18 @@ pub(crate) fn bind_configured_keys(settings: &Settings, cx: &mut App) {
         settings,
         BindingAction::Clipboard,
         Box::new(ToggleClipboard),
+        cx,
+    );
+    bind_configured_key(
+        settings,
+        BindingAction::NextFileFilter,
+        Box::new(NextFileFilter),
+        cx,
+    );
+    bind_configured_key(
+        settings,
+        BindingAction::PrevFileFilter,
+        Box::new(PrevFileFilter),
         cx,
     );
     bind_configured_key(
@@ -595,14 +609,13 @@ pub(crate) fn load_font<T: Render>(choice: FontChoice, cx: &mut Context<'_, T>) 
     // the bytes to the text system only when they are ready.
     let name = choice.name();
     cx.spawn(async move |this, cx| {
-        // GPUI's executor does not run inside the Tokio runtime, so the
-        // blocking lookup goes through the explicit runtime handle
-        // (like Effect::Perform) instead of tokio::task::spawn_blocking,
-        // which panics without a reactor context.
-        let files = runtime()
-            .spawn_blocking(move || pirsa_platform::local_fonts().files_for_family(name))
-            .await
-            .unwrap_or_default();
+        // GPUI's background executor, not the Tokio runtime: its tasks are
+        // scheduler-visible, so tests stay deterministic (a Tokio blocking
+        // task on a foreign thread trips the test scheduler's checks).
+        let files = cx
+            .background_executor()
+            .spawn(async move { pirsa_platform::local_fonts().files_for_family(name) })
+            .await;
 
         if files.is_empty() {
             return;
@@ -715,6 +728,55 @@ mod tests {
     use gpui_kit::component::Theme;
     use gpui_kit::{KeyBinding, point, px};
 
+    #[test]
+    fn small_lists_render_whole() {
+        use super::rows::{RESULT_WINDOW_THRESHOLD, visible_row_range};
+
+        assert_eq!(visible_row_range(0, 0., 400.), (0, 0));
+        assert_eq!(visible_row_range(10, 500., 400.), (0, 10));
+        assert_eq!(
+            visible_row_range(RESULT_WINDOW_THRESHOLD, 500., 400.),
+            (0, RESULT_WINDOW_THRESHOLD)
+        );
+    }
+
+    #[test]
+    fn long_lists_window_around_the_viewport() {
+        use super::rows::visible_row_range;
+
+        // Stride is 33px; a 330px viewport shows 10 rows.
+        let (start, end) = visible_row_range(5000, 0., 330.);
+        assert_eq!(start, 0);
+        assert_eq!(end, 20);
+
+        let (start, end) = visible_row_range(5000, 33. * 100., 330.);
+        assert_eq!(start, 90);
+        assert_eq!(end, 120);
+
+        // At the very bottom the window clamps to the list end.
+        let (start, end) = visible_row_range(5000, 33. * 4990., 330.);
+        assert_eq!(end, 5000);
+        assert!(start < end);
+    }
+
+    #[test]
+    fn unlaid_out_viewport_shows_the_first_window() {
+        use super::rows::{RESULT_WINDOW_THRESHOLD, visible_row_range};
+
+        assert_eq!(
+            visible_row_range(5000, 0., 0.),
+            (0, RESULT_WINDOW_THRESHOLD)
+        );
+    }
+
+    #[test]
+    fn stale_scroll_position_clamps_to_the_list() {
+        use super::rows::visible_row_range;
+
+        let (start, end) = visible_row_range(100, 33. * 500., 330.);
+        assert_eq!(end, 100);
+        assert!(start <= end);
+    }
     use super::smooth_scroll::SmoothScroller;
     use pirsa_config::BindingAction;
     use pirsa_config::settings::{CornerRadius, Settings, ThemeChoice};
@@ -726,6 +788,8 @@ mod tests {
         for action in [
             BindingAction::FileSearch,
             BindingAction::Clipboard,
+            BindingAction::NextFileFilter,
+            BindingAction::PrevFileFilter,
             BindingAction::Settings,
             BindingAction::Quit,
             BindingAction::Refresh,

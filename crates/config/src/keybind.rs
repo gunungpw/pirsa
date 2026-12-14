@@ -189,6 +189,8 @@ pub enum BindingAction {
     Calculator,
     FileSearch,
     Clipboard,
+    NextFileFilter,
+    PrevFileFilter,
     Settings,
     Quit,
     Refresh,
@@ -200,10 +202,29 @@ impl BindingAction {
         Self::Calculator,
         Self::FileSearch,
         Self::Clipboard,
+        Self::NextFileFilter,
+        Self::PrevFileFilter,
         Self::Settings,
         Self::Quit,
         Self::Refresh,
     ];
+
+    /// The built-in chord this action starts with, restored by Reset in
+    /// Settings. Every action currently has one.
+    #[must_use]
+    pub fn default_chord(self) -> Option<KeyChord> {
+        match self {
+            Self::ToggleLauncher => Some(KeyChord::new("Space").with_alt()),
+            Self::Calculator => Some(KeyChord::new("K").with_alt()),
+            Self::FileSearch => Some(KeyChord::new("L").with_alt()),
+            Self::Clipboard => Some(KeyChord::new("J").with_alt()),
+            Self::NextFileFilter => Some(KeyChord::new("W").with_ctrl()),
+            Self::PrevFileFilter => Some(KeyChord::new("E").with_ctrl()),
+            Self::Settings => Some(KeyChord::new(",").with_alt()),
+            Self::Quit => Some(KeyChord::new("Q").with_ctrl()),
+            Self::Refresh => Some(KeyChord::new("F5")),
+        }
+    }
 
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -212,6 +233,8 @@ impl BindingAction {
             Self::Calculator => "Calculator",
             Self::FileSearch => "File search",
             Self::Clipboard => "Clipboard",
+            Self::NextFileFilter => "Next file filter",
+            Self::PrevFileFilter => "Previous file filter",
             Self::Settings => "Settings",
             Self::Quit => "Quit",
             Self::Refresh => "Refresh index",
@@ -225,6 +248,8 @@ impl BindingAction {
             Self::Calculator => "calculator",
             Self::FileSearch => "file-search",
             Self::Clipboard => "clipboard",
+            Self::NextFileFilter => "next-file-filter",
+            Self::PrevFileFilter => "prev-file-filter",
             Self::Settings => "settings",
             Self::Quit => "quit",
             Self::Refresh => "refresh",

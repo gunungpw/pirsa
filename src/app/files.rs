@@ -119,6 +119,25 @@ impl Launcher {
         }
     }
 
+    /// Cycles the file filter in Files mode. Alt+Tab moves forward through
+    /// the chips, Alt+Shift+Tab moves backward; both wrap around.
+    pub(super) fn cycle_file_filter(&mut self, reverse: bool) -> Task {
+        if self.mode != Mode::Files {
+            return Task::none();
+        }
+
+        let current = self.file_search.filter;
+        let next = if reverse {
+            current.previous()
+        } else {
+            current.next()
+        };
+
+        self.file_search.filter = next;
+        self.refilter_files();
+        self.selected = 0;
+        Task::none()
+    }
     pub(super) fn enter_files(&mut self) -> Task {
         self.remember_calc();
         self.mode = Mode::Files;

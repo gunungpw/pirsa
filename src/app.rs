@@ -53,6 +53,30 @@ impl FileFilter {
         Self::Code,
     ];
 
+    /// The next filter in the cycle order, wrapping at the end.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::All => Self::Folders,
+            Self::Folders => Self::Documents,
+            Self::Documents => Self::Images,
+            Self::Images => Self::Code,
+            Self::Code => Self::All,
+        }
+    }
+
+    /// The previous filter in the cycle order, wrapping at the start.
+    #[must_use]
+    pub const fn previous(self) -> Self {
+        match self {
+            Self::All => Self::Code,
+            Self::Folders => Self::All,
+            Self::Documents => Self::Folders,
+            Self::Images => Self::Documents,
+            Self::Code => Self::Images,
+        }
+    }
+
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -242,6 +266,8 @@ pub enum AppAction {
     DeleteClipboardSelected,
     RevealSelected,
     FileFilterChanged(FileFilter),
+    NextFileFilter,
+    PrevFileFilter,
     Refresh,
 }
 
@@ -257,6 +283,7 @@ pub enum SettingsAction {
     BindingRecorded(KeyChord),
     BindingRecordCancelled,
     BindingCleared(BindingAction),
+    BindingReset(BindingAction),
     Close,
 
     AddFolderRequested,
@@ -906,6 +933,8 @@ impl Launcher {
                 self.selected = 0;
                 Task::none()
             }
+            AppAction::NextFileFilter => self.cycle_file_filter(false),
+            AppAction::PrevFileFilter => self.cycle_file_filter(true),
             AppAction::Refresh => {
                 let scan = self.rescan();
                 let index = self.rebuild_index();

@@ -175,6 +175,16 @@ impl Launcher {
             return Task::batch([scan, index]);
         }
 
+        // Configurable filter-cycle keys (defaults: Ctrl+W / Ctrl+E).
+        if self.mode == Mode::Files {
+            if self.binding_matches(BindingAction::NextFileFilter, &key, modifiers) {
+                return self.cycle_file_filter(false);
+            }
+            if self.binding_matches(BindingAction::PrevFileFilter, &key, modifiers) {
+                return self.cycle_file_filter(true);
+            }
+        }
+
         if self.mode == Mode::Files
             && modifiers.control()
             && matches!(&key, AppKey::Named(name) if name == "Enter")

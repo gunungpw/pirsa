@@ -73,6 +73,74 @@ fn recording_a_non_global_binding_updates_settings(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn filter_cycle_bindings_can_be_recorded(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
+    cx.update(init);
+    let (handle, view) = settings_view(cx);
+
+    // The new filter-cycle actions appear as normal keybinding rows.
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("category-Keybindings", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("binding-NextFileFilter").is_some());
+        assert!(window.try_find("binding-PrevFileFilter").is_some());
+
+        window.click("record-NextFileFilter", cx);
+        window.render_frame(cx);
+        window.press("ctrl-n", cx);
+    })
+    .unwrap();
+
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, _window, cx| {
+        assert_eq!(
+            view.read(cx)
+                .launcher
+                .settings
+                .binding(BindingAction::NextFileFilter),
+            Some(&KeyChord::new("N").with_ctrl())
+        );
+    })
+    .unwrap();
+}
+#[gpui_kit::test]
+fn reset_button_restores_the_default_binding(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
+    cx.update(init);
+    let (handle, view) = settings_view(cx);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("category-Keybindings", cx);
+        window.click("record-Settings", cx);
+        window.render_frame(cx);
+        window.press("alt-x", cx);
+    })
+    .unwrap();
+
+    cx.run_until_parked();
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        assert_eq!(
+            view.read(cx)
+                .launcher
+                .settings
+                .binding(BindingAction::Settings),
+            Some(&KeyChord::new("X").with_alt())
+        );
+
+        window.click("reset-Settings", cx);
+        assert_eq!(
+            view.read(cx)
+                .launcher
+                .settings
+                .binding(BindingAction::Settings),
+            Some(&KeyChord::new(",").with_alt())
+        );
+    })
+    .unwrap();
+}
+#[gpui_kit::test]
 fn duplicate_binding_shows_a_notice(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);

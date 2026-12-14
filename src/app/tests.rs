@@ -1118,3 +1118,82 @@ fn showing_while_visible_keeps_the_query() {
     assert!(launcher.visible);
     assert_eq!(launcher.query, "term");
 }
+
+#[test]
+fn resetting_a_binding_restores_its_default_chord() {
+    let mut launcher = launcher_with_results(0);
+    launcher.settings.set_binding(
+        BindingAction::NextFileFilter,
+        KeyChord::new("N").with_ctrl(),
+    );
+
+    let _ = launcher.update(Message::Settings(SettingsAction::BindingReset(
+        BindingAction::NextFileFilter,
+    )));
+
+    assert_eq!(
+        launcher.settings.binding(BindingAction::NextFileFilter),
+        Some(&KeyChord::new("W").with_ctrl())
+    );
+
+    // Resetting an already-default binding is a quiet no-op.
+    let _ = launcher.update(Message::Settings(SettingsAction::BindingReset(
+        BindingAction::NextFileFilter,
+    )));
+    assert!(launcher.settings_ui.notice.is_none());
+}
+#[test]
+fn ctrl_w_e_cycles_file_filters_forward_and_backward() {
+    fn cycle(launcher: &mut Launcher, backward: bool) {
+        let key = if backward { "e" } else { "w" };
+        let _ = launcher.handle_key(
+            AppKey::Character(key.to_owned()),
+            Modifiers::new(true, false, false, false),
+            false,
+        );
+    }
+
+    let mut launcher = launcher_with_results(0);
+    launcher.mode = Mode::Files;
+    let entries = vec![
+        file_entry("C:\\work\\folder", true),
+        file_entry("C:\\work\\notes.txt", false),
+        file_entry("C:\\work\\photo.jpg", false),
+    ];
+    launcher.apply_file_hits(entries);
+
+    assert_eq!(launcher.file_search.filter, FileFilter::All);
+    cycle(&mut launcher, false);
+    assert_eq!(launcher.file_search.filter, FileFilter::Folders);
+    assert_eq!(launcher.rows, vec![ResultRow::File(0)]);
+
+    cycle(&mut launcher, true);
+    assert_eq!(launcher.file_search.filter, FileFilter::All);
+    assert_eq!(launcher.rows.len(), 3);
+
+    // Wraps from All backwards to the last filter.
+    cycle(&mut launcher, true);
+    assert_eq!(launcher.file_search.filter, FileFilter::Code);
+
+    // A full cycle of five forward steps returns to the same filter.
+    for _ in 0..5 {
+        cycle(&mut launcher, false);
+    }
+    assert_eq!(launcher.file_search.filter, FileFilter::Code);
+    cycle(&mut launcher, false);
+    assert_eq!(launcher.file_search.filter, FileFilter::All);
+}
+
+#[test]
+fn ctrl_w_does_not_cycle_filters_outside_files_mode() {
+    let mut launcher = launcher_with_results(0);
+    assert_eq!(launcher.mode, Mode::Search);
+
+    let _ = launcher.handle_key(
+        AppKey::Character("w".to_owned()),
+        Modifiers::new(true, false, false, false),
+        false,
+    );
+
+    assert_eq!(launcher.file_search.filter, FileFilter::All);
+}

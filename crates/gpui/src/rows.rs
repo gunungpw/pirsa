@@ -119,6 +119,12 @@ impl Render for LauncherView {
             .on_action(cx.listener(|this, _: &DeleteClipboard, window, cx| {
                 this.apply_action(AppAction::DeleteClipboardSelected, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &NextFileFilter, window, cx| {
+                this.apply_action(AppAction::NextFileFilter, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PrevFileFilter, window, cx| {
+                this.apply_action(AppAction::PrevFileFilter, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &RevealSelected, window, cx| {
                 this.apply_action(AppAction::RevealSelected, window, cx);
             }))
@@ -253,6 +259,42 @@ fn scroll_fade(palette: Palette, top: bool) -> AnyElement {
     } else {
         edge.bottom_0().into_any_element()
     }
+}
+/// Height of one result row including its gap.
+fn row_stride() -> f32 {
+    RESULT_ROW_HEIGHT + RESULT_ROW_GAP
+}
+
+/// Lists up to this many rows are rendered whole; longer lists are windowed
+/// to the rows near the viewport.
+pub(super) const RESULT_WINDOW_THRESHOLD: usize = 64;
+/// Extra rows rendered beyond each viewport edge. Scroll animation moves at
+/// most a few rows per frame, so this keeps the window ahead of the motion.
+const RESULT_OVERSCAN: usize = 10;
+
+/// The `[start, end)` slice of rows to render for a scroll position.
+pub(super) fn visible_row_range(
+    total: usize,
+    scroll_top: f32,
+    viewport_height: f32,
+) -> (usize, usize) {
+    if total <= RESULT_WINDOW_THRESHOLD {
+        return (0, total);
+    }
+
+    // No layout yet (first frame): show a modest first window; the spacers
+    // still give the correct total height, and later frames refine this.
+    if viewport_height <= 0. {
+        return (0, RESULT_WINDOW_THRESHOLD.min(total));
+    }
+
+    let stride = row_stride();
+    let first = (scroll_top.max(0.) / stride).floor() as usize;
+    let start = first.saturating_sub(RESULT_OVERSCAN).min(total);
+    let visible = ((scroll_top.max(0.) + viewport_height) / stride).ceil() as usize;
+    let end = (visible + RESULT_OVERSCAN).clamp(start, total);
+
+    (start, end)
 }
 pub(super) fn app_row(
     app: &AppEntry,
@@ -643,7 +685,23 @@ impl LauncherView {
         let palette = Self::palette(cx);
         let mut list = div().flex().flex_col().gap(px(RESULT_ROW_GAP));
 
-        for (position, row) in self.launcher.rows.iter().enumerate() {
+        // File search can return thousands of matches. Rendering all of them
+        // makes every scroll-animation frame lay out and paint thousands of
+        // elements, which is what makes the scrollbar choppy, so only the
+        // rows near the viewport are built; spacer heights preserve the
+        // total scroll extent.
+        let (start, end) = visible_row_range(
+            self.launcher.rows.len(),
+            self.scroll.position().as_f32(),
+            self.scroll.bounds().size.height.as_f32(),
+        );
+
+        if start > 0 {
+            list = list.child(div().flex_none().h(px(row_stride() * start as f32)));
+        }
+
+        for (position, row) in self.launcher.rows[start..end].iter().enumerate() {
+            let position = start + position;
             let selected = position == self.launcher.selected;
 
             let row = match *row {
@@ -674,6 +732,11 @@ impl LauncherView {
             if let Some(row) = row {
                 list = list.child(row);
             }
+        }
+
+        if end < self.launcher.rows.len() {
+            let rest = self.launcher.rows.len() - end;
+            list = list.child(div().flex_none().h(px(row_stride() * rest as f32)));
         }
 
         list.into_any_element()
