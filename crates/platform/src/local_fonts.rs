@@ -246,6 +246,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires the host's Windows font directory and segoeui.ttf"]
     fn a_real_font_yields_its_family() {
         let windows = std::env::var_os("WINDIR").expect("WINDIR is set on Windows test hosts");
         let path = PathBuf::from(windows).join("Fonts").join("segoeui.ttf");
@@ -264,6 +265,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires the host's Windows font directory and segoeui.ttf"]
     fn nested_font_files_are_discovered() {
         let windows = std::env::var_os("WINDIR").expect("WINDIR is set on Windows test hosts");
         let source = PathBuf::from(windows).join("Fonts").join("segoeui.ttf");

@@ -145,6 +145,7 @@ cancels recording and a new combination replaces the old one.
 | `Alt+K` (default) | Open Pirsa in calculator mode, or switch to it when open; keybindable |
 | `Alt+L` (default) | Switch between app search and file/folder search; keybindable |
 | `Alt+J` (default) | Open or switch to clipboard history; keybindable |
+| `Ctrl+W` / `Ctrl+E` (default) | In Files mode, cycle the type filter forward/backward; keybindable as Next/Previous file filter |
 | `↑` / `↓` | Move the selection |
 | `Enter` | Open the selected app, file, or folder; copy a calculator result or clipboard entry |
 | `Delete` in clipboard mode | Remove the selected clipboard entry |
@@ -211,7 +212,8 @@ system menu.
 
 ## Limitations
 
-- Up to twelve results are shown at once; refine the query to narrow further.
+- Result lists scroll through every match; long lists render only the rows near
+  the viewport. Refine the query to narrow the list.
 - Calculator mode does not fetch exchange rates or draw plots.
 - Installation is per user; there is no MSI installer or auto-updater.
 

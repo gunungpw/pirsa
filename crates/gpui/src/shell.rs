@@ -157,7 +157,7 @@ impl Shell {
         let requests = pirsa_activation::take_requests();
 
         if requests.quit {
-            cx.quit();
+            self.dispatch(AppAction::Quit, cx);
             return;
         }
 

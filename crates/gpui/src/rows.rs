@@ -130,7 +130,9 @@ impl Render for LauncherView {
             .on_action(cx.listener(|this, _: &RevealSelected, window, cx| {
                 this.apply_action(AppAction::RevealSelected, window, cx);
             }))
-            .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
+            .on_action(cx.listener(|this, _: &Quit, window, cx| {
+                this.apply_action(AppAction::Quit, window, cx);
+            }))
             .size_full()
             .flex()
             .flex_col()
@@ -938,7 +940,9 @@ impl LauncherView {
                             .rounded(palette.radius_sm)
                             .cursor_pointer()
                             .hover(|style| style.bg(palette.secondary))
-                            .on_click(cx.listener(|_, _, _, cx| cx.quit()))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.apply_action(AppAction::Quit, window, cx);
+                            }))
                             .child(settings::material_icon(ICON_QUIT, palette.muted, 14.)),
                     ),
             )

@@ -11,7 +11,9 @@ the Rust verification gate):
 - `cargo fmt --all --check` — clean
 - `cargo clippy --workspace --all-targets -- -D warnings` — clean
 - `cargo nextest run --workspace` — 195 passed (179 before the
-  performance passes + 16 new across both passes)
+  performance passes + 16 new across both passes). This is the historical
+  baseline for that pass; the suite has grown since, so run
+  `scripts/check.ps1` for the current count.
 
 ## Performance principles
 
@@ -128,8 +130,8 @@ Criterion benches (dev-dependency only; binary unaffected):
 - `crates/search/benches/text_index.rs` — 20k synthetic entries: exact,
   prefix, fuzzy-deletion, fuzzy-transposed, common-token (`txt` with a
   2,400 candidate cap), multiword.
-- `crates/index/benches/snapshot_search.rs` — 50k-entry snapshot at the
-  UI limit of 24: exact, common-token, fuzzy, no-match.
+- `crates/index/benches/snapshot_search.rs` — 50k-entry snapshot with a
+  24-result limit: exact, common-token, fuzzy, no-match.
 - `crates/fs/benches/walker.rs` — 5,020-entry temp tree; asserts the
   walk actually visits every entry before timing (the default scope
   excludes `%LOCALAPPDATA%`, where temp trees live).
@@ -143,7 +145,7 @@ indicative only, re-measure before quoting):
 - `text_index/common_token` ~773 µs; `text_index/multiword` ~408 µs;
   `text_index/fuzzy_transposed` ~100 µs (20k entries).
 - `snapshot_search/exact` ~1.27 ms; `common_token` ~3.36 ms;
-  `fuzzy` ~1.39 ms; `no_match` ~137 µs (50k entries, limit 24).
+  `fuzzy` ~1.39 ms; `no_match` ~137 µs (50k entries, benchmark limit 24).
 - `walker/walk_5k_files` ~14.5 ms for 5,020 entries (parallel, 4 threads).
 
 Candidate next benches when a change needs them: `rank_apps` at ~300

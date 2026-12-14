@@ -31,9 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   card corners, and control corners (buttons, inputs, dropdowns)
   together and applies immediately; Medium matches the previous fixed
   radii.
-
-### Added
-
 - Next/Previous file filter keybindings in Settings → Keybindings (default
   Ctrl+W forward, Ctrl+E backward) for cycling the Files mode filter chips.
   Each keybinding row also gained a small Reset button (with a more compact
@@ -147,6 +144,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ShellExecute failures report the real Windows error.
 - Config saves sync to disk before the atomic rename, and an empty
   file-search include list falls back to the user profile.
+- Quit now drains gracefully: the file-index worker flushes pending launch
+  usage and stops before exit, and in-flight settings/clipboard writes finish
+  first. Quit paths in the launcher, shortcuts, tray, and footer all use the
+  same state-machine path.
+- Index-status polling is single-flight with a no-progress timeout: a stalled
+  or dead index worker marks the build failed and stops ticking instead of
+  multiplying 400 ms timer chains.
 
 ## [0.19.5] - 2026-12-08
 

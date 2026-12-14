@@ -447,6 +447,16 @@ pub struct SettingsUiState {
     dot_name_draft: String,
 }
 
+/// How often the UI polls the index worker while a build is running.
+const INDEX_TICK_INTERVAL: Duration = Duration::from_millis(400);
+/// Bounded wait for the index worker to flush and exit during graceful quit.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+/// Consecutive ticks with an unchanged `Building` status before the build is
+/// treated as stalled. A scan updates the entry count every 4,096 entries, so
+/// 150 ticks (60 seconds) without any status change means the worker is stuck
+/// rather than merely busy.
+const INDEX_TICK_STALL_LIMIT: u32 = 150;
+
 /// File-search state: indexed entries and filter, the durable index
 /// handle and status, and the search generation/cancellation tokens.
 #[derive(Debug)]
@@ -468,6 +478,17 @@ pub struct FileSearchState {
     generation: u64,
     /// Cancellation token for the newest debounced/in-flight file search.
     cancel: Arc<AtomicBool>,
+    /// Generation of the newest armed index-status tick. Replies from a
+    /// superseded tick are ignored.
+    tick_generation: u64,
+    /// Whether one index-status tick task is currently armed. Keeping this
+    /// single-flight prevents rebuilds/scope edits and tick completions from
+    /// multiplying 400 ms tick chains.
+    tick_pending: bool,
+    /// Consecutive ticks that observed no change while the index stayed
+    /// `Building`. Reaching `INDEX_TICK_STALL_LIMIT` marks the build failed
+    /// and stops ticking.
+    tick_stalled: u32,
 }
 
 impl Default for FileSearchState {
@@ -481,6 +502,9 @@ impl Default for FileSearchState {
             rescan_queued: false,
             generation: 0,
             cancel: Arc::new(AtomicBool::new(false)),
+            tick_generation: 0,
+            tick_pending: false,
+            tick_stalled: 0,
         }
     }
 }
@@ -560,6 +584,26 @@ impl PersistState {
             None
         }
     }
+
+    /// True when no write is in flight and no change is waiting for a
+    /// follow-up write.
+    fn is_idle(&self) -> bool {
+        self.in_flight.is_none() && !self.dirty
+    }
+}
+
+/// Where a graceful quit is in its drain-then-exit sequence.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum QuitState {
+    #[default]
+    Running,
+    /// Quit was requested; waiting for the index worker to flush and stop.
+    DrainingIndex,
+    /// The index worker stopped; waiting for in-flight settings/clipboard
+    /// writes to finish.
+    DrainingWrites,
+    /// `Effect::Exit` was emitted; further quit requests are no-ops.
+    Exiting,
 }
 
 /// The application's complete state.
@@ -610,6 +654,8 @@ pub struct Launcher {
     settings_persist: PersistState,
     /// Serialized async writer state for the clipboard history file.
     clipboard_persist: PersistState,
+    /// Graceful-quit phase so shutdown work runs once and Exit is emitted once.
+    quit_state: QuitState,
 }
 
 impl CalculatorState {
@@ -936,8 +982,14 @@ pub enum Message {
         path: PathBuf,
         result: Result<(), platform::PlatformError>,
     },
-    /// Periodic refresh while the file index is building.
-    IndexTick,
+    /// Periodic refresh while the file index is building. `generation`
+    /// identifies the single-flight tick that produced it; stale ticks are
+    /// ignored.
+    IndexTick {
+        generation: u64,
+    },
+    /// The index worker stopped during graceful quit (or the wait timed out).
+    IndexShutdownComplete,
     /// Text newly placed on the system clipboard by another application,
     /// with the clipboard sequence number observed for that change.
     ClipboardCaptured {
@@ -1069,6 +1121,7 @@ impl Launcher {
             clipboard_path: persist.clipboard,
             settings_persist: PersistState::default(),
             clipboard_persist: PersistState::default(),
+            quit_state: QuitState::Running,
         }
     }
 
@@ -1172,19 +1225,27 @@ impl Launcher {
                 if let Err(error) = &result {
                     self.settings_ui.notice = Some(format!("Could not save settings: {error}"));
                 }
-                match self.settings_persist.complete(generation) {
+                let next = match self.settings_persist.complete(generation) {
                     Some(next) => self.start_settings_write(next),
                     None => Task::none(),
-                }
+                };
+                Task::batch([next, self.finish_quit()])
             }
             Message::ClipboardPersistComplete { generation, result } => {
                 if let Err(error) = &result {
                     util::log(format!("could not save clipboard history: {error}"));
                 }
-                match self.clipboard_persist.complete(generation) {
+                let next = match self.clipboard_persist.complete(generation) {
                     Some(next) => self.start_clipboard_write(next),
                     None => Task::none(),
+                };
+                Task::batch([next, self.finish_quit()])
+            }
+            Message::IndexShutdownComplete => {
+                if self.quit_state == QuitState::DrainingIndex {
+                    self.quit_state = QuitState::DrainingWrites;
                 }
+                self.finish_quit()
             }
             Message::UsageResolved { generation, labels } => {
                 if generation == self.settings_ui.usage_generation {
@@ -1229,37 +1290,7 @@ impl Launcher {
                     Task::none()
                 }
             },
-            Message::IndexTick => {
-                let previous = self.file_search.status;
-                self.file_search.status = self
-                    .file_search
-                    .index
-                    .as_ref()
-                    .map_or_else(IndexStatus::default, IndexHandle::status);
-
-                // Only re-run the search when the build finished (or the entry
-                // count changed while idle); re-searching on every 400 ms tick
-                // while the index grows is wasted work.
-                let building = self.file_search.status.is_building();
-                let entries_changed = previous.entries != self.file_search.status.entries;
-                let should_refresh = (entries_changed || previous.is_building()) && !building;
-
-                let refresh = if !should_refresh {
-                    Task::none()
-                } else if self.mode == Mode::Files {
-                    let term = self.query.trim().to_owned();
-
-                    if term.is_empty() {
-                        Task::none()
-                    } else {
-                        self.search_files(term)
-                    }
-                } else {
-                    Task::none()
-                };
-
-                Task::batch([refresh, self.start_index_tick()])
-            }
+            Message::IndexTick { generation } => self.handle_index_tick(generation),
             Message::WindowReady(id, hwnd) => {
                 self.window_id = Some(id);
                 self.hwnd = Some(hwnd);
@@ -1312,7 +1343,7 @@ impl Launcher {
             AppAction::CopyCalc => self.copy_calc(),
             AppAction::CopyCalcHistory(index) => self.copy_calc_history(index),
             AppAction::OpenSettings => self.open_settings(),
-            AppAction::Quit => Task::from(Effect::Exit),
+            AppAction::Quit => self.quit(),
             AppAction::Hide => self.hide(),
             AppAction::ActivateSelected => self.activate_selected(),
             AppAction::ToggleLauncher => self.toggle(),

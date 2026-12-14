@@ -1,6 +1,26 @@
 use super::*;
 use pirsa_config::search_scope::SearchScope;
 
+const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Waits for the index build to settle via the status watch channel and
+/// asserts the outcome is ready (no fixed-sleep polling).
+async fn wait_until_ready(handle: &IndexHandle) -> IndexStatus {
+    let status = handle
+        .wait_until_settled(WAIT)
+        .await
+        .expect("indexer should settle before the timeout");
+    assert!(status.is_ready(), "indexer should become ready: {status:?}");
+    status
+}
+
+async fn stop_worker(handle: &IndexHandle) {
+    assert!(
+        handle.shutdown_and_wait(WAIT).await,
+        "worker should stop before the timeout"
+    );
+}
+
 #[tokio::test]
 async fn service_scans_searches_and_ranks_launches() {
     let directory = tempfile::tempdir().unwrap();
@@ -22,12 +42,7 @@ async fn service_scans_searches_and_ranks_launches() {
         frecency: FrecencyConfig::default(),
     };
     let handle = start(directory.path().join("index"), config);
-
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
-    while tokio::time::Instant::now() < deadline && !handle.status().is_ready() {
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    assert!(handle.status().is_ready(), "indexer should become ready");
+    wait_until_ready(&handle).await;
 
     let hits = handle.search("report".to_owned(), 10).await;
     assert!(hits.iter().any(|hit| hit.name() == "annual-report.txt"));
@@ -61,8 +76,35 @@ async fn service_scans_searches_and_ranks_launches() {
         "reset_usage should clear the in-memory history immediately"
     );
 
-    handle.shutdown();
-    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    stop_worker(&handle).await;
+}
+
+/// Polls the search for the watcher's effect, but waits on the status watch
+/// channel between polls instead of sleeping a fixed interval.
+async fn wait_for_search(
+    handle: &IndexHandle,
+    status_rx: &mut watch::Receiver<IndexStatus>,
+    term: &str,
+    expected_present: bool,
+) -> bool {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let hits = handle.search(term.to_owned(), 10).await;
+        let present = hits.iter().any(|hit| hit.name() == "watcher-probe.txt");
+        if present == expected_present {
+            return true;
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        if tokio::time::timeout(remaining, status_rx.changed())
+            .await
+            .is_err()
+        {
+            return false;
+        }
+    }
 }
 
 #[tokio::test]
@@ -84,41 +126,56 @@ async fn watcher_updates_the_live_snapshot() {
         frecency: FrecencyConfig::default(),
     };
     let handle = start(directory.path().join("index"), config);
+    wait_until_ready(&handle).await;
 
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
-    while tokio::time::Instant::now() < deadline && !handle.status().is_ready() {
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    assert!(handle.status().is_ready());
+    let mut status_rx = handle.subscribe_status();
+    let _ = *status_rx.borrow_and_update();
 
     let path = root.join("watcher-probe.txt");
     std::fs::write(&path, b"probe").unwrap();
-
-    let mut visible = false;
-    for _ in 0..60 {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        let hits = handle.search("watcher-probe".to_owned(), 10).await;
-        if hits.iter().any(|hit| hit.name() == "watcher-probe.txt") {
-            visible = true;
-            break;
-        }
-    }
-    assert!(visible, "a created file should become searchable");
+    assert!(
+        wait_for_search(&handle, &mut status_rx, "watcher-probe", true).await,
+        "a created file should become searchable"
+    );
 
     std::fs::remove_file(&path).unwrap();
-    let mut gone = false;
-    for _ in 0..60 {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        let hits = handle.search("watcher-probe".to_owned(), 10).await;
-        if !hits.iter().any(|hit| hit.name() == "watcher-probe.txt") {
-            gone = true;
-            break;
-        }
-    }
-    assert!(gone, "a removed file should leave the snapshot");
+    assert!(
+        wait_for_search(&handle, &mut status_rx, "watcher-probe", false).await,
+        "a removed file should leave the snapshot"
+    );
 
-    handle.shutdown();
-    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    stop_worker(&handle).await;
+}
+
+#[tokio::test]
+async fn worker_channel_closes_after_shutdown() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("root");
+    std::fs::create_dir_all(&root).unwrap();
+
+    let scope = SearchScope {
+        exclude: Vec::new(),
+        skip_dotfiles: false,
+        depth: 8,
+        ..SearchScope::default()
+    };
+    let config = IndexConfig {
+        roots: vec![root],
+        compiled: Arc::new(CompiledScope::new(&scope)),
+        fingerprint: 4,
+        frecency: FrecencyConfig::default(),
+    };
+    let handle = start(directory.path().join("index"), config);
+    assert!(handle.is_worker_alive());
+
+    assert!(
+        handle.shutdown_and_wait(WAIT).await,
+        "shutdown_and_wait should report the worker exited"
+    );
+    assert!(
+        !handle.is_worker_alive(),
+        "the worker channel closes once the worker thread exits"
+    );
 }
 
 #[test]
@@ -189,32 +246,17 @@ async fn coalesced_usage_flushes_on_shutdown() {
         frecency: FrecencyConfig::default(),
     };
     let handle = start(db_path.clone(), config);
-
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
-    while tokio::time::Instant::now() < deadline && !handle.status().is_ready() {
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    assert!(handle.status().is_ready(), "indexer should become ready");
+    wait_until_ready(&handle).await;
 
     for index in 0..70 {
         handle.record_launch(format!("file:c:\\bench\\{index}.txt").into());
     }
     handle.record_launch("file:c:\\bench\\final.txt".into());
-    handle.shutdown();
+    stop_worker(&handle).await;
 
-    // The worker owns the store lock until its thread exits; reopen
-    // once it has released it and verify every coalesced row landed.
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-    let db = loop {
-        if let Ok(db) = store::open(&db_path) {
-            break db;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "store never reopened"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    };
+    // The worker owns the store lock until its thread exits; once
+    // `stop_worker` returns, reopening must succeed deterministically.
+    let db = store::open(&db_path).expect("store lock released after shutdown");
     let usage = store::load_usage(&db).unwrap();
     assert_eq!(usage.len(), 71);
     assert!(usage.contains_key("file:c:\\bench\\final.txt"));
@@ -255,33 +297,39 @@ fn scan_with_an_offline_root_is_marked_incomplete() {
     assert!(!crate::load_entries(&db).unwrap().is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn debounce_flushes_at_a_fixed_deadline_under_continuous_events() {
     let (watch_tx, watch_rx) = mpsc::unbounded_channel();
     let (command_tx, mut command_rx) = mpsc::unbounded_channel();
     spawn_debounce(watch_rx, command_tx);
 
-    let sender = tokio::spawn(async move {
-        for index in 0..20 {
-            if watch_tx
-                .send(vec![PathBuf::from(format!("C:\\root\\file{index}.txt"))])
-                .is_err()
-            {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-    });
+    // First event starts the 500 ms deadline.
+    watch_tx
+        .send(vec![PathBuf::from(r"C:\root\file0.txt")])
+        .unwrap();
+    tokio::task::yield_now().await;
 
-    let command = tokio::time::timeout(std::time::Duration::from_millis(1_200), command_rx.recv())
-        .await
-        .expect("a continuous event stream must still flush on the deadline")
-        .expect("the debouncer should send a command");
+    tokio::time::advance(std::time::Duration::from_millis(499)).await;
+    tokio::task::yield_now().await;
+    assert!(
+        command_rx.try_recv().is_err(),
+        "nothing may flush before the deadline"
+    );
 
-    match command {
-        Command::ApplyPaths(paths) => assert!(!paths.is_empty()),
+    // A continuous stream keeps arriving, but the deadline is measured from
+    // the first pending event and must not be postponed.
+    watch_tx
+        .send(vec![PathBuf::from(r"C:\root\file1.txt")])
+        .unwrap();
+    tokio::task::yield_now().await;
+    tokio::time::advance(std::time::Duration::from_millis(1)).await;
+    tokio::task::yield_now().await;
+
+    match command_rx
+        .try_recv()
+        .expect("the debouncer flushes at the original deadline")
+    {
+        Command::ApplyPaths(paths) => assert_eq!(paths.len(), 2),
         _ => panic!("expected ApplyPaths from the debouncer"),
     }
-
-    sender.abort();
 }

@@ -136,6 +136,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "depends on the host machine's drive list"]
     fn listing_has_unique_uppercase_letters_with_kind_labels() {
         // The concrete drives depend on the machine, but the shape is
         // invariant: at most 26 drives, each a unique uppercase letter
@@ -167,6 +168,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "depends on the host machine's drive list"]
     fn infos_mirror_the_details() {
         let details = list();
         let infos = infos();

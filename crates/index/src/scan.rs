@@ -19,6 +19,7 @@ use pirsa_store::EntryMeta;
 
 use super::IndexConfig;
 use crate::search::Snapshot;
+use crate::service::StatusBoard;
 
 /// Everything a background scan needs, bundled so `spawn_scan` stays
 /// under the argument-count lint as the shared index state grows.
@@ -27,7 +28,7 @@ pub(crate) struct ScanJob {
     pub db: Arc<Database>,
     pub snapshot: Arc<RwLock<Snapshot>>,
     pub usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
-    pub status: Arc<RwLock<IndexStatus>>,
+    pub status: Arc<StatusBoard>,
     pub scanning: Arc<AtomicBool>,
     pub pending: Arc<Mutex<Vec<PathBuf>>>,
     pub apply_queue: Arc<ApplyQueue>,
@@ -81,11 +82,12 @@ pub(crate) fn spawn_scan(job: ScanJob) {
 
         if failed {
             let count = pirsa_config::util::read_recover(&snapshot).len() as u64;
-            let mut state = pirsa_config::util::write_recover(&status);
-            state.entries = count;
-            if state.phase == IndexPhase::Building {
-                state.phase = IndexPhase::Failed;
-            }
+            status.update(|state| {
+                state.entries = count;
+                if state.phase == IndexPhase::Building {
+                    state.phase = IndexPhase::Failed;
+                }
+            });
         }
 
         // Clear the flag first, then drain: ApplyPaths arrivals during the
@@ -116,9 +118,9 @@ pub(crate) fn scan(
     db: &Database,
     snapshot: &RwLock<Snapshot>,
     usage: &RwLock<HashMap<ItemId, UsageStats>>,
-    status: &RwLock<IndexStatus>,
+    status: &StatusBoard,
 ) -> Result<()> {
-    let previous = *pirsa_config::util::read_recover(status);
+    let previous = status.get();
 
     if !config.roots.iter().any(|root| root.is_dir()) {
         // A disconnected drive must not wipe a usable index.
@@ -126,11 +128,10 @@ pub(crate) fn scan(
         return Ok(());
     }
 
-    {
-        let mut state = pirsa_config::util::write_recover(status);
+    status.update(|state| {
         state.phase = IndexPhase::Building;
         state.entries = 0;
-    }
+    });
 
     let result = scan_entries(config, db, snapshot, status);
 
@@ -145,9 +146,10 @@ pub(crate) fn scan(
             }
 
             let count = pirsa_config::util::read_recover(snapshot).len() as u64;
-            let mut state = pirsa_config::util::write_recover(status);
-            state.entries = count;
-            state.phase = IndexPhase::Ready;
+            status.update(|state| {
+                state.entries = count;
+                state.phase = IndexPhase::Ready;
+            });
 
             if *complete {
                 pirsa_config::util::log(format!("file index ready: {count} entries"));
@@ -163,7 +165,7 @@ pub(crate) fn scan_entries(
     config: &IndexConfig,
     db: &Database,
     snapshot: &RwLock<Snapshot>,
-    status: &RwLock<IndexStatus>,
+    status: &StatusBoard,
 ) -> Result<bool> {
     let mut entries: Vec<Arc<EntryMeta>> = Vec::new();
     let mut total = 0_u64;
@@ -173,8 +175,7 @@ pub(crate) fn scan_entries(
         total += 1;
 
         if total.is_multiple_of(4_096) {
-            let mut state = pirsa_config::util::write_recover(status);
-            state.entries = total;
+            status.update(|state| state.entries = total);
         }
     });
 
@@ -197,18 +198,19 @@ pub(crate) fn scan_entries(
 
 pub(crate) fn restore_status(
     snapshot: &RwLock<Snapshot>,
-    status: &RwLock<IndexStatus>,
+    status: &StatusBoard,
     previous_phase: IndexPhase,
 ) {
     let count = pirsa_config::util::read_recover(snapshot).len() as u64;
-    let mut state = pirsa_config::util::write_recover(status);
-    state.entries = count;
-    // A previously-ready index keeps serving its old snapshot; anything
-    // else means the build failed with nothing usable to show as ready.
-    state.phase = match previous_phase {
-        IndexPhase::Ready => IndexPhase::Ready,
-        _ => IndexPhase::Failed,
-    };
+    status.update(|state| {
+        state.entries = count;
+        // A previously-ready index keeps serving its old snapshot; anything
+        // else means the build failed with nothing usable to show as ready.
+        state.phase = match previous_phase {
+            IndexPhase::Ready => IndexPhase::Ready,
+            _ => IndexPhase::Failed,
+        };
+    });
 }
 
 /// FIFO queue serializing incremental path application. Concurrent
@@ -243,7 +245,7 @@ pub(crate) fn spawn_apply(
     db: Arc<Database>,
     snapshot: Arc<RwLock<Snapshot>>,
     usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
-    status: Arc<RwLock<IndexStatus>>,
+    status: Arc<StatusBoard>,
 ) {
     let spawn_worker = {
         let mut state = pirsa_config::util::lock_recover(&queue.state);
@@ -291,7 +293,7 @@ pub(crate) fn apply_paths(
     db: &Database,
     snapshot: &RwLock<Snapshot>,
     usage: &RwLock<HashMap<ItemId, UsageStats>>,
-    status: &RwLock<IndexStatus>,
+    status: &StatusBoard,
 ) {
     let mut inserts: Vec<Arc<EntryMeta>> = Vec::new();
     let mut removes = Vec::new();
@@ -358,8 +360,7 @@ pub(crate) fn apply_paths(
     }
 
     let count = pirsa_config::util::read_recover(snapshot).len() as u64;
-    let mut state = pirsa_config::util::write_recover(status);
-    state.entries = count;
+    status.update(|state| state.entries = count);
 }
 
 /// Upper bound on tracked usage rows. File orphans are pruned exactly,
@@ -416,7 +417,7 @@ pub fn reindex(db_path: PathBuf, config: IndexConfig) -> Result<()> {
     store::ensure_schema(&db)?;
     let snapshot = RwLock::new(Snapshot::new(Vec::new()));
     let usage = RwLock::new(store::load_usage(&db).unwrap_or_default());
-    let status = RwLock::new(IndexStatus::default());
+    let status = StatusBoard::new(IndexStatus::default());
 
     scan(&config, &db, &snapshot, &usage, &status)?;
     Ok(())
@@ -484,18 +485,18 @@ mod tests {
         std::fs::write(&file, b"x").unwrap();
 
         let snapshot = RwLock::new(Snapshot::new(vec![entry_for(&file)]));
-        let status = RwLock::new(IndexStatus {
+        let status = StatusBoard::new(IndexStatus {
             phase: IndexPhase::Building,
             entries: 999,
         });
 
         restore_status(&snapshot, &status, IndexPhase::Ready);
-        let state = *pirsa_config::util::read_recover(&status);
+        let state = status.get();
         assert_eq!(state.phase, IndexPhase::Ready);
         assert_eq!(state.entries, 1);
 
         restore_status(&snapshot, &status, IndexPhase::Building);
-        let state = *pirsa_config::util::read_recover(&status);
+        let state = status.get();
         assert_eq!(state.phase, IndexPhase::Failed);
         assert_eq!(state.entries, 1);
     }
@@ -509,7 +510,7 @@ mod tests {
         let db = test_db(directory.path());
         let snapshot = RwLock::new(Snapshot::new(vec![entry_for(&file)]));
         let usage = RwLock::new(HashMap::new());
-        let status = RwLock::new(IndexStatus {
+        let status = StatusBoard::new(IndexStatus {
             phase: IndexPhase::Ready,
             entries: 42,
         });
@@ -518,7 +519,7 @@ mod tests {
         scan(&config, &db, &snapshot, &usage, &status).unwrap();
 
         assert_snapshot_len(&snapshot, 1);
-        let state = *pirsa_config::util::read_recover(&status);
+        let state = status.get();
         assert_eq!(state.phase, IndexPhase::Ready);
         assert_eq!(state.entries, 1);
     }
@@ -529,7 +530,7 @@ mod tests {
         let db = test_db(directory.path());
         let snapshot = RwLock::new(Snapshot::new(Vec::new()));
         let usage = RwLock::new(HashMap::new());
-        let status = RwLock::new(IndexStatus {
+        let status = StatusBoard::new(IndexStatus {
             phase: IndexPhase::Building,
             entries: 0,
         });
@@ -537,7 +538,7 @@ mod tests {
 
         scan(&config, &db, &snapshot, &usage, &status).unwrap();
 
-        let state = *pirsa_config::util::read_recover(&status);
+        let state = status.get();
         assert_eq!(state.phase, IndexPhase::Failed);
         assert_eq!(state.entries, 0);
     }
@@ -553,7 +554,7 @@ mod tests {
         let db = test_db(directory.path());
         let snapshot = RwLock::new(Snapshot::new(Vec::new()));
         let usage = RwLock::new(HashMap::new());
-        let status = RwLock::new(IndexStatus::default());
+        let status = StatusBoard::new(IndexStatus::default());
         let config = test_config(vec![root]);
         let item = item_id(&path_key(&file));
 
@@ -567,7 +568,7 @@ mod tests {
         );
         assert!(pirsa_config::util::read_recover(&snapshot).contains(&item));
         assert_eq!(
-            pirsa_config::util::read_recover(&status).entries,
+            status.get().entries,
             1,
             "status entry count should follow the insert"
         );
@@ -575,7 +576,7 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         apply_paths(&[file], &config, &db, &snapshot, &usage, &status);
         assert!(!pirsa_config::util::read_recover(&snapshot).contains(&item));
-        assert_eq!(pirsa_config::util::read_recover(&status).entries, 0);
+        assert_eq!(status.get().entries, 0);
     }
 
     #[test]
@@ -648,7 +649,7 @@ mod tests {
 
         let db = test_db(directory.path());
         let snapshot = RwLock::new(Snapshot::new(Vec::new()));
-        let status = RwLock::new(IndexStatus::default());
+        let status = StatusBoard::new(IndexStatus::default());
         let config = test_config(vec![root.clone()]);
 
         let complete = scan_entries(&config, &db, &snapshot, &status).unwrap();

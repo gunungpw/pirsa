@@ -1,7 +1,9 @@
 //! Headless tests for the launcher state machine.
 
-use super::*;
+use pirsa_config::search_scope::{IndexPhase, IndexStatus};
 use pirsa_core::LaunchTarget;
+
+use super::*;
 
 fn launcher_with_results(count: usize) -> Launcher {
     let mut launcher = Launcher::bare(
@@ -1261,6 +1263,170 @@ fn begin_scan_bumps_the_generation_and_marks_indexing() {
     assert!(launcher.indexing);
     assert_eq!(effects.len(), 1);
     assert!(matches!(effects[0], Effect::Perform(_)));
+}
+
+#[test]
+fn index_tick_is_single_flight_and_stops_when_not_building() {
+    let mut launcher = launcher_with_results(0);
+    launcher.file_search.status = IndexStatus {
+        phase: IndexPhase::Building,
+        entries: 0,
+    };
+
+    let first = launcher.start_index_tick().into_effects();
+    assert_eq!(first.len(), 1, "the first tick arms one timer");
+    assert!(launcher.file_search.tick_pending);
+    let generation = launcher.file_search.tick_generation;
+
+    // Rebuild/scope paths called while a tick is already armed must not
+    // start a second 400 ms chain.
+    assert!(launcher.start_index_tick().into_effects().is_empty());
+    assert!(launcher.file_search.tick_pending);
+
+    // A reply from a superseded tick is ignored and leaves the pending tick
+    // untouched.
+    assert!(
+        launcher
+            .update(Message::IndexTick {
+                generation: generation.wrapping_sub(1),
+            })
+            .into_effects()
+            .is_empty()
+    );
+    assert_eq!(launcher.file_search.tick_generation, generation);
+    assert!(launcher.file_search.tick_pending);
+
+    // The current tick re-arms exactly one successor while the build runs.
+    let next = launcher
+        .update(Message::IndexTick { generation })
+        .into_effects();
+    assert_eq!(next.len(), 1);
+    assert!(launcher.file_search.tick_pending);
+    assert_eq!(launcher.file_search.tick_generation, generation + 1);
+
+    // Once building ends the handler clears pending state and does not re-arm.
+    launcher.file_search.status = IndexStatus {
+        phase: IndexPhase::Ready,
+        entries: 0,
+    };
+    let generation = launcher.file_search.tick_generation;
+    let done = launcher
+        .update(Message::IndexTick { generation })
+        .into_effects();
+    assert!(done.is_empty());
+    assert!(!launcher.file_search.tick_pending);
+}
+
+#[test]
+fn stalled_index_build_stops_ticking_and_marks_failed() {
+    let mut launcher = launcher_with_results(0);
+    launcher.file_search.status = IndexStatus {
+        phase: IndexPhase::Building,
+        entries: 0,
+    };
+    assert_eq!(launcher.start_index_tick().into_effects().len(), 1);
+
+    for tick in 1..=INDEX_TICK_STALL_LIMIT {
+        let generation = launcher.file_search.tick_generation;
+        let effects = launcher
+            .update(Message::IndexTick { generation })
+            .into_effects();
+
+        if tick < INDEX_TICK_STALL_LIMIT {
+            assert_eq!(
+                effects.len(),
+                1,
+                "tick {tick} should re-arm exactly one successor"
+            );
+            assert_eq!(launcher.file_search.status.phase, IndexPhase::Building);
+        } else {
+            assert!(effects.is_empty(), "a stalled build must stop re-arming");
+            assert_eq!(launcher.file_search.status.phase, IndexPhase::Failed);
+        }
+    }
+
+    assert!(!launcher.file_search.tick_pending);
+    assert_eq!(launcher.file_search.tick_stalled, 0);
+}
+
+#[test]
+fn quit_exits_immediately_when_nothing_is_pending() {
+    let mut launcher = launcher_with_results(0);
+
+    let effects = launcher.update(Message::Ui(AppAction::Quit)).into_effects();
+
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::Exit)));
+    assert_eq!(launcher.quit_state, QuitState::Exiting);
+}
+
+#[test]
+fn quit_waits_for_pending_settings_write_before_exit() {
+    let mut launcher = launcher_with_results(0);
+    let effects = launcher
+        .update(Message::Settings(SettingsAction::ThemeChanged(
+            ThemeChoice::Nord,
+        )))
+        .into_effects();
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Perform(_))),
+        "the settings change starts an async write"
+    );
+    let generation = launcher
+        .settings_persist
+        .in_flight
+        .expect("settings write is in flight");
+
+    let quit = launcher.update(Message::Ui(AppAction::Quit)).into_effects();
+    assert!(
+        !quit.iter().any(|effect| matches!(effect, Effect::Exit)),
+        "quit must wait for the in-flight write"
+    );
+    assert_eq!(launcher.quit_state, QuitState::DrainingWrites);
+
+    // A second quit request while draining is a no-op.
+    assert!(
+        launcher
+            .update(Message::Ui(AppAction::Quit))
+            .into_effects()
+            .is_empty()
+    );
+
+    let done = launcher
+        .update(Message::SettingsPersistComplete {
+            generation,
+            result: Ok(()),
+        })
+        .into_effects();
+    assert!(
+        done.iter().any(|effect| matches!(effect, Effect::Exit)),
+        "the exit is emitted once the write has drained"
+    );
+    assert_eq!(launcher.quit_state, QuitState::Exiting);
+
+    // Exit is emitted only once.
+    assert!(
+        launcher
+            .update(Message::Ui(AppAction::Quit))
+            .into_effects()
+            .is_empty()
+    );
+}
+
+#[test]
+fn quit_waits_for_index_shutdown_before_exit() {
+    let mut launcher = launcher_with_results(0);
+    launcher.quit_state = QuitState::DrainingIndex;
+
+    assert!(
+        launcher
+            .update(Message::IndexShutdownComplete)
+            .into_effects()
+            .iter()
+            .any(|effect| matches!(effect, Effect::Exit))
+    );
+    assert_eq!(launcher.quit_state, QuitState::Exiting);
 }
 
 #[test]

@@ -49,6 +49,7 @@ impl Launcher {
             .index
             .as_ref()
             .map_or_else(IndexStatus::default, IndexHandle::status);
+        self.file_search.tick_stalled = 0;
         self.start_index_tick()
     }
 
@@ -126,6 +127,7 @@ impl Launcher {
             .index
             .as_ref()
             .map_or_else(IndexStatus::default, IndexHandle::status);
+        self.file_search.tick_stalled = 0;
         Task::batch([persist, self.start_index_tick()])
     }
 

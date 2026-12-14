@@ -157,7 +157,7 @@ impl Launcher {
         }
 
         if self.binding_matches(BindingAction::Quit, &key, modifiers) {
-            return Task::from(Effect::Exit);
+            return self.quit();
         }
 
         if self.binding_matches(BindingAction::Refresh, &key, modifiers) {

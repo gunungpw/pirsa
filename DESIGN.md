@@ -629,8 +629,10 @@ PERFORMANCE.md              performance rules, benches, and deferred items
   share the same header, content height, padding, and footer. Window backgrounds
   use solid theme colors rather than gradients, and the theme choice is stored as
   `[appearance].theme` in `settings.toml`.
-- **Twelve visible results.** The launcher is designed for fast keyboard
-  selection, not browsing; refining the query is cheaper than scrolling.
+- **Scrolling results with windowed rendering.** Every ranked result is listed
+  in a scrolling list; only the rows near the viewport are built each frame,
+  with spacer heights preserving scroll geometry. Ctrl+1..9, Ctrl+0, Ctrl+-,
+  and Ctrl+= jump directly to rows 1..12.
 
 ## Known limitations
 

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use pirsa_store::Database;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use pirsa_config::search_scope::{IndexPhase, IndexStatus};
 use pirsa_config::{CompiledScope, SearchScope};
@@ -144,11 +144,48 @@ fn flush_usage(db: &Database, pending: &mut Vec<(ItemId, UsageStats)>, failures:
     }
 }
 
+/// Thread-safe status cell that also notifies watchers whenever the index
+/// status changes, so the UI and tests can wait on updates instead of
+/// polling with sleeps.
+pub(crate) struct StatusBoard {
+    tx: watch::Sender<IndexStatus>,
+}
+
+impl std::fmt::Debug for StatusBoard {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StatusBoard")
+            .field("status", &self.get())
+            .finish()
+    }
+}
+
+impl StatusBoard {
+    #[must_use]
+    pub(crate) fn new(initial: IndexStatus) -> Self {
+        let (tx, _) = watch::channel(initial);
+        Self { tx }
+    }
+
+    #[must_use]
+    pub(crate) fn get(&self) -> IndexStatus {
+        *self.tx.borrow()
+    }
+
+    pub(crate) fn update(&self, update: impl FnOnce(&mut IndexStatus)) {
+        self.tx.send_modify(update);
+    }
+
+    fn subscribe(&self) -> watch::Receiver<IndexStatus> {
+        self.tx.subscribe()
+    }
+}
+
 /// Cheap handle used by UI tasks. The database lives on a worker thread.
 #[derive(Clone, Debug)]
 pub struct IndexHandle {
     tx: mpsc::UnboundedSender<Command>,
-    status: Arc<RwLock<IndexStatus>>,
+    status: Arc<StatusBoard>,
     usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
     search: Arc<Mutex<SearchState>>,
 }
@@ -249,24 +286,81 @@ impl IndexHandle {
         let _ = self.tx.send(Command::Shutdown);
     }
 
-    pub fn rebuild(&self) {
-        {
-            let mut status = pirsa_config::util::write_recover(&self.status);
-            status.phase = IndexPhase::Building;
+    /// Sends `Shutdown` and waits, bounded by `timeout`, for the worker to
+    /// flush pending usage and release the store. Returns `true` when the
+    /// worker exited before the deadline.
+    #[must_use]
+    pub async fn shutdown_and_wait(&self, timeout: std::time::Duration) -> bool {
+        self.shutdown();
+        let deadline = tokio::time::Instant::now() + timeout;
+
+        while self.is_worker_alive() {
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
+        true
+    }
+
+    pub fn rebuild(&self) {
+        self.status
+            .update(|status| status.phase = IndexPhase::Building);
         let _ = self.tx.send(Command::Rebuild);
     }
 
     #[must_use]
     pub fn status(&self) -> IndexStatus {
-        *pirsa_config::util::read_recover(&self.status)
+        self.status.get()
+    }
+
+    /// Subscribes to every subsequent index-status change. The receiver
+    /// starts at the current status and is notified on progress and on
+    /// build completion/failure.
+    #[must_use]
+    pub fn subscribe_status(&self) -> watch::Receiver<IndexStatus> {
+        self.status.subscribe()
+    }
+
+    /// Waits until the index leaves the `Building` phase, or until `timeout`
+    /// elapses. Returns the settled status, or `None` on timeout.
+    #[must_use]
+    pub async fn wait_until_settled(&self, timeout: std::time::Duration) -> Option<IndexStatus> {
+        let mut receiver = self.subscribe_status();
+        let deadline = tokio::time::Instant::now() + timeout;
+
+        loop {
+            let status = *receiver.borrow_and_update();
+            if !status.is_building() {
+                return Some(status);
+            }
+
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return None;
+            }
+            if tokio::time::timeout(remaining, receiver.changed())
+                .await
+                .is_err()
+            {
+                return None;
+            }
+        }
+    }
+
+    /// Whether the worker thread is still running and accepting commands.
+    /// The channel closes when the worker exits or panics, letting callers
+    /// stop polling a build that can never finish.
+    #[must_use]
+    pub fn is_worker_alive(&self) -> bool {
+        !self.tx.is_closed()
     }
 }
 
 /// Starts the index worker. Returns immediately.
 #[must_use]
 pub fn start(db_path: PathBuf, config: IndexConfig) -> IndexHandle {
-    let status = Arc::new(RwLock::new(IndexStatus {
+    let status = Arc::new(StatusBoard::new(IndexStatus {
         phase: IndexPhase::Building,
         ..IndexStatus::default()
     }));
@@ -322,7 +416,7 @@ async fn run(
     config: IndexConfig,
     mut rx: mpsc::UnboundedReceiver<Command>,
     command_tx: mpsc::UnboundedSender<Command>,
-    status: Arc<RwLock<IndexStatus>>,
+    status: Arc<StatusBoard>,
     usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
 ) {
     let db = match store::open(&db_path) {
@@ -408,10 +502,11 @@ async fn run(
     let current = fingerprint.as_deref() == Some(expected.as_str());
 
     if complete && current && entries_loaded {
-        let count = pirsa_config::util::read_recover(&snapshot).len();
-        let mut state = pirsa_config::util::write_recover(&status);
-        state.phase = IndexPhase::Ready;
-        state.entries = count as u64;
+        let count = pirsa_config::util::read_recover(&snapshot).len() as u64;
+        status.update(|state| {
+            state.phase = IndexPhase::Ready;
+            state.entries = count;
+        });
     } else {
         spawn_scan(ScanJob {
             config: config.clone(),
@@ -447,10 +542,11 @@ async fn run(
                         "could not mark the index incomplete after partial watcher failure: {error:#}"
                     ));
                 }
-                let mut state = pirsa_config::util::write_recover(&status);
-                if state.phase == IndexPhase::Ready {
-                    state.phase = IndexPhase::Failed;
-                }
+                status.update(|state| {
+                    if state.phase == IndexPhase::Ready {
+                        state.phase = IndexPhase::Failed;
+                    }
+                });
             }
             Some(watcher)
         }
@@ -699,9 +795,8 @@ fn flush_watch(pending: &mut BTreeSet<PathBuf>, command_tx: &mpsc::UnboundedSend
     let _ = command_tx.send(Command::ApplyPaths(paths));
 }
 
-fn mark_idle(status: &RwLock<IndexStatus>) {
-    let mut status = pirsa_config::util::write_recover(status);
-    status.phase = IndexPhase::Failed;
+fn mark_idle(status: &StatusBoard) {
+    status.update(|state| state.phase = IndexPhase::Failed);
 }
 
 fn set_below_normal_priority() {

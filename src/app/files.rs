@@ -1,5 +1,7 @@
 //! File-search mode: index queries, filtering, opening, and revealing.
 
+use pirsa_config::search_scope::IndexPhase;
+
 use super::*;
 
 impl Launcher {
@@ -47,15 +49,83 @@ impl Launcher {
         )
     }
 
-    pub(super) fn start_index_tick(&self) -> Task {
-        if !self.file_search.status.is_building() {
+    pub(super) fn start_index_tick(&mut self) -> Task {
+        if !self.file_search.status.is_building() || self.file_search.tick_pending {
             return Task::none();
         }
 
-        Task::future(async {
-            tokio::time::sleep(Duration::from_millis(400)).await;
-            Message::IndexTick
+        self.file_search.tick_generation = self.file_search.tick_generation.wrapping_add(1);
+        let generation = self.file_search.tick_generation;
+        self.file_search.tick_pending = true;
+
+        Task::future(async move {
+            tokio::time::sleep(INDEX_TICK_INTERVAL).await;
+            Message::IndexTick { generation }
         })
+    }
+
+    /// Handles one index-status poll. Only the currently armed tick is
+    /// accepted (single-flight); it either re-arms exactly one successor or
+    /// stops. A dead or non-progressing worker is marked `Failed` so the UI
+    /// never polls a stuck build forever.
+    pub(super) fn handle_index_tick(&mut self, generation: u64) -> Task {
+        if !self.file_search.tick_pending || generation != self.file_search.tick_generation {
+            return Task::none();
+        }
+        self.file_search.tick_pending = false;
+
+        let previous = self.file_search.status;
+
+        if let Some(index) = &self.file_search.index {
+            if self.file_search.status.is_building() && !index.is_worker_alive() {
+                util::log("file index worker stopped during a build; marking the index failed");
+                self.file_search.status.phase = IndexPhase::Failed;
+            } else {
+                self.file_search.status = index.status();
+            }
+        }
+
+        if self.file_search.status.is_building() {
+            if self.file_search.status == previous {
+                self.file_search.tick_stalled = self.file_search.tick_stalled.saturating_add(1);
+            } else {
+                self.file_search.tick_stalled = 0;
+            }
+
+            if self.file_search.tick_stalled >= INDEX_TICK_STALL_LIMIT {
+                util::log(format!(
+                    "file index build made no progress for {} ticks; marking the index failed",
+                    self.file_search.tick_stalled
+                ));
+                self.file_search.status.phase = IndexPhase::Failed;
+                self.file_search.tick_stalled = 0;
+            }
+        } else {
+            self.file_search.tick_stalled = 0;
+        }
+
+        // Only re-run the search when the build finished (or the entry
+        // count changed while idle); re-searching on every 400 ms tick
+        // while the index grows is wasted work.
+        let building = self.file_search.status.is_building();
+        let entries_changed = previous.entries != self.file_search.status.entries;
+        let should_refresh = (entries_changed || previous.is_building()) && !building;
+
+        let refresh = if !should_refresh {
+            Task::none()
+        } else if self.mode == Mode::Files {
+            let term = self.query.trim().to_owned();
+
+            if term.is_empty() {
+                Task::none()
+            } else {
+                self.search_files(term)
+            }
+        } else {
+            Task::none()
+        };
+
+        Task::batch([refresh, self.start_index_tick()])
     }
 
     pub(super) fn open_file_path(&mut self, path: &std::path::Path) -> Task {

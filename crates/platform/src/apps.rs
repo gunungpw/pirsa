@@ -384,6 +384,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "scans the host's real Start Menu and shell:AppsFolder"]
     fn apps_folder_scan_returns_well_formed_entries() {
         // The host's app count varies (clean installs may have few), so
         // assert the invariants scan() guarantees instead of a count:
