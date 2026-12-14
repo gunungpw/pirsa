@@ -171,9 +171,10 @@ Changes apply immediately.
   grid, and a corner radius preset (Square, S, M, L, or XL) for the
   window, cards, and controls.
 - **Keybindings** — record a key combination for Toggle launcher, Calculator,
-  File search, Clipboard, Settings, Quit, and Refresh index. Toggle launcher,
-  Calculator, File search, and Clipboard work globally; the rest apply while
-  Pirsa is open. Escape cancels, Backspace clears local bindings.
+  File search, Clipboard, Next/Previous file filter, Settings, Quit, and
+  Refresh index. Toggle launcher, Calculator, File search, and Clipboard work
+  globally; the rest apply while Pirsa is open. Escape cancels, Backspace
+  clears local bindings, and Reset restores an action's default combination.
 - **File search** — search folders, excluded names, dot/tool artifact
   list, search depth, and index rebuild.
 - **Maintenance** — index status, the most-used apps and files, and resetting

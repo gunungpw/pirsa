@@ -229,6 +229,21 @@ impl Launcher {
                 self.settings_ui.recording = None;
                 Task::none()
             }
+            SettingsAction::BindingReset(action) => {
+                self.settings_ui.recording = None;
+                let Some(chord) = action.default_chord() else {
+                    return Task::none();
+                };
+
+                if self.settings.binding(action) == Some(&chord) {
+                    self.settings_ui.notice = None;
+                    return Task::none();
+                }
+
+                // Same path as recording a chord: global actions wait for
+                // Windows to confirm, local ones persist immediately.
+                self.apply_recorded_binding(action, chord)
+            }
             SettingsAction::BindingCleared(action) => {
                 self.settings_ui.recording = None;
 

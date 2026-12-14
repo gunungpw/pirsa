@@ -121,6 +121,12 @@ impl Render for LauncherView {
             .on_action(cx.listener(|this, _: &DeleteClipboard, window, cx| {
                 this.apply_action(AppAction::DeleteClipboardSelected, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &NextFileFilter, window, cx| {
+                this.apply_action(AppAction::NextFileFilter, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PrevFileFilter, window, cx| {
+                this.apply_action(AppAction::PrevFileFilter, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &RevealSelected, window, cx| {
                 this.apply_action(AppAction::RevealSelected, window, cx);
             }))
@@ -687,7 +693,7 @@ impl LauncherView {
         );
         let stride = RESULT_ROW_HEIGHT + RESULT_ROW_GAP;
         if start > 0 {
-            list = list.child(div().h(px(stride * start as f32)));
+            list = list.child(div().flex_none().h(px(stride * start as f32)));
         }
 
         for (offset, row) in self.launcher.rows()[start..end].iter().enumerate() {
@@ -725,7 +731,7 @@ impl LauncherView {
         }
 
         if end < total {
-            list = list.child(div().h(px(stride * (total - end) as f32)));
+            list = list.child(div().flex_none().h(px(stride * (total - end) as f32)));
         }
 
         list.into_any_element()

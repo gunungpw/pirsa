@@ -85,6 +85,8 @@ actions!(
         ToggleFiles,
         ToggleClipboard,
         DeleteClipboard,
+        NextFileFilter,
+        PrevFileFilter,
         RevealSelected
     ]
 );
@@ -141,7 +143,7 @@ fn gpui_keystroke(chord: &KeyChord) -> String {
 }
 
 /// Binds the configured launcher-local keys on top of the defaults.
-pub(crate) fn bind_configured_keys(settings: &Settings, cx: &mut App) {
+pub fn bind_configured_keys(settings: &Settings, cx: &mut App) {
     bind_configured_key(
         settings,
         BindingAction::FileSearch,
@@ -152,6 +154,18 @@ pub(crate) fn bind_configured_keys(settings: &Settings, cx: &mut App) {
         settings,
         BindingAction::Clipboard,
         Box::new(ToggleClipboard),
+        cx,
+    );
+    bind_configured_key(
+        settings,
+        BindingAction::NextFileFilter,
+        Box::new(NextFileFilter),
+        cx,
+    );
+    bind_configured_key(
+        settings,
+        BindingAction::PrevFileFilter,
+        Box::new(PrevFileFilter),
         cx,
     );
     bind_configured_key(
@@ -731,6 +745,8 @@ mod tests {
         for action in [
             BindingAction::FileSearch,
             BindingAction::Clipboard,
+            BindingAction::NextFileFilter,
+            BindingAction::PrevFileFilter,
             BindingAction::Settings,
             BindingAction::Quit,
             BindingAction::Refresh,

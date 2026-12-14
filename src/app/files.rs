@@ -119,6 +119,27 @@ impl Launcher {
         }
     }
 
+    /// Cycles the file filter in Files mode. The Next/Previous file filter
+    /// bindings (Ctrl+W / Ctrl+E by default) move through the chips in
+    /// either direction; both wrap around.
+    pub(super) fn cycle_file_filter(&mut self, reverse: bool) -> Task {
+        if self.mode != Mode::Files {
+            return Task::none();
+        }
+
+        let current = self.file_search.filter;
+        let next = if reverse {
+            current.previous()
+        } else {
+            current.next()
+        };
+
+        self.file_search.filter = next;
+        self.refilter_files();
+        self.selected = 0;
+        Task::none()
+    }
+
     pub(super) fn enter_files(&mut self) -> Task {
         self.remember_calc();
         self.switch_mode(Mode::Files);

@@ -778,6 +778,90 @@ fn clipboard_mode_shows_empty_history_state(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn long_file_lists_render_only_the_visible_window(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let mut launcher = launcher_with_apps();
+    launcher.set_mode(LauncherMode::Files);
+    launcher.set_file_entries(
+        (0..200)
+            .map(|index| {
+                FileEntry::new(
+                    std::path::PathBuf::from(format!(r"C:\work\file{index}.txt")),
+                    format!("file{index}.txt"),
+                    false,
+                    format!("file{index}").into(),
+                )
+            })
+            .collect(),
+    );
+    launcher.set_rows((0..200).map(ResultRow::File).collect());
+
+    let (handle, view) = open_window(cx, Some(size(px(1024.), px(600.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+
+        // Only the first windowful (plus overscan) is in the tree.
+        assert!(window.try_find("file-0").is_some());
+        assert!(window.try_find("file-199").is_none());
+
+        let focus = view.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+        for _ in 0..60 {
+            window.press("down", cx);
+            window.render_frame(cx);
+        }
+        assert_eq!(view.read(cx).launcher.selected(), 60);
+
+        // The scroll into view animates over frames; drive the test
+        // window's frame loop until it settles.
+        for _ in 0..40 {
+            window.simulate_next_frame(cx);
+            window.render_frame(cx);
+        }
+        assert!(
+            window.try_find("file-60").is_some(),
+            "the selected row scrolls into the rendered window"
+        );
+        assert!(window.try_find("file-0").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn ctrl_w_e_cycles_the_file_filter_in_the_view(cx: &mut TestAppContext) {
+    cx.update(init);
+    cx.update(|cx| pirsa_gpui::bind_configured_keys(&Settings::default(), cx));
+
+    let (handle, view) = open_window(cx, Some(size(px(1024.), px(600.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher_with_files(), window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let focus = view.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+
+        window.press("ctrl-w", cx);
+        assert_eq!(
+            view.read(cx).launcher.file_search().filter(),
+            pirsa::app::FileFilter::Folders
+        );
+
+        window.press("ctrl-e", cx);
+        assert_eq!(
+            view.read(cx).launcher.file_search().filter(),
+            pirsa::app::FileFilter::All
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn alt_l_toggles_file_mode(cx: &mut TestAppContext) {
     cx.update(init);
 
