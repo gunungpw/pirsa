@@ -76,6 +76,7 @@ impl LauncherView {
             .min_w_0()
             .truncate()
             .text_2xl()
+            .font_weight(FontWeight::SEMIBOLD)
             .text_color(expression_color)
             .child(expression_text)
             .into_any_element();
