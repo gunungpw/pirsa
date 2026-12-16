@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Calculator history now persists across restarts in
+  `%LOCALAPPDATA%\Pirsa\calculator-history.toml` (newest 50 completed
+  calculations). It loads off the UI thread at boot, merges behind
+  calculations completed before the load lands, drains on graceful quit, and
+  can be cleared from Settings → Maintenance.
+
 ### Changed
 
 - Follow-up audit cleanups: removed the dead `Message::Event` keyboard

@@ -384,7 +384,7 @@ string for history and copied text; `CalcSpan` runs remain in the model for
 syntax coloring, but fend currently yields none. Fend's `approx.` marker on
 inexact results is stripped when the result is built, so the plain value is
 what is shown, kept in history, and copied. Completed calculations are
-kept in a session history below it, newest first; copying a result or leaving
+kept in a history below it, newest first; copying a result or leaving
 the mode records it, while partial expressions typed along the way are never
 stored. Each history row uses the same style as the other result lists (32px rows,
 alternating stripes, accent-barred selection) and can be clicked to copy
@@ -392,7 +392,13 @@ that result. Up/Down walks the history with the live result one step
 above the newest entry: the selected row gets the other lists' highlight
 (accent left bar, full-bleed to the right edge) and is scrolled into
 view, the band previews that entry, and Enter copies it; typing a new
-expression clears the selection. History is not written to `settings.toml`.
+expression clears the selection. History is not written to `settings.toml`;
+  the newest 50 completed calculations persist in
+  `%LOCALAPPDATA%\Pirsa\calculator-history.toml`, loaded off the UI thread at
+  boot and written through the same coalescing async `PersistState` writer as
+  clipboard history. Entries completed before the boot load lands merge ahead
+  of the loaded file entries, and clearing from Settings discards a pending
+  load and writes the empty list.
 
 ## Platform integration
 
@@ -426,6 +432,8 @@ Pirsa stores its state under `%LOCALAPPDATA%\Pirsa`:
 | --- | --- |
 | `settings.toml` | All user-editable settings: fonts, theme, keybindings, file-search scope, frecency tunables, and window placement |
 | `index.store` | Durable entries, usage, metadata, and journal for the file index |
+| `clipboard-history.toml` | Persisted clipboard history (newest 50 entries) |
+| `calculator-history.toml` | Persisted calculator history (newest 50 calculations) |
 | `icons` | Cached application icons |
 | `launcher.log` | Startup, index, and error diagnostics |
 
@@ -475,8 +483,8 @@ The same operations are exposed in Settings:
 
 - **File search** — search folders, excluded names, dot/tool artifact list,
   depth, index state, and rebuild.
-- **Maintenance** — index state, most-used apps/files, refresh, and a confirmed
-  launch-history reset.
+- **Maintenance** — index state, most-used apps/files, refresh, a confirmed
+  launch-history reset, and clearing calculator history.
 
 ## Build, release, and testing
 

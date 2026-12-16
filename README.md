@@ -109,7 +109,10 @@ show a `...` placeholder. The expression is shown as typed, and the result
 uses fend's normalized unit names (`2 inch` becomes `2 inches`). Copied
 calculations appear in a history list below it,
 newest first, with the formatted expression on the left and its result on the
-right. Click a history row to copy that result again.
+right. Click a history row to copy that result again. The newest 50 completed
+calculations persist across restarts in
+`%LOCALAPPDATA%\Pirsa\calculator-history.toml`; clear them from
+**Settings → Maintenance**.
 
 ```text
 2 + 2
@@ -179,8 +182,8 @@ Changes apply immediately.
   clears local bindings, and Reset restores an action's default combination.
 - **File search** — search folders, excluded names, dot/tool artifact
   list, search depth, and index rebuild.
-- **Maintenance** — index status, the most-used apps and files, and resetting
-  launch history.
+- **Maintenance** — index status, the most-used apps and files, resetting
+  launch history, and clearing calculator history.
 
 Themes include Light, Dark, Nord, Dracula, Gruvbox, Catppuccin, Tokyo Night,
 Solarized, One Dark Pro, Night Owl, Material Theme, Ayu, Cobalt2, GitHub,
@@ -199,10 +202,11 @@ Left-click the tray icon to open it again. Right-click for **Open**,
 
 ## Your data
 
-Pirsa keeps its settings, launch history, and file index in your own user
-profile under `%LOCALAPPDATA%\Pirsa`. All user-editable settings live in one
-`settings.toml`. Nothing is uploaded. The installer does not touch this folder,
-so upgrading keeps your settings and history.
+Pirsa keeps its settings, launch history, file index, clipboard history, and
+calculator history in your own user profile under `%LOCALAPPDATA%\Pirsa`. All
+user-editable settings live in one `settings.toml`. Nothing is uploaded. The
+installer does not touch this folder, so upgrading keeps your settings and
+history.
 
 ## Why Alt+Space?
 

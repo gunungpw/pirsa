@@ -189,7 +189,7 @@ const SCOPE_RESTART_NOTICE: &str = "Restart Pirsa to apply file-index scope chan
 /// Number of rows in the Settings → Maintenance most-used list.
 const SETTINGS_USAGE_LIMIT: usize = 10;
 /// How many calculations are remembered for the history list.
-const CALC_HISTORY_LIMIT: usize = 16;
+const CALC_HISTORY_LIMIT: usize = 50;
 
 /// Window handle used by the state machine. The UI adapter maps this to its
 /// own native id; the app itself never needs a framework window type.
@@ -264,6 +264,7 @@ pub enum SettingsAction {
     ResetUsageRequested,
     ResetUsageConfirmed,
     ResetUsageCancelled,
+    ClearCalculatorHistory,
     RefreshUsage,
     RebuildIndex,
     CategorySelected(SettingsCategory),
@@ -468,6 +469,15 @@ pub struct CalculatorState {
     history: Vec<CalcResult>,
     /// History entry selected with Up/Down; None is the live result.
     history_selected: Option<usize>,
+    /// Whether the boot-time history load has landed. Production launchers
+    /// load asynchronously; test/preview launchers load synchronously.
+    loaded: bool,
+    /// A change happened before the boot load landed and still needs a write
+    /// once the loaded history has been merged.
+    pending_save: bool,
+    /// History was cleared before the boot load landed; discard the loaded
+    /// entries instead of resurrecting them.
+    discard_loaded: bool,
 }
 
 /// Bookkeeping for one asynchronously persisted resource (settings file
@@ -578,11 +588,16 @@ pub struct Launcher {
     /// Explicit clipboard-history path, with the same rule as
     /// `config_path`.
     clipboard_path: Option<PathBuf>,
+    /// Explicit calculator-history path, with the same rule as
+    /// `config_path`.
+    calculator_path: Option<PathBuf>,
     /// Serialized async writer state for `settings.toml` (settings +
     /// file-search sections share the file-locked writer below).
     settings_persist: PersistState,
     /// Serialized async writer state for the clipboard history file.
     clipboard_persist: PersistState,
+    /// Serialized async writer state for the calculator history file.
+    calculator_persist: PersistState,
     /// Graceful-quit phase so shutdown work runs once and Exit is emitted once.
     quit_state: QuitState,
 }
@@ -851,6 +866,11 @@ pub enum Message {
         generation: u64,
         result: Result<(), String>,
     },
+    /// Result of an off-thread calculator-history write.
+    CalculatorPersistComplete {
+        generation: u64,
+        result: Result<(), String>,
+    },
     /// Result of a file-index search for the current query.
     FileSearchComplete {
         generation: u64,
@@ -885,6 +905,8 @@ pub enum Message {
     },
     /// Clipboard history loaded off the UI thread at boot.
     ClipboardLoaded(Vec<ClipboardEntry>),
+    /// Calculator history loaded off the UI thread at boot.
+    CalculatorHistoryLoaded(Vec<CalcResult>),
     /// Indexed display paths for the usage list.
     UsageResolved {
         generation: u64,
@@ -909,13 +931,14 @@ impl BareIndex {
     }
 }
 
-/// Persistence paths for a `Launcher`. Production launchers leave both
-/// `None` and use the real per-user locations; test/preview launchers
-/// built by `empty_with_scope` point both at unique temporary files.
+/// Persistence paths for a `Launcher`. Production launchers leave all of
+/// them `None` and use the real per-user locations; test/preview launchers
+/// built by `empty_with_scope` point all of them at unique temporary files.
 #[derive(Default)]
 struct PersistPaths {
     config: Option<PathBuf>,
     clipboard: Option<PathBuf>,
+    calculator: Option<PathBuf>,
 }
 
 /// A unique, unused file path in the system temp directory.
@@ -947,6 +970,7 @@ impl Launcher {
             PersistPaths {
                 config: Some(unique_temp_path("pirsa-test-settings")),
                 clipboard: Some(unique_temp_path("pirsa-test-clipboard")),
+                calculator: Some(unique_temp_path("pirsa-test-calculator")),
             },
         )
     }
@@ -976,12 +1000,20 @@ impl Launcher {
             Some(path) => (clipboard::load_clipboard_history(Some(path)), true),
             None => (Vec::new(), false),
         };
+        let (calculator_history, calculator_loaded) = match &persist.calculator {
+            Some(path) => (calculator::load_calculator_history(Some(path)), true),
+            None => (Vec::new(), false),
+        };
 
         Self {
             apps: Vec::new(),
             rows: Vec::new(),
             mode: Mode::Search,
-            calculator: CalculatorState::default(),
+            calculator: CalculatorState {
+                history: calculator_history,
+                loaded: calculator_loaded,
+                ..CalculatorState::default()
+            },
             clipboard: ClipboardState {
                 entries: clipboard_entries,
                 own_write: None,
@@ -1013,8 +1045,10 @@ impl Launcher {
             scan_generation: 0,
             config_path: persist.config,
             clipboard_path: persist.clipboard,
+            calculator_path: persist.calculator,
             settings_persist: PersistState::default(),
             clipboard_persist: PersistState::default(),
+            calculator_persist: PersistState::default(),
             quit_state: QuitState::Running,
         }
     }
@@ -1070,7 +1104,15 @@ impl Launcher {
             },
             Message::ClipboardLoaded,
         );
-        let task = Task::batch([open, scan, ticks, clipboard_load]);
+        let calculator_load = Task::perform(
+            async {
+                tokio::task::spawn_blocking(|| calculator::load_calculator_history(None))
+                    .await
+                    .unwrap_or_default()
+            },
+            Message::CalculatorHistoryLoaded,
+        );
+        let task = Task::batch([open, scan, ticks, clipboard_load, calculator_load]);
 
         (launcher, task)
     }
@@ -1101,11 +1143,17 @@ impl Launcher {
                 self.apply_loaded_clipboard(entries);
                 Task::none()
             }
+            Message::CalculatorHistoryLoaded(entries) => {
+                self.apply_loaded_calculator_history(entries)
+            }
             Message::SettingsPersistComplete { generation, result } => {
                 self.finish_settings_persist(generation, result)
             }
             Message::ClipboardPersistComplete { generation, result } => {
                 self.finish_clipboard_persist(generation, result)
+            }
+            Message::CalculatorPersistComplete { generation, result } => {
+                self.finish_calculator_persist(generation, result)
             }
             Message::IndexShutdownComplete => self.finish_index_shutdown(),
             Message::UsageResolved { generation, labels } => {

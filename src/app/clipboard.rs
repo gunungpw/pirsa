@@ -67,10 +67,11 @@ impl Launcher {
         Task::batch([next, self.finish_quit()])
     }
 
-    pub(super) fn enter_clipboard(&mut self) {
-        self.remember_calc();
+    pub(super) fn enter_clipboard(&mut self) -> Task {
+        let persist = self.remember_calc();
         self.switch_mode(Mode::Clipboard);
         self.refilter_clipboard();
+        persist
     }
 
     pub(super) fn leave_clipboard(&mut self) -> Task {
@@ -83,8 +84,8 @@ impl Launcher {
         if self.mode == Mode::Clipboard {
             self.leave_clipboard()
         } else {
-            self.enter_clipboard();
-            Task::from(Effect::FocusInput)
+            let enter = self.enter_clipboard();
+            Task::batch([enter, Task::from(Effect::FocusInput)])
         }
     }
 
@@ -96,8 +97,8 @@ impl Launcher {
         } else {
             self.show()
         };
-        self.enter_clipboard();
-        Task::batch([show, Task::from(Effect::FocusInput)])
+        let enter = self.enter_clipboard();
+        Task::batch([show, enter, Task::from(Effect::FocusInput)])
     }
 
     /// Rebuilds the visible clipboard rows from the current query.

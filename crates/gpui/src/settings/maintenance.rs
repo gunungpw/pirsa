@@ -95,6 +95,15 @@ impl SettingsView {
             ));
         }
 
+        pane = pane.child(section_title("Calculator history", palette));
+        pane = pane.child(
+            Button::new("clear-calc-history")
+                .label("Clear calculator history")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.apply_action(SettingsAction::ClearCalculatorHistory, window, cx);
+                })),
+        );
+
         pane.into_any_element()
     }
 }

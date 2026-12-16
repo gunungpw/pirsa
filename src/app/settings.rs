@@ -344,6 +344,7 @@ impl Launcher {
                 self.settings_ui.confirm_reset = false;
                 Task::none()
             }
+            SettingsAction::ClearCalculatorHistory => self.clear_calculator_history(),
             SettingsAction::RefreshUsage => self.refresh_usage(),
             SettingsAction::RebuildIndex => self.rebuild_index(),
             SettingsAction::CategorySelected(category) => {

@@ -247,10 +247,10 @@ impl Launcher {
     }
 
     pub(super) fn enter_files(&mut self) -> Task {
-        self.remember_calc();
+        let persist = self.remember_calc();
         self.switch_mode(Mode::Files);
         self.file_search.filter = FileFilter::All;
-        Task::from(Effect::FocusInput)
+        Task::batch([persist, Task::from(Effect::FocusInput)])
     }
 
     /// File-search chord: show the launcher in Files mode. Enter-only —
@@ -258,14 +258,15 @@ impl Launcher {
     /// back to app search. (Hiding and reopening resets to app search.)
     pub(super) fn open_files(&mut self) -> Task {
         if self.visible {
-            if self.mode != Mode::Files {
-                self.enter_files();
+            if self.mode == Mode::Files {
+                Task::from(Effect::FocusInput)
+            } else {
+                self.enter_files()
             }
-            Task::from(Effect::FocusInput)
         } else {
             let show = self.show();
-            self.enter_files();
-            Task::batch([show, Task::from(Effect::FocusInput)])
+            let enter = self.enter_files();
+            Task::batch([show, enter])
         }
     }
 

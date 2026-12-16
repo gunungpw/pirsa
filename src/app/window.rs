@@ -125,6 +125,7 @@ impl Launcher {
         if self.quit_state == QuitState::DrainingWrites
             && self.settings_persist.is_idle()
             && self.clipboard_persist.is_idle()
+            && self.calculator_persist.is_idle()
         {
             self.quit_state = QuitState::Exiting;
             return Task::from(Effect::Exit);
@@ -140,11 +141,12 @@ impl Launcher {
 
         self.visible = false;
         self.focused = false;
-        self.remember_calc();
+        let persist = self.remember_calc();
         self.reset_search();
 
-        self.window_id.map_or_else(Task::none, |id| {
+        let window = self.window_id.map_or_else(Task::none, |id| {
             Task::from(Effect::SetWindowMode(id, false))
-        })
+        });
+        Task::batch([persist, window])
     }
 }

@@ -16,6 +16,7 @@ fn launcher_with_results(count: usize) -> Launcher {
         PersistPaths {
             config: Some(unique_temp_path("pirsa-test-settings")),
             clipboard: Some(unique_temp_path("pirsa-test-clipboard")),
+            calculator: Some(unique_temp_path("pirsa-test-calculator")),
         },
     );
     launcher.rows = (0..count).map(ResultRow::App).collect();
@@ -184,7 +185,7 @@ fn clipboard_history_records_dedupes_and_filters() {
     assert_eq!(launcher.clipboard.entries.len(), 2);
     assert_eq!(launcher.clipboard.entries[0].text, "alpha text");
 
-    launcher.enter_clipboard();
+    let _ = launcher.enter_clipboard();
     assert_eq!(
         launcher.rows,
         vec![ResultRow::Clipboard(0), ResultRow::Clipboard(1)]
@@ -485,6 +486,141 @@ fn the_same_calculation_is_not_duplicated() {
     let _ = launcher.copy_calc();
 
     assert_eq!(launcher.calculator.history.len(), 1);
+}
+
+#[test]
+fn calculator_history_loads_from_disk_on_construction() {
+    let path = unique_temp_path("pirsa-test-calculator-restart");
+    let entries = vec![
+        CalcResult {
+            expression: "1 inch to cm".to_owned(),
+            primary: "2.54 cm".to_owned(),
+        },
+        CalcResult {
+            expression: "2 + 2".to_owned(),
+            primary: "4".to_owned(),
+        },
+    ];
+    calculator::save_calculator_to(&path, &entries).unwrap();
+
+    let launcher = Launcher::bare(
+        Settings::default(),
+        SearchScope::default(),
+        BareIndex::detached(),
+        true,
+        HotkeyStatus::Pending,
+        false,
+        PersistPaths {
+            config: Some(unique_temp_path("pirsa-test-settings")),
+            clipboard: Some(unique_temp_path("pirsa-test-clipboard")),
+            calculator: Some(path.clone()),
+        },
+    );
+
+    assert!(launcher.calculator.loaded);
+    assert_eq!(launcher.calculator.history, entries);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn calculator_history_merges_boot_load_behind_newer_entries() {
+    let mut launcher = launcher_with_results(0);
+    launcher.calculator.loaded = false;
+    launcher.mode = Mode::Calculator;
+    launcher.calculator.engine = Some(Calculator::new());
+    let _ = launcher.change_query("3 + 3".to_owned());
+
+    let deferred = launcher.remember_calc().into_effects();
+    assert!(
+        deferred.is_empty(),
+        "saving before the boot load lands would overwrite older history"
+    );
+    assert!(launcher.calculator.pending_save);
+
+    let effects = launcher
+        .apply_loaded_calculator_history(vec![
+            CalcResult {
+                expression: "3 + 3".to_owned(),
+                primary: "6".to_owned(),
+            },
+            CalcResult {
+                expression: "2 + 2".to_owned(),
+                primary: "4".to_owned(),
+            },
+        ])
+        .into_effects();
+
+    assert!(launcher.calculator.loaded);
+    assert!(!launcher.calculator.pending_save);
+    assert_eq!(
+        launcher
+            .calculator
+            .history
+            .iter()
+            .map(|calc| calc.expression.as_str())
+            .collect::<Vec<_>>(),
+        vec!["3 + 3", "2 + 2"],
+        "newer calculations stay ahead of loaded entries with no duplicates"
+    );
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Perform(_))),
+        "the deferred save runs once the load has merged"
+    );
+    assert!(launcher.calculator_persist.in_flight.is_some());
+}
+
+#[test]
+fn clearing_calculator_history_persists_empty_history() {
+    let mut launcher = launcher_with_results(0);
+    launcher.calculator.history = vec![CalcResult {
+        expression: "2 + 2".to_owned(),
+        primary: "4".to_owned(),
+    }];
+
+    let effects = launcher
+        .update(Message::Settings(SettingsAction::ClearCalculatorHistory))
+        .into_effects();
+
+    assert!(launcher.calculator.history.is_empty());
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Perform(_)))
+    );
+    assert!(launcher.calculator_persist.in_flight.is_some());
+}
+
+#[test]
+fn clearing_calculator_history_before_load_discards_old_file_entries() {
+    let mut launcher = launcher_with_results(0);
+    launcher.calculator.loaded = false;
+    launcher.calculator.history = vec![CalcResult {
+        expression: "2 + 2".to_owned(),
+        primary: "4".to_owned(),
+    }];
+
+    assert!(
+        launcher
+            .clear_calculator_history()
+            .into_effects()
+            .is_empty()
+    );
+    let effects = launcher
+        .apply_loaded_calculator_history(vec![CalcResult {
+            expression: "1 + 1".to_owned(),
+            primary: "2".to_owned(),
+        }])
+        .into_effects();
+
+    assert!(launcher.calculator.history.is_empty());
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Perform(_))),
+        "clearing writes the empty list once the load has landed"
+    );
 }
 
 #[test]
@@ -1329,6 +1465,39 @@ fn quit_waits_for_pending_settings_write_before_exit() {
             .into_effects()
             .is_empty()
     );
+}
+
+#[test]
+fn quit_waits_for_pending_calculator_write_before_exit() {
+    let mut launcher = launcher_with_results(0);
+    launcher.calculator.history = vec![CalcResult {
+        expression: "2 + 2".to_owned(),
+        primary: "4".to_owned(),
+    }];
+    let _ = launcher.clear_calculator_history();
+    let generation = launcher
+        .calculator_persist
+        .in_flight
+        .expect("calculator write is in flight");
+
+    let quit = launcher.update(Message::Ui(AppAction::Quit)).into_effects();
+    assert!(
+        !quit.iter().any(|effect| matches!(effect, Effect::Exit)),
+        "quit must wait for the in-flight calculator write"
+    );
+    assert_eq!(launcher.quit_state, QuitState::DrainingWrites);
+
+    let done = launcher
+        .update(Message::CalculatorPersistComplete {
+            generation,
+            result: Ok(()),
+        })
+        .into_effects();
+    assert!(
+        done.iter().any(|effect| matches!(effect, Effect::Exit)),
+        "the exit is emitted once the calculator write has drained"
+    );
+    assert_eq!(launcher.quit_state, QuitState::Exiting);
 }
 
 #[test]
