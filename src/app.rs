@@ -205,82 +205,6 @@ impl WindowId {
     }
 }
 
-/// Keyboard modifiers for one key event. Four flags mirror
-/// `KeyChord`'s fields one-to-one, so the excessive-bools allow is
-/// deliberate.
-#[allow(clippy::struct_excessive_bools)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Modifiers {
-    pub control: bool,
-    pub alt: bool,
-    pub shift: bool,
-    pub logo: bool,
-}
-
-impl Modifiers {
-    #[must_use]
-    #[allow(clippy::fn_params_excessive_bools)] // four modifier flags, not four independent options
-    pub fn new(control: bool, alt: bool, shift: bool, logo: bool) -> Self {
-        Self {
-            control,
-            alt,
-            shift,
-            logo,
-        }
-    }
-
-    #[must_use]
-    pub fn control(self) -> bool {
-        self.control
-    }
-
-    #[must_use]
-    pub fn alt(self) -> bool {
-        self.alt
-    }
-
-    #[must_use]
-    pub fn shift(self) -> bool {
-        self.shift
-    }
-
-    #[must_use]
-    pub fn logo(self) -> bool {
-        self.logo
-    }
-
-    #[must_use]
-    pub fn is_plain(self) -> bool {
-        !self.control && !self.alt && !self.shift && !self.logo
-    }
-}
-
-/// Framework-independent key event payload.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AppKey {
-    Character(String),
-    Named(String),
-    Unidentified,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WindowEvent {
-    Closed,
-    Focused,
-    Unfocused,
-    CloseRequested,
-}
-
-#[derive(Debug, Clone)]
-pub enum AppEvent {
-    Window(WindowEvent),
-    Keyboard {
-        key: AppKey,
-        modifiers: Modifiers,
-        repeat: bool,
-    },
-}
-
 /// Actions produced by the GPUI launcher views.
 #[derive(Debug, Clone)]
 pub enum AppAction {
@@ -359,7 +283,6 @@ pub enum Effect {
     FocusWindow(WindowId),
     SetWindowMode(WindowId, bool),
     FocusInput,
-    EnsureFocusLater,
     LoadFont(FontChoice),
     Perform(Pin<Box<dyn Future<Output = Message> + Send + 'static>>),
 }
@@ -908,8 +831,6 @@ pub enum Message {
     Ui(AppAction),
     Settings(SettingsAction),
     SettingsOpened(WindowId),
-    EnsureFocus,
-    WindowReady(WindowId, isize),
     ScanComplete {
         generation: u64,
         scan: ScanResult,
@@ -969,7 +890,6 @@ pub enum Message {
         generation: u64,
         labels: HashMap<ItemId, String>,
     },
-    Event(WindowId, AppEvent),
 }
 
 /// Index/usage wiring shared by every `Launcher` construction path.
@@ -1167,7 +1087,6 @@ impl Launcher {
                 self.settings_ui.opening = false;
                 Task::none()
             }
-            Message::EnsureFocus => self.ensure_focus(),
             Message::ScanComplete { generation, scan } => self.apply_scan(generation, scan),
             Message::HotkeyChangeFinished {
                 action,
@@ -1196,8 +1115,6 @@ impl Launcher {
             Message::LaunchComplete { key, name, result } => self.finish_launch(key, name, result),
             Message::OpenPathComplete { path, result } => self.finish_open_path(path, result),
             Message::IndexTick { generation } => self.handle_index_tick(generation),
-            Message::WindowReady(id, hwnd) => self.window_ready(id, hwnd),
-            Message::Event(window, event) => self.handle_event(window, event),
         }
     }
 

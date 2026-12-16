@@ -6,14 +6,14 @@ use std::time::Duration;
 use gpui_kit::base::Root;
 use gpui_kit::*;
 
-use pirsa::app::{AppAction, Launcher, Task};
+use pirsa::app::{AppAction, Launcher, Message, Task, WindowId};
 use pirsa_config::SearchScope;
 use pirsa_config::settings::Settings;
 
 use super::{LauncherView, SettingsView, init};
 
 pub enum ShellCommand {
-    OpenSettings,
+    OpenSettings(WindowId),
     HideLauncher,
     FocusLauncher,
     CloseSettings,
@@ -129,7 +129,7 @@ impl Shell {
     fn drain_commands(&mut self, cx: &mut Context<'_, Self>) {
         for command in take_commands() {
             match command {
-                ShellCommand::OpenSettings => self.open_settings(cx),
+                ShellCommand::OpenSettings(id) => self.open_settings(id, cx),
                 ShellCommand::HideLauncher => self.hide(cx),
                 ShellCommand::FocusLauncher => self.show(cx),
                 ShellCommand::CloseSettings => self.hide_settings(),
@@ -146,7 +146,7 @@ impl Shell {
         }
 
         if requests.settings {
-            self.open_settings(cx);
+            self.open_settings(WindowId::next(), cx);
         }
 
         if requests.clipboard_changed
@@ -223,7 +223,15 @@ impl Shell {
         self.dispatch(AppAction::OpenClipboard, cx);
     }
 
-    fn open_settings(&mut self, cx: &mut Context<'_, Self>) {
+    /// Tells the shared launcher state that the settings window exists
+    /// under `id`, clearing its pending-open flag.
+    fn notify_settings_opened(&mut self, cx: &mut App, id: WindowId) {
+        self.launcher_view.update(cx, |view, _cx| {
+            let _ = view.launcher_mut().update(Message::SettingsOpened(id));
+        });
+    }
+
+    fn open_settings(&mut self, id: WindowId, cx: &mut Context<'_, Self>) {
         if let Some(handle) = self.settings_window {
             self.settings_hwnd = window_hwnd(handle, cx).unwrap_or(self.settings_hwnd);
 
@@ -231,6 +239,7 @@ impl Shell {
                 nudger::show(self.settings_hwnd);
                 nudger::focus(self.settings_hwnd);
             }
+            self.notify_settings_opened(cx, id);
             return;
         }
 
@@ -262,6 +271,7 @@ impl Shell {
                         this.settings_opening = false;
                         this.settings_hwnd = window_hwnd(handle, cx).unwrap_or_default();
                         this.settings_window = Some(handle);
+                        this.notify_settings_opened(cx, id);
                     });
                 }
                 Err(error) => {

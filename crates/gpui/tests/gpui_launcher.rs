@@ -19,12 +19,10 @@ fn launcher_with_apps() -> Launcher {
     launcher.set_apps(vec![
         AppEntry::new(
             "Notepad".to_owned(),
-            "Start Menu".to_owned(),
             LaunchTarget::Shell("test:notepad".to_owned()),
         ),
         AppEntry::new(
             "Calculator".to_owned(),
-            "Apps folder".to_owned(),
             LaunchTarget::Shell("test:calculator".to_owned()),
         ),
     ]);
@@ -39,7 +37,6 @@ fn launcher_with_many_apps(count: usize) -> Launcher {
             .map(|index| {
                 AppEntry::new(
                     format!("Application {index}"),
-                    "Start Menu".to_owned(),
                     LaunchTarget::Shell(format!("test:app{index}")),
                 )
             })
@@ -597,7 +594,6 @@ fn file_entry(path: &str, name: &str, is_dir: bool, id: &str) -> Arc<EntryMeta> 
         name: name.to_owned(),
         is_dir,
         mtime: 0,
-        size: 0,
         indexed_at: 0,
     })
 }

@@ -20,7 +20,6 @@ pub struct EntryMeta {
     pub name: String,
     pub is_dir: bool,
     pub mtime: i64,
-    pub size: u64,
     pub indexed_at: i64,
 }
 
@@ -45,7 +44,6 @@ impl EntryMeta {
             name,
             is_dir: metadata.is_dir(),
             mtime,
-            size: metadata.len(),
             indexed_at: now,
         }
     }

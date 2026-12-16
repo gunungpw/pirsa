@@ -20,7 +20,6 @@ pub enum LaunchTarget {
 #[derive(Debug, Clone)]
 pub struct AppEntry {
     name: String,
-    detail: String,
     target: LaunchTarget,
     /// Stable usage-table id, built once at scan time.
     item_id: ItemId,
@@ -32,14 +31,13 @@ pub struct AppEntry {
 impl AppEntry {
     /// Builds an entry and precomputes the text used by search.
     #[must_use]
-    pub fn new(name: String, detail: String, target: LaunchTarget) -> Self {
+    pub fn new(name: String, target: LaunchTarget) -> Self {
         let name_search = SearchText::new(&name);
         let item_id = app_item_id(name_search.normalized());
         let name_lower = name.to_lowercase();
 
         Self {
             name,
-            detail,
             target,
             item_id,
             name_lower,
@@ -50,11 +48,6 @@ impl AppEntry {
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
-    }
-
-    #[must_use]
-    pub fn detail(&self) -> &str {
-        &self.detail
     }
 
     #[must_use]

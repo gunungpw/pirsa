@@ -20,6 +20,23 @@ const SYSTEM_DIRECTORIES: &[&str] = &[
     "perflogs",
 ];
 
+/// Whether `path` is a system directory at a drive root. Anchoring to
+/// the root keeps user folders that happen to share a system name
+/// (e.g. `~\projects\windows\`) searchable.
+fn is_system_directory(path: &Path) -> bool {
+    let Some(name) = path.file_name().map(|name| name.to_string_lossy()) else {
+        return false;
+    };
+    if !SYSTEM_DIRECTORIES
+        .iter()
+        .any(|dir| name.eq_ignore_ascii_case(dir))
+    {
+        return false;
+    }
+    path.parent()
+        .is_some_and(|parent| parent.parent().is_none())
+}
+
 /// Whether a path or any ancestor is a skipped dot/artifact name, excluded,
 /// or a system directory.
 #[must_use]
@@ -31,9 +48,7 @@ pub fn is_excluded_tree(path: &Path, scope: &CompiledScope) -> bool {
 
         !name.is_empty()
             && (scope.is_dot_name_skipped(&name)
-                || SYSTEM_DIRECTORIES
-                    .iter()
-                    .any(|dir| name.eq_ignore_ascii_case(dir))
+                || is_system_directory(ancestor)
                 || scope.is_excluded(ancestor))
     })
 }
@@ -91,9 +106,7 @@ fn is_self_excluded(path: &Path, scope: &CompiledScope) -> bool {
 
     !name.is_empty()
         && (scope.is_dot_name_skipped(&name)
-            || SYSTEM_DIRECTORIES
-                .iter()
-                .any(|dir| name.eq_ignore_ascii_case(dir))
+            || is_system_directory(path)
             || scope.is_excluded(path))
 }
 
@@ -329,6 +342,30 @@ mod tests {
             Path::new("C:\\Users\\me\\Documents\\notes.txt"),
             &scope
         ));
+        // System names below a drive root are ordinary user folders.
+        assert!(!is_excluded_tree(
+            Path::new("C:\\Users\\me\\projects\\windows\\notes.txt"),
+            &scope
+        ));
+        assert!(!is_excluded_tree(
+            Path::new("C:\\Users\\me\\recovery\\notes.txt"),
+            &scope
+        ));
+    }
+
+    #[test]
+    fn user_folder_named_like_a_system_directory_is_walked() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("root");
+        std::fs::create_dir_all(root.join("windows")).unwrap();
+        std::fs::write(root.join("windows").join("notes.txt"), b"x").unwrap();
+
+        let mut found = Vec::new();
+        walk(std::slice::from_ref(&root), &scope(), |entry| {
+            found.push(entry.name);
+        });
+
+        assert!(found.iter().any(|name| name == "notes.txt"));
     }
 
     #[test]

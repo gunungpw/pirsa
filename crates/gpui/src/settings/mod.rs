@@ -552,6 +552,85 @@ impl SettingsView {
             .into_any_element()
     }
 
+    fn header(
+        &self,
+        snapshot: &SettingsSnapshot<'_>,
+        palette: Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let close_handle = self.focus_handle_for("settings-close", cx);
+        div()
+            .h(px(56.))
+            .px_5()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(div().text_lg().child(snapshot.settings_category.label()))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("settings-close")
+                    .test_support()
+                    .track_focus(&close_handle)
+                    .tab_index(0)
+                    .role(Role::Button)
+                    .aria_label("Close settings")
+                    .focus_visible(|style| style.bg(palette.secondary))
+                    .on_key_down(cx.listener(Self::activate_on_key(SettingsAction::Close)))
+                    .p_2()
+                    .rounded(palette.radius_md)
+                    .hover(|style| style.bg(palette.secondary))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.apply_action(SettingsAction::Close, window, cx);
+                    }))
+                    .child(material_icon(ICON_CLOSE, palette.muted, 16.)),
+            )
+            .into_any_element()
+    }
+
+    fn detail_area(
+        &self,
+        snapshot: &SettingsSnapshot<'_>,
+        palette: Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        // File search manages its own scrolling area so its three
+        // lists can fill the window equally; other pages scroll
+        // as a whole, with a visible scrollbar.
+        if snapshot.settings_category == SettingsCategory::FileSearch {
+            div()
+                .flex_1()
+                .min_h_0()
+                .p_5()
+                .child(self.detail(snapshot, palette, cx))
+                .into_any_element()
+        } else {
+            div()
+                .id("settings-scroll")
+                .test_support()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .relative()
+                .child(
+                    div()
+                        .id("settings-scroll-area")
+                        .absolute()
+                        .inset_0()
+                        .overflow_y_scroll()
+                        .track_scroll(self.scroller(SettingsScroll::Page).handle())
+                        .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                            this.on_wheel(SettingsScroll::Page, event, window, cx);
+                        }))
+                        .child(div().p_5().child(self.detail(snapshot, palette, cx))),
+                )
+                .child(base::Scrollbar::vertical(
+                    self.scroller(SettingsScroll::Page).handle(),
+                ))
+                .into_any_element()
+        }
+    }
+
     fn detail(
         &self,
         snapshot: &SettingsSnapshot<'_>,
@@ -590,7 +669,7 @@ impl super::EffectHost for SettingsView {
                 super::shell::request(super::shell::ShellCommand::CloseSettings);
             }
             // Already open; opening again is a no-op here.
-            WindowCommand::OpenSettings => {}
+            WindowCommand::OpenSettings(_) => {}
         }
     }
 
@@ -611,7 +690,6 @@ impl Render for SettingsView {
         }
 
         let palette = Palette::new(cx);
-        let close_handle = self.focus_handle_for("settings-close", cx);
         let launcher = self.launcher.borrow();
         let snapshot = SettingsSnapshot::of(&launcher);
         let recording = snapshot.recording;
@@ -658,83 +736,9 @@ impl Render for SettingsView {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .child(
-                        div()
-                            .h(px(56.))
-                            .px_5()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(div().text_lg().child(snapshot.settings_category.label()))
-                            .child(div().flex_1())
-                            .child(
-                                div()
-                                    .id("settings-close")
-                                    .test_support()
-                                    .track_focus(&close_handle)
-                                    .tab_index(0)
-                                    .role(Role::Button)
-                                    .aria_label("Close settings")
-                                    .focus_visible(|style| style.bg(palette.secondary))
-                                    .on_key_down(
-                                        cx.listener(Self::activate_on_key(SettingsAction::Close)),
-                                    )
-                                    .p_2()
-                                    .rounded(palette.radius_md)
-                                    .hover(|style| style.bg(palette.secondary))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.apply_action(SettingsAction::Close, window, cx);
-                                    }))
-                                    .child(material_icon(ICON_CLOSE, palette.muted, 16.)),
-                            ),
-                    )
+                    .child(self.header(&snapshot, palette, cx))
                     .child(div().h(px(1.)).w_full().bg(palette.border))
-                    .child(
-                        // File search manages its own scrolling area so its three
-                        // lists can fill the window equally; other pages scroll
-                        // as a whole, with a visible scrollbar.
-                        if snapshot.settings_category == SettingsCategory::FileSearch {
-                            div()
-                                .flex_1()
-                                .min_h_0()
-                                .p_5()
-                                .child(self.detail(&snapshot, palette, cx))
-                                .into_any_element()
-                        } else {
-                            div()
-                                .id("settings-scroll")
-                                .test_support()
-                                .flex_1()
-                                .min_h_0()
-                                .overflow_hidden()
-                                .relative()
-                                .child(
-                                    div()
-                                        .id("settings-scroll-area")
-                                        .absolute()
-                                        .inset_0()
-                                        .overflow_y_scroll()
-                                        .track_scroll(self.scroller(SettingsScroll::Page).handle())
-                                        .on_scroll(cx.listener(
-                                            |this, event: &ScrollEvent, window, cx| {
-                                                this.on_wheel(
-                                                    SettingsScroll::Page,
-                                                    event,
-                                                    window,
-                                                    cx,
-                                                );
-                                            },
-                                        ))
-                                        .child(
-                                            div().p_5().child(self.detail(&snapshot, palette, cx)),
-                                        ),
-                                )
-                                .child(base::Scrollbar::vertical(
-                                    self.scroller(SettingsScroll::Page).handle(),
-                                ))
-                                .into_any_element()
-                        },
-                    )
+                    .child(self.detail_area(&snapshot, palette, cx))
                     .when_some(notice, |root, notice| {
                         root.child(
                             div()

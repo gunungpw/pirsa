@@ -23,7 +23,6 @@ fn build_apps(count: usize) -> Vec<AppEntry> {
         .map(|index| {
             AppEntry::new(
                 format!("Application {} {}", WORDS[index % WORDS.len()], index),
-                "Start Menu".to_owned(),
                 LaunchTarget::Shell(format!("test:app{index}")),
             )
         })

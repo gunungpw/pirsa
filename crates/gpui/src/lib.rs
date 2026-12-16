@@ -15,7 +15,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use pirsa::app::{AppAction, Effect, FileFilter, Launcher, LauncherMode, Message, Task};
+use pirsa::app::{AppAction, Effect, FileFilter, Launcher, LauncherMode, Message, Task, WindowId};
 use pirsa_config::settings::{CornerRadius, FontChoice, Settings, ThemeChoice};
 use pirsa_config::{BindingAction, KeyChord};
 use pirsa_core::{AppEntry, LaunchTarget, ResultRow};
@@ -267,7 +267,7 @@ pub struct LauncherView {
 pub(crate) enum WindowCommand {
     FocusLauncher,
     HideLauncher,
-    OpenSettings,
+    OpenSettings(WindowId),
 }
 
 /// A GPUI view that executes launcher `Effect`s. Shared by the launcher
@@ -295,7 +295,7 @@ pub(crate) fn execute_task<T: EffectHost + Render>(
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
                 host.clipboard_written(pirsa_platform::clipboard::sequence());
             }
-            Effect::FocusInput | Effect::EnsureFocusLater => host.focus_for_effect(),
+            Effect::FocusInput => host.focus_for_effect(),
             Effect::LoadFont(choice) => load_font(choice, cx),
             Effect::Perform(future) => {
                 let handle = runtime().clone();
@@ -316,7 +316,9 @@ pub(crate) fn execute_task<T: EffectHost + Render>(
                 }
             }
             Effect::FocusWindow(_) => host.window_command(WindowCommand::FocusLauncher),
-            Effect::OpenSettingsWindow { .. } => host.window_command(WindowCommand::OpenSettings),
+            Effect::OpenSettingsWindow { id } => {
+                host.window_command(WindowCommand::OpenSettings(id));
+            }
             Effect::CloseWindow(_) => host.window_command(WindowCommand::HideLauncher),
             Effect::SetWindowMode(_, visible) => host.window_command(if visible {
                 WindowCommand::FocusLauncher
@@ -336,7 +338,7 @@ impl EffectHost for LauncherView {
         shell::request(match command {
             WindowCommand::FocusLauncher => shell::ShellCommand::FocusLauncher,
             WindowCommand::HideLauncher => shell::ShellCommand::HideLauncher,
-            WindowCommand::OpenSettings => shell::ShellCommand::OpenSettings,
+            WindowCommand::OpenSettings(id) => shell::ShellCommand::OpenSettings(id),
         });
     }
 

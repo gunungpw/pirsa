@@ -227,11 +227,7 @@ mod tests {
     use pirsa_rank::ids::app_item_id;
 
     fn app(name: &str) -> AppEntry {
-        AppEntry::new(
-            name.to_owned(),
-            "Start Menu".to_owned(),
-            LaunchTarget::Shell(format!("test:{name}")),
-        )
+        AppEntry::new(name.to_owned(), LaunchTarget::Shell(format!("test:{name}")))
     }
 
     fn usage(count: u32, last_used: i64) -> UsageStats {

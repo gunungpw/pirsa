@@ -374,7 +374,9 @@ impl Launcher {
         self.settings_ui.confirm_reset = false;
 
         let task = if let Some(id) = self.settings_ui.window {
-            Task::from(Effect::FocusWindow(id))
+            // Already open: re-emitting the open effect lets the shell
+            // show and focus the existing settings window.
+            Task::from(Effect::OpenSettingsWindow { id })
         } else {
             // The launcher stays visible, so remember the pending open before
             // the new window takes focus and emits an Unfocused event.

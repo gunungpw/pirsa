@@ -567,12 +567,29 @@ fn within_one_edit(query: &[char], token: &str) -> bool {
 
     match query.len().cmp(&token_len) {
         std::cmp::Ordering::Equal => {
-            query
-                .iter()
-                .zip(token.chars())
-                .filter(|(a, b)| *a != b)
-                .count()
-                <= 1
+            // Zero or one substitution, or one adjacent transposition
+            // (matching the ASCII variant generator's swap case).
+            let token_chars: Vec<char> = token.chars().collect();
+            let mut first_mismatch: Option<usize> = None;
+            let mut mismatches = 0;
+
+            for (index, (query_char, token_char)) in query.iter().zip(&token_chars).enumerate() {
+                if query_char == token_char {
+                    continue;
+                }
+                mismatches += 1;
+                match (first_mismatch, mismatches) {
+                    (None, 1) => first_mismatch = Some(index),
+                    (Some(first), 2) => {
+                        return first + 1 == index
+                            && query[first] == token_chars[index]
+                            && query[index] == token_chars[first];
+                    }
+                    _ => return false,
+                }
+            }
+
+            true
         }
         std::cmp::Ordering::Greater => {
             equal_with_one_insertion(query.iter().copied(), token.chars())
@@ -631,6 +648,16 @@ mod tests {
 
         let fuzzy = index.search("reprts", 10);
         assert!(fuzzy.iter().any(|candidate| candidate.slot == 0));
+    }
+
+    #[test]
+    fn non_ascii_fuzzy_match_handles_transposition() {
+        let mut index = TextIndex::new();
+        index.insert(0, "café");
+
+        // `caéf` swaps the last two chars of `café` (one transposition).
+        let hits = index.search("caéf", 10);
+        assert!(hits.iter().any(|candidate| candidate.slot == 0));
     }
 
     #[test]

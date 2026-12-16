@@ -33,7 +33,7 @@ pub(crate) fn scan() -> ScanResult {
             continue;
         }
 
-        collect_shortcuts(&root, &root, 0, &mut apps, &mut seen, &mut warnings);
+        collect_shortcuts(&root, 0, &mut apps, &mut seen, &mut warnings);
         log(format!(
             "scanned shortcut root {} ({source})",
             root.display()
@@ -128,7 +128,6 @@ fn shortcut_roots() -> Vec<(PathBuf, &'static str)> {
 
 fn collect_shortcuts(
     directory: &Path,
-    root: &Path,
     depth: usize,
     apps: &mut Vec<AppEntry>,
     seen: &mut HashSet<String>,
@@ -153,7 +152,7 @@ fn collect_shortcuts(
         };
 
         if file_type.is_dir() {
-            collect_shortcuts(&path, root, depth + 1, apps, seen, warnings);
+            collect_shortcuts(&path, depth + 1, apps, seen, warnings);
             continue;
         }
 
@@ -187,22 +186,7 @@ fn collect_shortcuts(
             continue;
         }
 
-        let category = path
-            .parent()
-            .and_then(|parent| parent.strip_prefix(root).ok())
-            .and_then(|relative| relative.components().next_back())
-            .and_then(|component| component.as_os_str().to_str())
-            .filter(|category| !category.is_empty())
-            .map_or_else(
-                || "Start Menu".to_owned(),
-                |category| format!("Start Menu · {category}"),
-            );
-
-        apps.push(AppEntry::new(
-            name.to_owned(),
-            category,
-            LaunchTarget::Shortcut(path),
-        ));
+        apps.push(AppEntry::new(name.to_owned(), LaunchTarget::Shortcut(path)));
     }
 }
 
@@ -275,7 +259,7 @@ fn collect_apps_folder(
         };
 
         seen.insert(key);
-        apps.push(AppEntry::new(name, "Apps folder".to_owned(), target));
+        apps.push(AppEntry::new(name, target));
     }
 }
 
@@ -393,7 +377,7 @@ mod tests {
         let from_folder = result
             .apps
             .iter()
-            .filter(|app| app.detail() == "Apps folder")
+            .filter(|app| matches!(app.target(), LaunchTarget::Shell(_)))
             .count();
 
         println!(
@@ -433,7 +417,7 @@ mod tests {
         let mut apps = Vec::new();
         let mut seen = HashSet::new();
         let mut warnings = Vec::new();
-        collect_shortcuts(&root, &root, 0, &mut apps, &mut seen, &mut warnings);
+        collect_shortcuts(&root, 0, &mut apps, &mut seen, &mut warnings);
 
         let mut names: Vec<&str> = apps.iter().map(AppEntry::name).collect();
         names.sort_unstable();
@@ -441,7 +425,11 @@ mod tests {
         assert!(warnings.is_empty(), "warnings: {warnings:?}");
 
         let beta = apps.iter().find(|app| app.name() == "Beta").unwrap();
-        assert_eq!(beta.detail(), "Start Menu · Tools");
+        assert!(
+            matches!(beta.target(), LaunchTarget::Shortcut(path) if path.ends_with("Beta.url")),
+            "beta target: {:?}",
+            beta.target()
+        );
     }
 
     #[test]
@@ -463,7 +451,7 @@ mod tests {
         let mut apps = Vec::new();
         let mut seen = HashSet::new();
         let mut warnings = Vec::new();
-        collect_shortcuts(&root, &root, 0, &mut apps, &mut seen, &mut warnings);
+        collect_shortcuts(&root, 0, &mut apps, &mut seen, &mut warnings);
 
         let names: Vec<&str> = apps.iter().map(AppEntry::name).collect();
         assert_eq!(names, ["Shallow"]);
@@ -477,7 +465,7 @@ mod tests {
         let mut apps = Vec::new();
         let mut seen = HashSet::new();
         let mut warnings = Vec::new();
-        collect_shortcuts(&missing, &missing, 0, &mut apps, &mut seen, &mut warnings);
+        collect_shortcuts(&missing, 0, &mut apps, &mut seen, &mut warnings);
 
         assert!(apps.is_empty());
         assert_eq!(warnings.len(), 1);

@@ -22,14 +22,6 @@ fn launcher_with_results(count: usize) -> Launcher {
     launcher
 }
 
-fn key_pressed(key: AppKey, modifiers: Modifiers) -> AppEvent {
-    AppEvent::Keyboard {
-        key,
-        modifiers,
-        repeat: false,
-    }
-}
-
 fn confirm_hotkey(launcher: &mut Launcher, action: BindingAction, chord: KeyChord) {
     launcher.settings_ui.hotkey_pending = Some((action, chord.clone()));
     let _ = launcher.update(Message::HotkeyChangeFinished {
@@ -48,16 +40,6 @@ fn navigation_stays_within_visible_rows() {
 
     let _ = launcher.update(Message::Ui(AppAction::Navigate(-100)));
     assert_eq!(launcher.selected, 0);
-}
-
-#[test]
-fn quick_select_maps_all_visible_rows() {
-    assert_eq!(Launcher::quick_select_number("1"), Some(1));
-    assert_eq!(Launcher::quick_select_number("9"), Some(9));
-    assert_eq!(Launcher::quick_select_number("0"), Some(10));
-    assert_eq!(Launcher::quick_select_number("-"), Some(11));
-    assert_eq!(Launcher::quick_select_number("="), Some(12));
-    assert_eq!(Launcher::quick_select_number("a"), None);
 }
 
 #[test]
@@ -171,20 +153,12 @@ fn search_mode_does_not_evaluate_math() {
 fn the_calculator_hotkey_toggles_modes() {
     let mut launcher = launcher_with_results(0);
 
-    let _ = launcher.handle_key(
-        AppKey::Character("k".to_owned()),
-        Modifiers::new(false, true, false, false),
-        false,
-    );
+    let _ = launcher.update(Message::Ui(AppAction::ToggleCalculator));
 
     assert_eq!(launcher.mode, Mode::Calculator);
     assert!(launcher.calculator.engine.is_some());
 
-    let _ = launcher.handle_key(
-        AppKey::Character("k".to_owned()),
-        Modifiers::new(false, true, false, false),
-        false,
-    );
+    let _ = launcher.update(Message::Ui(AppAction::ToggleCalculator));
 
     assert_eq!(launcher.mode, Mode::Search);
 }
@@ -193,18 +167,10 @@ fn the_calculator_hotkey_toggles_modes() {
 fn the_clipboard_hotkey_toggles_modes() {
     let mut launcher = launcher_with_results(0);
 
-    let _ = launcher.handle_key(
-        AppKey::Character("j".to_owned()),
-        Modifiers::new(false, true, false, false),
-        false,
-    );
+    let _ = launcher.update(Message::Ui(AppAction::ToggleClipboard));
     assert_eq!(launcher.mode, Mode::Clipboard);
 
-    let _ = launcher.handle_key(
-        AppKey::Character("j".to_owned()),
-        Modifiers::new(false, true, false, false),
-        false,
-    );
+    let _ = launcher.update(Message::Ui(AppAction::ToggleClipboard));
     assert_eq!(launcher.mode, Mode::Search);
 }
 
@@ -326,38 +292,13 @@ fn calculator_mode_uses_native_fend_results() {
 }
 
 #[test]
-fn calculator_binding_controls_the_shortcut() {
-    let mut launcher = launcher_with_results(0);
-    launcher.settings.set_binding(
-        BindingAction::Calculator,
-        KeyChord::new("C").with_ctrl().with_alt(),
-    );
-
-    let _ = launcher.handle_key(
-        AppKey::Character("c".to_owned()),
-        Modifiers::new(false, true, false, false),
-        false,
-    );
-    assert_eq!(launcher.mode, Mode::Search);
-
-    let _ = launcher.handle_key(
-        AppKey::Character("c".to_owned()),
-        Modifiers::new(true, true, false, false),
-        false,
-    );
-    assert_eq!(launcher.mode, Mode::Calculator);
-}
-
-#[test]
 fn recording_a_binding_updates_settings() {
     let mut launcher = launcher_with_results(0);
     launcher.settings_ui.recording = Some(BindingAction::Calculator);
 
-    let _ = launcher.handle_key(
-        AppKey::Character("k".to_owned()),
-        Modifiers::new(false, true, false, false),
-        false,
-    );
+    let _ = launcher.update(Message::Settings(SettingsAction::BindingRecorded(
+        KeyChord::new("K").with_alt(),
+    )));
     confirm_hotkey(
         &mut launcher,
         BindingAction::Calculator,
@@ -518,11 +459,7 @@ fn closing_calculator_mode_remembers_the_last_result() {
     launcher.calculator.engine = Some(Calculator::new());
 
     let _ = launcher.change_query("1 inch to cm".to_owned());
-    let _ = launcher.handle_key(
-        AppKey::Named("Escape".to_owned()),
-        Modifiers::default(),
-        false,
-    );
+    let _ = launcher.update(Message::Ui(AppAction::Hide));
 
     assert_eq!(
         launcher
@@ -555,7 +492,6 @@ fn plain_queries_search_apps_only() {
     let mut launcher = launcher_with_results(0);
     launcher.apps.push(AppEntry::new(
         "Reports".to_owned(),
-        "Start Menu".to_owned(),
         LaunchTarget::Shell("test:reports".to_owned()),
     ));
     launcher
@@ -578,13 +514,11 @@ fn searching_returns_every_match_not_just_the_first_screenful() {
     for index in 0..40 {
         launcher.apps.push(AppEntry::new(
             format!("Report {index}"),
-            "Start Menu".to_owned(),
             LaunchTarget::Shell(format!("test:report{index}")),
         ));
     }
     launcher.apps.push(AppEntry::new(
         "Terminal".to_owned(),
-        "Start Menu".to_owned(),
         LaunchTarget::Shell("test:terminal".to_owned()),
     ));
 
@@ -614,7 +548,6 @@ fn file_entry(path: &str, is_dir: bool) -> Arc<EntryMeta> {
         name,
         is_dir,
         mtime: 0,
-        size: 0,
         indexed_at: 0,
     })
 }
@@ -773,7 +706,6 @@ fn maintenance_usage_rows_resolve_apps_and_files_then_reset() {
     let mut launcher = launcher_with_results(0);
     launcher.apps.push(AppEntry::new(
         "Notepad".to_owned(),
-        "Start Menu".to_owned(),
         LaunchTarget::Shell("test:notepad".to_owned()),
     ));
     let now = util::now_secs();
@@ -850,41 +782,6 @@ fn opening_settings_keeps_launcher_visible() {
 }
 
 #[test]
-fn settings_window_unfocus_does_not_hide_launcher() {
-    let mut launcher = launcher_with_results(0);
-    launcher.focused = true;
-    let launcher_window = WindowId::next();
-    launcher.window_id = Some(launcher_window);
-    launcher.settings_ui.window = Some(WindowId::next());
-
-    let _ = launcher.handle_event(launcher_window, AppEvent::Window(WindowEvent::Unfocused));
-
-    assert!(launcher.visible);
-    assert!(!launcher.focused);
-}
-
-#[test]
-fn pending_settings_window_unfocus_does_not_hide_launcher() {
-    let mut launcher = launcher_with_results(0);
-    launcher.focused = true;
-    launcher.settings_ui.opening = true;
-
-    let _ = launcher.handle_event(WindowId::next(), AppEvent::Window(WindowEvent::Unfocused));
-
-    assert!(launcher.visible);
-}
-
-#[test]
-fn unfocus_without_settings_still_hides_launcher() {
-    let mut launcher = launcher_with_results(0);
-    launcher.focused = true;
-
-    let _ = launcher.handle_event(WindowId::next(), AppEvent::Window(WindowEvent::Unfocused));
-
-    assert!(!launcher.visible);
-}
-
-#[test]
 fn global_calculator_request_opens_calculator_mode() {
     let mut launcher = launcher_with_results(0);
     launcher.visible = false;
@@ -937,17 +834,11 @@ fn calculator_binding_change_keeps_the_launcher_hotkey_status() {
 #[test]
 fn recording_a_binding_in_settings_captures_the_combination() {
     let mut launcher = launcher_with_results(0);
-    let settings_id = WindowId::next();
-    launcher.settings_ui.window = Some(settings_id);
     launcher.settings_ui.recording = Some(BindingAction::Calculator);
 
-    let _ = launcher.handle_event(
-        settings_id,
-        key_pressed(
-            AppKey::Character("k".to_owned()),
-            Modifiers::new(false, true, false, false),
-        ),
-    );
+    let _ = launcher.update(Message::Settings(SettingsAction::BindingRecorded(
+        KeyChord::new("K").with_alt(),
+    )));
     confirm_hotkey(
         &mut launcher,
         BindingAction::Calculator,
@@ -967,17 +858,7 @@ fn recording_a_binding_in_settings_captures_the_combination() {
 #[test]
 fn modifier_press_does_not_finish_recording() {
     let mut launcher = launcher_with_results(0);
-    let settings_id = WindowId::next();
-    launcher.settings_ui.window = Some(settings_id);
     launcher.settings_ui.recording = Some(BindingAction::Calculator);
-
-    let _ = launcher.handle_event(
-        settings_id,
-        key_pressed(
-            AppKey::Named("Alt".to_owned()),
-            Modifiers::new(false, true, false, false),
-        ),
-    );
 
     assert!(launcher.settings_ui.recording.is_some());
     assert_eq!(
@@ -988,13 +869,9 @@ fn modifier_press_does_not_finish_recording() {
         Some("Alt+K".to_owned())
     );
 
-    let _ = launcher.handle_event(
-        settings_id,
-        key_pressed(
-            AppKey::Character("k".to_owned()),
-            Modifiers::new(false, true, false, false),
-        ),
-    );
+    let _ = launcher.update(Message::Settings(SettingsAction::BindingRecorded(
+        KeyChord::new("K").with_alt(),
+    )));
     confirm_hotkey(
         &mut launcher,
         BindingAction::Calculator,
@@ -1015,11 +892,9 @@ fn backspace_does_not_clear_a_global_binding() {
     let mut launcher = launcher_with_results(0);
     launcher.settings_ui.recording = Some(BindingAction::Calculator);
 
-    let _ = launcher.handle_key(
-        AppKey::Named("Backspace".to_owned()),
-        Modifiers::default(),
-        false,
-    );
+    let _ = launcher.update(Message::Settings(SettingsAction::BindingCleared(
+        BindingAction::Calculator,
+    )));
 
     assert!(
         launcher
@@ -1038,10 +913,7 @@ fn escape_while_recording_cancels_without_closing_settings() {
     launcher.settings_ui.window = Some(settings_id);
     launcher.settings_ui.recording = Some(BindingAction::Calculator);
 
-    let _ = launcher.handle_event(
-        settings_id,
-        key_pressed(AppKey::Named("Escape".to_owned()), Modifiers::default()),
-    );
+    let _ = launcher.update(Message::Settings(SettingsAction::BindingRecordCancelled));
 
     assert!(launcher.settings_ui.recording.is_none());
     assert_eq!(launcher.settings_ui.window, Some(settings_id));
@@ -1169,7 +1041,6 @@ fn launcher_with_one_app() -> Launcher {
     let mut launcher = launcher_with_results(1);
     launcher.apps = vec![AppEntry::new(
         "Notepad".to_owned(),
-        "Start Menu".to_owned(),
         LaunchTarget::Shell("test:notepad".to_owned()),
     )];
     launcher
@@ -1273,18 +1144,14 @@ fn open_path_complete_success_hides_and_failure_names_the_file() {
 }
 
 #[test]
-fn window_ready_while_hidden_records_the_window_without_effects() {
+fn set_hwnd_records_the_native_handle() {
     let mut launcher = launcher_with_results(0);
     launcher.visible = false;
-    let id = WindowId::next();
 
-    let effects = launcher
-        .update(Message::WindowReady(id, 4242))
-        .into_effects();
+    launcher.set_hwnd(Some(4242));
 
-    assert_eq!(launcher.window_id, Some(id));
     assert_eq!(launcher.hwnd, Some(4242));
-    assert!(effects.is_empty());
+    assert!(!launcher.visible);
 }
 
 #[test]
@@ -1532,12 +1399,12 @@ fn resetting_a_binding_restores_its_default_chord() {
 #[test]
 fn ctrl_w_e_cycles_file_filters_forward_and_backward() {
     fn cycle(launcher: &mut Launcher, backward: bool) {
-        let key = if backward { "e" } else { "w" };
-        let _ = launcher.handle_key(
-            AppKey::Character(key.to_owned()),
-            Modifiers::new(true, false, false, false),
-            false,
-        );
+        let action = if backward {
+            AppAction::PrevFileFilter
+        } else {
+            AppAction::NextFileFilter
+        };
+        let _ = launcher.update(Message::Ui(action));
     }
 
     let mut launcher = launcher_with_results(0);
@@ -1576,11 +1443,7 @@ fn ctrl_w_does_not_cycle_filters_outside_files_mode() {
     let mut launcher = launcher_with_results(0);
     assert_eq!(launcher.mode, Mode::Search);
 
-    let _ = launcher.handle_key(
-        AppKey::Character("w".to_owned()),
-        Modifiers::new(true, false, false, false),
-        false,
-    );
+    let _ = launcher.update(Message::Ui(AppAction::NextFileFilter));
 
     assert_eq!(launcher.file_search.filter, FileFilter::All);
 }

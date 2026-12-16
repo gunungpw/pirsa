@@ -18,7 +18,6 @@ fn entry(name: &str) -> std::sync::Arc<EntryMeta> {
         name: name.to_owned(),
         is_dir: false,
         mtime: 1,
-        size: 2,
         indexed_at: 3,
     })
 }

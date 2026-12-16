@@ -156,6 +156,9 @@ impl SearchScope {
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         };
 
+        // Bumped when exclusion semantics change (system directories
+        // became drive-root anchored), so existing indexes rebuild.
+        feed("scope-v2");
         feed(&self.depth.to_string());
         feed(if self.skip_dotfiles {
             "dotfiles"

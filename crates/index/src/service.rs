@@ -442,32 +442,7 @@ async fn run(
         }
     };
 
-    {
-        // Merge rather than or_insert: a launch recorded through the
-        // handle before this seed runs already created a fresh entry in
-        // the shared map, and or_insert would silently discard the
-        // persisted history for that item.
-        use std::collections::hash_map::Entry;
-
-        let mut map = pirsa_config::util::write_recover(&usage);
-        for (item_id, stats) in loaded_usage {
-            match map.entry(item_id) {
-                Entry::Vacant(slot) => {
-                    slot.insert(stats);
-                }
-                Entry::Occupied(mut slot) => {
-                    let current = slot.get_mut();
-                    current.launch_count = current.launch_count.saturating_add(stats.launch_count);
-                    current.first_seen = if current.first_seen == 0 {
-                        stats.first_seen
-                    } else {
-                        current.first_seen.min(stats.first_seen)
-                    };
-                    current.last_used = current.last_used.max(stats.last_used);
-                }
-            }
-        }
-    }
+    seed_usage(&usage, loaded_usage);
 
     let (entries, entries_loaded) = match store::load_entries(&db) {
         Ok(entries) => (entries, true),
@@ -523,31 +498,7 @@ async fn run(
     let (watch_tx, watch_rx) = mpsc::unbounded_channel();
     let watcher = match watcher::start(&config.roots, Arc::clone(&config.compiled), watch_tx) {
         Ok((watcher, failed_roots)) => {
-            if !failed_roots.is_empty() {
-                // An unwatched root serves stale entries indefinitely, so
-                // surface it: mark the stored index incomplete (the next
-                // start rescans) and downgrade an already-ready status.
-                let failed = failed_roots
-                    .iter()
-                    .map(|root| root.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                pirsa_config::util::log(format!(
-                    "file watcher is not watching {} root(s) ({failed}); \
-                     contents there can go stale until the next scan",
-                    failed_roots.len()
-                ));
-                if let Err(error) = store::set_meta(&db, store::META_INDEX_COMPLETE, "0") {
-                    pirsa_config::util::log(format!(
-                        "could not mark the index incomplete after partial watcher failure: {error:#}"
-                    ));
-                }
-                status.update(|state| {
-                    if state.phase == IndexPhase::Ready {
-                        state.phase = IndexPhase::Failed;
-                    }
-                });
-            }
+            report_failed_roots(&db, &status, &failed_roots);
             Some(watcher)
         }
         Err(error) => {
@@ -793,6 +744,66 @@ fn flush_watch(pending: &mut BTreeSet<PathBuf>, command_tx: &mpsc::UnboundedSend
 
     let paths = std::mem::take(pending).into_iter().collect();
     let _ = command_tx.send(Command::ApplyPaths(paths));
+}
+
+/// Merges persisted usage into the shared map (rather than
+/// `or_insert`): a launch recorded through the handle before this seed
+/// runs already created a fresh entry, and `or_insert` would silently
+/// discard the persisted history for that item.
+fn seed_usage(
+    usage: &Arc<RwLock<HashMap<ItemId, UsageStats>>>,
+    loaded_usage: HashMap<ItemId, UsageStats>,
+) {
+    use std::collections::hash_map::Entry;
+
+    let mut map = pirsa_config::util::write_recover(usage);
+    for (item_id, stats) in loaded_usage {
+        match map.entry(item_id) {
+            Entry::Vacant(slot) => {
+                slot.insert(stats);
+            }
+            Entry::Occupied(mut slot) => {
+                let current = slot.get_mut();
+                current.launch_count = current.launch_count.saturating_add(stats.launch_count);
+                current.first_seen = if current.first_seen == 0 {
+                    stats.first_seen
+                } else {
+                    current.first_seen.min(stats.first_seen)
+                };
+                current.last_used = current.last_used.max(stats.last_used);
+            }
+        }
+    }
+}
+
+/// Surfaces roots the watcher could not watch: an unwatched root serves
+/// stale entries indefinitely, so mark the stored index incomplete (the
+/// next start rescans) and downgrade an already-ready status.
+fn report_failed_roots(db: &Database, status: &StatusBoard, failed_roots: &[PathBuf]) {
+    if failed_roots.is_empty() {
+        return;
+    }
+
+    let failed = failed_roots
+        .iter()
+        .map(|root| root.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    pirsa_config::util::log(format!(
+        "file watcher is not watching {} root(s) ({failed}); \
+         contents there can go stale until the next scan",
+        failed_roots.len()
+    ));
+    if let Err(error) = store::set_meta(db, store::META_INDEX_COMPLETE, "0") {
+        pirsa_config::util::log(format!(
+            "could not mark the index incomplete after partial watcher failure: {error:#}"
+        ));
+    }
+    status.update(|state| {
+        if state.phase == IndexPhase::Ready {
+            state.phase = IndexPhase::Failed;
+        }
+    });
 }
 
 fn mark_idle(status: &StatusBoard) {

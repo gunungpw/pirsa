@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Follow-up audit cleanups: removed the dead `Message::Event` keyboard
+  protocol and wired `SettingsOpened` so the launcher's settings-window
+  state is real again; system-directory exclusions now anchor at drive
+  roots (a user folder named `windows` deep in a tree is searchable,
+  and the scope fingerprint changed so existing indexes rebuild);
+  dropped the unused `EntryMeta.size` field and `AppEntry.detail`
+  (store format bumped to v4 — pre-upgrade usage history is discarded
+  on first run); moved the theme palette table into `pirsa-config` so
+  each theme has a single row; non-ASCII fuzzy matching now handles
+  adjacent transpositions. Render/service functions were decomposed
+  (settings header/detail area, results viewport, footer buttons,
+  index usage seeding and watcher-failure reporting).
 - Fixes and cleanups from a codebase audit: glob exclusions now match
   uppercase file names; non-ASCII fuzzy matching no longer misses
   one-edit matches over a byte-length guard; copying a calculator

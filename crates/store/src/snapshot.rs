@@ -28,7 +28,7 @@ pub(crate) const MAGIC: [u8; 4] = *b"PRSA";
 /// On-disk record format v3: bincode 2 standard config. v2 files
 /// (bincode 1) fail the format check on load, entries are rescanned,
 /// and usage rows in the old encoding are discarded with a log line.
-pub(crate) const FORMAT_VERSION: u32 = 3;
+pub(crate) const FORMAT_VERSION: u32 = 4;
 pub(crate) const MAX_READ_BYTES: usize = 1 << 30;
 pub(crate) const JOURNAL_COMPACT_BYTES: u64 = 1024 * 1024;
 

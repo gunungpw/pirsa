@@ -516,7 +516,6 @@ mod tests {
             name: name.to_owned(),
             is_dir: false,
             mtime,
-            size: 0,
             indexed_at: 0,
         })
     }

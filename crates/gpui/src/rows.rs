@@ -190,49 +190,14 @@ impl Render for LauncherView {
                             .child(Self::history_header(cx))
                     })
                     .when(!show_empty, |body| {
-                        body.child(
-                            div()
-                                .relative()
-                                .flex_1()
-                                .min_h_0()
-                                .child(
-                                    div()
-                                        .id("results-scroll")
-                                        .test_support()
-                                        .absolute()
-                                        .inset_0()
-                                        .overflow_y_scroll()
-                                        .scrollbar_width(if has_scroll {
-                                            px(SCROLLBAR_GUTTER_WIDTH)
-                                        } else {
-                                            px(0.)
-                                        })
-                                        .track_scroll(self.scroll.handle())
-                                        .on_scroll(cx.listener(
-                                            |this, event: &ScrollEvent, window, cx| {
-                                                this.on_results_scroll_wheel(event, window, cx);
-                                            },
-                                        ))
-                                        .child(self.body(window, cx)),
-                                )
-                                .when(has_scroll, |area| {
-                                    area.when(fade_top, |area| {
-                                        area.child(scroll_fade(palette, true))
-                                    })
-                                    .when(fade_bottom, |area| {
-                                        area.child(scroll_fade(palette, false))
-                                    })
-                                    .child(
-                                        base::Scrollbar::vertical(self.scroll.handle())
-                                            .mode(base::ScrollbarMode::Always)
-                                            .styles(|styles| {
-                                                styles
-                                                    .track(|style| style.bg(palette.background))
-                                                    .thumb(|style| style.bg(palette.border))
-                                            }),
-                                    )
-                                }),
-                        )
+                        body.child(self.results_viewport(
+                            window,
+                            cx,
+                            palette,
+                            has_scroll,
+                            fade_top,
+                            fade_bottom,
+                        ))
                     })
                     .when(show_empty, |body| body.child(self.empty_state(cx))),
             )
@@ -548,6 +513,55 @@ fn visible_row_range(
 }
 
 impl LauncherView {
+    /// The scrolling results viewport: windowing, edge fades, and the
+    /// scrollbar, sized to whatever height the body column leaves.
+    fn results_viewport(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+        palette: Palette,
+        has_scroll: bool,
+        fade_top: bool,
+        fade_bottom: bool,
+    ) -> AnyElement {
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(
+                div()
+                    .id("results-scroll")
+                    .test_support()
+                    .absolute()
+                    .inset_0()
+                    .overflow_y_scroll()
+                    .scrollbar_width(if has_scroll {
+                        px(SCROLLBAR_GUTTER_WIDTH)
+                    } else {
+                        px(0.)
+                    })
+                    .track_scroll(self.scroll.handle())
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                        this.on_results_scroll_wheel(event, window, cx);
+                    }))
+                    .child(self.body(window, cx)),
+            )
+            .when(has_scroll, |area| {
+                area.when(fade_top, |area| area.child(scroll_fade(palette, true)))
+                    .when(fade_bottom, |area| area.child(scroll_fade(palette, false)))
+                    .child(
+                        base::Scrollbar::vertical(self.scroll.handle())
+                            .mode(base::ScrollbarMode::Always)
+                            .styles(|styles| {
+                                styles
+                                    .track(|style| style.bg(palette.background))
+                                    .thumb(|style| style.bg(palette.border))
+                            }),
+                    )
+            })
+            .into_any_element()
+    }
+
     pub(super) fn palette(cx: &App) -> Palette {
         Palette::new(cx)
     }

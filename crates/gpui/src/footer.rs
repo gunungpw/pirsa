@@ -101,14 +101,19 @@ impl LauncherView {
                         cx,
                     ));
             }
-            LauncherMode::Calculator => {
+            LauncherMode::Calculator | LauncherMode::Search => {
+                let (label, action) = if mode == LauncherMode::Calculator {
+                    ("Copy Answer", AppAction::CopyCalc)
+                } else {
+                    ("Open", AppAction::ActivateSelected)
+                };
                 actions = actions.child(footer_hint(
                     "footer-primary",
-                    "Copy Answer",
+                    label,
                     palette.foreground,
                     Some("↩".to_owned()),
                     palette,
-                    AppAction::CopyCalc,
+                    action,
                     cx,
                 ));
             }
@@ -133,17 +138,6 @@ impl LauncherView {
                         cx,
                     ));
             }
-            LauncherMode::Search => {
-                actions = actions.child(footer_hint(
-                    "footer-primary",
-                    "Open",
-                    palette.foreground,
-                    Some("↩".to_owned()),
-                    palette,
-                    AppAction::ActivateSelected,
-                    cx,
-                ));
-            }
         }
 
         div()
@@ -161,43 +155,51 @@ impl LauncherView {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(
-                        div()
-                            .id("footer-settings")
-                            .test_support()
-                            .role(Role::Button)
-                            .aria_label("Open settings")
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .p_1()
-                            .rounded(palette.radius_sm)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(palette.secondary))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.apply_action(AppAction::OpenSettings, window, cx);
-                            }))
-                            .child(settings::material_icon(ICON_SETTINGS, palette.muted, 14.)),
-                    )
-                    .child(
-                        div()
-                            .id("footer-quit")
-                            .test_support()
-                            .role(Role::Button)
-                            .aria_label("Quit Pirsa")
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .p_1()
-                            .rounded(palette.radius_sm)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(palette.secondary))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.apply_action(AppAction::Quit, window, cx);
-                            }))
-                            .child(settings::material_icon(ICON_QUIT, palette.muted, 14.)),
-                    ),
+                    .child(footer_icon_button(
+                        "footer-settings",
+                        "Open settings",
+                        ICON_SETTINGS,
+                        AppAction::OpenSettings,
+                        palette,
+                        cx,
+                    ))
+                    .child(footer_icon_button(
+                        "footer-quit",
+                        "Quit Pirsa",
+                        ICON_QUIT,
+                        AppAction::Quit,
+                        palette,
+                        cx,
+                    )),
             )
             .into_any_element()
     }
+}
+
+/// One icon-only footer button (settings, quit) at the bar's right end.
+fn footer_icon_button(
+    id: &'static str,
+    aria_label: &'static str,
+    icon: &'static [u8],
+    action: AppAction,
+    palette: Palette,
+    cx: &mut Context<'_, LauncherView>,
+) -> AnyElement {
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Button)
+        .aria_label(aria_label)
+        .flex()
+        .items_center()
+        .gap_1()
+        .p_1()
+        .rounded(palette.radius_sm)
+        .cursor_pointer()
+        .hover(|style| style.bg(palette.secondary))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.apply_action(action.clone(), window, cx);
+        }))
+        .child(settings::material_icon(icon, palette.muted, 14.))
+        .into_any_element()
 }
