@@ -201,6 +201,10 @@ impl Shell {
 
         self.launcher_view
             .update(cx, |view, cx| view.set_visible(shown, cx));
+
+        if shown {
+            self.resize_to_current_mode(cx);
+        }
     }
 
     fn hide(&mut self, cx: &mut Context<'_, Self>) {
@@ -208,6 +212,20 @@ impl Shell {
 
         self.launcher_view
             .update(cx, |view, cx| view.set_visible(!hidden, cx));
+    }
+
+    /// Resizes the launcher window to the current mode's size. Called
+    /// after a shell-driven show so a show that reset the state machine
+    /// to Search mode (from any previous mode) restores the Search size
+    /// instead of keeping the previous mode's.
+    fn resize_to_current_mode(&mut self, cx: &mut App) {
+        let Some(handle) = self.launcher else {
+            return;
+        };
+        let _ = handle.update(cx, |_, window, cx| {
+            self.launcher_view
+                .update(cx, |view, cx| view.resize_for_mode(window, cx));
+        });
     }
 
     fn open_calculator(&mut self, cx: &mut Context<'_, Self>) {

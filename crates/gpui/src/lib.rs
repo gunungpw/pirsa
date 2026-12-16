@@ -471,13 +471,14 @@ impl LauncherView {
         };
         let (width, height) = clamped_window_size(width, height, cx);
 
+        let desired = size(px(width), px(height));
+
+        if window.viewport_size() == desired {
+            return;
+        }
+
         let Some(hwnd) = window_hwnd_raw(window) else {
-            let desired = size(px(width), px(height));
-
-            if window.viewport_size() != desired {
-                window.resize(desired);
-            }
-
+            window.resize(desired);
             return;
         };
 
