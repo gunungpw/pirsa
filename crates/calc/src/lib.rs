@@ -2,7 +2,10 @@
 //!
 //! The launcher's normal search never evaluates expressions. This crate is
 //! only used by the dedicated calculator mode, so fend's native syntax and
-//! semantics are preserved exactly.
+//! semantics are preserved — with one correction: fend binds a trailing
+//! unit to the whole preceding expression, so `2 inch / 7 inch` would
+//! parse as `((2 inch) / 7) inch`. Quantity operands around `/` are
+//! parenthesized first (see `parenthesize_division_quantities`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -21,6 +24,172 @@ const EVALUATE_BUDGET: Duration = Duration::from_millis(50);
 /// launcher expression needs more, and the bound keeps pathological
 /// pastes off the UI thread entirely.
 const MAX_INPUT_BYTES: usize = 512;
+
+/// Parenthesizes `<number> <unit>` operands on both sides of each `/` or
+/// `÷`, so a trailing unit binds to its own number instead of the whole
+/// quotient: `2 inch / 7 inch` becomes `(2 inch) / (7 inch)`. Only a
+/// division whose both operands are plain quantities is rewritten;
+/// anything else (bare numbers, units with exponents, function calls)
+/// keeps fend's native parse. Returns the input unchanged when nothing
+/// matches.
+fn parenthesize_division_quantities(input: &str) -> std::borrow::Cow<'_, str> {
+    let chars: Vec<char> = input.chars().collect();
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+
+    for (slash, &c) in chars.iter().enumerate() {
+        if c != '/' && c != '÷' {
+            continue;
+        }
+        let (Some(lhs), Some(rhs)) = (
+            quantity_before(&chars, slash),
+            quantity_after(&chars, skip_spaces_fwd(&chars, slash + 1)),
+        ) else {
+            continue;
+        };
+        // A unit exponent on the right (`7 inch^2`) keeps fend's native
+        // whole-expression binding; do not rewrite.
+        if chars.get(skip_spaces_fwd(&chars, rhs.1)) == Some(&'^') {
+            continue;
+        }
+        spans.push(lhs);
+        spans.push(rhs);
+    }
+
+    if spans.is_empty() {
+        return std::borrow::Cow::Borrowed(input);
+    }
+
+    spans.sort_unstable();
+    spans.dedup();
+    let mut opens: Vec<usize> = spans.iter().map(|(start, _)| *start).collect();
+    let mut closes: Vec<usize> = spans.iter().map(|(_, end)| *end).collect();
+    opens.sort_unstable();
+    closes.sort_unstable();
+
+    let mut out = String::with_capacity(input.len() + spans.len() * 2);
+    let (mut oi, mut ci) = (0, 0);
+    for (i, &ch) in chars.iter().enumerate() {
+        while ci < closes.len() && closes[ci] == i {
+            out.push(')');
+            ci += 1;
+        }
+        while oi < opens.len() && opens[oi] == i {
+            out.push('(');
+            oi += 1;
+        }
+        out.push(ch);
+    }
+    while ci < closes.len() {
+        out.push(')');
+        ci += 1;
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+fn skip_spaces_fwd(chars: &[char], mut i: usize) -> usize {
+    while i < chars.len() && chars[i] == ' ' {
+        i += 1;
+    }
+    i
+}
+
+fn is_unit_char(c: char) -> bool {
+    c.is_alphabetic() || c == '_'
+}
+
+/// Number token starting at `start` (already space-skipped); returns the
+/// index just past it.
+fn number_end_from(chars: &[char], start: usize) -> Option<usize> {
+    let mut i = start;
+    let mut seen_digit = false;
+    while i < chars.len() && chars[i].is_ascii_digit() {
+        i += 1;
+        seen_digit = true;
+    }
+    if i < chars.len() && chars[i] == '.' {
+        i += 1;
+        while i < chars.len() && chars[i].is_ascii_digit() {
+            i += 1;
+            seen_digit = true;
+        }
+    }
+    if !seen_digit {
+        return None;
+    }
+    if i < chars.len() && matches!(chars[i], 'e' | 'E') {
+        let mut j = i + 1;
+        if j < chars.len() && matches!(chars[j], '+' | '-') {
+            j += 1;
+        }
+        if j < chars.len() && chars[j].is_ascii_digit() {
+            i = j;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                i += 1;
+            }
+        }
+    }
+    Some(i)
+}
+
+/// Number token ending just before `end` (already space-skipped); returns
+/// its start index.
+fn number_start_before(chars: &[char], end: usize) -> Option<usize> {
+    let mut i = end;
+    while i > 0 && (chars[i - 1].is_ascii_digit() || chars[i - 1] == '.') {
+        i -= 1;
+    }
+    if i == end {
+        return None;
+    }
+    // Exponent marker belonging to the digits before it, if any.
+    if i >= 2 && matches!(chars[i - 1], 'e' | 'E') && chars[i - 2].is_ascii_digit() {
+        i -= 1;
+        if i >= 2 && matches!(chars[i - 1], '+' | '-') && chars[i - 2].is_ascii_digit() {
+            i -= 1;
+        }
+        while i > 0 && (chars[i - 1].is_ascii_digit() || chars[i - 1] == '.') {
+            i -= 1;
+        }
+    }
+    Some(i)
+}
+
+/// Quantity (`<number> <unit>`) starting at or after `start`; returns its
+/// (start, end) char span.
+fn quantity_after(chars: &[char], start: usize) -> Option<(usize, usize)> {
+    let num_end = number_end_from(chars, start)?;
+    let unit_start = skip_spaces_fwd(chars, num_end);
+    let mut unit_end = unit_start;
+    while unit_end < chars.len() && is_unit_char(chars[unit_end]) {
+        unit_end += 1;
+    }
+    if unit_end == unit_start {
+        return None;
+    }
+    Some((start, unit_end))
+}
+
+/// Quantity ending at or before `end` (the `/` position); returns its
+/// (start, end) char span.
+fn quantity_before(chars: &[char], end: usize) -> Option<(usize, usize)> {
+    let mut unit_end = end;
+    while unit_end > 0 && chars[unit_end - 1] == ' ' {
+        unit_end -= 1;
+    }
+    let mut unit_start = unit_end;
+    while unit_start > 0 && is_unit_char(chars[unit_start - 1]) {
+        unit_start -= 1;
+    }
+    if unit_start == unit_end {
+        return None;
+    }
+    let mut num_end = unit_start;
+    while num_end > 0 && chars[num_end - 1] == ' ' {
+        num_end -= 1;
+    }
+    let num_start = number_start_before(chars, num_end)?;
+    Some((num_start, unit_end))
+}
 
 /// fend interrupt that trips once the evaluation deadline passes.
 struct DeadlineInterrupt {
@@ -124,7 +293,8 @@ impl Calculator {
             deadline: Instant::now() + EVALUATE_BUDGET,
             tripped: AtomicBool::new(false),
         };
-        match fend_core::evaluate_with_interrupt(input, &mut self.context, &interrupt) {
+        let fend_input = parenthesize_division_quantities(input);
+        match fend_core::evaluate_with_interrupt(&fend_input, &mut self.context, &interrupt) {
             Ok(result) => {
                 let raw = result.get_main_result().trim().to_owned();
                 // Fend prefixes inexact results with "approx. "; Pirsa shows
@@ -311,6 +481,23 @@ mod tests {
             CalcOutcome::Error(message) if message.contains("too long")
         ));
         assert_eq!(value(&mut calculator, "2 + 2"), "4");
+    }
+
+    #[test]
+    fn division_of_quantities_cancels_units() {
+        // Fend binds a trailing unit to the whole preceding expression,
+        // so without parenthesization `2 inch / 7 inch` would parse as
+        // `((2 inch) / 7) inch`. Quantities around `/` and `÷` are
+        // parenthesized before evaluation.
+        let mut calculator = Calculator::new();
+
+        assert_eq!(value(&mut calculator, "2 inch / 7 inch"), "0.2857142857");
+        assert_eq!(value(&mut calculator, "2 inch ÷ 7 inch"), "0.2857142857");
+        assert_eq!(value(&mut calculator, "6 m / 2 m"), "3");
+        assert_eq!(value(&mut calculator, "10 km / 2 h"), "5 km / h");
+        // Divisions without a quantity on both sides keep fend's parse.
+        assert_eq!(value(&mut calculator, "2 inch / 7"), "0.2857142857 inches");
+        assert_eq!(value(&mut calculator, "2 / 7 inch"), "0.2857142857 inches");
     }
 
     #[test]

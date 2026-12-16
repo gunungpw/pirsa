@@ -870,6 +870,16 @@ mod tests {
             violations.join("\n")
         );
     }
+
+    #[test]
+    fn calculator_expressions_display_division_as_divide_sign() {
+        use super::calc_rows::display_expression;
+
+        assert_eq!(display_expression("3/1"), "3÷1");
+        assert_eq!(display_expression("10 / 2 + 1"), "10 ÷ 2 + 1");
+        assert_eq!(display_expression("2 * 3"), "2 * 3");
+    }
+
     use pirsa_config::BindingAction;
     use pirsa_config::settings::{CornerRadius, Settings, ThemeChoice};
 

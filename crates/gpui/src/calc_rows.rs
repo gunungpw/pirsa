@@ -3,6 +3,13 @@
 use super::rows::{selected_row, striped_row};
 use super::*;
 
+/// How an expression is shown: the division operator as ÷ instead of /.
+/// Display-only — the stored expression and the editable input keep the
+/// `/` the user typed.
+pub(super) fn display_expression(expression: &str) -> String {
+    expression.replace('/', "÷")
+}
+
 /// A small uppercase label for one half of the calculator result band.
 /// Both labels share one horizontal line above the values.
 fn calc_label(tag: &'static str, color: Hsla) -> AnyElement {
@@ -49,7 +56,7 @@ impl LauncherView {
         let (expression_text, expression_color, result_text, result_color, result_label_color) =
             if let Some(calc) = displayed {
                 (
-                    calc.expression.clone(),
+                    display_expression(&calc.expression),
                     palette.foreground.opacity(0.75),
                     calc.primary.clone(),
                     palette.foreground,
@@ -185,7 +192,7 @@ impl LauncherView {
                     div()
                         .id(format!("history-{index}"))
                         .test_support()
-                        .aria_label(entry.expression.clone())
+                        .aria_label(display_expression(&entry.expression))
                         .flex()
                         .items_center()
                         .justify_between()
@@ -204,7 +211,7 @@ impl LauncherView {
                                 .min_w_0()
                                 .truncate()
                                 .text_sm()
-                                .child(entry.expression.clone()),
+                                .child(display_expression(&entry.expression)),
                         )
                         .child(
                             div()
