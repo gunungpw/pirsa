@@ -555,17 +555,17 @@ impl LauncherView {
             return;
         }
 
-        let current = self.scroll.position();
-        let mut target = current;
-
-        if row_top < current {
-            target = row_top;
-        } else if row_bottom > current + viewport {
-            target = row_bottom - viewport;
-        }
-
-        if (target - current).abs() > px(0.5) {
-            self.scroll.scroll_to(target);
+        // Judge visibility at the scroll destination, not the lagging
+        // animated position: with an animation in flight, the selected
+        // row may already be inside the current viewport yet end up
+        // outside it once the scroll settles (or vice versa when the
+        // animation is heading the other way). Rows visible at the
+        // destination need no new scroll, so the animation continues.
+        let destination = self.scroll.destination_position();
+        if row_top < destination {
+            self.scroll.scroll_to(row_top);
+        } else if row_bottom > destination + viewport {
+            self.scroll.scroll_to(row_bottom - viewport);
         }
     }
 
@@ -1009,6 +1009,24 @@ mod tests {
         settle_scroll(&mut scroller);
         assert_eq!(scroller.position(), px(100.));
         assert!(!scroller.tick(), "settled scroller stays idle");
+    }
+
+    #[test]
+    fn smooth_destination_tracks_the_target_while_animating() {
+        let mut scroller = SmoothScroller::new();
+        assert_eq!(scroller.destination_position(), px(0.));
+
+        scroller.scroll_to(px(100.));
+        assert_eq!(scroller.position(), px(0.), "position lags the target");
+        assert_eq!(
+            scroller.destination_position(),
+            px(100.),
+            "destination is where the animation will settle"
+        );
+
+        settle_scroll(&mut scroller);
+        assert_eq!(scroller.destination_position(), px(100.));
+        assert_eq!(scroller.destination_position(), scroller.position());
     }
 
     #[test]

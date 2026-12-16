@@ -539,6 +539,67 @@ fn arrow_keys_scroll_the_selected_row_into_view(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn arrow_key_reversal_during_a_scroll_animation_keeps_the_selection_visible(
+    cx: &mut TestAppContext,
+) {
+    cx.update(init);
+
+    let (handle, view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher_with_many_apps(40), window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let focus = view.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+
+        // Settle scrolled to row 30 (at the bottom edge of the viewport).
+        for _ in 0..30 {
+            window.press("down", cx);
+            window.render_frame(cx);
+        }
+        for _ in 0..40 {
+            window.simulate_next_frame(cx);
+            window.render_frame(cx);
+        }
+        assert_eq!(view.read(cx).launcher().selected(), 30);
+
+        // Start scrolling one row further down, then reverse back up, all
+        // before any animation frames run. The viewport fits about nine
+        // rows, so after nine ups the selection is back inside the lagging
+        // (not yet scrolled) viewport -- but above the in-flight scroll
+        // destination. Checking visibility against the current position
+        // alone would leave the settled view scrolled past the selection.
+        window.press("down", cx);
+        for _ in 0..9 {
+            window.press("up", cx);
+        }
+        assert_eq!(view.read(cx).launcher().selected(), 22);
+
+        for _ in 0..40 {
+            window.simulate_next_frame(cx);
+            window.render_frame(cx);
+        }
+
+        let viewport = window.find("results-scroll").bounds();
+        let row = window.try_find("result-22").expect("selected row");
+        assert!(
+            row.visible(),
+            "selected row should be scrolled into view, bounds: {:?}",
+            row.bounds()
+        );
+        assert!(
+            row.bounds().top() >= viewport.top() - px(1.)
+                && row.bounds().bottom() <= viewport.bottom() + px(1.),
+            "selected row {:?} should lie inside the results viewport {:?}",
+            row.bounds(),
+            viewport
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn wheel_scrolling_animates_and_settles(cx: &mut TestAppContext) {
     cx.update(init);
 

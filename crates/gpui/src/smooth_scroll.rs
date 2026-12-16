@@ -81,6 +81,16 @@ impl SmoothScroller {
         -self.handle.offset().y
     }
 
+    /// Position this scroller will settle at: the in-flight animation
+    /// target when one is running, otherwise the current position.
+    /// Visibility checks must use this instead of `position`: while an
+    /// animation is chasing its target, a row can be inside the lagging
+    /// current viewport yet outside the viewport at the destination.
+    pub fn destination_position(&self) -> Pixels {
+        self.target
+            .map_or_else(|| self.position(), |target| self.clamp_position(target))
+    }
+
     fn max_position(&self) -> Pixels {
         self.handle.max_offset().y.max(px(0.))
     }
