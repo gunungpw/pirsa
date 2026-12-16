@@ -225,7 +225,7 @@ system menu.
 ## For developers
 
 Build instructions, testing, storage format, indexing internals, and design
-decisions are in [DESIGN.md](DESIGN.md).
+decisions are in the [architecture specification](spec/README.md).
 
 Quick start:
 

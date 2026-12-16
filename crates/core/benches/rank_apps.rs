@@ -2,7 +2,7 @@
 //! (`rank_apps` runs inside `Launcher::update`). The budget question this
 //! bench answers: does ranking ~300 apps stay cheap enough to keep on
 //! the UI thread, or does it need the off-thread treatment file search
-//! already has? Re-measure before quoting numbers from PERFORMANCE.md.
+//! already has? Re-measure before quoting any numbers (they go stale).
 
 use std::cell::Cell;
 use std::collections::HashMap;

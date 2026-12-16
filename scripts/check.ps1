@@ -1,7 +1,7 @@
 # Runs the local quality gate: formatting, lints, and the test suite.
 #
 # Pirsa has no GitHub CI, so this is the canonical pre-commit check.
-# Decision (recorded in PERFORMANCE.md): no hosted CI for this solo,
+# Decision (recorded in spec/08-build-test-release.md §5): no hosted CI for this solo,
 # Windows-only GPUI project; dependency auditing is opt-in via -Audit.
 #
 # Tip: run `cargo check --workspace --all-targets` rather than `cargo check -p
