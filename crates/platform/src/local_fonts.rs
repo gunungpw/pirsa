@@ -116,16 +116,9 @@ pub fn local_fonts() -> &'static LocalFonts {
 /// The directory scanned for local fonts.
 #[must_use]
 pub fn directory() -> Option<PathBuf> {
-    let home = std::env::var_os("USERPROFILE")
-        .filter(|value| !value.is_empty())
-        .or_else(|| std::env::var_os("HOME").filter(|value| !value.is_empty()))?;
+    let home = pirsa_config::util::home_dir()?;
 
-    Some(
-        PathBuf::from(home)
-            .join(".local")
-            .join("share")
-            .join("fonts"),
-    )
+    Some(home.join(".local").join("share").join("fonts"))
 }
 
 fn load() -> LocalFonts {

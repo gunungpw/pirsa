@@ -28,14 +28,14 @@ pub(crate) fn append(state: &mut Store, record: &JournalRecord) -> Result<()> {
     let payload = bincode::serde::encode_to_vec(record, bincode::config::standard())?;
     let len = u32::try_from(payload.len())
         .map_err(|_| anyhow::anyhow!("journal record is too large to encode"))?;
-    let mut frame = Vec::with_capacity(8 + payload.len());
-    frame.extend_from_slice(&len.to_le_bytes());
-    frame.extend_from_slice(&checksum(&payload).to_le_bytes());
-    frame.extend_from_slice(&payload);
+    let mut header = [0u8; 8];
+    header[..4].copy_from_slice(&len.to_le_bytes());
+    header[4..].copy_from_slice(&checksum(&payload).to_le_bytes());
 
     let start_len = state.journal_len;
     let written = (|| -> Result<()> {
-        state.journal.write_all(&frame)?;
+        state.journal.write_all(&header)?;
+        state.journal.write_all(&payload)?;
         state.journal.flush()?;
         state.journal.sync_data()?;
         Ok(())
@@ -62,7 +62,7 @@ pub(crate) fn append(state: &mut Store, record: &JournalRecord) -> Result<()> {
         return Err(error);
     }
 
-    state.journal_len = start_len + frame.len() as u64;
+    state.journal_len = start_len + header.len() as u64 + payload.len() as u64;
 
     Ok(())
 }

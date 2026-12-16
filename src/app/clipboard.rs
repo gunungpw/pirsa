@@ -14,11 +14,18 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl Launcher {
     /// Merges history loaded at boot behind anything captured meanwhile
-    /// (those entries are newer), de-duplicated by text.
+    /// (those entries are newer), de-duplicated by text. Entries deleted
+    /// before the load landed stay deleted.
     pub(super) fn apply_loaded_clipboard(&mut self, loaded: Vec<ClipboardEntry>) {
+        let deleted = std::mem::take(&mut self.clipboard.deleted_before_load);
+        self.clipboard.loaded = true;
+
         let mut merged = std::mem::take(&mut self.clipboard.entries);
 
         for entry in loaded {
+            if deleted.contains(&entry.text) {
+                continue;
+            }
             if !merged.iter().any(|existing| existing.text == entry.text) {
                 merged.push(entry);
             }
@@ -30,6 +37,18 @@ impl Launcher {
         if self.mode == Mode::Clipboard {
             self.refilter_clipboard();
         }
+    }
+
+    /// Builds the clipboard-write effect for text Pirsa itself copies,
+    /// remembering it so the resulting capture is not recorded back
+    /// into history. The sequence half is filled in by the shell right
+    /// after the write (see `record_clipboard_own_write`); clearing any
+    /// stale sequence first keeps the text/sequence pair from mismatching
+    /// when copies happen in quick succession.
+    pub(super) fn clipboard_copy_effect(&mut self, text: String) -> Effect {
+        self.clipboard.own_write = Some(text.clone());
+        self.clipboard.own_write_sequence = None;
+        Effect::Clipboard(text)
     }
 
     pub(super) fn finish_clipboard_persist(
@@ -92,11 +111,7 @@ impl Launcher {
             }
         }
 
-        let selectable = self.selectable_count();
-
-        if self.selected >= selectable {
-            self.selected = selectable.saturating_sub(1);
-        }
+        self.clamp_selected();
     }
 
     /// Records text placed on the system clipboard by another application.
@@ -148,10 +163,10 @@ impl Launcher {
         };
 
         let text = entry.text.clone();
-        self.clipboard.own_write = Some(text.clone());
+        let effect = self.clipboard_copy_effect(text);
         util::log("copied clipboard history entry");
 
-        Task::batch([Task::from(Effect::Clipboard(text)), self.hide()])
+        Task::batch([Task::from(effect), self.hide()])
     }
 
     /// Deletes the selected clipboard entry, if any.
@@ -162,7 +177,10 @@ impl Launcher {
 
         let mut persist = Task::none();
         if index < self.clipboard.entries.len() {
-            self.clipboard.entries.remove(index);
+            let removed = self.clipboard.entries.remove(index);
+            if !self.clipboard.loaded {
+                self.clipboard.deleted_before_load.push(removed.text);
+            }
             persist = self.persist_clipboard();
             self.refilter_clipboard();
         }

@@ -15,7 +15,7 @@ use pirsa_config::util;
 use pirsa_config::{BindingAction, KeyChord};
 use pirsa_core::results::ResultRow;
 use pirsa_core::search;
-use pirsa_core::{AppEntry, FileCategory, FileEntry, HotkeyStatus, ScanResult};
+use pirsa_core::{AppEntry, FileCategory, HotkeyStatus, ScanResult};
 use pirsa_index::IndexHandle;
 use pirsa_platform as platform;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
@@ -295,6 +295,7 @@ pub enum AppAction {
     Quit,
     Hide,
     ActivateSelected,
+    ActivateNumber(usize),
     ToggleLauncher,
     ShowLauncher,
     OpenCalculator,
@@ -336,7 +337,6 @@ pub enum SettingsAction {
     DotNameDraftChanged(String),
     DotNameAdded,
     DotNameRemoved(String),
-    ScopeCommitted,
     ResetUsageRequested,
     ResetUsageConfirmed,
     ResetUsageCancelled,
@@ -438,7 +438,7 @@ pub struct SettingsUiState {
     /// Command currently capturing a recorded key sequence.
     recording: Option<BindingAction>,
     /// Hotkey change currently round-tripping through the platform thread.
-    hotkey_pending: Option<KeyChord>,
+    hotkey_pending: Option<(BindingAction, KeyChord)>,
     /// Feedback shown inside the settings window, such as a rejected hotkey.
     notice: Option<String>,
     /// In-progress excluded-name draft in File search settings.
@@ -523,6 +523,11 @@ pub struct ClipboardState {
     own_write: Option<String>,
     /// Clipboard sequence number recorded right after Pirsa's own write.
     own_write_sequence: Option<u32>,
+    /// Whether the boot-time history load has landed. Until then,
+    /// deletions are remembered in `deleted_before_load` so the load
+    /// cannot resurrect entries removed during the boot window.
+    loaded: bool,
+    deleted_before_load: Vec<String>,
 }
 
 /// Calculator-mode state: the Fend engine, the live result and error for
@@ -629,7 +634,6 @@ pub struct Launcher {
     /// File-search roots, exclusions, and index settings.
     scope: SearchScope,
     settings: Settings,
-    theme: ThemeChoice,
     query: String,
     selected: usize,
     visible: bool,
@@ -667,11 +671,6 @@ impl CalculatorState {
     }
 
     #[must_use]
-    pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-
-    #[must_use]
     pub fn history(&self) -> &[CalcResult] {
         &self.history
     }
@@ -698,11 +697,6 @@ impl FileSearchState {
     #[must_use]
     pub const fn filter(&self) -> FileFilter {
         self.filter
-    }
-
-    #[must_use]
-    pub fn index(&self) -> &Option<IndexHandle> {
-        &self.index
     }
 
     #[must_use]
@@ -785,11 +779,6 @@ impl Launcher {
     }
 
     #[must_use]
-    pub fn usage(&self) -> &Arc<RwLock<HashMap<ItemId, UsageStats>>> {
-        &self.usage
-    }
-
-    #[must_use]
     pub const fn file_search(&self) -> &FileSearchState {
         &self.file_search
     }
@@ -806,7 +795,7 @@ impl Launcher {
 
     #[must_use]
     pub const fn theme(&self) -> ThemeChoice {
-        self.theme
+        self.settings.theme
     }
 
     #[must_use]
@@ -825,23 +814,8 @@ impl Launcher {
     }
 
     #[must_use]
-    pub const fn focused(&self) -> bool {
-        self.focused
-    }
-
-    #[must_use]
     pub const fn settings_ui(&self) -> &SettingsUiState {
         &self.settings_ui
-    }
-
-    #[must_use]
-    pub const fn hwnd(&self) -> Option<isize> {
-        self.hwnd
-    }
-
-    #[must_use]
-    pub const fn hotkey(&self) -> HotkeyStatus {
-        self.hotkey
     }
 
     #[must_use]
@@ -870,7 +844,12 @@ impl Launcher {
     }
 
     pub fn record_clipboard_own_write(&mut self, sequence: u32) {
-        self.clipboard.own_write_sequence = Some(sequence);
+        // Only pair the sequence with a text an actual copy site
+        // recorded; a stale pairing would fail to suppress (or worse,
+        // suppress the wrong capture).
+        if self.clipboard.own_write.is_some() {
+            self.clipboard.own_write_sequence = Some(sequence);
+        }
     }
 
     pub fn set_settings_ui_opening(&mut self, opening: bool) {
@@ -919,22 +898,8 @@ impl Launcher {
         self.clipboard.entries = entries;
     }
 
-    pub fn set_file_entries(&mut self, entries: Vec<FileEntry>) {
-        // FileEntry carries no mtime/size; tests and previews do not need them.
-        self.file_search.entries = entries
-            .into_iter()
-            .map(|entry| {
-                Arc::new(EntryMeta {
-                    item_id: entry.usage_key().clone(),
-                    display: entry.path().to_string_lossy().into_owned(),
-                    name: entry.name().to_owned(),
-                    is_dir: entry.is_dir(),
-                    mtime: 0,
-                    size: 0,
-                    indexed_at: 0,
-                })
-            })
-            .collect();
+    pub fn set_file_entries(&mut self, entries: Vec<Arc<EntryMeta>>) {
+        self.file_search.entries = entries;
     }
 }
 
@@ -1084,13 +1049,12 @@ impl Launcher {
         } = index;
         let frecency = FrecencyConfig::from_scope(&scope);
         let index_fingerprint = scope.fingerprint();
-        let theme = settings.theme;
         // Production boot loads the real history asynchronously (see
         // `boot_with_scope`); test/preview launchers pass an explicit temp
         // path and load synchronously (it does not exist yet, so empty).
-        let clipboard_entries = match &persist.clipboard {
-            Some(path) => clipboard::load_clipboard_history(Some(path)),
-            None => Vec::new(),
+        let (clipboard_entries, clipboard_loaded) = match &persist.clipboard {
+            Some(path) => (clipboard::load_clipboard_history(Some(path)), true),
+            None => (Vec::new(), false),
         };
 
         Self {
@@ -1102,6 +1066,8 @@ impl Launcher {
                 entries: clipboard_entries,
                 own_write: None,
                 own_write_sequence: None,
+                loaded: clipboard_loaded,
+                deleted_before_load: Vec::new(),
             },
             usage,
             frecency,
@@ -1112,7 +1078,6 @@ impl Launcher {
                 ..FileSearchState::default()
             },
             scope,
-            theme,
             settings,
             query: String::new(),
             selected: 0,
@@ -1134,13 +1099,8 @@ impl Launcher {
         }
     }
 
-    #[must_use]
-    pub fn boot(settings: Settings) -> (Self, Task) {
-        Self::boot_with_scope(settings, SearchScope::load())
-    }
-
-    /// Like [`Self::boot`], with an already-loaded scope. Lets the caller
-    /// parse the shared `settings.toml` once for both settings and scope.
+    /// Boot with an already-loaded scope. Lets the caller parse the
+    /// shared `settings.toml` once for both settings and scope.
     #[must_use]
     pub fn boot_with_scope(settings: Settings, scope: SearchScope) -> (Self, Task) {
         let index_config = pirsa_index::IndexConfig::from_scope(&scope);
@@ -1256,7 +1216,9 @@ impl Launcher {
                 if total > 0 {
                     let last = total - 1;
                     self.selected = if delta < 0 {
-                        self.selected.saturating_sub(delta.unsigned_abs() as usize)
+                        self.selected
+                            .saturating_sub(delta.unsigned_abs() as usize)
+                            .min(last)
                     } else {
                         self.selected.saturating_add(delta as usize).min(last)
                     };
@@ -1265,13 +1227,14 @@ impl Launcher {
                 Task::none()
             }
             AppAction::Activate(key) => self.activate(&key),
-            AppAction::ActivateFile(path) => self.open_file_path(&path),
+            AppAction::ActivateFile(path) => Self::open_path(&path),
             AppAction::CopyCalc => self.copy_calc(),
             AppAction::CopyCalcHistory(index) => self.copy_calc_history(index),
             AppAction::OpenSettings => self.open_settings(),
             AppAction::Quit => self.quit(),
             AppAction::Hide => self.hide(),
             AppAction::ActivateSelected => self.activate_selected(),
+            AppAction::ActivateNumber(number) => self.activate_number(number),
             AppAction::ToggleLauncher => self.toggle(),
             AppAction::ShowLauncher => self.show(),
             AppAction::OpenCalculator => self.open_calculator(),

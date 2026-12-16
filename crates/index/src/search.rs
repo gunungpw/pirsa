@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
 use pirsa_rank::ids::ItemId;
-use pirsa_rank::matching::{combined_score, match_tier, top_k};
+use pirsa_rank::matching::{combined_score, match_tier};
 use pirsa_search::TextIndex;
 
 use pirsa_store::EntryMeta;
@@ -274,18 +274,13 @@ impl Snapshot {
                 &fallback
             };
             let tier = match_tier(name_lower, &needle);
-            let tier_score = tier * 1_000_000;
-            let text_points = text_score.saturating_mul(10_000).min(999_999);
 
             // Skip candidates that cannot enter the bounded heap even with
             // the maximum frecency boost, before paying for their usage
             // lookup and frecency computation.
             if heap.len() >= limit
                 && let Some(minimum) = heap.peek()
-                && tier_score
-                    .saturating_add(text_points)
-                    .saturating_add(max_boost)
-                    < minimum.0.0
+                && combined_score(tier, text_score, max_boost) < minimum.0.0
             {
                 continue;
             }
@@ -331,43 +326,89 @@ impl Snapshot {
         now: i64,
     ) -> Vec<Arc<EntryMeta>> {
         let top = limit.min(config.empty_query_top_n).max(1);
-        let used: Vec<(f64, Arc<EntryMeta>)> = self
-            .entries
-            .iter()
-            .flatten()
-            .filter_map(|entry| {
-                usage
-                    .get(&*entry.item_id)
-                    .map(|stats| (frecency::raw(stats, now, config), Arc::clone(entry)))
-            })
+
+        // Bounded top-N pass over usage-bearing entries: no collect of
+        // the whole index just to keep the best `top` of them.
+        let mut used_heap: BinaryHeap<Reverse<UsedHeapEntry>> = BinaryHeap::with_capacity(top + 1);
+        for entry in self.entries.iter().flatten() {
+            let Some(stats) = usage.get(&*entry.item_id) else {
+                continue;
+            };
+            let score = frecency::raw(stats, now, config);
+            let key = score_key(score);
+
+            if used_heap.len() >= top
+                && let Some(worst) = used_heap.peek()
+            {
+                let worst = &worst.0;
+                if key < worst.key
+                    || (key == worst.key && entry.item_id.as_str() > worst.item_id.as_str())
+                {
+                    continue;
+                }
+            }
+
+            used_heap.push(Reverse(UsedHeapEntry {
+                key,
+                item_id: entry.item_id.clone(),
+                score,
+                entry: Arc::clone(entry),
+            }));
+            if used_heap.len() > top {
+                let _ = used_heap.pop();
+            }
+        }
+
+        let mut used: Vec<(f64, Arc<EntryMeta>)> = used_heap
+            .into_iter()
+            .map(|Reverse(entry)| (entry.score, entry.entry))
             .collect();
+        used.sort_by(used_order);
 
-        let used = top_k(used, top, used_order);
-
-        let mut result: Vec<Arc<EntryMeta>> =
-            used.into_iter().take(top).map(|(_, entry)| entry).collect();
+        let mut result: Vec<Arc<EntryMeta>> = used.into_iter().map(|(_, entry)| entry).collect();
 
         if result.len() >= top {
             return result;
         }
 
+        // Fill the remainder with the most recent unused entries, again
+        // through a bounded heap instead of collecting the whole index.
         let seen: HashSet<ItemId> = result.iter().map(|entry| entry.item_id.clone()).collect();
-        let rest: Vec<Arc<EntryMeta>> = self
-            .entries
-            .iter()
-            .flatten()
-            .filter(|entry| !seen.contains(&entry.item_id))
-            .map(Arc::clone)
-            .collect();
-
         let remaining = top - result.len();
-        let rest = top_k(rest, remaining, |left, right| {
-            right
-                .mtime
-                .cmp(&left.mtime)
-                .then_with(|| right.indexed_at.cmp(&left.indexed_at))
-                .then_with(|| left.item_id.cmp(&right.item_id))
-        });
+        let mut recent_heap: BinaryHeap<Reverse<RecentHeapEntry>> =
+            BinaryHeap::with_capacity(remaining + 1);
+        for entry in self.entries.iter().flatten() {
+            if seen.contains(&entry.item_id) {
+                continue;
+            }
+            if recent_heap.len() >= remaining
+                && let Some(worst) = recent_heap.peek()
+            {
+                let worst = &worst.0;
+                let below_worst = (entry.mtime, entry.indexed_at) < (worst.mtime, worst.indexed_at)
+                    || ((entry.mtime, entry.indexed_at) == (worst.mtime, worst.indexed_at)
+                        && entry.item_id.as_str() > worst.item_id.as_str());
+                if below_worst {
+                    continue;
+                }
+            }
+
+            recent_heap.push(Reverse(RecentHeapEntry {
+                mtime: entry.mtime,
+                indexed_at: entry.indexed_at,
+                item_id: entry.item_id.clone(),
+                entry: Arc::clone(entry),
+            }));
+            if recent_heap.len() > remaining {
+                let _ = recent_heap.pop();
+            }
+        }
+
+        let mut rest: Vec<Arc<EntryMeta>> = recent_heap
+            .into_iter()
+            .map(|Reverse(entry)| entry.entry)
+            .collect();
+        rest.sort_by(recent_order);
 
         result.extend(rest);
 
@@ -380,6 +421,85 @@ fn used_order(left: &(f64, Arc<EntryMeta>), right: &(f64, Arc<EntryMeta>)) -> st
         .0
         .total_cmp(&left.0)
         .then_with(|| left.1.item_id.cmp(&right.1.item_id))
+}
+
+fn recent_order(left: &Arc<EntryMeta>, right: &Arc<EntryMeta>) -> std::cmp::Ordering {
+    right
+        .mtime
+        .cmp(&left.mtime)
+        .then_with(|| right.indexed_at.cmp(&left.indexed_at))
+        .then_with(|| left.item_id.cmp(&right.item_id))
+}
+
+/// Monotonic `u64` key for an `f64` score (radix-transform total order),
+/// so heap ordering matches `total_cmp` exactly.
+fn score_key(score: f64) -> u64 {
+    let bits = score.to_bits();
+    if bits >> 63 == 1 {
+        !bits
+    } else {
+        bits | (1 << 63)
+    }
+}
+
+/// Heap entry for the used-entries pass of `empty_query`. Ordered worst
+/// first (lowest score, then largest id) so a `Reverse` heap's peek is
+/// the weakest kept entry.
+struct UsedHeapEntry {
+    key: u64,
+    item_id: ItemId,
+    score: f64,
+    entry: Arc<EntryMeta>,
+}
+
+impl PartialEq for UsedHeapEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key && self.item_id == other.item_id
+    }
+}
+impl Eq for UsedHeapEntry {}
+impl PartialOrd for UsedHeapEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for UsedHeapEntry {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key
+            .cmp(&other.key)
+            .then_with(|| other.item_id.cmp(&self.item_id))
+    }
+}
+
+/// Heap entry for the recents pass of `empty_query`, ordered least
+/// recent first (oldest mtime, then oldest indexed_at, then largest id).
+struct RecentHeapEntry {
+    mtime: i64,
+    indexed_at: i64,
+    item_id: ItemId,
+    entry: Arc<EntryMeta>,
+}
+
+impl PartialEq for RecentHeapEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.mtime == other.mtime
+            && self.indexed_at == other.indexed_at
+            && self.item_id == other.item_id
+    }
+}
+impl Eq for RecentHeapEntry {}
+impl PartialOrd for RecentHeapEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for RecentHeapEntry {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.mtime
+            .cmp(&other.mtime)
+            .then_with(|| self.indexed_at.cmp(&other.indexed_at))
+            .then_with(|| other.item_id.cmp(&self.item_id))
+    }
 }
 #[cfg(test)]
 mod tests {

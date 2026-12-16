@@ -28,16 +28,7 @@ fn replace_entries_updates_index_and_metadata_together() {
     let (_directory, db) = temp_db();
     insert_entries(&db, &[entry("old.txt")]).unwrap();
 
-    let root = PathBuf::from("C:\\root");
-    replace_entries(
-        &db,
-        &[entry("new.txt")],
-        std::slice::from_ref(&root),
-        "fingerprint-2",
-        123,
-        true,
-    )
-    .unwrap();
+    replace_entries(&db, &[entry("new.txt")], "fingerprint-2", true).unwrap();
 
     let entries = load_entries(&db).unwrap();
     assert_eq!(entries.len(), 1);
@@ -46,7 +37,6 @@ fn replace_entries_updates_index_and_metadata_together() {
         get_meta(&db, META_FINGERPRINT).unwrap().as_deref(),
         Some("fingerprint-2")
     );
-    assert_eq!(load_roots(&db).unwrap(), vec![root]);
     assert_eq!(
         get_meta(&db, META_INDEX_COMPLETE).unwrap().as_deref(),
         Some("1")
@@ -57,7 +47,7 @@ fn replace_entries_updates_index_and_metadata_together() {
 fn incomplete_scan_is_not_marked_complete() {
     let (_directory, db) = temp_db();
 
-    replace_entries(&db, &[entry("partial.txt")], &[], "fp", 1, false).unwrap();
+    replace_entries(&db, &[entry("partial.txt")], "fp", false).unwrap();
 
     assert_eq!(
         get_meta(&db, META_INDEX_COMPLETE).unwrap().as_deref(),
@@ -143,7 +133,7 @@ fn removing_a_directory_removes_descendants() {
     )
     .unwrap();
 
-    let removed = remove_path(&db, "file:c:\\work\\reports").unwrap();
+    let removed = remove_paths(&db, &[ItemId::from("file:c:\\work\\reports")]).unwrap();
     assert_eq!(removed.len(), 3);
     assert_eq!(load_entries(&db).unwrap().len(), 1);
 }
@@ -208,7 +198,7 @@ fn retry_append(path: &Path, bytes: &[u8]) {
 #[test]
 fn corrupt_snapshot_is_discarded_and_index_marked_incomplete() {
     let (directory, db) = temp_db();
-    replace_entries(&db, &[entry("report.txt")], &[], "fp", 1, true).unwrap();
+    replace_entries(&db, &[entry("report.txt")], "fp", true).unwrap();
     let store_dir = db.directory.clone();
     drop(db);
 
@@ -236,7 +226,7 @@ fn corrupt_snapshot_is_discarded_and_index_marked_incomplete() {
 #[test]
 fn structurally_corrupt_snapshot_does_not_block_open() {
     let (directory, db) = temp_db();
-    replace_entries(&db, &[entry("report.txt")], &[], "fp", 1, true).unwrap();
+    replace_entries(&db, &[entry("report.txt")], "fp", true).unwrap();
     let store_dir = db.directory.clone();
     drop(db);
 
@@ -270,9 +260,9 @@ fn corrupt_meta_still_salvages_the_usage_snapshot() {
     let item = app_item_id("salvaged-app");
     // Persist a snapshot that contains the usage row, then break meta.bin
     // so it can no longer be decoded at all.
-    replace_entries(&db, &[entry("report.txt")], &[], "fp", 1, true).unwrap();
+    replace_entries(&db, &[entry("report.txt")], "fp", true).unwrap();
     store_usage(&db, &[(item.clone(), stats)]).unwrap();
-    replace_entries(&db, &[entry("report.txt")], &[], "fp", 2, true).unwrap();
+    replace_entries(&db, &[entry("report.txt")], "fp", true).unwrap();
     let store_dir = db.directory.clone();
     drop(db);
 
@@ -286,7 +276,7 @@ fn corrupt_meta_still_salvages_the_usage_snapshot() {
 #[test]
 fn generation_mismatched_entries_snapshot_is_discarded() {
     let (directory, db) = temp_db();
-    replace_entries(&db, &[entry("report.txt")], &[], "fp", 1, true).unwrap();
+    replace_entries(&db, &[entry("report.txt")], "fp", true).unwrap();
     let store_dir = db.directory.clone();
     drop(db);
 
@@ -323,7 +313,7 @@ fn format_migration_persists_a_consistent_generation() {
     store_usage(&db, &[(ItemId::from("app:Notepad"), stats)]).unwrap();
     // Force a compaction so the usage row reaches the snapshot file, which is
     // what a format migration is allowed to preserve.
-    replace_entries(&db, &[entry("report.txt")], &[], "fp", 1, true).unwrap();
+    replace_entries(&db, &[entry("report.txt")], "fp", true).unwrap();
     let store_dir = db.directory.clone();
     drop(db);
 
@@ -490,7 +480,7 @@ fn failed_journal_append_rolls_back_every_mutation() {
     assert_unchanged(&db);
 
     db.arm_fault(Fault::AppendAfterWrite);
-    assert!(remove_path(&db, "file:c:\\work\\keep.txt").is_err());
+    assert!(remove_paths(&db, &[ItemId::from("file:c:\\work\\keep.txt")]).is_err());
     assert_unchanged(&db);
 
     db.arm_fault(Fault::AppendAfterWrite);
@@ -610,17 +600,7 @@ fn replace_entries_and_ensure_schema_roll_back_on_persist_failure() {
     let generation = db.state.lock().unwrap().generation;
 
     db.arm_fault(Fault::CompactBeforeMeta);
-    assert!(
-        replace_entries(
-            &db,
-            &[entry("replacement.txt")],
-            &[PathBuf::from("C:\\root")],
-            "fp2",
-            42,
-            true,
-        )
-        .is_err()
-    );
+    assert!(replace_entries(&db, &[entry("replacement.txt")], "fp2", true,).is_err());
     let entries = load_entries(&db).unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].name, "keep.txt");

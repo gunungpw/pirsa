@@ -1,5 +1,6 @@
 mod common;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::open_window;
@@ -7,10 +8,11 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, ScrollDelta, TestAppContext, point, px, size};
 
 use pirsa::app::{AppAction, Launcher, LauncherMode};
-use pirsa_calc::{CalcKind, CalcResult};
+use pirsa_calc::CalcResult;
 use pirsa_config::settings::Settings;
-use pirsa_core::{AppEntry, FileEntry, LaunchTarget, ResultRow};
+use pirsa_core::{AppEntry, LaunchTarget, ResultRow};
 use pirsa_gpui::{LauncherView, init};
+use pirsa_store::EntryMeta;
 
 fn launcher_with_apps() -> Launcher {
     let mut launcher = Launcher::empty(Settings::default());
@@ -48,10 +50,8 @@ fn launcher_with_many_apps(count: usize) -> Launcher {
 }
 fn calc_result() -> CalcResult {
     CalcResult {
-        kind: CalcKind::Math,
         expression: "2 + 2".to_owned(),
         primary: "4".to_owned(),
-        copy_text: "4".to_owned(),
     }
 }
 
@@ -332,7 +332,6 @@ fn calculator_arrow_keys_navigate_history(cx: &mut TestAppContext) {
     let mut older = calc_result();
     older.expression = "1 + 1".to_owned();
     older.primary = "2".to_owned();
-    older.copy_text = "2".to_owned();
 
     let mut launcher = launcher_with_apps();
     launcher.set_mode(LauncherMode::Calculator);
@@ -591,22 +590,24 @@ fn wheel_scrolling_animates_and_settles(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+fn file_entry(path: &str, name: &str, is_dir: bool, id: &str) -> Arc<EntryMeta> {
+    Arc::new(EntryMeta {
+        item_id: id.into(),
+        display: path.to_owned(),
+        name: name.to_owned(),
+        is_dir,
+        mtime: 0,
+        size: 0,
+        indexed_at: 0,
+    })
+}
+
 fn launcher_with_files() -> Launcher {
     let mut launcher = launcher_with_apps();
     launcher.set_mode(LauncherMode::Files);
     launcher.set_file_entries(vec![
-        FileEntry::new(
-            std::path::PathBuf::from(r"C:\work\Projects"),
-            "Projects".to_owned(),
-            true,
-            "dir".into(),
-        ),
-        FileEntry::new(
-            std::path::PathBuf::from(r"C:\work\shot.png"),
-            "shot.png".to_owned(),
-            false,
-            "png".into(),
-        ),
+        file_entry(r"C:\work\Projects", "Projects", true, "dir"),
+        file_entry(r"C:\work\shot.png", "shot.png", false, "png"),
     ]);
     launcher.set_rows(vec![ResultRow::File(0), ResultRow::File(1)]);
     launcher
@@ -788,11 +789,11 @@ fn long_file_lists_render_only_the_visible_window(cx: &mut TestAppContext) {
     launcher.set_file_entries(
         (0..200)
             .map(|index| {
-                FileEntry::new(
-                    std::path::PathBuf::from(format!(r"C:\work\file{index}.txt")),
-                    format!("file{index}.txt"),
+                file_entry(
+                    &format!(r"C:\work\file{index}.txt"),
+                    &format!("file{index}.txt"),
                     false,
-                    format!("file{index}").into(),
+                    &format!("file{index}"),
                 )
             })
             .collect(),
@@ -888,6 +889,80 @@ fn alt_l_opens_file_mode_without_toggling(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.bounds_changed(cx);
         assert_eq!(window.viewport_size(), size(px(1280.), px(600.)));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn ctrl_digit_launches_the_numbered_row(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let mut launcher = launcher_with_apps();
+    launcher.set_clipboard_entries(vec![
+        pirsa::app::ClipboardEntry::new("first copied text".to_owned(), 0),
+        pirsa::app::ClipboardEntry::new("second copied text".to_owned(), 0),
+    ]);
+
+    let (handle, view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let focus = view.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+
+        window.press("alt-j", cx);
+        assert_eq!(view.read(cx).launcher().mode(), LauncherMode::Clipboard);
+
+        // Ctrl+2 activates the second row (copy + hide) directly.
+        window.press("ctrl-2", cx);
+        assert!(!view.read(cx).launcher().visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn rebinding_keys_takes_effect_without_restart(cx: &mut TestAppContext) {
+    cx.update(init);
+    cx.update(|cx| pirsa_gpui::bind_configured_keys(&Settings::default(), cx));
+
+    let (handle, view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher_with_files(), window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let focus = view.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+
+        // Default NextFileFilter is Ctrl+W.
+        window.press("ctrl-w", cx);
+        assert_eq!(
+            view.read(cx).launcher().file_search().filter(),
+            pirsa::app::FileFilter::Folders
+        );
+
+        // Rebind to Ctrl+N (as a settings edit now does immediately):
+        // the new chord works and the old one stops.
+        let mut settings = Settings::default();
+        settings.set_binding(
+            pirsa_config::BindingAction::NextFileFilter,
+            pirsa_config::KeyChord::new("N").with_ctrl(),
+        );
+        pirsa_gpui::rebind_all_keys(&settings, cx);
+
+        window.press("ctrl-w", cx);
+        assert_eq!(
+            view.read(cx).launcher().file_search().filter(),
+            pirsa::app::FileFilter::Folders
+        );
+
+        window.press("ctrl-n", cx);
+        assert_eq!(
+            view.read(cx).launcher().file_search().filter(),
+            pirsa::app::FileFilter::Documents
+        );
     })
     .unwrap();
 }

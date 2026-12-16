@@ -1,41 +1,4 @@
-//! Drive models and the persistent index status.
-
-/// How a drive is classified by Windows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DriveKind {
-    Fixed,
-    Removable,
-    Remote,
-    Other,
-}
-
-impl DriveKind {
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Fixed => "Fixed",
-            Self::Removable => "Removable",
-            Self::Remote => "Network",
-            Self::Other => "Other",
-        }
-    }
-}
-
-/// A drive the scope can search.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DriveInfo {
-    pub letter: char,
-    pub kind: DriveKind,
-}
-
-/// A drive with the details the settings window shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DriveDetails {
-    pub info: DriveInfo,
-    pub label: String,
-    pub free_bytes: u64,
-    pub total_bytes: u64,
-}
+//! The persistent index status.
 
 /// Build state of the persistent file index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

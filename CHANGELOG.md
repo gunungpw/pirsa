@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Fixes and cleanups from a codebase audit: glob exclusions now match
+  uppercase file names; non-ASCII fuzzy matching no longer misses
+  one-edit matches over a byte-length guard; copying a calculator
+  result no longer records it back into clipboard history, and entries
+  deleted during the boot-time history load stay deleted; scope edits
+  and index rebuilds refresh Clipboard/Files rows instead of blanking
+  them; depth edits commit immediately; file launches count toward
+  frecency only on successful open; stale hotkey-change completions
+  are ignored; Ctrl+1–12 quick-select works in the launcher and
+  keybinding edits apply without a restart; result windowing no longer
+  renders the whole list when scrolled far from the selection; empty
+  file-query ranking uses bounded heaps instead of collecting the
+  index. Removed dead code: the drives module, the parallel `FileEntry`
+  model, `CalcKind`/`copy_text`, the mirrored launcher `theme` field,
+  write-only index metadata, and assorted unused getters/wrappers.
 - Calculator expressions now display the division operator as `÷`
   instead of `/` (in the result band and history rows). The input you
   type and the stored expression are unchanged.

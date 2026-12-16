@@ -15,61 +15,62 @@ impl SettingsView {
     ) -> AnyElement {
         let scope = snapshot.scope;
 
-        let mut include_rows = Vec::new();
-        for path in &scope.include {
-            let path = path.clone();
-            include_rows.push(removable_row(
-                self,
-                format!("include-{}", path.display()),
-                path.display().to_string(),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(material_icon(ICON_FOLDER, palette.muted, 14.))
-                    .child(div().text_sm().truncate().child(path.display().to_string()))
-                    .into_any_element(),
-                SettingsAction::IncludeRemoved(path),
-                palette,
-                cx,
-            ));
-        }
-
-        let mut exclude_rows = Vec::new();
-        for rule in &scope.exclude {
-            let rule = rule.clone();
-            exclude_rows.push(removable_row(
-                self,
-                format!("exclude-{rule}"),
-                rule.clone(),
-                div()
-                    .text_sm()
-                    .truncate()
-                    .child(rule.clone())
-                    .into_any_element(),
-                SettingsAction::ExcludeRemoved(rule),
-                palette,
-                cx,
-            ));
-        }
-
-        let mut dot_rows = Vec::new();
-        for name in &scope.dot_names {
-            let name = name.clone();
-            dot_rows.push(removable_row(
-                self,
-                format!("dot-{name}"),
-                name.clone(),
-                div()
-                    .text_sm()
-                    .truncate()
-                    .child(name.clone())
-                    .into_any_element(),
-                SettingsAction::DotNameRemoved(name),
-                palette,
-                cx,
-            ));
-        }
+        let include_rows = removable_rows(
+            self,
+            &scope.include,
+            &|path| {
+                (
+                    format!("include-{}", path.display()),
+                    path.display().to_string(),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(material_icon(ICON_FOLDER, palette.muted, 14.))
+                        .child(div().text_sm().truncate().child(path.display().to_string()))
+                        .into_any_element(),
+                )
+            },
+            &SettingsAction::IncludeRemoved,
+            palette,
+            cx,
+        );
+        let exclude_rows = removable_rows(
+            self,
+            &scope.exclude,
+            &|rule| {
+                (
+                    format!("exclude-{rule}"),
+                    rule.clone(),
+                    div()
+                        .text_sm()
+                        .truncate()
+                        .child(rule.clone())
+                        .into_any_element(),
+                )
+            },
+            &SettingsAction::ExcludeRemoved,
+            palette,
+            cx,
+        );
+        let dot_rows = removable_rows(
+            self,
+            &scope.dot_names,
+            &|name| {
+                (
+                    format!("dot-{name}"),
+                    name.clone(),
+                    div()
+                        .text_sm()
+                        .truncate()
+                        .child(name.clone())
+                        .into_any_element(),
+                )
+            },
+            &SettingsAction::DotNameRemoved,
+            palette,
+            cx,
+        );
 
         let depth = scope.depth;
 
@@ -79,111 +80,84 @@ impl SettingsView {
             .flex_col()
             .gap_3()
             // Included folders.
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(section_title("Included folders", palette))
-                    .child(
-                        div().child(
-                            Button::new("add-folder")
-                                .label("+ Add folder…")
-                                .primary()
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.apply_action(
-                                        SettingsAction::AddFolderRequested,
-                                        window,
-                                        cx,
-                                    );
-                                })),
-                        ),
-                    )
-                    .child(scope_table(
-                        SettingsScroll::Include,
-                        self.scroller(SettingsScroll::Include).handle(),
-                        "include-list",
-                        include_rows,
-                        "No folders added.",
-                        palette,
-                        cx,
-                    )),
-            )
+            .child(scope_section(
+                section_title("Included folders", palette),
+                div().child(
+                    Button::new("add-folder")
+                        .label("+ Add folder…")
+                        .primary()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.apply_action(SettingsAction::AddFolderRequested, window, cx);
+                        })),
+                ),
+                scope_table(
+                    SettingsScroll::Include,
+                    self.scroller(SettingsScroll::Include).handle(),
+                    "include-list",
+                    include_rows,
+                    "No folders added.",
+                    palette,
+                    cx,
+                ),
+            ))
             // Excluded names.
-            .child(
+            .child(scope_section(
+                section_title("Excluded names", palette),
                 div()
-                    .flex_1()
-                    .min_h_0()
                     .flex()
-                    .flex_col()
+                    .items_center()
                     .gap_2()
-                    .child(section_title("Excluded names", palette))
+                    .child(Input::new(&self.exclude_input).id("exclude-input").flex_1())
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(Input::new(&self.exclude_input).id("exclude-input").flex_1())
-                            .child(
-                                Button::new("exclude-add")
-                                    .label("Add")
-                                    .secondary()
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.apply_action(SettingsAction::ExcludeAdded, window, cx);
-                                    })),
-                            ),
-                    )
-                    .child(scope_table(
-                        SettingsScroll::Exclude,
-                        self.scroller(SettingsScroll::Exclude).handle(),
-                        "exclude-list",
-                        exclude_rows,
-                        "No excluded names.",
-                        palette,
-                        cx,
-                    )),
-            )
+                        Button::new("exclude-add")
+                            .label("Add")
+                            .secondary()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.apply_action(SettingsAction::ExcludeAdded, window, cx);
+                            })),
+                    ),
+                scope_table(
+                    SettingsScroll::Exclude,
+                    self.scroller(SettingsScroll::Exclude).handle(),
+                    "exclude-list",
+                    exclude_rows,
+                    "No excluded names.",
+                    palette,
+                    cx,
+                ),
+            ))
             // Dot and tool artifacts.
-            .child(
+            .child(scope_section(
                 div()
-                    .flex_1()
-                    .min_h_0()
                     .flex()
-                    .flex_col()
+                    .items_center()
+                    .justify_between()
                     .gap_2()
+                    .child(section_title("Dot and tool artifacts", palette))
+                    .child(dot_toggle(self, scope.skip_dotfiles, palette, cx)),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(Input::new(&self.dot_input).id("dot-input").flex_1())
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(section_title("Dot and tool artifacts", palette))
-                            .child(dot_toggle(self, scope.skip_dotfiles, palette, cx)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(Input::new(&self.dot_input).id("dot-input").flex_1())
-                            .child(Button::new("dot-add").label("Add").secondary().on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.apply_action(SettingsAction::DotNameAdded, window, cx);
-                                }),
-                            )),
-                    )
-                    .child(scope_table(
-                        SettingsScroll::Dot,
-                        self.scroller(SettingsScroll::Dot).handle(),
-                        "dot-list",
-                        dot_rows,
-                        "No artifact names.",
-                        palette,
-                        cx,
-                    )),
-            )
+                        Button::new("dot-add")
+                            .label("Add")
+                            .secondary()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.apply_action(SettingsAction::DotNameAdded, window, cx);
+                            })),
+                    ),
+                scope_table(
+                    SettingsScroll::Dot,
+                    self.scroller(SettingsScroll::Dot).handle(),
+                    "dot-list",
+                    dot_rows,
+                    "No artifact names.",
+                    palette,
+                    cx,
+                ),
+            ))
             // Depth.
             .child(
                 div().flex().items_center().flex_wrap().gap_6().child(
@@ -215,6 +189,53 @@ impl SettingsView {
             )
             .into_any_element()
     }
+}
+
+/// Builds the removable rows for one scope list (included folders,
+/// excluded names, or dot artifacts) from its items. The label closure
+/// returns (row id, accessible label text, label element).
+fn removable_rows<T: Clone>(
+    view: &SettingsView,
+    items: &[T],
+    label: &dyn Fn(&T) -> (String, String, AnyElement),
+    action: &dyn Fn(T) -> SettingsAction,
+    palette: Palette,
+    cx: &mut Context<'_, SettingsView>,
+) -> Vec<AnyElement> {
+    items
+        .iter()
+        .map(|item| {
+            let (id, label_text, label) = label(item);
+            removable_row(
+                view,
+                id,
+                label_text,
+                label,
+                action(item.clone()),
+                palette,
+                cx,
+            )
+        })
+        .collect()
+}
+
+/// One titled section of the file-search pane: title row, controls row,
+/// and the list table filling the remaining height.
+fn scope_section(
+    title: impl IntoElement,
+    controls: impl IntoElement,
+    table: impl IntoElement,
+) -> AnyElement {
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(title)
+        .child(controls)
+        .child(table)
+        .into_any_element()
 }
 
 /// One row of a row list: a truncated label and a delete control.

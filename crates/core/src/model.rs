@@ -81,48 +81,6 @@ impl AppEntry {
     }
 }
 
-/// A file or folder returned by the durable file index.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileEntry {
-    path: PathBuf,
-    name: String,
-    is_dir: bool,
-    usage_key: ItemId,
-}
-
-impl FileEntry {
-    #[must_use]
-    pub fn new(path: PathBuf, name: String, is_dir: bool, usage_key: ItemId) -> Self {
-        Self {
-            path,
-            name,
-            is_dir,
-            usage_key,
-        }
-    }
-
-    #[must_use]
-    pub fn path(&self) -> &std::path::Path {
-        &self.path
-    }
-
-    #[must_use]
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    #[must_use]
-    pub fn is_dir(&self) -> bool {
-        self.is_dir
-    }
-
-    /// Stable key used by the persistent usage table.
-    #[must_use]
-    pub fn usage_key(&self) -> &ItemId {
-        &self.usage_key
-    }
-}
-
 /// The broad category used by the file-search filters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileCategory {
@@ -131,24 +89,6 @@ pub enum FileCategory {
     Image,
     Code,
     Other,
-}
-
-impl FileEntry {
-    fn extension(&self) -> Option<&str> {
-        self.path.extension().and_then(std::ffi::OsStr::to_str)
-    }
-
-    /// The filter bucket this entry belongs to.
-    #[must_use]
-    pub fn category(&self) -> FileCategory {
-        file_category(self.is_dir, self.extension())
-    }
-
-    /// A short human-readable type for the file list.
-    #[must_use]
-    pub fn kind_label(&self) -> &'static str {
-        file_kind_label(self.is_dir, self.extension())
-    }
 }
 
 /// A short human-readable type label for an entry described by its
@@ -334,29 +274,33 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    fn file(name: &str, is_dir: bool) -> FileEntry {
-        FileEntry::new(
-            PathBuf::from(format!(r"C:\work\{name}")),
-            name.to_owned(),
-            is_dir,
-            name.into(),
-        )
+    fn extension_of(path: &std::path::Path) -> Option<&str> {
+        path.extension().and_then(std::ffi::OsStr::to_str)
     }
 
     #[test]
     fn file_categories_and_labels() {
-        assert_eq!(file("Projects", true).category(), FileCategory::Folder);
-        assert_eq!(file("report.pdf", false).category(), FileCategory::Document);
-        assert_eq!(file("shot.png", false).category(), FileCategory::Image);
-        assert_eq!(file("main.rs", false).category(), FileCategory::Code);
-        assert_eq!(file("data.bin", false).category(), FileCategory::Other);
-        assert_eq!(file("report.pdf", false).kind_label(), "PDF Document");
-        assert_eq!(file("main.rs", false).kind_label(), "Rust Source");
-        assert_eq!(file("Projects", true).kind_label(), "Folder");
+        let category = |name: &str, is_dir: bool| {
+            let path = PathBuf::from(format!(r"C:\work\{name}"));
+            file_category(is_dir, extension_of(&path))
+        };
+        let label = |name: &str, is_dir: bool| {
+            let path = PathBuf::from(format!(r"C:\work\{name}"));
+            file_kind_label(is_dir, extension_of(&path))
+        };
+
+        assert_eq!(category("Projects", true), FileCategory::Folder);
+        assert_eq!(category("report.pdf", false), FileCategory::Document);
+        assert_eq!(category("shot.png", false), FileCategory::Image);
+        assert_eq!(category("main.rs", false), FileCategory::Code);
+        assert_eq!(category("data.bin", false), FileCategory::Other);
+        assert_eq!(label("report.pdf", false), "PDF Document");
+        assert_eq!(label("main.rs", false), "Rust Source");
+        assert_eq!(label("Projects", true), "Folder");
 
         // Extensions are matched case-insensitively without allocating.
-        assert_eq!(file("SHOT.PNG", false).category(), FileCategory::Image);
-        assert_eq!(file("MAIN.RS", false).kind_label(), "Rust Source");
-        assert_eq!(file("Readme", false).kind_label(), "File");
+        assert_eq!(category("SHOT.PNG", false), FileCategory::Image);
+        assert_eq!(label("MAIN.RS", false), "Rust Source");
+        assert_eq!(label("Readme", false), "File");
     }
 }

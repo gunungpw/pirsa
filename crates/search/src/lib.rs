@@ -483,7 +483,10 @@ impl TextIndex {
             if Self::cancelled(cancel) {
                 return true;
             }
-            if token.len().abs_diff(word.len()) <= 1 && within_one_edit(&query, token) {
+            // One edit can change the byte length by more than one
+            // (inserting a multibyte char), so guard on char counts,
+            // matching `within_one_edit`'s own comparison.
+            if token.chars().count().abs_diff(query.len()) <= 1 && within_one_edit(&query, token) {
                 for &(slot, generation) in &self.postings[id as usize] {
                     if self.is_live(slot, generation) {
                         scores
@@ -628,6 +631,17 @@ mod tests {
 
         let fuzzy = index.search("reprts", 10);
         assert!(fuzzy.iter().any(|candidate| candidate.slot == 0));
+    }
+
+    #[test]
+    fn non_ascii_fuzzy_match_ignores_byte_length() {
+        let mut index = TextIndex::new();
+        index.insert(0, "résumé");
+
+        // Deleting `é` is one edit but a two-byte difference; the old
+        // byte-length guard skipped this token before the char check.
+        let hits = index.search("rsumé", 10);
+        assert!(hits.iter().any(|candidate| candidate.slot == 0));
     }
 
     #[test]

@@ -35,8 +35,6 @@ pub const SCHEMA_VERSION: u64 = 3;
 pub const META_SCHEMA_VERSION: &str = "schema_version";
 pub const META_INDEX_COMPLETE: &str = "index_complete";
 pub const META_FINGERPRINT: &str = "fingerprint";
-pub const META_LAST_FULL_SCAN: &str = "last_full_scan";
-pub const META_ROOTS: &str = "roots";
 
 /// One-shot failure injection points used by the store's transaction tests.
 #[cfg(test)]
@@ -426,11 +424,6 @@ pub fn remove_paths(db: &Database, roots: &[ItemId]) -> Result<Vec<ItemId>> {
     Ok(removed)
 }
 
-/// Removes a path and all descendants.
-pub fn remove_path(db: &Database, root: &str) -> Result<Vec<ItemId>> {
-    remove_paths(db, &[ItemId::from(root)])
-}
-
 /// Atomically replaces the whole entry index and its metadata.
 ///
 /// Usage rows are untouched so launches survive a rebuild for paths that still
@@ -438,9 +431,7 @@ pub fn remove_path(db: &Database, root: &str) -> Result<Vec<ItemId>> {
 pub fn replace_entries(
     db: &Database,
     entries: &[std::sync::Arc<EntryMeta>],
-    roots: &[PathBuf],
     fingerprint: &str,
-    now: i64,
     complete: bool,
 ) -> Result<()> {
     let mut state = db.lock()?;
@@ -455,12 +446,7 @@ pub fn replace_entries(
             .map(|entry| (entry.item_id.clone(), std::sync::Arc::clone(entry)))
             .collect(),
     );
-    let meta_keys = [
-        META_INDEX_COMPLETE,
-        META_FINGERPRINT,
-        META_LAST_FULL_SCAN,
-        META_ROOTS,
-    ];
+    let meta_keys = [META_INDEX_COMPLETE, META_FINGERPRINT];
     let previous_meta: Vec<Option<String>> = meta_keys
         .iter()
         .map(|key| state.meta.get(*key).cloned())
@@ -473,16 +459,6 @@ pub fn replace_entries(
     state
         .meta
         .insert(META_FINGERPRINT.to_owned(), fingerprint.to_owned());
-    state
-        .meta
-        .insert(META_LAST_FULL_SCAN.to_owned(), now.to_string());
-
-    let mut stored_roots = String::new();
-    for root in roots {
-        stored_roots.push_str(&root.to_string_lossy());
-        stored_roots.push('\n');
-    }
-    state.meta.insert(META_ROOTS.to_owned(), stored_roots);
 
     if let Err(error) = db.persist_generation(&mut state) {
         state.entries = previous_entries;
@@ -512,18 +488,6 @@ pub fn insert_entries(db: &Database, entries: &[std::sync::Arc<EntryMeta>]) -> R
 
     db.maybe_compact(&mut state);
     Ok(())
-}
-
-/// Reads roots stored in the metadata, if present.
-#[cfg(test)]
-pub fn load_roots(db: &Database) -> Result<Vec<PathBuf>> {
-    let Some(bytes) = get_meta(db, META_ROOTS)? else {
-        return Ok(Vec::new());
-    };
-
-    // Roots are stored as a newline list so the CLI can inspect them without
-    // bincode. Paths cannot contain a newline on Windows.
-    Ok(bytes.lines().map(PathBuf::from).collect())
 }
 
 #[must_use]

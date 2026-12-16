@@ -31,7 +31,20 @@ impl Launcher {
         result: Result<(), platform::PlatformError>,
     ) -> Task {
         match result {
-            Ok(()) => self.hide(),
+            Ok(()) => {
+                // Record the launch only after a successful open, like
+                // app launches in `finish_launch`.
+                if let Some(file) = self
+                    .file_search
+                    .entries
+                    .iter()
+                    .find(|file| file.path() == path)
+                    && let Some(index) = &self.file_search.index
+                {
+                    index.record_launch(file.item_id.clone());
+                }
+                self.hide()
+            }
             Err(error) => {
                 let name = path.file_name().map_or_else(
                     || path.display().to_string(),
@@ -169,20 +182,6 @@ impl Launcher {
         Task::batch([refresh, self.start_index_tick()])
     }
 
-    pub(super) fn open_file_path(&mut self, path: &std::path::Path) -> Task {
-        if let Some(file) = self
-            .file_search
-            .entries
-            .iter()
-            .find(|file| file.path() == path)
-            && let Some(index) = &self.file_search.index
-        {
-            index.record_launch(file.item_id.clone());
-        }
-
-        Self::open_path(path)
-    }
-
     pub(super) fn open_path(path: &std::path::Path) -> Task {
         // ShellExecuteW runs a nested Windows message loop, so run it off the
         // UI thread just like app launches.
@@ -223,11 +222,7 @@ impl Launcher {
             }
         }
 
-        let selectable = self.selectable_count();
-
-        if self.selected >= selectable {
-            self.selected = selectable.saturating_sub(1);
-        }
+        self.clamp_selected();
     }
 
     /// Cycles the file filter in Files mode. The Next/Previous file filter

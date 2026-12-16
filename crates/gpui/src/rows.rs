@@ -105,6 +105,31 @@ impl Render for LauncherView {
             .on_action(cx.listener(|this, _: &Quit, window, cx| {
                 this.apply_action(AppAction::Quit, window, cx);
             }))
+            // Ctrl+1..9, Ctrl+0, Ctrl+-, Ctrl+= launch rows 1..12
+            // directly (documented in the README shortcut table).
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let modifiers = &event.keystroke.modifiers;
+                if !modifiers.control || modifiers.alt {
+                    return;
+                }
+                let number = match event.keystroke.key.as_str() {
+                    "1" => 1,
+                    "2" => 2,
+                    "3" => 3,
+                    "4" => 4,
+                    "5" => 5,
+                    "6" => 6,
+                    "7" => 7,
+                    "8" => 8,
+                    "9" => 9,
+                    "0" => 10,
+                    "-" => 11,
+                    "=" => 12,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                this.apply_action(AppAction::ActivateNumber(number), window, cx);
+            }))
             .size_full()
             .flex()
             .flex_col()
@@ -434,9 +459,7 @@ pub(super) fn home_dir() -> Option<&'static str> {
     static HOME: OnceLock<Option<String>> = OnceLock::new();
 
     HOME.get_or_init(|| {
-        std::env::var_os("USERPROFILE")
-            .or_else(|| std::env::var_os("HOME"))
-            .map(|value| value.to_string_lossy().into_owned())
+        pirsa_config::util::home_dir().map(|path| path.to_string_lossy().into_owned())
     })
     .as_deref()
 }
@@ -449,7 +472,11 @@ pub(super) fn file_parent_label(path: &std::path::Path) -> String {
     let parent = parent.display().to_string();
 
     if let Some(home) = home_dir()
-        && let Some(rest) = parent.strip_prefix(home)
+        && let Some(rest) = parent.get(home.len()..).filter(|_| {
+            parent
+                .get(..home.len())
+                .is_some_and(|p| p.eq_ignore_ascii_case(home))
+        })
     {
         let rest = rest.trim_start_matches(['\\', '/']);
 
@@ -478,10 +505,13 @@ const OVERSCAN_ROWS: usize = 8;
 
 /// Inclusive-exclusive row range to render for a list of `total` rows,
 /// given the scroll position and viewport height in pixels. Rows have a
-/// fixed height plus gap, so no layout read is needed. The selected row is
-/// always included (keyboard navigation scrolls towards it while the
-/// animation is still catching up). An unknown viewport (height ≤ 0, first
-/// frame before layout) renders everything.
+/// fixed height plus gap, so no layout read is needed. The selected row
+/// is included when it is near the viewport (keyboard navigation scrolls
+/// towards it while the animation is still catching up); extending the
+/// range all the way to a far-away selection would render the whole
+/// list whenever the mouse scrolled away from the keyboard selection.
+/// An unknown viewport (height ≤ 0, first frame before layout) renders
+/// everything.
 fn visible_row_range(
     total: usize,
     scroll_position: f32,
@@ -503,8 +533,15 @@ fn visible_row_range(
     let mut end = last_visible.saturating_add(OVERSCAN_ROWS).min(total);
 
     if selected < total {
-        start = start.min(selected);
-        end = end.max(selected + 1);
+        // Bounded reach: cover the scroll-catch-up frames after keyboard
+        // navigation without rendering every row in between.
+        const SELECTION_REACH: usize = OVERSCAN_ROWS * 4;
+        if selected < start && start - selected <= SELECTION_REACH {
+            start = selected;
+        }
+        if selected >= end && selected - end < SELECTION_REACH {
+            end = selected + 1;
+        }
     }
 
     (start.min(total), end.min(total))
@@ -843,16 +880,29 @@ mod tests {
     }
 
     #[test]
-    fn selected_row_is_always_rendered() {
+    fn selected_row_near_viewport_is_rendered() {
+        // Row 20 is just past the 18-row viewport+overscan window; the
+        // bounded reach extends to it so keyboard navigation does not
+        // lose the selected row while the scroll catches up.
+        let (start, end) = visible_row_range(4000, 0., 330., 20);
+        assert!(start <= 20);
+        assert!(end > 20);
+    }
+
+    #[test]
+    fn selected_row_far_from_viewport_stays_windowed() {
+        // Mouse-scrolling away from the keyboard selection must not
+        // degenerate into rendering rows 0..=selected every frame.
         let (start, end) = visible_row_range(4000, 0., 330., 500);
-        assert!(start <= 500);
-        assert!(end > 500);
+        assert_eq!((start, end), (0, 18));
     }
 
     #[test]
     fn range_is_clamped_to_the_list() {
+        // Scrolled far past the end: the range clamps to an empty window
+        // at the list end (the far-away selected row 0 stays unrendered
+        // until the scroll comes back near it).
         let (start, end) = visible_row_range(12, 10_000., 330., 0);
-        assert_eq!(end, 12);
-        assert!(start < end);
+        assert_eq!((start, end), (12, 12));
     }
 }

@@ -127,6 +127,10 @@ pub use shell::run_app;
 /// Initializes the GPUI Kit layers and Pirsa's launcher key bindings.
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    bind_default_keys(cx);
+}
+
+fn bind_default_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("up", NavigateUp, None),
         KeyBinding::new("down", NavigateDown, None),
@@ -136,6 +140,20 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("delete", DeleteClipboard, None),
         KeyBinding::new("ctrl-enter", RevealSelected, None),
     ]);
+}
+
+/// Rebinds every key from `settings` so binding edits take effect
+/// immediately instead of at the next restart. GPUI has no per-binding
+/// unbind, so this clears the keymap, re-runs init (component defaults
+/// plus Pirsa's), binds the configured chords, and re-applies the
+/// appearance the re-init may have reset.
+pub fn rebind_all_keys(settings: &Settings, cx: &mut App) {
+    cx.clear_key_bindings();
+    init(cx);
+    bind_configured_keys(settings, cx);
+    apply_theme(settings.theme, cx);
+    apply_font(settings.font, cx);
+    apply_corner_radius(settings.corner_radius, cx);
 }
 
 fn gpui_keystroke(chord: &KeyChord) -> String {
@@ -333,10 +351,6 @@ impl EffectHost for LauncherView {
     }
 }
 impl LauncherView {
-    pub fn new(settings: Settings, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        Self::with_launcher(Launcher::empty(settings), window, cx)
-    }
-
     pub fn with_launcher(
         launcher: Launcher,
         window: &mut Window,
@@ -437,10 +451,6 @@ impl LauncherView {
         self.run_task(boot, cx);
         self.sync_input(window, cx);
         cx.notify();
-    }
-
-    pub fn open_files(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.apply_action(AppAction::OpenFiles, window, cx);
     }
 
     /// Gives each mode its own window size: file search is larger, the
@@ -680,22 +690,6 @@ pub(crate) fn load_font<T: Render>(choice: FontChoice, cx: &mut Context<'_, T>) 
         .ok();
     })
     .detach();
-}
-
-pub(crate) fn register_font(choice: FontChoice, cx: &mut App) {
-    if !matches!(choice, FontChoice::Custom { .. }) {
-        return;
-    }
-
-    let files = pirsa_platform::local_fonts().files_for_family(choice.name());
-
-    if files.is_empty() {
-        return;
-    }
-
-    let _ = cx
-        .text_system()
-        .add_fonts(files.into_iter().map(Cow::Owned).collect());
 }
 
 #[derive(Debug, Clone, Copy)]

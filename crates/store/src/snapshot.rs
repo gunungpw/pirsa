@@ -167,8 +167,13 @@ pub(crate) fn load_state(directory: &Path) -> Result<Store> {
     };
 
     let generation = meta_file.generation;
+    // Every generation file must carry this generation's magic, format
+    // version, and generation number to be usable.
+    let valid = |magic: &[u8; 4], format: u32, file_gen: u64| {
+        magic == &MAGIC && format == FORMAT_VERSION && file_gen == generation
+    };
 
-    if meta_file.magic != MAGIC || meta_file.format != FORMAT_VERSION {
+    if !valid(&meta_file.magic, meta_file.format, meta_file.generation) {
         // A changed on-disk record layout makes old entries unreadable. Start
         // a fresh generation so the next scan rebuilds them, but keep any
         // usage rows, which have their own stable encoding. Generation 0 makes
@@ -183,28 +188,25 @@ pub(crate) fn load_state(directory: &Path) -> Result<Store> {
 
     let entries_file =
         read_bincode::<EntriesFile>(&directory.join(format!("entries-{generation}.bin")))?;
-    let entries_valid = entries_file.as_ref().is_some_and(|file| {
-        file.magic == MAGIC && file.format == FORMAT_VERSION && file.generation == generation
-    });
+    let entries_valid = entries_file
+        .as_ref()
+        .is_some_and(|file| valid(&file.magic, file.format, file.generation));
     if !entries_valid {
         util::log("file index snapshot is missing or unsupported; forcing a rescan");
     }
     let entries = entries_file
-        .filter(|file| {
-            file.magic == MAGIC && file.format == FORMAT_VERSION && file.generation == generation
-        })
+        .filter(|file| valid(&file.magic, file.format, file.generation))
         .map_or_else(Vec::new, |file| file.entries);
 
     let usage_file = read_bincode::<UsageFile>(&directory.join(format!("usage-{generation}.bin")))?;
-    if usage_file.as_ref().is_some_and(|file| {
-        file.magic != MAGIC || file.format != FORMAT_VERSION || file.generation != generation
-    }) {
+    if usage_file
+        .as_ref()
+        .is_some_and(|file| !valid(&file.magic, file.format, file.generation))
+    {
         util::log("file index usage snapshot is unsupported; discarding it");
     }
     let usage = usage_file
-        .filter(|file| {
-            file.magic == MAGIC && file.format == FORMAT_VERSION && file.generation == generation
-        })
+        .filter(|file| valid(&file.magic, file.format, file.generation))
         .map_or_else(Vec::new, |file| file.usage);
 
     let journal_path = directory.join(format!("journal-{generation}.bin"));

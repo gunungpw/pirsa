@@ -181,14 +181,7 @@ pub(crate) fn scan_entries(
 
     let complete = report.is_complete(config.roots.len());
 
-    store::replace_entries(
-        db,
-        &entries,
-        &config.roots,
-        &config.fingerprint.to_string(),
-        store::now_secs(),
-        complete,
-    )?;
+    store::replace_entries(db, &entries, &config.fingerprint.to_string(), complete)?;
 
     let next = Snapshot::new(entries);
     *pirsa_config::util::write_recover(snapshot) = next;

@@ -1,4 +1,4 @@
-//! Windows integration: Start Menu apps, drives, fonts, folders, and windows.
+//! Windows integration: Start Menu apps, fonts, folders, and windows.
 //!
 //! Global activation (hotkeys, single instance, tray, and request flags) lives
 //! in pirsa-activation.
@@ -14,7 +14,6 @@ use pirsa_core::HotkeyStatus;
 mod apps;
 mod com;
 mod console;
-pub mod drives;
 mod error;
 mod folder_picker;
 mod folders;

@@ -13,7 +13,7 @@ use std::rc::Rc;
 use pirsa::app::{Launcher, Message, SettingsAction, SettingsCategory, Task, UsageRow};
 use pirsa_config::keybind::{BindingAction, KeyChord};
 use pirsa_config::search_scope::{IndexPhase, IndexStatus, SearchScope};
-use pirsa_config::settings::{CornerRadius, Settings, ThemeChoice};
+use pirsa_config::settings::{CornerRadius, FontChoice, Settings, ThemeChoice};
 
 use super::{ICON_CLOSE, ICON_FOLDER, LauncherView, Palette, smooth_scroll::SmoothScroller};
 
@@ -131,46 +131,9 @@ impl SettingsView {
         };
 
         let font_choices = pirsa::app::available_fonts();
-        let font_items = font_choices
-            .iter()
-            .map(|item| item.name().to_owned())
-            .collect::<Vec<_>>();
-        let font_select = cx.new(|cx| {
-            SelectState::new(
-                SearchableVec::new(font_items.clone()),
-                font_choices
-                    .iter()
-                    .position(|item| *item == font)
-                    .map(IndexPath::new),
-                window,
-                cx,
-            )
-            .searchable(true)
-        });
-        let app_name_font_select = cx.new(|cx| {
-            SelectState::new(
-                SearchableVec::new(font_items.clone()),
-                font_choices
-                    .iter()
-                    .position(|item| *item == app_name_font)
-                    .map(IndexPath::new),
-                window,
-                cx,
-            )
-            .searchable(true)
-        });
-        let category_font_select = cx.new(|cx| {
-            SelectState::new(
-                SearchableVec::new(font_items),
-                font_choices
-                    .iter()
-                    .position(|item| *item == category_font)
-                    .map(IndexPath::new),
-                window,
-                cx,
-            )
-            .searchable(true)
-        });
+        let font_select = make_font_select(font_choices, font, window, cx);
+        let app_name_font_select = make_font_select(font_choices, app_name_font, window, cx);
+        let category_font_select = make_font_select(font_choices, category_font, window, cx);
 
         let exclude_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -214,44 +177,26 @@ impl SettingsView {
             },
         );
 
-        let font_subscription = cx.subscribe_in(
+        let font_subscription = subscribe_font_select(
             &font_select,
+            font_choices,
             window,
-            move |this, _, event: &SelectEvent<SearchableVec<String>>, window, cx| {
-                if let SelectEvent::Confirm(Some(name)) = event
-                    && let Some(font) = font_choices
-                        .iter()
-                        .find(|item| item.name() == name.as_str())
-                {
-                    this.apply_action(SettingsAction::FontChanged(*font), window, cx);
-                }
-            },
+            cx,
+            SettingsAction::FontChanged,
         );
-        let app_name_font_subscription = cx.subscribe_in(
+        let app_name_font_subscription = subscribe_font_select(
             &app_name_font_select,
+            font_choices,
             window,
-            move |this, _, event: &SelectEvent<SearchableVec<String>>, window, cx| {
-                if let SelectEvent::Confirm(Some(name)) = event
-                    && let Some(font) = font_choices
-                        .iter()
-                        .find(|item| item.name() == name.as_str())
-                {
-                    this.apply_action(SettingsAction::AppNameFontChanged(*font), window, cx);
-                }
-            },
+            cx,
+            SettingsAction::AppNameFontChanged,
         );
-        let category_font_subscription = cx.subscribe_in(
+        let category_font_subscription = subscribe_font_select(
             &category_font_select,
+            font_choices,
             window,
-            move |this, _, event: &SelectEvent<SearchableVec<String>>, window, cx| {
-                if let SelectEvent::Confirm(Some(name)) = event
-                    && let Some(font) = font_choices
-                        .iter()
-                        .find(|item| item.name() == name.as_str())
-                {
-                    this.apply_action(SettingsAction::CategoryFontChanged(*font), window, cx);
-                }
-            },
+            cx,
+            SettingsAction::CategoryFontChanged,
         );
 
         Self {
@@ -414,6 +359,12 @@ impl SettingsView {
             SettingsAction::CornerRadiusChanged(radius) => Some(*radius),
             _ => None,
         };
+        let rebind = matches!(
+            action,
+            SettingsAction::BindingRecorded(_)
+                | SettingsAction::BindingReset(_)
+                | SettingsAction::BindingCleared(_)
+        );
 
         let task = self.launcher.borrow_mut().update(Message::Settings(action));
 
@@ -434,6 +385,10 @@ impl SettingsView {
         }
         if let Some(radius) = corner_radius {
             super::apply_corner_radius(radius, cx);
+        }
+        if rebind {
+            let settings = self.launcher.borrow().settings().clone();
+            super::rebind_all_keys(&settings, cx);
         }
         self.sync_inputs(window, cx);
         self.notify_launcher(cx);
@@ -478,8 +433,17 @@ impl SettingsView {
     }
 
     fn apply_message(&mut self, message: Message, cx: &mut Context<'_, Self>) {
+        // A confirmed global hotkey change also rebinds the local keys.
+        let rebind = matches!(
+            message,
+            Message::HotkeyChangeFinished { status, .. } if status.available()
+        );
         let task = self.launcher.borrow_mut().update(message);
         self.run_task(task, cx);
+        if rebind {
+            let settings = self.launcher.borrow().settings().clone();
+            super::rebind_all_keys(&settings, cx);
+        }
         self.notify_launcher(cx);
         cx.notify();
     }
@@ -788,6 +752,51 @@ impl Render for SettingsView {
                     }),
             )
     }
+}
+
+fn make_font_select(
+    choices: &'static [FontChoice],
+    selected: FontChoice,
+    window: &mut Window,
+    cx: &mut Context<'_, SettingsView>,
+) -> Entity<SelectState<SearchableVec<String>>> {
+    let items = choices
+        .iter()
+        .map(|item| item.name().to_owned())
+        .collect::<Vec<_>>();
+
+    cx.new(|cx| {
+        SelectState::new(
+            SearchableVec::new(items),
+            choices
+                .iter()
+                .position(|item| *item == selected)
+                .map(IndexPath::new),
+            window,
+            cx,
+        )
+        .searchable(true)
+    })
+}
+
+fn subscribe_font_select(
+    select: &Entity<SelectState<SearchableVec<String>>>,
+    choices: &'static [FontChoice],
+    window: &mut Window,
+    cx: &mut Context<'_, SettingsView>,
+    action: fn(FontChoice) -> SettingsAction,
+) -> Subscription {
+    cx.subscribe_in(
+        select,
+        window,
+        move |this, _, event: &SelectEvent<SearchableVec<String>>, window, cx| {
+            if let SelectEvent::Confirm(Some(name)) = event
+                && let Some(font) = choices.iter().find(|item| item.name() == name.as_str())
+            {
+                this.apply_action(action(*font), window, cx);
+            }
+        },
+    )
 }
 
 fn dropdown(id: &'static str, state: &Entity<SelectState<SearchableVec<String>>>) -> AnyElement {

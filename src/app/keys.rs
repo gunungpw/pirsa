@@ -9,6 +9,12 @@ impl Launcher {
         chord: KeyChord,
         status: HotkeyStatus,
     ) -> Task {
+        // Ignore completions that do not match the change currently in
+        // flight: an out-of-order finish must not overwrite a newer
+        // binding (or pop a stale "already in use" notice over it).
+        if self.settings_ui.hotkey_pending != Some((action, chord.clone())) {
+            return Task::none();
+        }
         self.settings_ui.hotkey_pending = None;
 
         if status.available() {
@@ -105,10 +111,17 @@ impl Launcher {
         self.settings_ui.notice = None;
 
         if action.is_global() {
+            if self.settings_ui.hotkey_pending.is_some() {
+                self.settings_ui.notice = Some(
+                    "Another hotkey change is still being applied; try again in a moment."
+                        .to_owned(),
+                );
+                return Task::none();
+            }
             // Keep the old binding until Windows confirms the new one. If
             // registration fails, the platform restores the previous chord
             // and the stored setting must stay in sync with it.
-            self.settings_ui.hotkey_pending = Some(chord.clone());
+            self.settings_ui.hotkey_pending = Some((action, chord.clone()));
             Task::perform(
                 pirsa_activation::set_hotkey(action, chord.clone()),
                 move |status| Message::HotkeyChangeFinished {

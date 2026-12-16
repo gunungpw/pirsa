@@ -309,7 +309,28 @@ pub fn run_app(settings: Settings, scope: SearchScope, start_visible: bool) {
         super::bind_configured_keys(&key_settings, cx);
         super::apply_theme(theme, cx);
         super::apply_corner_radius(corner_radius, cx);
-        super::register_font(font, cx);
+        // Registering a custom font reads/parses font files; do it off
+        // the UI thread like font changes (`load_font`) so startup does
+        // not stall on the user's font collection. The first frames
+        // fall back until the files land.
+        if matches!(font, pirsa_config::settings::FontChoice::Custom { .. }) {
+            let name = font.name();
+            cx.spawn(async move |cx| {
+                let files = super::runtime()
+                    .spawn_blocking(move || pirsa_platform::local_fonts().files_for_family(name))
+                    .await
+                    .unwrap_or_default();
+
+                if !files.is_empty() {
+                    cx.update(|cx| {
+                        let _ = cx
+                            .text_system()
+                            .add_fonts(files.into_iter().map(std::borrow::Cow::Owned).collect());
+                    });
+                }
+            })
+            .detach();
+        }
         super::apply_font(font, cx);
 
         // Warm the font-family cache off-thread so the first Settings open

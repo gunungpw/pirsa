@@ -31,6 +31,7 @@ fn key_pressed(key: AppKey, modifiers: Modifiers) -> AppEvent {
 }
 
 fn confirm_hotkey(launcher: &mut Launcher, action: BindingAction, chord: KeyChord) {
+    launcher.settings_ui.hotkey_pending = Some((action, chord.clone()));
     let _ = launcher.update(Message::HotkeyChangeFinished {
         action,
         chord,
@@ -111,6 +112,10 @@ fn show_request_reveals_a_hidden_launcher() {
 #[test]
 fn rejected_hotkey_keeps_the_previous_choice() {
     let mut launcher = launcher_with_results(0);
+    launcher.settings_ui.hotkey_pending = Some((
+        BindingAction::ToggleLauncher,
+        KeyChord::new("Space").with_alt(),
+    ));
     let _ = launcher.update(Message::HotkeyChangeFinished {
         action: BindingAction::ToggleLauncher,
         chord: KeyChord::new("Space").with_alt(),
@@ -131,6 +136,10 @@ fn rejected_hotkey_keeps_the_previous_choice() {
 #[test]
 fn accepted_hotkey_updates_the_choice() {
     let mut launcher = launcher_with_results(0);
+    launcher.settings_ui.hotkey_pending = Some((
+        BindingAction::ToggleLauncher,
+        KeyChord::new("Space").with_ctrl(),
+    ));
     let _ = launcher.update(Message::HotkeyChangeFinished {
         action: BindingAction::ToggleLauncher,
         chord: KeyChord::new("Space").with_ctrl(),
@@ -247,6 +256,51 @@ fn clipboard_ignores_blank_oversized_and_own_writes() {
     launcher.record_clipboard("hello".to_owned(), 5);
     assert_eq!(launcher.clipboard.entries.len(), 1);
     assert_eq!(launcher.clipboard.entries[0].text, "hello");
+}
+
+#[test]
+fn calculator_copies_are_suppressed_as_own_writes() {
+    let mut launcher = launcher_with_results(0);
+    launcher.mode = Mode::Calculator;
+    launcher.calculator.engine = Some(Calculator::new());
+    let _ = launcher.change_query("2 + 2".to_owned());
+
+    // Copying the result records the own-write pair like entry copies do.
+    let _ = launcher.copy_calc();
+    assert_eq!(launcher.clipboard.own_write.as_deref(), Some("4"));
+    launcher.record_clipboard_own_write(7);
+    launcher.record_clipboard("4".to_owned(), 7);
+
+    assert!(launcher.clipboard.entries.is_empty());
+}
+
+#[test]
+fn entries_deleted_before_boot_load_stay_deleted() {
+    let mut launcher = launcher_with_results(0);
+    launcher.mode = Mode::Clipboard;
+    launcher.clipboard.loaded = false;
+    launcher.clipboard.entries = vec![
+        ClipboardEntry::new("keep".to_owned(), 1),
+        ClipboardEntry::new("drop".to_owned(), 2),
+    ];
+    launcher.refilter_clipboard();
+
+    // Delete "keep" (selected row 0) before the load lands.
+    let _ = launcher.delete_selected_clipboard();
+    launcher.apply_loaded_clipboard(vec![
+        ClipboardEntry::new("keep".to_owned(), 1),
+        ClipboardEntry::new("drop".to_owned(), 2),
+        ClipboardEntry::new("older".to_owned(), 3),
+    ]);
+
+    let texts: Vec<&str> = launcher
+        .clipboard
+        .entries
+        .iter()
+        .map(|entry| entry.text.as_str())
+        .collect();
+    assert_eq!(texts, ["drop", "older"]);
+    assert!(launcher.clipboard.loaded);
 }
 #[test]
 fn calculator_mode_uses_native_fend_results() {
@@ -643,7 +697,6 @@ fn a_scope_change_clears_stale_file_results() {
     launcher.rows.push(ResultRow::File(0));
 
     let _ = launcher.update(Message::Settings(SettingsAction::DepthChanged(9)));
-    let _ = launcher.update(Message::Settings(SettingsAction::ScopeCommitted));
 
     assert!(launcher.file_search.entries.is_empty());
     assert!(launcher.rows.is_empty(), "rows index the dropped files");
@@ -659,7 +712,7 @@ fn theme_change_updates_runtime_theme_and_settings() {
     )));
 
     assert_eq!(launcher.settings.theme, ThemeChoice::Nord);
-    assert_eq!(launcher.theme, ThemeChoice::Nord);
+    assert_eq!(launcher.theme(), ThemeChoice::Nord);
 }
 
 #[test]
@@ -679,7 +732,6 @@ fn a_scope_change_asks_for_a_restart_until_reverted() {
     let original = launcher.scope.depth;
 
     let _ = launcher.update(Message::Settings(SettingsAction::DepthChanged(9)));
-    let _ = launcher.update(Message::Settings(SettingsAction::ScopeCommitted));
 
     assert!(launcher.scope_dirty());
     assert!(
@@ -692,7 +744,6 @@ fn a_scope_change_asks_for_a_restart_until_reverted() {
     );
 
     let _ = launcher.update(Message::Settings(SettingsAction::DepthChanged(original)));
-    let _ = launcher.update(Message::Settings(SettingsAction::ScopeCommitted));
 
     assert!(!launcher.scope_dirty());
     assert!(launcher.settings_ui.notice.is_none());
@@ -865,6 +916,8 @@ fn calculator_binding_change_keeps_the_launcher_hotkey_status() {
     let mut launcher = launcher_with_results(0);
     launcher.hotkey = HotkeyStatus::Unavailable;
 
+    launcher.settings_ui.hotkey_pending =
+        Some((BindingAction::Calculator, KeyChord::new("C").with_alt()));
     let _ = launcher.update(Message::HotkeyChangeFinished {
         action: BindingAction::Calculator,
         chord: KeyChord::new("C").with_alt(),

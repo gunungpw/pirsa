@@ -208,6 +208,17 @@ pub fn data_directory() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("Pirsa"))
 }
 
+/// The user's home directory (`USERPROFILE`, falling back to `HOME`).
+/// Empty values are skipped: an empty home would make prefix matching
+/// succeed everywhere.
+#[must_use]
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .filter(|value| !value.is_empty())
+        .or_else(|| std::env::var_os("HOME").filter(|value| !value.is_empty()))
+        .map(PathBuf::from)
+}
+
 /// Writes `body` to `temporary`, then atomically renames it over `destination`.
 pub fn write_atomic(temporary: &Path, destination: &Path, body: &[u8]) -> std::io::Result<()> {
     {

@@ -366,9 +366,7 @@ impl SearchScope {
 
 /// The user profile, used as the default single explicit search root.
 fn profile_dir() -> PathBuf {
-    std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map_or_else(|| PathBuf::from("."), PathBuf::from)
+    crate::util::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// Dot and tool/build artifact names shipped with Pirsa. All names are
@@ -583,19 +581,24 @@ impl CompiledScope {
             }
             // Byte-wise matching is exact for `*` wildcards on UTF-8:
             // 0x2A never occurs inside a multibyte sequence, so byte
-            // boundaries here are always character boundaries.
+            // boundaries here are always character boundaries. The
+            // pattern was ASCII-lowercased at compile time; the name is
+            // compared case-insensitively so `FILE.TMP` matches `*.tmp`.
             CompiledRule::Glob(pattern) => glob_match_ascii(pattern.as_bytes(), name.as_bytes()),
         })
     }
 }
 
-/// Allocation-free wildcard matcher over already-lowercased ASCII bytes.
+/// Allocation-free wildcard matcher over ASCII bytes. `pattern` is
+/// already ASCII-lowercased; `text` bytes compare case-insensitively.
 fn glob_match_ascii(pattern: &[u8], text: &[u8]) -> bool {
     let (mut pattern_index, mut text_index) = (0_usize, 0_usize);
     let mut star: Option<(usize, usize)> = None;
 
     while text_index < text.len() {
-        if pattern_index < pattern.len() && pattern[pattern_index] == text[text_index] {
+        if pattern_index < pattern.len()
+            && pattern[pattern_index].eq_ignore_ascii_case(&text[text_index])
+        {
             pattern_index += 1;
             text_index += 1;
         } else if pattern_index < pattern.len() && pattern[pattern_index] == b'*' {
@@ -648,6 +651,10 @@ mod tests {
             ("C:\\work\\sub\\temp\\a.txt", false),
             ("C:\\work\\a.tmp", true),
             ("C:\\work\\notes.txt", false),
+            // Glob matching is case-insensitive for ASCII names.
+            ("C:\\work\\FILE.TMP", true),
+            ("C:\\work\\Temp", true),
+            ("C:\\work\\TEMP\\a.txt", false),
         ] {
             assert_eq!(
                 compiled.is_excluded(Path::new(text)),

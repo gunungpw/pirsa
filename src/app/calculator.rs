@@ -43,11 +43,12 @@ impl Launcher {
             return Task::none();
         };
 
-        let text = calc.copy_text.clone();
+        let text = calc.primary.clone();
+        let effect = self.clipboard_copy_effect(text);
         self.remember_calc();
         util::log("copied calculation result");
 
-        Task::batch([Task::from(Effect::Clipboard(text)), self.hide()])
+        Task::batch([Task::from(effect), self.hide()])
     }
 
     /// Moves the history selection by delta: Down walks from the live
@@ -66,7 +67,7 @@ impl Launcher {
             .calculator
             .history_selected
             .map_or(-1, |index| index as i32);
-        let position = (position + delta).clamp(-1, count as i32 - 1);
+        let position = position.saturating_add(delta).clamp(-1, count as i32 - 1);
 
         self.calculator.history_selected = (position >= 0).then_some(position as usize);
     }
@@ -77,10 +78,11 @@ impl Launcher {
             return Task::none();
         };
 
-        let text = calc.copy_text.clone();
+        let text = calc.primary.clone();
+        let effect = self.clipboard_copy_effect(text);
         util::log("copied calculation from history");
 
-        Task::batch([Task::from(Effect::Clipboard(text)), self.hide()])
+        Task::batch([Task::from(effect), self.hide()])
     }
 
     /// Moves the live result into the history list. Called when a calculation

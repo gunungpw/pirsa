@@ -2,6 +2,8 @@
 
 use super::*;
 
+const NO_APPS_ERROR: &str = "No Start Menu applications were found.";
+
 impl Launcher {
     pub(super) fn finish_launch(
         &mut self,
@@ -76,36 +78,34 @@ impl Launcher {
     }
 
     pub(super) fn clear_query(&mut self) -> Task {
-        self.query.clear();
-        self.error = None;
+        self.change_query(String::new())
+    }
 
-        if self.mode == Mode::Calculator {
-            self.calculator.result = None;
-            self.calculator.error = None;
-            self.calculator.history_selected = None;
-            self.selected = 0;
-            return Task::none();
+    /// Rebuilds the rows for the active mode after a file-search
+    /// cancellation (scope edit or index rebuild): app search
+    /// recomputes, clipboard refilters, file search re-runs for the
+    /// typed query. Without this, non-Search modes keep the blank rows
+    /// `cancel_file_search` left behind.
+    pub(super) fn refresh_active_rows(&mut self) -> Task {
+        match self.mode {
+            Mode::Search => {
+                self.recompute();
+                Task::none()
+            }
+            Mode::Clipboard => {
+                self.refilter_clipboard();
+                Task::none()
+            }
+            Mode::Files => {
+                let term = self.query.trim().to_owned();
+                if term.is_empty() {
+                    Task::none()
+                } else {
+                    self.search_files(term)
+                }
+            }
+            Mode::Calculator => Task::none(),
         }
-
-        self.calculator.result = None;
-        self.calculator.error = None;
-
-        if self.mode == Mode::Clipboard {
-            self.selected = 0;
-            self.refilter_clipboard();
-            return Task::none();
-        }
-
-        if self.mode == Mode::Files {
-            self.cancel_file_search();
-            self.selected = 0;
-            return Task::none();
-        }
-
-        self.cancel_file_search();
-        self.recompute();
-        self.selected = 0;
-        Task::none()
     }
 
     /// Launches the app identified by its stable search key.
@@ -165,7 +165,7 @@ impl Launcher {
                 };
 
                 let path = file.path().to_path_buf();
-                self.open_file_path(&path)
+                Self::open_path(&path)
             }
             Some(ResultRow::Clipboard(index)) => self.copy_clipboard_entry(*index),
             None => Task::none(),
@@ -220,11 +220,13 @@ impl Launcher {
         self.apps = scan.apps;
         self.warning = scan.warning;
         self.indexing = false;
-        self.error = if count == 0 {
-            Some("No Start Menu applications were found.".to_owned())
-        } else {
-            None
-        };
+        // Only manage the scan's own empty-result error; a launch/open
+        // failure that surfaced while the scan ran must survive it.
+        if count == 0 {
+            self.error = Some(NO_APPS_ERROR.to_owned());
+        } else if self.error.as_deref() == Some(NO_APPS_ERROR) {
+            self.error = None;
+        }
         if self.mode == Mode::Search {
             self.recompute();
             self.selected = 0;
@@ -242,15 +244,10 @@ impl Launcher {
 
     /// Clears the query and any error, then rebuilds the result list.
     pub(super) fn reset_search(&mut self) {
-        self.mode = Mode::Search;
         self.file_search.filter = FileFilter::All;
-        self.query.clear();
-        self.calculator.result = None;
-        self.calculator.error = None;
-        self.cancel_file_search();
+        self.switch_mode(Mode::Search);
         self.error = None;
         self.recompute();
-        self.selected = 0;
     }
 
     pub(super) fn recompute(&mut self) {
@@ -278,6 +275,11 @@ impl Launcher {
             .map(|hit| ResultRow::App(hit.index))
             .collect();
 
+        self.clamp_selected();
+    }
+
+    /// Pulls the selection back into range after the row list shrank.
+    pub(super) fn clamp_selected(&mut self) {
         let selectable = self.selectable_count();
 
         if self.selected >= selectable {

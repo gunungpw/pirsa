@@ -71,10 +71,11 @@ impl Launcher {
     /// Rebuilds the current file index from scratch.
     pub(super) fn rebuild_index(&mut self) -> Task {
         self.cancel_file_search();
+        let refresh = self.refresh_active_rows();
 
         if self.scope_dirty() {
             self.settings_ui.notice = Some(SCOPE_RESTART_NOTICE.to_owned());
-            return Task::none();
+            return refresh;
         }
 
         if let Some(index) = &self.file_search.index {
@@ -87,7 +88,7 @@ impl Launcher {
             .as_ref()
             .map_or_else(IndexStatus::default, IndexHandle::status);
         self.file_search.tick_stalled = 0;
-        self.start_index_tick()
+        Task::batch([refresh, self.start_index_tick()])
     }
 
     /// Refreshes the Settings → Maintenance usage list.
@@ -157,7 +158,7 @@ impl Launcher {
         let persist = self.persist_scope();
         self.frecency = FrecencyConfig::from_scope(&self.scope);
         self.cancel_file_search();
-        self.recompute();
+        let refresh = self.refresh_active_rows();
         self.settings_ui.notice = self.scope_dirty().then(|| SCOPE_RESTART_NOTICE.to_owned());
         self.file_search.status = self
             .file_search
@@ -165,7 +166,7 @@ impl Launcher {
             .as_ref()
             .map_or_else(IndexStatus::default, IndexHandle::status);
         self.file_search.tick_stalled = 0;
-        Task::batch([persist, self.start_index_tick()])
+        Task::batch([persist, refresh, self.start_index_tick()])
     }
 
     /// Persists settings off the UI thread. Test/preview launchers carry
@@ -231,7 +232,6 @@ impl Launcher {
             }
             SettingsAction::ThemeChanged(theme) => {
                 self.settings.theme = theme;
-                self.theme = theme;
                 self.persist_settings()
             }
             SettingsAction::CornerRadiusChanged(radius) => {
@@ -329,12 +329,11 @@ impl Launcher {
                 self.scope_changed()
             }
             SettingsAction::DepthChanged(depth) => {
-                // Only stores the new depth; the rebuild waits for release so a
-                // drag does not restart the indexer on every step.
+                // The depth control is discrete +/- steppers (no drag),
+                // so commit immediately like every other scope edit.
                 self.scope.set_depth(depth);
-                self.persist_scope()
+                self.scope_changed()
             }
-            SettingsAction::ScopeCommitted => self.scope_changed(),
 
             SettingsAction::ResetUsageRequested => {
                 self.settings_ui.confirm_reset = true;

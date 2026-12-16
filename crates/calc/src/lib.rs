@@ -268,33 +268,12 @@ impl fend_core::Interrupt for DeadlineInterrupt {
     }
 }
 
-/// What kind of result the calculator produced.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CalcKind {
-    Math,
-    Unit,
-}
-
-/// One successful calculator result.
+/// One successful calculator result. `primary` is both shown and copied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalcResult {
-    pub kind: CalcKind,
     /// The expression as typed.
     pub expression: String,
     pub primary: String,
-    pub copy_text: String,
-}
-
-/// Numbers (including percentage output) are math; anything that keeps a
-/// unit is a unit result.
-fn kind_for(primary: &str) -> CalcKind {
-    let number = primary.strip_suffix('%').unwrap_or(primary);
-
-    if number.trim().parse::<f64>().is_ok() {
-        CalcKind::Math
-    } else {
-        CalcKind::Unit
-    }
 }
 
 /// The outcome of one evaluation.
@@ -369,13 +348,9 @@ impl Calculator {
                     return CalcOutcome::Empty;
                 }
 
-                let kind = kind_for(&primary);
-
                 CalcOutcome::Result(CalcResult {
-                    kind,
                     expression: input.to_owned(),
-                    primary: primary.clone(),
-                    copy_text: primary,
+                    primary,
                 })
             }
             Err(error) => CalcOutcome::Error(if interrupt.tripped.load(Ordering::Relaxed) {
@@ -451,29 +426,27 @@ mod tests {
     }
 
     #[test]
-    fn marks_unit_results() {
+    fn result_fields_carry_expression_and_primary() {
         let mut calculator = Calculator::new();
 
         let unit = match calculator.evaluate("1 m") {
             CalcOutcome::Result(result) => result,
             other => panic!("expected a unit result, got {other:?}"),
         };
-        assert_eq!(unit.kind, CalcKind::Unit);
-        assert_eq!(unit.copy_text, "1 m");
+        assert_eq!(unit.primary, "1 m");
 
         let math = match calculator.evaluate("2 + 2") {
             CalcOutcome::Result(result) => result,
             other => panic!("expected a math result, got {other:?}"),
         };
-        assert_eq!(math.kind, CalcKind::Math);
         assert_eq!(math.expression, "2 + 2");
+        assert_eq!(math.primary, "4");
 
-        // An approximate plain number is still math, not a unit.
         let approximate = match calculator.evaluate("log(100)") {
             CalcOutcome::Result(result) => result,
             other => panic!("expected a math result, got {other:?}"),
         };
-        assert_eq!(approximate.kind, CalcKind::Math);
+        assert_eq!(approximate.primary, "2");
     }
 
     #[test]
@@ -497,11 +470,10 @@ mod tests {
             "primary should be a plain number: {}",
             result.primary
         );
-        assert_eq!(result.kind, CalcKind::Math);
     }
 
     #[test]
-    fn percentage_output_is_math_not_a_unit() {
+    fn percentage_output_keeps_percent_sign() {
         let mut calculator = Calculator::new();
 
         let result = match calculator.evaluate("50%") {
@@ -509,7 +481,7 @@ mod tests {
             other => panic!("expected a result, got {other:?}"),
         };
 
-        assert_eq!(result.kind, CalcKind::Math);
+        assert_eq!(result.primary, "50%");
     }
 
     #[test]
