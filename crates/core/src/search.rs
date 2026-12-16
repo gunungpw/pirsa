@@ -166,7 +166,13 @@ pub fn rank_apps<S: std::hash::BuildHasher>(
             .into_iter()
             .map(|(_, normalized, position)| AppHit {
                 index: position,
-                score: u32::try_from(position).unwrap_or(u32::MAX),
+                // No tier/text match exists for an empty query, so the
+                // score is the frecency boost alone (tier 0, text 0 in
+                // `combined_score` terms) — comparable in meaning to
+                // non-empty scores, unlike the scan position. Ordering
+                // above is by raw frecency; the boost saturates at the
+                // clamp, so vec order remains authoritative.
+                score: frecency::boost_points(normalized, config),
                 frecency: normalized,
             })
             .collect();
@@ -246,7 +252,8 @@ mod tests {
         stats.insert(app_item_id("alpha"), usage(3, now));
         stats.insert(app_item_id("bravo"), usage(30, now));
 
-        let hits = rank_apps(&apps, "", &stats, &FrecencyConfig::default(), 1, usize::MAX);
+        let config = FrecencyConfig::default();
+        let hits = rank_apps(&apps, "", &stats, &config, 1, usize::MAX);
 
         assert_eq!(
             hits.iter()
@@ -254,6 +261,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["bravo", "alpha", "charlie"]
         );
+        // Empty-query scores are the frecency boost alone (tier 0,
+        // text 0), never the scan position.
+        for hit in &hits {
+            assert_eq!(hit.score, frecency::boost_points(hit.frecency, &config));
+        }
+        assert_eq!(hits[2].score, 0, "never-launched apps score zero");
     }
 
     #[test]

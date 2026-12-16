@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::ConfigError;
-pub use crate::drives::{IndexPhase, IndexStatus};
+pub use crate::index_status::{IndexPhase, IndexStatus};
 use crate::util::{log, path_key};
 use toml::{Table, Value};
 
