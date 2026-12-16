@@ -15,8 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Calculator: dividing two quantities now cancels/binds units as
   expected — `2 inch / 7 inch` gives `0.2857142857` (dimensionless)
   instead of `inches^2`, and `10 km / 2 h` gives `5 km / h`. Fend binds
-  a trailing unit to the whole preceding expression, so quantity
-  operands around `/`/`÷` are parenthesized before evaluation.
+  a trailing unit to the whole preceding expression, so denominator
+  quantities after `/`/`÷` are parenthesized before evaluation when
+  the left side ends in a quantity (including parenthesized or chained
+  numerators, multi-unit and exponent denominators).
 
 ## [0.20.0] - 2026-12-16
 

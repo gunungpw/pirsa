@@ -4,8 +4,9 @@
 //! only used by the dedicated calculator mode, so fend's native syntax and
 //! semantics are preserved — with one correction: fend binds a trailing
 //! unit to the whole preceding expression, so `2 inch / 7 inch` would
-//! parse as `((2 inch) / 7) inch`. Quantity operands around `/` are
-//! parenthesized first (see `parenthesize_division_quantities`).
+//! parse as `((2 inch) / 7) inch`. Denominator quantities after `/` are
+//! parenthesized first when the left side ends in a quantity (see
+//! `parenthesize_division_quantities`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -25,34 +26,46 @@ const EVALUATE_BUDGET: Duration = Duration::from_millis(50);
 /// pastes off the UI thread entirely.
 const MAX_INPUT_BYTES: usize = 512;
 
-/// Parenthesizes `<number> <unit>` operands on both sides of each `/` or
-/// `÷`, so a trailing unit binds to its own number instead of the whole
-/// quotient: `2 inch / 7 inch` becomes `(2 inch) / (7 inch)`. Only a
-/// division whose both operands are plain quantities is rewritten;
-/// anything else (bare numbers, units with exponents, function calls)
-/// keeps fend's native parse. Returns the input unchanged when nothing
-/// matches.
+/// Parenthesizes the denominator quantity after `/` or `÷` when the
+/// left-hand side already ends in a quantity: `2 inch / 7 inch` becomes
+/// `2 inch / (7 inch)`, and `(1ly * 2ly) / 1ly` becomes
+/// `(1ly * 2ly) / (1ly)`. Without this, fend's trailing-unit binding
+/// would apply the denominator unit to the whole quotient. A bare
+/// quantity on the left already binds correctly, so only the
+/// denominator needs wrapping. Divisions whose left side does not end
+/// in a quantity (e.g. `3/8 inches`) keep fend's native parse, as does
+/// a denominator quantity followed by another `*` or `/` into a bare
+/// unit in the same multiplicative chain. Returns the input unchanged
+/// when nothing matches.
 fn parenthesize_division_quantities(input: &str) -> std::borrow::Cow<'_, str> {
     let chars: Vec<char> = input.chars().collect();
+    let tokens = tokenize(&chars);
     let mut spans: Vec<(usize, usize)> = Vec::new();
 
-    for (slash, &c) in chars.iter().enumerate() {
-        if c != '/' && c != '÷' {
+    for (idx, tok) in tokens.iter().enumerate() {
+        if !matches!(tok.0, TokKind::Sym('/' | '÷')) {
             continue;
         }
-        let (Some(lhs), Some(rhs)) = (
-            quantity_before(&chars, slash),
-            quantity_after(&chars, skip_spaces_fwd(&chars, slash + 1)),
-        ) else {
+        if !lhs_ends_with_quantity(&tokens, idx) {
+            continue;
+        }
+        let Some(rhs_end) = rhs_quantity(&tokens, idx + 1) else {
             continue;
         };
-        // A unit exponent on the right (`7 inch^2`) keeps fend's native
-        // whole-expression binding; do not rewrite.
-        if chars.get(skip_spaces_fwd(&chars, rhs.1)) == Some(&'^') {
+        // A following `*`/`/` into a bare unit keeps fend's
+        // whole-expression unit binding for this division (e.g.
+        // `5i/18 m / s` re-parses as itself); a following quantity
+        // operand still gets wrapped (`8 inch / 2 inch / 2 inch`).
+        let followed_by_bare_unit = matches!(
+            tokens.get(rhs_end).map(|t| t.0),
+            Some(TokKind::Sym('/' | '÷' | '*'))
+        ) && tokens
+            .get(rhs_end + 1)
+            .is_some_and(|t| t.0 == TokKind::Ident);
+        if followed_by_bare_unit {
             continue;
         }
-        spans.push(lhs);
-        spans.push(rhs);
+        spans.push((tokens[idx + 1].1, tokens[rhs_end - 1].2));
     }
 
     if spans.is_empty() {
@@ -86,109 +99,157 @@ fn parenthesize_division_quantities(input: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
-fn skip_spaces_fwd(chars: &[char], mut i: usize) -> usize {
-    while i < chars.len() && chars[i] == ' ' {
-        i += 1;
-    }
-    i
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TokKind {
+    Num,
+    Ident,
+    Sym(char),
 }
 
-fn is_unit_char(c: char) -> bool {
-    c.is_alphabetic() || c == '_'
-}
-
-/// Number token starting at `start` (already space-skipped); returns the
-/// index just past it.
-fn number_end_from(chars: &[char], start: usize) -> Option<usize> {
-    let mut i = start;
-    let mut seen_digit = false;
-    while i < chars.len() && chars[i].is_ascii_digit() {
-        i += 1;
-        seen_digit = true;
-    }
-    if i < chars.len() && chars[i] == '.' {
-        i += 1;
-        while i < chars.len() && chars[i].is_ascii_digit() {
+fn tokenize(chars: &[char]) -> Vec<(TokKind, usize, usize)> {
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == ' ' || c == '\t' {
             i += 1;
-            seen_digit = true;
+            continue;
         }
-    }
-    if !seen_digit {
-        return None;
-    }
-    if i < chars.len() && matches!(chars[i], 'e' | 'E') {
-        let mut j = i + 1;
-        if j < chars.len() && matches!(chars[j], '+' | '-') {
-            j += 1;
-        }
-        if j < chars.len() && chars[j].is_ascii_digit() {
-            i = j;
+        let start = i;
+        if c.is_ascii_digit() || (c == '.' && chars.get(i + 1).is_some_and(char::is_ascii_digit)) {
             while i < chars.len() && chars[i].is_ascii_digit() {
                 i += 1;
             }
+            if i < chars.len() && chars[i] == '.' {
+                i += 1;
+                while i < chars.len() && chars[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            if i < chars.len() && matches!(chars[i], 'e' | 'E') {
+                let mut j = i + 1;
+                if j < chars.len() && matches!(chars[j], '+' | '-') {
+                    j += 1;
+                }
+                if j < chars.len() && chars[j].is_ascii_digit() {
+                    i = j;
+                    while i < chars.len() && chars[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                }
+            }
+            tokens.push((TokKind::Num, start, i));
+        } else if c.is_alphabetic() || c == '_' {
+            while i < chars.len()
+                && (chars[i].is_alphabetic() || chars[i] == '_' || chars[i].is_ascii_digit())
+            {
+                i += 1;
+            }
+            tokens.push((TokKind::Ident, start, i));
+        } else {
+            i += 1;
+            tokens.push((TokKind::Sym(c), start, i));
         }
     }
-    Some(i)
+    tokens
 }
 
-/// Number token ending just before `end` (already space-skipped); returns
-/// its start index.
-fn number_start_before(chars: &[char], end: usize) -> Option<usize> {
+fn is_num(tokens: &[(TokKind, usize, usize)], i: usize) -> bool {
+    tokens.get(i).is_some_and(|t| t.0 == TokKind::Num)
+}
+
+fn is_ident(tokens: &[(TokKind, usize, usize)], i: usize) -> bool {
+    tokens.get(i).is_some_and(|t| t.0 == TokKind::Ident)
+}
+
+fn is_sym(tokens: &[(TokKind, usize, usize)], i: usize, c: char) -> bool {
+    tokens.get(i).is_some_and(|t| t.0 == TokKind::Sym(c))
+}
+
+/// Matches a denominator quantity at `start`: a number followed by one
+/// or more unit groups (`ident` with optional `^[-]num` exponent).
+/// Returns the token index just past the quantity.
+fn rhs_quantity(tokens: &[(TokKind, usize, usize)], start: usize) -> Option<usize> {
+    if !is_num(tokens, start) {
+        return None;
+    }
+    let mut i = start + 1;
+    let mut groups = 0;
+    while is_ident(tokens, i) {
+        i += 1;
+        groups += 1;
+        if is_sym(tokens, i, '^') {
+            i += 1;
+            if is_sym(tokens, i, '-') {
+                i += 1;
+            }
+            if is_num(tokens, i) {
+                i += 1;
+            } else {
+                return None;
+            }
+        }
+    }
+    if groups >= 1 { Some(i) } else { None }
+}
+
+/// Whether the tokens before `end` (exclusive) end with a quantity: a
+/// number followed by one or more unit groups.
+fn ends_with_quantity(tokens: &[(TokKind, usize, usize)], end: usize) -> bool {
     let mut i = end;
-    while i > 0 && (chars[i - 1].is_ascii_digit() || chars[i - 1] == '.') {
-        i -= 1;
-    }
-    if i == end {
-        return None;
-    }
-    // Exponent marker belonging to the digits before it, if any.
-    if i >= 2 && matches!(chars[i - 1], 'e' | 'E') && chars[i - 2].is_ascii_digit() {
-        i -= 1;
-        if i >= 2 && matches!(chars[i - 1], '+' | '-') && chars[i - 2].is_ascii_digit() {
-            i -= 1;
+    let mut groups = 0;
+    while i > 0 {
+        // Optional exponent suffix, consumed backward: `^[-]num`.
+        let mut j = i;
+        if is_num(tokens, j - 1)
+            && j >= 3
+            && is_sym(tokens, j - 2, '-')
+            && is_sym(tokens, j - 3, '^')
+        {
+            j -= 3;
+        } else if is_num(tokens, j - 1) && j >= 2 && is_sym(tokens, j - 2, '^') {
+            j -= 2;
         }
-        while i > 0 && (chars[i - 1].is_ascii_digit() || chars[i - 1] == '.') {
-            i -= 1;
+        if j >= 1 && is_ident(tokens, j - 1) {
+            j -= 1;
+            groups += 1;
+            i = j;
+            if i >= 1 && is_num(tokens, i - 1) {
+                return true;
+            }
+            continue;
         }
+        break;
     }
-    Some(i)
+    groups >= 1 && i >= 1 && is_num(tokens, i - 1)
 }
 
-/// Quantity (`<number> <unit>`) starting at or after `start`; returns its
-/// (start, end) char span.
-fn quantity_after(chars: &[char], start: usize) -> Option<(usize, usize)> {
-    let num_end = number_end_from(chars, start)?;
-    let unit_start = skip_spaces_fwd(chars, num_end);
-    let mut unit_end = unit_start;
-    while unit_end < chars.len() && is_unit_char(chars[unit_end]) {
-        unit_end += 1;
+/// Whether the expression before the `/` at `slash` ends with a
+/// quantity, bare (`2 inch`) or parenthesized (`(1ly * 2ly)`).
+fn lhs_ends_with_quantity(tokens: &[(TokKind, usize, usize)], slash: usize) -> bool {
+    if slash == 0 {
+        return false;
     }
-    if unit_end == unit_start {
-        return None;
+    if is_sym(tokens, slash - 1, ')') {
+        // Find the matching `(` and check the quantity suffix inside.
+        let mut depth = 0usize;
+        let mut i = slash - 1;
+        loop {
+            if is_sym(tokens, i, ')') {
+                depth += 1;
+            } else if is_sym(tokens, i, '(') {
+                depth -= 1;
+                if depth == 0 {
+                    return ends_with_quantity(tokens, slash - 1);
+                }
+            }
+            if i == 0 {
+                return false;
+            }
+            i -= 1;
+        }
     }
-    Some((start, unit_end))
-}
-
-/// Quantity ending at or before `end` (the `/` position); returns its
-/// (start, end) char span.
-fn quantity_before(chars: &[char], end: usize) -> Option<(usize, usize)> {
-    let mut unit_end = end;
-    while unit_end > 0 && chars[unit_end - 1] == ' ' {
-        unit_end -= 1;
-    }
-    let mut unit_start = unit_end;
-    while unit_start > 0 && is_unit_char(chars[unit_start - 1]) {
-        unit_start -= 1;
-    }
-    if unit_start == unit_end {
-        return None;
-    }
-    let mut num_end = unit_start;
-    while num_end > 0 && chars[num_end - 1] == ' ' {
-        num_end -= 1;
-    }
-    let num_start = number_start_before(chars, num_end)?;
-    Some((num_start, unit_end))
+    ends_with_quantity(tokens, slash)
 }
 
 /// fend interrupt that trips once the evaluation deadline passes.
@@ -481,6 +542,42 @@ mod tests {
             CalcOutcome::Error(message) if message.contains("too long")
         ));
         assert_eq!(value(&mut calculator, "2 + 2"), "4");
+    }
+
+    #[test]
+    fn division_of_parenthesized_and_chained_quantities() {
+        let mut calculator = Calculator::new();
+
+        // Compound or parenthesized numerators ending in a quantity.
+        assert_eq!(value(&mut calculator, "(2 inch) / 7 inch"), "0.2857142857");
+        assert_eq!(value(&mut calculator, "(1ly * 2ly) / 1ly"), "2 ly");
+        assert_eq!(value(&mut calculator, "1ly * 2ly / 1ly"), "2 ly");
+        // Chained divisions of quantities.
+        assert_eq!(
+            value(&mut calculator, "8 inch / 2 inch / 2 inch"),
+            "2 inch^-1"
+        );
+        assert_eq!(
+            value(&mut calculator, "2 inch / 7 inch / 2"),
+            "0.1428571429"
+        );
+        // Multi-unit and exponent denominators.
+        assert_eq!(
+            value(&mut calculator, "2 inch / 3 kg m"),
+            "0.0169333333 kg^-1"
+        );
+        assert_eq!(
+            value(&mut calculator, "2 inch^2 / 7 inch^2"),
+            "0.2857142857"
+        );
+        assert_eq!(
+            value(&mut calculator, "2 inch / 7 inch^2"),
+            "0.2857142857 inch^-1"
+        );
+        // A denominator quantity followed by `/` into a bare unit keeps
+        // fend's whole-expression binding, so fend-formatted output
+        // such as this still re-parses as itself.
+        assert_eq!(value(&mut calculator, "5i/18 m / s"), "5i/18 m / s");
     }
 
     #[test]
