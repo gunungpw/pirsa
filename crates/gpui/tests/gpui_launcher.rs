@@ -880,14 +880,14 @@ fn alt_l_opens_file_mode_without_toggling(cx: &mut TestAppContext) {
         assert_eq!(view.read(cx).launcher().mode(), LauncherMode::Files);
         window.render_frame(cx);
         window.bounds_changed(cx);
-        assert_eq!(window.viewport_size(), size(px(1024.), px(600.)));
+        assert_eq!(window.viewport_size(), size(px(1280.), px(600.)));
 
         // Alt+L is enter-only: pressing it again in Files mode stays put.
         window.press("alt-l", cx);
         assert_eq!(view.read(cx).launcher().mode(), LauncherMode::Files);
         window.render_frame(cx);
         window.bounds_changed(cx);
-        assert_eq!(window.viewport_size(), size(px(1024.), px(600.)));
+        assert_eq!(window.viewport_size(), size(px(1280.), px(600.)));
     })
     .unwrap();
 }

@@ -40,7 +40,7 @@ const FILE_TYPE_WIDTH: f32 = 110.0;
 /// Content size of the launcher in search mode.
 const LAUNCHER_WINDOW_SIZE: (f32, f32) = (780.0, 480.0);
 /// File search lists long names and paths, so it gets a wider, taller window.
-const FILES_WINDOW_SIZE: (f32, f32) = (1024.0, 600.0);
+const FILES_WINDOW_SIZE: (f32, f32) = (1280.0, 600.0);
 /// The calculator keeps the search width but is taller for its history.
 const CALCULATOR_WINDOW_SIZE: (f32, f32) = (780.0, 560.0);
 
