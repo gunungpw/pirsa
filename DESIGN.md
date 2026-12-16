@@ -113,6 +113,25 @@ flowchart TD
     App --> Config
 ```
 
+### External dependency notes
+
+The GUI stack comes from `gpui-kit` (gpui-pre backend; tracked to the
+latest minor). Pirsa enables only `gpui-pre`, `component`, and `assets`
+on it, so gpui-component's optional extras (tree-sitter grammars,
+syntect, speech) stay out of the graph. A few duplicate major versions
+remain and are forced by upstream pins, not Pirsa's manifests:
+
+- `toml` 0.8 (via `rust-i18n` in gpui-component, unconditional) alongside
+  the `toml` 1.x Pirsa uses directly.
+- `windows-sys` 0.61 (via the `windows` 0.62 bindings) and 0.101 (via
+  gpui-base's smol/polling chain).
+- `syn` 2 + 3, `bitflags` 1 + 2, `itertools` 0.11 + 0.14, and `getrandom`
+  0.3 + 0.4 from the proc-macro/plugin ecosystems under gpui-component.
+
+Pirsa's own `notify` was moved to 9.x to match gpui-component's pin, so
+the watcher stack exists once (used by `pirsa-fs`). Revisit the rest
+when gpui-kit moves its backend to official `gpui`.
+
 ## Startup sequence
 
 1. `main` checks for maintenance arguments. If one is present, Pirsa attaches to
@@ -163,9 +182,10 @@ rows 1..12 directly.
 
 ### File search
 
-File search is a separate mode, toggled with the File search binding
-(default `Alt+L`). Queries in that mode search files and folders only; app
-search never matches files.
+File search is a separate mode, entered with the File search binding
+(default `Alt+L`, enter-only: repeating it in Files mode is a no-op;
+hiding and reopening returns to app search). Queries in that mode search
+files and folders only; app search never matches files.
 
 File search does not query the durable index for every keystroke. At startup
 the entries are loaded into an in-memory snapshot with a matching in-memory

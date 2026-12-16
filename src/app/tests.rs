@@ -546,14 +546,23 @@ fn searching_returns_every_match_not_just_the_first_screenful() {
     );
 }
 
-fn file_entry(path: &str, is_dir: bool) -> FileEntry {
+fn file_entry(path: &str, is_dir: bool) -> Arc<EntryMeta> {
     let path = PathBuf::from(path);
     let name = path
         .file_name()
         .map_or_default(|name| name.to_string_lossy().into_owned());
-    let key = path.to_string_lossy().to_lowercase();
+    let display = path.to_string_lossy().into_owned();
+    let key = display.to_lowercase();
 
-    FileEntry::new(path, name, is_dir, format!("path:{key}").into())
+    Arc::new(EntryMeta {
+        item_id: format!("path:{key}").into(),
+        display,
+        name,
+        is_dir,
+        mtime: 0,
+        size: 0,
+        indexed_at: 0,
+    })
 }
 
 #[test]
@@ -1021,15 +1030,16 @@ fn available_fonts_include_builtins() {
 }
 
 #[test]
-fn toggle_files_switches_modes() {
+fn open_files_enters_files_mode_without_toggling_back() {
     let mut launcher = launcher_with_results(0);
 
-    let _ = launcher.update(Message::Ui(AppAction::ToggleFiles));
+    let _ = launcher.update(Message::Ui(AppAction::OpenFiles));
     assert_eq!(launcher.mode, Mode::Files);
     assert_eq!(launcher.file_search.filter, FileFilter::All);
 
-    let _ = launcher.update(Message::Ui(AppAction::ToggleFiles));
-    assert_eq!(launcher.mode, Mode::Search);
+    // Alt+L is enter-only now: pressing it in Files mode stays in Files.
+    let _ = launcher.update(Message::Ui(AppAction::OpenFiles));
+    assert_eq!(launcher.mode, Mode::Files);
 }
 
 #[test]
@@ -1048,24 +1058,9 @@ fn file_filters_rebuild_rows() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Files;
     launcher.file_search.entries = vec![
-        FileEntry::new(
-            PathBuf::from(r"C:\work\Projects"),
-            "Projects".to_owned(),
-            true,
-            "dir".into(),
-        ),
-        FileEntry::new(
-            PathBuf::from(r"C:\work\shot.png"),
-            "shot.png".to_owned(),
-            false,
-            "png".into(),
-        ),
-        FileEntry::new(
-            PathBuf::from(r"C:\work\main.rs"),
-            "main.rs".to_owned(),
-            false,
-            "rs".into(),
-        ),
+        file_entry(r"C:\work\Projects", true),
+        file_entry(r"C:\work\shot.png", false),
+        file_entry(r"C:\work\main.rs", false),
     ];
 
     let _ = launcher.update(Message::Ui(AppAction::FileFilterChanged(
@@ -1095,12 +1090,14 @@ fn global_file_request_opens_files_mode() {
     assert!(launcher.visible);
     assert_eq!(launcher.mode, Mode::Files);
 
+    // A second global file request while already in Files mode stays
+    // there; the chord no longer toggles back to app search.
     let _ = launcher.apply_requests(pirsa_activation::Requests {
         files: true,
         ..pirsa_activation::Requests::default()
     });
 
-    assert_eq!(launcher.mode, Mode::Search);
+    assert_eq!(launcher.mode, Mode::Files);
 }
 
 #[test]

@@ -20,6 +20,7 @@ use pirsa_index::IndexHandle;
 use pirsa_platform as platform;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
 use pirsa_rank::ids::ItemId;
+use pirsa_store::EntryMeta;
 
 /// Which mode the launcher window is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -90,7 +91,7 @@ impl FileFilter {
         }
     }
 
-    fn matches(self, file: &FileEntry) -> bool {
+    fn matches(self, file: &EntryMeta) -> bool {
         match self {
             Self::All => true,
             Self::Folders => file.category() == FileCategory::Folder,
@@ -298,7 +299,6 @@ pub enum AppAction {
     ShowLauncher,
     OpenCalculator,
     ToggleCalculator,
-    ToggleFiles,
     OpenFiles,
     OpenClipboard,
     ToggleClipboard,
@@ -462,7 +462,9 @@ const INDEX_TICK_STALL_LIMIT: u32 = 150;
 #[derive(Debug)]
 pub struct FileSearchState {
     /// File and folder entries from the index, indexed by [`ResultRow::File`].
-    entries: Vec<FileEntry>,
+    /// Shared with the index snapshot, so a 5,000-hit result costs one
+    /// pointer per hit instead of cloning every path and name.
+    entries: Vec<Arc<EntryMeta>>,
     /// Active filter in file-search mode.
     filter: FileFilter,
     /// Durable file index, if it started.
@@ -689,7 +691,7 @@ impl ClipboardState {
 
 impl FileSearchState {
     #[must_use]
-    pub fn entries(&self) -> &[FileEntry] {
+    pub fn entries(&self) -> &[Arc<EntryMeta>] {
         &self.entries
     }
 
@@ -918,7 +920,21 @@ impl Launcher {
     }
 
     pub fn set_file_entries(&mut self, entries: Vec<FileEntry>) {
-        self.file_search.entries = entries;
+        // FileEntry carries no mtime/size; tests and previews do not need them.
+        self.file_search.entries = entries
+            .into_iter()
+            .map(|entry| {
+                Arc::new(EntryMeta {
+                    item_id: entry.usage_key().clone(),
+                    display: entry.path().to_string_lossy().into_owned(),
+                    name: entry.name().to_owned(),
+                    is_dir: entry.is_dir(),
+                    mtime: 0,
+                    size: 0,
+                    indexed_at: 0,
+                })
+            })
+            .collect();
     }
 }
 
@@ -952,7 +968,7 @@ pub enum Message {
     /// Result of a file-index search for the current query.
     FileSearchComplete {
         generation: u64,
-        files: Vec<FileEntry>,
+        files: Vec<Arc<EntryMeta>>,
     },
     /// Result of the native folder picker.
     FolderPicked(Option<PathBuf>),
@@ -981,6 +997,8 @@ pub enum Message {
         text: String,
         sequence: u32,
     },
+    /// Clipboard history loaded off the UI thread at boot.
+    ClipboardLoaded(Vec<ClipboardEntry>),
     /// Indexed display paths for the usage list.
     UsageResolved {
         generation: u64,
@@ -1067,7 +1085,13 @@ impl Launcher {
         let frecency = FrecencyConfig::from_scope(&scope);
         let index_fingerprint = scope.fingerprint();
         let theme = settings.theme;
-        let clipboard_entries = clipboard::load_clipboard_history(persist.clipboard.as_deref());
+        // Production boot loads the real history asynchronously (see
+        // `boot_with_scope`); test/preview launchers pass an explicit temp
+        // path and load synchronously (it does not exist yet, so empty).
+        let clipboard_entries = match &persist.clipboard {
+            Some(path) => clipboard::load_clipboard_history(Some(path)),
+            None => Vec::new(),
+        };
 
         Self {
             apps: Vec::new(),
@@ -1154,16 +1178,26 @@ impl Launcher {
 
         // Do not block window creation on the Start Menu scan. The window
         // appears immediately while the shell worker indexes in the background.
+        // Clipboard history loads the same way: parsing up to 50 entries of
+        // TOML (worst case ~12 MiB) must not stall the first frame.
         let scan = launcher.begin_scan();
         let ticks = launcher.start_index_tick();
-        let task = Task::batch([open, scan, ticks]);
+        let clipboard_load = Task::perform(
+            async {
+                tokio::task::spawn_blocking(|| clipboard::load_clipboard_history(None))
+                    .await
+                    .unwrap_or_default()
+            },
+            Message::ClipboardLoaded,
+        );
+        let task = Task::batch([open, scan, ticks, clipboard_load]);
 
         (launcher, task)
     }
 
-    // One linear dispatch over every message kind; splitting it would
-    // scatter the routing the state machine owns.
-    #[allow(clippy::too_many_lines)]
+    // One linear dispatch over every message kind, delegating each arm to
+    // the module that owns that state (files, clipboard, settings, keys,
+    // results, window) so the routing stays in one readable place.
     pub fn update(&mut self, message: Message) -> Task {
         match message {
             Message::Ui(message) => self.update_ui(message),
@@ -1179,123 +1213,30 @@ impl Launcher {
                 action,
                 chord,
                 status,
-            } => {
-                self.settings_ui.hotkey_pending = None;
-
-                if status.available() {
-                    self.settings.set_binding(action, chord);
-                    if action == BindingAction::ToggleLauncher {
-                        self.hotkey = status;
-                    }
-                    self.settings_ui.notice = None;
-                    self.persist_settings()
-                } else {
-                    self.settings_ui.notice = Some(format!(
-                        "{} is already in use; press another combination.",
-                        chord.label()
-                    ));
-                    Task::none()
-                }
-            }
+            } => self.finish_hotkey_change(action, chord, status),
             Message::FileSearchComplete { generation, files } => {
-                if generation != self.file_search.generation {
-                    return Task::none();
-                }
-
-                self.apply_file_hits(files);
-                Task::none()
+                self.apply_file_search_complete(generation, files)
             }
             Message::ClipboardCaptured { text, sequence } => self.record_clipboard(text, sequence),
-            Message::SettingsPersistComplete { generation, result } => {
-                if let Err(error) = &result {
-                    self.settings_ui.notice = Some(format!("Could not save settings: {error}"));
-                }
-                let next = match self.settings_persist.complete(generation) {
-                    Some(next) => self.start_settings_write(next),
-                    None => Task::none(),
-                };
-                Task::batch([next, self.finish_quit()])
-            }
-            Message::ClipboardPersistComplete { generation, result } => {
-                if let Err(error) = &result {
-                    util::log(format!("could not save clipboard history: {error}"));
-                }
-                let next = match self.clipboard_persist.complete(generation) {
-                    Some(next) => self.start_clipboard_write(next),
-                    None => Task::none(),
-                };
-                Task::batch([next, self.finish_quit()])
-            }
-            Message::IndexShutdownComplete => {
-                if self.quit_state == QuitState::DrainingIndex {
-                    self.quit_state = QuitState::DrainingWrites;
-                }
-                self.finish_quit()
-            }
-            Message::UsageResolved { generation, labels } => {
-                if generation == self.settings_ui.usage_generation {
-                    self.apply_usage_rows(&labels);
-                }
-
+            Message::ClipboardLoaded(entries) => {
+                self.apply_loaded_clipboard(entries);
                 Task::none()
             }
-            Message::FolderPicked(picked) => match picked {
-                Some(path) => {
-                    self.scope.add_include(path);
-                    self.scope_changed()
-                }
-                None => Task::none(),
-            },
-            Message::LaunchComplete { key, name, result } => match result {
-                Ok(()) => {
-                    // Remember the launch before hiding so the next visit
-                    // already shows this app near the top of the list.
-                    if let Some(index) = &self.file_search.index {
-                        index.record_launch(pirsa_rank::ids::app_item_id(&key));
-                    }
-                    self.hide()
-                }
-                Err(error) => {
-                    self.error = Some(format!("Could not launch {name}: {error}"));
-                    util::log(format!("launch failed for {name}: {error}"));
-                    Task::none()
-                }
-            },
-            Message::OpenPathComplete { path, result } => match result {
-                Ok(()) => self.hide(),
-                Err(error) => {
-                    let name = path.file_name().map_or_else(
-                        || path.display().to_string(),
-                        |name| name.to_string_lossy().into_owned(),
-                    );
-
-                    self.error = Some(format!("Could not open {name}: {error}"));
-                    util::log(format!("open failed for {}: {error}", path.display()));
-
-                    Task::none()
-                }
-            },
-            Message::IndexTick { generation } => self.handle_index_tick(generation),
-            Message::WindowReady(id, hwnd) => {
-                self.window_id = Some(id);
-                self.hwnd = Some(hwnd);
-                util::log(format!("window ready (hwnd={hwnd:#x})"));
-
-                if self.visible {
-                    if !platform::window::is_visible(hwnd) {
-                        platform::window::show(hwnd);
-                    }
-
-                    Task::batch([
-                        Task::from(Effect::SetWindowMode(id, true)),
-                        Task::from(Effect::FocusWindow(id)),
-                        Task::from(Effect::FocusInput),
-                        Task::from(Effect::EnsureFocusLater),
-                    ])
-                } else {
-                    Task::none()
-                }
+            Message::SettingsPersistComplete { generation, result } => {
+                self.finish_settings_persist(generation, result)
             }
+            Message::ClipboardPersistComplete { generation, result } => {
+                self.finish_clipboard_persist(generation, result)
+            }
+            Message::IndexShutdownComplete => self.finish_index_shutdown(),
+            Message::UsageResolved { generation, labels } => {
+                self.finish_usage_resolved(generation, labels)
+            }
+            Message::FolderPicked(picked) => self.folder_picked(picked),
+            Message::LaunchComplete { key, name, result } => self.finish_launch(key, name, result),
+            Message::OpenPathComplete { path, result } => self.finish_open_path(path, result),
+            Message::IndexTick { generation } => self.handle_index_tick(generation),
+            Message::WindowReady(id, hwnd) => self.window_ready(id, hwnd),
             Message::Event(window, event) => self.handle_event(window, event),
         }
     }
@@ -1335,19 +1276,13 @@ impl Launcher {
             AppAction::ShowLauncher => self.show(),
             AppAction::OpenCalculator => self.open_calculator(),
             AppAction::ToggleCalculator => self.toggle_calculator(),
-            AppAction::ToggleFiles => self.toggle_files(),
             AppAction::OpenFiles => self.open_files(),
             AppAction::OpenClipboard => self.open_clipboard(),
             AppAction::ToggleClipboard => self.toggle_clipboard(),
             AppAction::CopyClipboardEntry(index) => self.copy_clipboard_entry(index),
             AppAction::DeleteClipboardSelected => self.delete_selected_clipboard(),
             AppAction::RevealSelected => self.reveal_selected(),
-            AppAction::FileFilterChanged(filter) => {
-                self.file_search.filter = filter;
-                self.refilter_files();
-                self.selected = 0;
-                Task::none()
-            }
+            AppAction::FileFilterChanged(filter) => self.set_file_filter(filter),
             AppAction::NextFileFilter => self.cycle_file_filter(false),
             AppAction::PrevFileFilter => self.cycle_file_filter(true),
             AppAction::Refresh => {
@@ -1359,43 +1294,7 @@ impl Launcher {
     }
 }
 
-/// Installed system fonts plus families loaded from `~/.local/share/fonts`.
-///
-/// Cached because the settings view asks for the list on every frame.
-#[must_use]
-pub fn available_fonts() -> &'static [FontChoice] {
-    static FONTS: OnceLock<Vec<FontChoice>> = OnceLock::new();
-
-    FONTS.get_or_init(|| {
-        let mut fonts = FontChoice::ALL.to_vec();
-
-        for choice in &platform::local_fonts().choices {
-            if !fonts
-                .iter()
-                .any(|font| font.name().eq_ignore_ascii_case(choice.name()))
-            {
-                fonts.push(*choice);
-            }
-        }
-
-        fonts
-    })
-}
-
-fn usage_label(item_id: &ItemId, labels: &HashMap<ItemId, String>, apps: &[AppEntry]) -> String {
-    if let Some(key) = item_id.strip_prefix("app:") {
-        apps.iter()
-            .find(|app| app.search_key() == key)
-            .map_or_else(|| key.to_owned(), |app| app.name().to_owned())
-    } else if let Some(path) = item_id.strip_prefix("file:") {
-        labels
-            .get(item_id)
-            .cloned()
-            .unwrap_or_else(|| path.to_owned())
-    } else {
-        item_id.as_str().to_owned()
-    }
-}
+pub use settings::available_fonts;
 
 mod calculator;
 mod clipboard;

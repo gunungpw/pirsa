@@ -8,7 +8,7 @@ use pirsa_config::util;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
 use pirsa_rank::ids::ItemId;
 use pirsa_rank::matching::{combined_score, match_tier, top_k};
-use pirsa_search::TextIndex;
+use pirsa_search::{Candidate, TextIndex};
 
 use crate::model::AppEntry;
 
@@ -80,6 +80,39 @@ fn cached_index(apps: &[AppEntry], generation: u64) -> Arc<AppSearch> {
     built
 }
 
+/// Apps whose alphanumeric name contains the query's alphanumeric
+/// characters as a subsequence ("letters in order"), at the lowest text
+/// score. Only used when the indexed phases found nothing.
+fn subsequence_candidates(apps: &[AppEntry], needle: &str) -> Vec<Candidate> {
+    let wanted: Vec<char> = needle.chars().filter(|c| c.is_alphanumeric()).collect();
+
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+
+    apps.iter()
+        .enumerate()
+        .filter(|(_, app)| {
+            is_subsequence(
+                &wanted,
+                app.name_lower()
+                    .chars()
+                    .filter(|character| character.is_alphanumeric()),
+            )
+        })
+        .map(|(position, _)| Candidate {
+            slot: position as u32,
+            score: 1,
+        })
+        .collect()
+}
+
+/// Whether every wanted character occurs in order in the haystack.
+fn is_subsequence(needle: &[char], haystack: impl Iterator<Item = char>) -> bool {
+    let mut rest = haystack;
+    needle.iter().all(|want| rest.by_ref().any(|c| c == *want))
+}
+
 /// Ranks applications for a query.
 ///
 /// An empty query orders everything by raw frecency and then by the original
@@ -143,7 +176,14 @@ pub fn rank_apps<S: std::hash::BuildHasher>(
 
     let hits = {
         let search = cached_index(apps, generation);
-        let candidates = search.index.search(&needle, 4_000);
+        let mut candidates = search.index.search(&needle, 4_000);
+
+        // Letters-in-order fallback for queries no single token matches,
+        // such as "vscode" for "Visual Studio Code": a linear scan is fine
+        // at app-list sizes and only runs when the index found nothing.
+        if candidates.is_empty() {
+            candidates = subsequence_candidates(apps, &needle);
+        }
         let mut hits = Vec::with_capacity(candidates.len());
 
         for candidate in candidates {
@@ -260,6 +300,24 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(apps[hits[0].index].search_key(), "taskslinger");
     }
+    #[test]
+    fn acronym_and_letter_sequence_queries_find_the_app() {
+        let apps = [app("Visual Studio Code"), app("Calculator")];
+
+        for query in ["vsc", "vscode"] {
+            let hits = rank_apps(
+                &apps,
+                query,
+                &HashMap::new(),
+                &FrecencyConfig::default(),
+                9,
+                10,
+            );
+            assert_eq!(hits.len(), 1, "{query} should find exactly one app");
+            assert_eq!(apps[hits[0].index].search_key(), "visual studio code");
+        }
+    }
+
     #[test]
     fn non_matches_are_excluded() {
         let apps = [app("Alpha"), app("Bravo")];

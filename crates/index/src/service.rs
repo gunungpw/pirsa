@@ -10,7 +10,6 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use pirsa_config::search_scope::{IndexPhase, IndexStatus};
 use pirsa_config::{CompiledScope, SearchScope};
-use pirsa_core::FileEntry;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
 use pirsa_rank::ids::ItemId;
 
@@ -18,6 +17,7 @@ use pirsa_fs::watcher;
 
 use crate::search::Snapshot;
 use pirsa_store as store;
+use pirsa_store::EntryMeta;
 
 /// Everything the indexer needs for one scope.
 #[derive(Debug, Clone)]
@@ -46,7 +46,7 @@ enum Command {
         term: String,
         limit: usize,
         cancel: Arc<AtomicBool>,
-        reply: oneshot::Sender<Vec<FileEntry>>,
+        reply: oneshot::Sender<Vec<Arc<EntryMeta>>>,
     },
     Usage(Vec<(ItemId, UsageStats)>),
     ResolveLabels {
@@ -78,7 +78,7 @@ struct PendingSearch {
     term: String,
     limit: usize,
     cancel: Arc<AtomicBool>,
-    reply: oneshot::Sender<Vec<FileEntry>>,
+    reply: oneshot::Sender<Vec<Arc<EntryMeta>>>,
 }
 
 /// Latest-only mailbox drain: while newer commands are already queued,
@@ -195,7 +195,7 @@ impl IndexHandle {
     ///
     /// A newer search cancels the previous one, so stale keystrokes do not
     /// keep scanning the whole snapshot.
-    pub async fn search(&self, term: String, limit: usize) -> Vec<FileEntry> {
+    pub async fn search(&self, term: String, limit: usize) -> Vec<Arc<EntryMeta>> {
         self.search_with_token(term, limit, Arc::new(AtomicBool::new(false)))
             .await
     }
@@ -208,7 +208,7 @@ impl IndexHandle {
         term: String,
         limit: usize,
         cancel: Arc<AtomicBool>,
-    ) -> Vec<FileEntry> {
+    ) -> Vec<Arc<EntryMeta>> {
         {
             let mut state = pirsa_config::util::lock_recover(&self.search);
 

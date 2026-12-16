@@ -31,6 +31,43 @@ pub(crate) fn top_usage_rows<'a>(
 }
 
 impl Launcher {
+    pub(super) fn finish_settings_persist(
+        &mut self,
+        generation: u64,
+        result: Result<(), String>,
+    ) -> Task {
+        if let Err(error) = &result {
+            self.settings_ui.notice = Some(format!("Could not save settings: {error}"));
+        }
+        let next = match self.settings_persist.complete(generation) {
+            Some(next) => self.start_settings_write(next),
+            None => Task::none(),
+        };
+        Task::batch([next, self.finish_quit()])
+    }
+
+    pub(super) fn finish_usage_resolved(
+        &mut self,
+        generation: u64,
+        labels: HashMap<ItemId, String>,
+    ) -> Task {
+        if generation == self.settings_ui.usage_generation {
+            self.apply_usage_rows(&labels);
+        }
+
+        Task::none()
+    }
+
+    pub(super) fn folder_picked(&mut self, picked: Option<PathBuf>) -> Task {
+        match picked {
+            Some(path) => {
+                self.scope.add_include(path);
+                self.scope_changed()
+            }
+            None => Task::none(),
+        }
+    }
+
     /// Rebuilds the current file index from scratch.
     pub(super) fn rebuild_index(&mut self) -> Task {
         self.cancel_file_search();
@@ -356,5 +393,43 @@ impl Launcher {
         // The open task runs first, so the settings window appears right away;
         // usage labels resolve in the background. The launcher is not hidden.
         Task::batch([task, usage, persist])
+    }
+}
+
+/// Installed system fonts plus families loaded from `~/.local/share/fonts`.
+///
+/// Cached because the settings view asks for the list on every frame.
+#[must_use]
+pub fn available_fonts() -> &'static [FontChoice] {
+    static FONTS: OnceLock<Vec<FontChoice>> = OnceLock::new();
+
+    FONTS.get_or_init(|| {
+        let mut fonts = FontChoice::ALL.to_vec();
+
+        for choice in &platform::local_fonts().choices {
+            if !fonts
+                .iter()
+                .any(|font| font.name().eq_ignore_ascii_case(choice.name()))
+            {
+                fonts.push(*choice);
+            }
+        }
+
+        fonts
+    })
+}
+
+fn usage_label(item_id: &ItemId, labels: &HashMap<ItemId, String>, apps: &[AppEntry]) -> String {
+    if let Some(key) = item_id.strip_prefix("app:") {
+        apps.iter()
+            .find(|app| app.search_key() == key)
+            .map_or_else(|| key.to_owned(), |app| app.name().to_owned())
+    } else if let Some(path) = item_id.strip_prefix("file:") {
+        labels
+            .get(item_id)
+            .cloned()
+            .unwrap_or_else(|| path.to_owned())
+    } else {
+        item_id.as_str().to_owned()
     }
 }

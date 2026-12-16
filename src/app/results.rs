@@ -3,6 +3,29 @@
 use super::*;
 
 impl Launcher {
+    pub(super) fn finish_launch(
+        &mut self,
+        key: String,
+        name: String,
+        result: Result<(), platform::PlatformError>,
+    ) -> Task {
+        match result {
+            Ok(()) => {
+                // Remember the launch before hiding so the next visit
+                // already shows this app near the top of the list.
+                if let Some(index) = &self.file_search.index {
+                    index.record_launch(pirsa_rank::ids::app_item_id(&key));
+                }
+                self.hide()
+            }
+            Err(error) => {
+                self.error = Some(format!("Could not launch {name}: {error}"));
+                util::log(format!("launch failed for {name}: {error}"));
+                Task::none()
+            }
+        }
+    }
+
     /// Shared reset for every mode switch: set the mode, drop the query
     /// and any calculator result, cancel in-flight file search, and
     /// reset the selection. Mode-specific entry work (filter reset,

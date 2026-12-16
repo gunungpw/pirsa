@@ -3,6 +3,34 @@
 use super::*;
 
 impl Launcher {
+    pub(super) fn finish_index_shutdown(&mut self) -> Task {
+        if self.quit_state == QuitState::DrainingIndex {
+            self.quit_state = QuitState::DrainingWrites;
+        }
+        self.finish_quit()
+    }
+
+    pub(super) fn window_ready(&mut self, id: WindowId, hwnd: isize) -> Task {
+        self.window_id = Some(id);
+        self.hwnd = Some(hwnd);
+        util::log(format!("window ready (hwnd={hwnd:#x})"));
+
+        if self.visible {
+            if !platform::window::is_visible(hwnd) {
+                platform::window::show(hwnd);
+            }
+
+            Task::batch([
+                Task::from(Effect::SetWindowMode(id, true)),
+                Task::from(Effect::FocusWindow(id)),
+                Task::from(Effect::FocusInput),
+                Task::from(Effect::EnsureFocusLater),
+            ])
+        } else {
+            Task::none()
+        }
+    }
+
     /// Handles every request collected since the last tick.
     ///
     /// The GPUI shell drains requests itself; this state-machine path is kept

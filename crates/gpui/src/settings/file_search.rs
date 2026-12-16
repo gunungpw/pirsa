@@ -19,7 +19,9 @@ impl SettingsView {
         for path in &scope.include {
             let path = path.clone();
             include_rows.push(removable_row(
+                self,
                 format!("include-{}", path.display()),
+                path.display().to_string(),
                 div()
                     .flex()
                     .items_center()
@@ -37,7 +39,9 @@ impl SettingsView {
         for rule in &scope.exclude {
             let rule = rule.clone();
             exclude_rows.push(removable_row(
+                self,
                 format!("exclude-{rule}"),
+                rule.clone(),
                 div()
                     .text_sm()
                     .truncate()
@@ -53,7 +57,9 @@ impl SettingsView {
         for name in &scope.dot_names {
             let name = name.clone();
             dot_rows.push(removable_row(
+                self,
                 format!("dot-{name}"),
+                name.clone(),
                 div()
                     .text_sm()
                     .truncate()
@@ -154,7 +160,7 @@ impl SettingsView {
                             .justify_between()
                             .gap_2()
                             .child(section_title("Dot and tool artifacts", palette))
-                            .child(dot_toggle(scope.skip_dotfiles, palette, cx)),
+                            .child(dot_toggle(self, scope.skip_dotfiles, palette, cx)),
                     )
                     .child(
                         div()
@@ -213,13 +219,16 @@ impl SettingsView {
 
 /// One row of a row list: a truncated label and a delete control.
 fn removable_row(
+    view: &SettingsView,
     id: String,
+    label_text: String,
     label: AnyElement,
     action: SettingsAction,
     palette: Palette,
     cx: &mut Context<'_, SettingsView>,
 ) -> AnyElement {
     let remove_id = format!("remove-{id}");
+    let handle = view.focus_handle_for(&remove_id, cx);
 
     div()
         .id(id)
@@ -246,6 +255,12 @@ fn removable_row(
             div()
                 .id(remove_id)
                 .test_support()
+                .track_focus(&handle)
+                .tab_index(0)
+                .role(Role::Button)
+                .aria_label(format!("Remove {label_text}"))
+                .focus_visible(|style| style.bg(palette.border))
+                .on_key_down(cx.listener(SettingsView::activate_on_key(action.clone())))
                 .p_1()
                 .rounded(palette.radius_md)
                 .hover(|style| style.bg(palette.border))
@@ -309,12 +324,33 @@ fn scope_table(
 }
 
 /// Compact switch matching the settings palette.
-fn dot_toggle(enabled: bool, palette: Palette, cx: &mut Context<'_, SettingsView>) -> AnyElement {
+fn dot_toggle(
+    view: &SettingsView,
+    enabled: bool,
+    palette: Palette,
+    cx: &mut Context<'_, SettingsView>,
+) -> AnyElement {
+    let handle = view.focus_handle_for("dotfiles-toggle", cx);
     let track = div()
         .id("dotfiles-toggle")
         .test_support()
+        .track_focus(&handle)
+        .tab_index(0)
+        .role(Role::Switch)
+        .aria_label("Skip listed names")
+        .aria_toggled(if enabled {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
+        .focus_visible(|style| style.border_color(palette.accent))
+        .on_key_down(cx.listener(SettingsView::activate_on_key(
+            SettingsAction::DotFilesToggled(!enabled),
+        )))
         .w(px(30.))
         .h(px(16.))
+        .border_1()
+        .border_color(palette.border)
         .p(px(2.))
         .rounded(palette.radius_full)
         .bg(if enabled {

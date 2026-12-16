@@ -16,7 +16,7 @@ default-members = [".", "crates/gpui"]
 resolver = "3"
 
 [workspace.package]
-version = "0.19.5"
+version = "0.20.0"
 edition = "2024"
 rust-version = "1.100.1"
 license = "MIT"
@@ -60,10 +60,10 @@ bincode = { version = "2", features = ["serde"] }
 criterion = "0.5"
 fontdb = { version = "0.24", default-features = false, features = ["std", "fs", "memmap"] }
 fs2 = "0.4"
-gpui-kit = { version = "0.12", default-features = false, features = ["gpui-pre", "component", "assets"] }
+gpui-kit = { version = "0.13", default-features = false, features = ["gpui-pre", "component", "assets"] }
 raw-window-handle = "0.6"
 ignore = "0.4"
-notify = "8"
+notify = "9"
 tempfile = "3"
 winresource = "0.1"
 fend-core = "1.5"

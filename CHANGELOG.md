@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-16
+
 ### Added
 
 - Clipboard history mode on **Alt+J** (global, keybindable): text copied while
@@ -38,6 +40,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The File search chord (**Alt+L**) no longer toggles: it always opens
+  Files mode (pressing it there is a no-op), and the toggle action is
+  removed. Hide and reopen Pirsa to return to app search.
+- Internal structure: launcher message dispatch now delegates to the
+  per-mode modules, theme palettes live in `theme_data.rs`, footer
+  rendering in `footer.rs`, config choice types in `settings/`
+  submodules, and clipboard sequence handling is consolidated in one
+  `ClipboardCapture` type. No behavior change.
+- Performance: file search now carries shared `Arc<EntryMeta>` entries
+  from the index snapshot to the UI instead of cloning up to 5,000
+  `FileEntry`s per query; substring lookup uses a character-trigram index
+  instead of scanning the whole vocabulary; snapshot compaction runs
+  half as often under watcher churn; and clipboard history loads off the
+  UI thread at boot so it cannot stall the first frame.
+- Dependencies: gpui-kit bumped 0.12 → 0.13 (gpui-pre 0.3.16; window
+  opening is now async, adapted in the shell and test harness), and
+  Pirsa's file watcher moved from notify 8 to 9 so only one watcher
+  stack is linked. Remaining duplicate majors (toml 0.8, windows-sys
+  0.61/0.101, syn, bitflags, itertools, getrandom) are forced by
+  gpui-component pins — see DESIGN.md.
+- Accessibility: Settings controls (category tabs, theme cards, corner
+  radius, Record/Reset, remove buttons, the dotfiles switch, close) are
+  now keyboard-operable with Tab/Shift+Tab and Enter/Space, carry ARIA
+  roles and labels for screen readers, and show a focus ring; the Files
+  footer advertises the Next/Previous filter chords. Windows are
+  resizable and per-mode sizes clamp to the display work area. A
+  contrast test now enforces WCAG-based floors across all bundled
+  themes (foreground 4.5:1; muted/accent/danger 3:1), and the palettes
+  that fell short had their muted/accent/danger colors adjusted.
 - The launcher search row's leading icon now matches the active mode
   (magnifier for search, folder for files, calculator, clipboard)
   instead of always showing the magnifier.

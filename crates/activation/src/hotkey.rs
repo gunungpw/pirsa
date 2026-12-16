@@ -298,13 +298,14 @@ fn change(
     }
 
     let (toggle_ok, calculator_ok, files_ok, clipboard_ok) = register_all(registrar, bindings);
-    let ready = match action {
-        BindingAction::ToggleLauncher => toggle_ok,
-        BindingAction::Calculator => calculator_ok,
-        BindingAction::FileSearch => files_ok,
-        BindingAction::Clipboard => clipboard_ok,
-        _ => false,
-    };
+    // Every chord that should be registered must have succeeded, not just
+    // the one being changed: re-registering all of them can disturb an
+    // unrelated binding (another app grabbing it meanwhile), and keeping
+    // the new settings in that state would silently kill that chord.
+    let ready = toggle_ok
+        && (bindings.calculator.is_none() || calculator_ok)
+        && (bindings.files.is_none() || files_ok)
+        && (bindings.clipboard.is_none() || clipboard_ok);
 
     if ready {
         log(format!("hotkey changed to {}", next.label()));
@@ -522,6 +523,32 @@ mod tests {
                 "unregister_all".to_owned(),
                 format!("register:{TOGGLE_HOTKEY_ID}:Alt+Space"),
             ]
+        );
+    }
+
+    #[test]
+    fn failed_reregistration_of_another_chord_also_rolls_back() {
+        let mut bindings = test_bindings();
+        bindings.calculator = Some(KeyChord::new("K").with_alt());
+        let mut registrar = FakeRegistrar {
+            calls: Vec::new(),
+            // The toggle chord is grabbed by another app between the
+            // unregister and re-register steps of a calculator change.
+            fail_once: std::collections::HashSet::from([TOGGLE_HOTKEY_ID]),
+        };
+
+        let status = change(
+            &mut bindings,
+            BindingAction::Calculator,
+            KeyChord::new("K").with_ctrl(),
+            &mut registrar,
+        );
+
+        assert_eq!(status, HotkeyStatus::Unavailable);
+        assert_eq!(
+            bindings.calculator,
+            Some(KeyChord::new("K").with_alt()),
+            "the calculator change must not stick when another chord failed"
         );
     }
 

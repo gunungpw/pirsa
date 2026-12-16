@@ -58,6 +58,12 @@ impl<'a> SettingsSnapshot<'a> {
 pub struct SettingsView {
     launcher: super::LauncherState,
     capture: FocusHandle,
+    /// Focus handles for custom clickable controls, created once and keyed
+    /// by control id. `cx.focus_handle()` mints a new id per call, so
+    /// handles must be cached here for keyboard focus to persist across
+    /// renders. Behind a `RefCell` so panes can stay `&self` while render
+    /// holds a borrow of the shared launcher state.
+    focus_handles: std::cell::RefCell<std::collections::HashMap<String, FocusHandle>>,
     exclude_input: Entity<InputState>,
     dot_input: Entity<InputState>,
     font_select: Entity<SelectState<SearchableVec<String>>>,
@@ -251,6 +257,7 @@ impl SettingsView {
         Self {
             launcher,
             capture,
+            focus_handles: std::cell::RefCell::new(std::collections::HashMap::new()),
             exclude_input,
             dot_input,
             font_select,
@@ -273,10 +280,48 @@ impl SettingsView {
         }
     }
 
+    /// Returns the cached focus handle for a control, creating it on first
+    /// use. Handles must outlive a single render for Tab focus to persist.
+    fn focus_handle_for(&self, key: &str, cx: &mut Context<'_, Self>) -> FocusHandle {
+        if let Some(handle) = self.focus_handles.borrow().get(key) {
+            return handle.clone();
+        }
+        // The tab-stop flag lives on the handle itself: an element's
+        // `.tab_index(..)` does not propagate to an explicitly tracked
+        // handle, so set both here.
+        let handle = cx.focus_handle().tab_stop(true).tab_index(0);
+        self.focus_handles
+            .borrow_mut()
+            .insert(key.to_owned(), handle.clone());
+        handle
+    }
+
+    /// Key handler that activates `action` on Enter/Space, for focused
+    /// custom controls that mirror a click. Stops propagation so the
+    /// settings root handler does not also see the key.
+    fn activate_on_key(
+        action: SettingsAction,
+    ) -> impl Fn(&mut Self, &KeyDownEvent, &mut Window, &mut Context<'_, Self>) {
+        move |this, event, window, cx| {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                && !event.keystroke.modifiers.modified()
+            {
+                cx.stop_propagation();
+                this.apply_action(action.clone(), window, cx);
+            }
+        }
+    }
+
     /// The shared launcher state handle.
     #[must_use]
     pub fn launcher_state(&self) -> super::LauncherState {
         Rc::clone(&self.launcher)
+    }
+
+    /// Focus handle of the settings root (the key-capture element).
+    #[must_use]
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.capture
     }
 
     /// Read-only borrow of the shared launcher state.
@@ -468,19 +513,35 @@ impl SettingsView {
     }
 
     fn nav(
+        &self,
         snapshot: &SettingsSnapshot<'_>,
         palette: Palette,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
-        let mut rows = div().flex().flex_col().gap_1();
+        let mut rows = div()
+            .id("settings-nav")
+            .role(Role::TabList)
+            .flex()
+            .flex_col()
+            .gap_1();
 
         for category in SettingsCategory::ALL {
             let selected = snapshot.settings_category == *category;
             let category = *category;
+            let handle = self.focus_handle_for(&format!("nav-{}", category.label()), cx);
             rows = rows.child(
                 div()
                     .id(format!("category-{}", category.label()))
                     .test_support()
+                    .track_focus(&handle)
+                    .tab_index(0)
+                    .role(Role::Tab)
+                    .aria_label(category.label())
+                    .aria_selected(selected)
+                    .focus_visible(|style| style.bg(palette.secondary))
+                    .on_key_down(cx.listener(Self::activate_on_key(
+                        SettingsAction::CategorySelected(category),
+                    )))
                     .flex()
                     .items_center()
                     .gap_3()
@@ -586,6 +647,7 @@ impl Render for SettingsView {
         }
 
         let palette = Palette::new(cx);
+        let close_handle = self.focus_handle_for("settings-close", cx);
         let launcher = self.launcher.borrow();
         let snapshot = SettingsSnapshot::of(&launcher);
         let recording = snapshot.recording;
@@ -605,6 +667,17 @@ impl Render for SettingsView {
                     this.apply_action(action, window, cx);
                     return;
                 }
+                // Tab moves through the focusable controls (GPUI does not
+                // bind it automatically); while recording a binding, Tab
+                // belongs to the recorder instead.
+                if recording.is_none() && event.keystroke.key == "tab" {
+                    if event.keystroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    return;
+                }
                 this.record_key(event, window, cx);
             }))
             .size_full()
@@ -613,7 +686,7 @@ impl Render for SettingsView {
             .rounded(palette.window_radius)
             .overflow_hidden()
             .text_color(palette.foreground)
-            .child(Self::nav(&snapshot, palette, cx))
+            .child(self.nav(&snapshot, palette, cx))
             .child(div().w(px(1.)).h_full().bg(palette.border))
             .child(
                 div()
@@ -633,6 +706,15 @@ impl Render for SettingsView {
                             .child(
                                 div()
                                     .id("settings-close")
+                                    .test_support()
+                                    .track_focus(&close_handle)
+                                    .tab_index(0)
+                                    .role(Role::Button)
+                                    .aria_label("Close settings")
+                                    .focus_visible(|style| style.bg(palette.secondary))
+                                    .on_key_down(
+                                        cx.listener(Self::activate_on_key(SettingsAction::Close)),
+                                    )
                                     .p_2()
                                     .rounded(palette.radius_md)
                                     .hover(|style| style.bg(palette.secondary))

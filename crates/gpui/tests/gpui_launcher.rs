@@ -629,6 +629,8 @@ fn files_mode_shows_chips_columns_and_footer(cx: &mut TestAppContext) {
         assert!(window.try_find("file-filter-Images").is_some());
         assert!(window.try_find("file-0").is_some());
         assert!(window.try_find("footer-reveal").is_some());
+        assert!(window.try_find("footer-next-filter").is_some());
+        assert!(window.try_find("footer-prev-filter").is_some());
         assert!(window.try_find("footer-files").is_none());
     })
     .unwrap();
@@ -862,7 +864,7 @@ fn ctrl_w_e_cycles_the_file_filter_in_the_view(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn alt_l_toggles_file_mode(cx: &mut TestAppContext) {
+fn alt_l_opens_file_mode_without_toggling(cx: &mut TestAppContext) {
     cx.update(init);
 
     let (handle, view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
@@ -880,11 +882,12 @@ fn alt_l_toggles_file_mode(cx: &mut TestAppContext) {
         window.bounds_changed(cx);
         assert_eq!(window.viewport_size(), size(px(1024.), px(600.)));
 
+        // Alt+L is enter-only: pressing it again in Files mode stays put.
         window.press("alt-l", cx);
-        assert_eq!(view.read(cx).launcher().mode(), LauncherMode::Search);
+        assert_eq!(view.read(cx).launcher().mode(), LauncherMode::Files);
         window.render_frame(cx);
         window.bounds_changed(cx);
-        assert_eq!(window.viewport_size(), size(px(780.), px(480.)));
+        assert_eq!(window.viewport_size(), size(px(1024.), px(600.)));
     })
     .unwrap();
 }

@@ -9,8 +9,16 @@ use gpui_kit::{
 pub fn open_window<V: Render>(
     cx: &mut TestAppContext,
     size: Option<Size<Pixels>>,
-    build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) -> (WindowHandle<Root>, Entity<V>) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    // gpui-kit 0.13 opens windows asynchronously; collect the task result
+    // through the test scheduler and hand back the opened window.
+    type Opened<V> = Result<(gpui_kit::AnyWindowHandle, Entity<V>), String>;
+    let collected: Rc<RefCell<Option<Opened<V>>>> = Rc::new(RefCell::new(None));
+
     cx.update(|cx| {
         let bounds = size.map_or_else(
             || Bounds::maximized(None, cx),
@@ -19,17 +27,29 @@ pub fn open_window<V: Render>(
                 size,
             },
         );
-        let (window, content) = gpui_kit::open_window(
+        let task = gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
             cx,
             build,
-        )
+        );
+        let collected = Rc::clone(&collected);
+        cx.spawn(async move |_cx| {
+            let result = task.await.map_err(|error| error.to_string());
+            *collected.borrow_mut() = Some(result);
+        })
+        .detach();
+    });
+
+    cx.run_until_parked();
+    let (window, content) = collected
+        .borrow_mut()
+        .take()
+        .expect("test window task completed the open")
         .expect("open test window");
-        (window.downcast::<Root>().expect("Base Root"), content)
-    })
+    (window.downcast::<Root>().expect("Base Root"), content)
 }
 
 /// Redirects the shared `settings.toml` to a unique temporary file for the

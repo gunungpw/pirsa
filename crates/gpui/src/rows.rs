@@ -2,34 +2,6 @@
 
 use super::*;
 
-pub(super) fn footer_hint(
-    id: &'static str,
-    label: &'static str,
-    color: Hsla,
-    shortcut: Option<String>,
-    palette: Palette,
-    action: AppAction,
-    cx: &mut Context<'_, LauncherView>,
-) -> AnyElement {
-    div()
-        .id(id)
-        .test_support()
-        .flex()
-        .items_center()
-        .gap_1()
-        .px_1()
-        .py_1()
-        .rounded(palette.radius_sm)
-        .cursor_pointer()
-        .hover(|style| style.bg(palette.secondary))
-        .when_some(shortcut, |row, key| row.child(kbd_combo(&key, palette)))
-        .child(div().text_color(color).child(label))
-        .on_click(cx.listener(move |this, _, window, cx| {
-            this.apply_action(action.clone(), window, cx);
-        }))
-        .into_any_element()
-}
-
 /// Alternating-row background, extended into the scrollbar gutter so
 /// the stripe reaches the right edge with the same right padding.
 pub(super) fn striped_row<E: Styled>(row: E, palette: Palette) -> E {
@@ -112,8 +84,8 @@ impl Render for LauncherView {
             .on_action(cx.listener(|this, _: &Refresh, window, cx| {
                 this.apply_action(AppAction::Refresh, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ToggleFiles, window, cx| {
-                this.apply_action(AppAction::ToggleFiles, window, cx);
+            .on_action(cx.listener(|this, _: &OpenFiles, window, cx| {
+                this.apply_action(AppAction::OpenFiles, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleClipboard, window, cx| {
                 this.apply_action(AppAction::ToggleClipboard, window, cx);
@@ -240,7 +212,7 @@ impl Render for LauncherView {
                     .when(show_empty, |body| body.child(self.empty_state(cx))),
             )
             .child(div().h(px(1.)).w_full().bg(palette.border))
-            .child(Self::footer(self.launcher().mode(), cx))
+            .child(self.footer(self.launcher().mode(), cx))
     }
 }
 
@@ -325,7 +297,7 @@ pub(super) fn app_row(
 }
 
 pub(super) fn file_row(
-    file: &pirsa_core::FileEntry,
+    file: &pirsa_store::EntryMeta,
     position: usize,
     selected: bool,
     palette: Palette,
@@ -337,7 +309,7 @@ pub(super) fn file_row(
     div()
         .id(format!("file-{position}"))
         .test_support()
-        .aria_label(file.name().to_owned())
+        .aria_label(file.name.clone())
         .flex()
         .items_center()
         .gap_3()
@@ -374,7 +346,7 @@ pub(super) fn file_row(
                 .min_w_0()
                 .truncate()
                 .text_sm()
-                .child(file.name().to_owned()),
+                .child(file.name.clone()),
         )
         .child(
             div()
@@ -549,6 +521,8 @@ impl LauncherView {
             div()
                 .id("clear")
                 .test_support()
+                .role(Role::Button)
+                .aria_label("Clear query")
                 .p_1()
                 .rounded(palette.radius_md)
                 .cursor_pointer()
@@ -594,6 +568,8 @@ impl LauncherView {
             div()
                 .id("search-esc")
                 .test_support()
+                .role(Role::Button)
+                .aria_label("Hide launcher (Esc)")
                 .cursor_pointer()
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.apply_action(AppAction::Hide, window, cx);
@@ -642,6 +618,9 @@ impl LauncherView {
                 div()
                     .id(format!("file-filter-{}", filter.label()))
                     .test_support()
+                    .role(Role::Button)
+                    .aria_label(filter.label())
+                    .aria_selected(selected)
                     .px_2()
                     .py_1()
                     .text_xs()
@@ -831,129 +810,6 @@ impl LauncherView {
             .into_any_element()
     }
     // Per-mode footer hint assembly in one match.
-    #[allow(clippy::too_many_lines)]
-    fn footer(mode: LauncherMode, cx: &mut Context<'_, Self>) -> AnyElement {
-        let palette = Self::palette(cx);
-
-        let mut actions = div().flex().items_center().gap_3();
-
-        match mode {
-            LauncherMode::Files => {
-                actions = actions
-                    .child(footer_hint(
-                        "footer-primary",
-                        "Open",
-                        palette.foreground,
-                        Some("↩".to_owned()),
-                        palette,
-                        AppAction::ActivateSelected,
-                        cx,
-                    ))
-                    .child(footer_hint(
-                        "footer-reveal",
-                        "Reveal",
-                        palette.muted,
-                        Some("Ctrl+↩".to_owned()),
-                        palette,
-                        AppAction::RevealSelected,
-                        cx,
-                    ));
-            }
-            LauncherMode::Calculator => {
-                actions = actions.child(footer_hint(
-                    "footer-primary",
-                    "Copy Answer",
-                    palette.foreground,
-                    Some("↩".to_owned()),
-                    palette,
-                    AppAction::CopyCalc,
-                    cx,
-                ));
-            }
-            LauncherMode::Clipboard => {
-                actions = actions
-                    .child(footer_hint(
-                        "footer-primary",
-                        "Copy",
-                        palette.foreground,
-                        Some("↩".to_owned()),
-                        palette,
-                        AppAction::ActivateSelected,
-                        cx,
-                    ))
-                    .child(footer_hint(
-                        "footer-delete-clipboard",
-                        "Delete",
-                        palette.muted,
-                        Some("Del".to_owned()),
-                        palette,
-                        AppAction::DeleteClipboardSelected,
-                        cx,
-                    ));
-            }
-            LauncherMode::Search => {
-                actions = actions.child(footer_hint(
-                    "footer-primary",
-                    "Open",
-                    palette.foreground,
-                    Some("↩".to_owned()),
-                    palette,
-                    AppAction::ActivateSelected,
-                    cx,
-                ));
-            }
-        }
-
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .px_5()
-            .py_2()
-            .text_xs()
-            .text_color(palette.muted)
-            .child(actions)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .id("footer-settings")
-                            .test_support()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .p_1()
-                            .rounded(palette.radius_sm)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(palette.secondary))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.apply_action(AppAction::OpenSettings, window, cx);
-                            }))
-                            .child(settings::material_icon(ICON_SETTINGS, palette.muted, 14.)),
-                    )
-                    .child(
-                        div()
-                            .id("footer-quit")
-                            .test_support()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .p_1()
-                            .rounded(palette.radius_sm)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(palette.secondary))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.apply_action(AppAction::Quit, window, cx);
-                            }))
-                            .child(settings::material_icon(ICON_QUIT, palette.muted, 14.)),
-                    ),
-            )
-            .into_any_element()
-    }
 }
 
 #[cfg(test)]

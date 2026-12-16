@@ -13,6 +13,41 @@ const CLIPBOARD_HISTORY_FILE: &str = "clipboard-history.toml";
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl Launcher {
+    /// Merges history loaded at boot behind anything captured meanwhile
+    /// (those entries are newer), de-duplicated by text.
+    pub(super) fn apply_loaded_clipboard(&mut self, loaded: Vec<ClipboardEntry>) {
+        let mut merged = std::mem::take(&mut self.clipboard.entries);
+
+        for entry in loaded {
+            if !merged.iter().any(|existing| existing.text == entry.text) {
+                merged.push(entry);
+            }
+        }
+
+        merged.truncate(CLIPBOARD_LIMIT);
+        self.clipboard.entries = merged;
+
+        if self.mode == Mode::Clipboard {
+            self.refilter_clipboard();
+        }
+    }
+
+    pub(super) fn finish_clipboard_persist(
+        &mut self,
+        generation: u64,
+        result: Result<(), String>,
+    ) -> Task {
+        if let Err(error) = &result {
+            util::log(format!("could not save clipboard history: {error}"));
+            self.settings_ui.notice = Some(format!("Could not save clipboard history: {error}"));
+        }
+        let next = match self.clipboard_persist.complete(generation) {
+            Some(next) => self.start_clipboard_write(next),
+            None => Task::none(),
+        };
+        Task::batch([next, self.finish_quit()])
+    }
+
     pub(super) fn enter_clipboard(&mut self) {
         self.remember_calc();
         self.switch_mode(Mode::Clipboard);
@@ -147,6 +182,8 @@ impl Launcher {
             .is_none()
         {
             util::log("could not save clipboard history: no data directory");
+            self.settings_ui.notice =
+                Some("Could not save clipboard history: no data directory".to_owned());
             return Task::none();
         }
 

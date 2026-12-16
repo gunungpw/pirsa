@@ -34,6 +34,12 @@ pub struct TextIndex {
     tokens: Vec<Arc<str>>,
     token_ids: BTreeMap<Arc<str>, u32>,
     postings: Vec<Vec<(Slot, u32)>>,
+    /// Token ids per character trigram, for substring lookups: a token
+    /// containing the query contains every query trigram, so checking the
+    /// rarest trigram's list (then verifying with `contains`) replaces a
+    /// whole-vocabulary scan. Tokens are never removed from the vocabulary,
+    /// matching `tokens`/`postings`; stale slots are filtered by generation.
+    trigrams: HashMap<[char; 3], Vec<u32>>,
     item_tokens: Vec<Option<Box<[u32]>>>,
     generations: Vec<u32>,
     live: usize,
@@ -67,6 +73,34 @@ impl TextIndex {
         self.generations.get(slot as usize).copied().unwrap_or(0)
     }
 
+    /// Returns the id for `word`, registering the token (and its trigrams)
+    /// on first sight.
+    fn token_id(&mut self, word: &str) -> u32 {
+        if let Some(&id) = self.token_ids.get(word) {
+            return id;
+        }
+
+        let id = self.tokens.len() as u32;
+        let token: Arc<str> = Arc::from(word);
+        self.tokens.push(Arc::clone(&token));
+        self.token_ids.insert(token, id);
+        self.postings.push(Vec::new());
+
+        let chars: Vec<char> = word.chars().collect();
+        if chars.len() >= 3 {
+            let mut seen: Vec<[char; 3]> = Vec::new();
+            for window in chars.windows(3) {
+                let trigram = [window[0], window[1], window[2]];
+                if !seen.contains(&trigram) {
+                    seen.push(trigram);
+                    self.trigrams.entry(trigram).or_default().push(id);
+                }
+            }
+        }
+
+        id
+    }
+
     /// Indexes one item. Replacing an existing slot removes its old tokens.
     pub fn insert(&mut self, slot: Slot, text: &str) {
         self.ensure_slot(slot);
@@ -82,16 +116,29 @@ impl TextIndex {
             .split(|character: char| !character.is_alphanumeric())
             .filter(|word| !word.is_empty())
         {
-            let id = if let Some(&id) = self.token_ids.get(word) {
-                id
-            } else {
-                let id = self.tokens.len() as u32;
-                let token: Arc<str> = Arc::from(word);
-                self.tokens.push(Arc::clone(&token));
-                self.token_ids.insert(token, id);
-                self.postings.push(Vec::new());
-                id
-            };
+            let id = self.token_id(word);
+
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+
+        // Acronym token: the first letter of each word, so "Visual Studio
+        // Code" also matches the query "vsc". Single-word items would only
+        // reproduce their own first letter, which prefix matching covers.
+        let acronym: String = text
+            .split(|character: char| !character.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .filter_map(|word| word.chars().next())
+            .flat_map(char::to_lowercase)
+            .collect();
+
+        if acronym.chars().count() >= 2
+            && !ids
+                .iter()
+                .any(|&id| self.tokens[id as usize].as_ref() == acronym)
+        {
+            let id = self.token_id(&acronym);
 
             if !ids.contains(&id) {
                 ids.push(id);
@@ -318,8 +365,12 @@ impl TextIndex {
     /// Scores tokens that contain the word without starting with it, such as
     /// "slinger" inside "taskslinger". Returns true when cancelled.
     ///
-    /// This scans the vocabulary, so single characters skip it: they match
-    /// broadly either way and the prefix phase already covers their hits.
+    /// Words of three or more characters go through the trigram index: any
+    /// token containing the word appears in every query trigram's posting
+    /// list, so the rarest list plus a `contains` check suffices. Two
+    /// characters have no trigrams and fall back to a vocabulary scan;
+    /// single characters skip the phase entirely (they match broadly either
+    /// way and the prefix phase already covers their hits).
     fn score_substring(
         &self,
         word: &str,
@@ -327,7 +378,41 @@ impl TextIndex {
         limit: usize,
         cancel: Option<&AtomicBool>,
     ) -> bool {
-        if word.chars().count() < 2 {
+        let word_chars: Vec<char> = word.chars().collect();
+        if word_chars.len() < 2 {
+            return false;
+        }
+
+        if word_chars.len() >= 3 {
+            let rarest = word_chars
+                .windows(3)
+                .filter_map(|window| self.trigrams.get(&[window[0], window[1], window[2]]))
+                .min_by_key(|ids| ids.len());
+
+            let Some(ids) = rarest else {
+                return false;
+            };
+
+            for (position, &id) in ids.iter().enumerate() {
+                if position % 1024 == 0 && Self::cancelled(cancel) {
+                    return true;
+                }
+                let token = &self.tokens[id as usize];
+                // Exact and prefix hits were already scored higher above.
+                if token.starts_with(word) || !token.contains(word) {
+                    continue;
+                }
+
+                for &(slot, generation) in &self.postings[id as usize] {
+                    if self.is_live(slot, generation) {
+                        scores.entry(slot).or_insert(1);
+                    }
+                }
+
+                if scores.len() >= limit {
+                    break;
+                }
+            }
             return false;
         }
 
@@ -565,6 +650,28 @@ mod tests {
     }
 
     #[test]
+    fn two_character_substring_still_matches() {
+        let mut index = TextIndex::new();
+        index.insert(0, "TaskSlinger");
+        index.insert(1, "Calculator");
+
+        // Two characters have no trigrams; the vocabulary-scan fallback
+        // must still find the inside-of-token hit.
+        let hits = index.search("li", 10);
+        assert!(hits.iter().any(|candidate| candidate.slot == 0));
+    }
+
+    #[test]
+    fn substring_lookup_ignores_removed_and_absent() {
+        let mut index = TextIndex::new();
+        index.insert(0, "TaskSlinger");
+        index.remove(0);
+
+        assert!(index.search("slinger", 10).is_empty());
+        assert!(index.search("zzzz", 10).is_empty());
+    }
+
+    #[test]
     fn saturated_single_word_keeps_only_exact_and_prefix_hits() {
         let mut index = TextIndex::new();
         index.insert(0, "alpha one");
@@ -582,6 +689,19 @@ mod tests {
         let hits = index.search("alpha", 10);
         assert!(hits.iter().any(|candidate| candidate.slot == 2));
     }
+    #[test]
+    fn acronym_token_matches_initials() {
+        let mut index = TextIndex::new();
+        index.insert(0, "Visual Studio Code");
+        index.insert(1, "Calculator");
+
+        let hits = index.search("vsc", 10);
+        assert!(
+            hits.iter().any(|candidate| candidate.slot == 0),
+            "the initials of a multi-word name should match as a token"
+        );
+    }
+
     #[test]
     fn all_words_must_match() {
         let mut index = TextIndex::new();

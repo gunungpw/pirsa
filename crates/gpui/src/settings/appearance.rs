@@ -1,4 +1,5 @@
 use super::*;
+use crate::theme_data::ThemeColors;
 
 impl SettingsView {
     pub(super) fn appearance(
@@ -41,7 +42,7 @@ impl SettingsView {
                                 .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                                     this.on_wheel(SettingsScroll::ThemePreview, event, window, cx);
                                 }))
-                                .child(theme_preview_grid(selected, palette, cx)),
+                                .child(theme_preview_grid(self, selected, palette, cx)),
                         )
                         .child(base::Scrollbar::vertical(
                             self.scroller(SettingsScroll::ThemePreview).handle(),
@@ -50,7 +51,7 @@ impl SettingsView {
         );
 
         pane = pane.child(section_title("Corner radius", palette));
-        pane = pane.child(corner_radius_card(corner_radius, palette, cx));
+        pane = pane.child(corner_radius_card(self, corner_radius, palette, cx));
 
         pane = pane.child(section_title("Fonts", palette));
         pane = pane.child(
@@ -90,6 +91,7 @@ impl SettingsView {
 /// Picker for the corner radius preset: one option per size, each with a
 /// preview swatch rounded by that size's own large-surface radius.
 fn corner_radius_card(
+    view: &SettingsView,
     selected: CornerRadius,
     palette: Palette,
     cx: &mut Context<'_, SettingsView>,
@@ -99,11 +101,21 @@ fn corner_radius_card(
     for choice in CornerRadius::ALL {
         let choice = *choice;
         let is_selected = choice == selected;
+        let handle = view.focus_handle_for(&format!("corner-radius-{}", choice.key()), cx);
 
         row = row.child(
             div()
                 .id(format!("corner-radius-{}", choice.key()))
                 .test_support()
+                .track_focus(&handle)
+                .tab_index(0)
+                .role(Role::Button)
+                .aria_label(format!("Corner radius {}", choice.label()))
+                .aria_selected(is_selected)
+                .focus_visible(|style| style.border_color(palette.accent))
+                .on_key_down(cx.listener(SettingsView::activate_on_key(
+                    SettingsAction::CornerRadiusChanged(choice),
+                )))
                 .flex_1()
                 .min_w_0()
                 .flex()
@@ -168,6 +180,7 @@ fn corner_radius_card(
 /// palette so themes can be compared at a glance. Clicking a card applies
 /// the theme.
 fn theme_preview_grid(
+    view: &SettingsView,
     selected: ThemeChoice,
     palette: Palette,
     cx: &mut Context<'_, SettingsView>,
@@ -188,7 +201,7 @@ fn theme_preview_grid(
         let mut row = div().flex().gap_2().w_full();
 
         for choice in chunk {
-            row = row.child(theme_preview_card(*choice, selected, palette, cx));
+            row = row.child(theme_preview_card(view, *choice, selected, palette, cx));
         }
         for _ in chunk.len()..3 {
             row = row.child(third_width());
@@ -210,6 +223,7 @@ fn third_width() -> AnyElement {
 }
 
 fn theme_preview_card(
+    view: &SettingsView,
     choice: ThemeChoice,
     selected: ThemeChoice,
     palette: Palette,
@@ -217,6 +231,12 @@ fn theme_preview_card(
 ) -> AnyElement {
     let (_, colors) = crate::theme::theme_spec(choice);
     let is_selected = choice == selected;
+    let handle = view.focus_handle_for(&format!("theme-preview-{}", choice.key()), cx);
+    let label = if is_selected {
+        format!("{} theme (selected)", choice.label())
+    } else {
+        format!("{} theme", choice.label())
+    };
 
     let mut swatches = div().flex().gap_1();
     for color in [
@@ -233,6 +253,17 @@ fn theme_preview_card(
     div()
         .id(format!("theme-preview-{}", choice.key()))
         .test_support()
+        .track_focus(&handle)
+        .tab_index(0)
+        .role(Role::Button)
+        .aria_label(label)
+        .aria_selected(is_selected)
+        .focus_visible(|style| style.border_color(palette.accent))
+        .on_key_down(
+            cx.listener(SettingsView::activate_on_key(SettingsAction::ThemeChanged(
+                choice,
+            ))),
+        )
         .flex()
         .flex_basis(relative(1.0 / 3.0))
         .flex_shrink(1.)
@@ -280,25 +311,30 @@ fn theme_preview_card(
                 ),
         )
         .child(swatches)
+        .child(preview_bars(&colors, palette))
+        .into_any_element()
+}
+
+/// The two fake text lines under the swatches: a secondary surface bar
+/// and a short accent bar, suggesting body text and a link.
+fn preview_bars(colors: &ThemeColors, palette: Palette) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
         .child(
             div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .h(px(5.))
-                        .w_full()
-                        .rounded(palette.radius_sm)
-                        .bg(colors.secondary),
-                )
-                .child(
-                    div()
-                        .h(px(5.))
-                        .w(px(56.))
-                        .rounded(palette.radius_sm)
-                        .bg(colors.accent.alpha(0.35)),
-                ),
+                .h(px(5.))
+                .w_full()
+                .rounded(palette.radius_sm)
+                .bg(colors.secondary),
+        )
+        .child(
+            div()
+                .h(px(5.))
+                .w(px(56.))
+                .rounded(palette.radius_sm)
+                .bg(colors.accent.alpha(0.35)),
         )
         .into_any_element()
 }

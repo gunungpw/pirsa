@@ -12,10 +12,15 @@ use fend_core::Context;
 /// Per-keystroke evaluation budget. Calculator mode evaluates on every
 /// keystroke on the UI thread; without a bound, an expression like
 /// `10^10^10` makes fend compute a number with ten billion digits and
-/// freezes the launcher forever (verified by probe). 250 ms is orders
-/// of magnitude over normal expressions (microseconds) while keeping
-/// the worst-case hitch to a few dropped frames.
-const EVALUATE_BUDGET: Duration = Duration::from_millis(250);
+/// freezes the launcher forever (verified by probe). 50 ms is still
+/// orders of magnitude over normal expressions (microseconds) while
+/// keeping the worst-case hitch to a few dropped frames per keystroke.
+const EVALUATE_BUDGET: Duration = Duration::from_millis(50);
+
+/// Inputs longer than this are rejected without evaluating: no realistic
+/// launcher expression needs more, and the bound keeps pathological
+/// pastes off the UI thread entirely.
+const MAX_INPUT_BYTES: usize = 512;
 
 /// fend interrupt that trips once the evaluation deadline passes.
 struct DeadlineInterrupt {
@@ -107,6 +112,12 @@ impl Calculator {
 
         if input.is_empty() {
             return CalcOutcome::Empty;
+        }
+
+        if input.len() > MAX_INPUT_BYTES {
+            return CalcOutcome::Error(
+                "That calculation took too long and was stopped.".to_owned(),
+            );
         }
 
         let interrupt = DeadlineInterrupt {
@@ -297,6 +308,18 @@ mod tests {
         // and leave the calculator usable for the next expression.
         assert!(matches!(
             calculator.evaluate("10^10^10"),
+            CalcOutcome::Error(message) if message.contains("too long")
+        ));
+        assert_eq!(value(&mut calculator, "2 + 2"), "4");
+    }
+
+    #[test]
+    fn overlong_input_is_rejected_without_evaluating() {
+        let mut calculator = Calculator::new();
+        let long = "1+".repeat(300);
+
+        assert!(matches!(
+            calculator.evaluate(&long),
             CalcOutcome::Error(message) if message.contains("too long")
         ));
         assert_eq!(value(&mut calculator, "2 + 2"), "4");

@@ -45,6 +45,39 @@ fn categories_switch_the_detail_pane(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn tab_and_enter_activate_settings_controls(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
+    cx.update(init);
+    let (handle, view) = settings_view(cx);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            view.read(cx).launcher().settings_ui().category(),
+            SettingsCategory::Appearance
+        );
+
+        // Production focuses the settings root capture on open; mirror
+        // that, then Tab through the category tabs and activate with
+        // Enter like a click. First stop is Appearance (already
+        // selected), second is Keybindings.
+        let capture = view.read(cx).focus_handle().clone();
+        window.focus(&capture, cx);
+        window.press("tab", cx);
+        window.press("tab", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+
+        assert_eq!(
+            view.read(cx).launcher().settings_ui().category(),
+            SettingsCategory::Keybindings
+        );
+        assert!(window.try_find("binding-Settings").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn recording_a_non_global_binding_updates_settings(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);

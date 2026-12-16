@@ -3,6 +3,30 @@
 use super::*;
 
 impl Launcher {
+    pub(super) fn finish_hotkey_change(
+        &mut self,
+        action: BindingAction,
+        chord: KeyChord,
+        status: HotkeyStatus,
+    ) -> Task {
+        self.settings_ui.hotkey_pending = None;
+
+        if status.available() {
+            self.settings.set_binding(action, chord);
+            if action == BindingAction::ToggleLauncher {
+                self.hotkey = status;
+            }
+            self.settings_ui.notice = None;
+            self.persist_settings()
+        } else {
+            self.settings_ui.notice = Some(format!(
+                "{} is already in use; press another combination.",
+                chord.label()
+            ));
+            Task::none()
+        }
+    }
+
     pub(super) fn quick_select_number(key: &str) -> Option<usize> {
         match key {
             "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => key.parse().ok(),
@@ -145,7 +169,7 @@ impl Launcher {
         }
 
         if self.binding_matches(BindingAction::FileSearch, &key, modifiers) {
-            return self.toggle_files();
+            return self.open_files();
         }
 
         if self.binding_matches(BindingAction::Clipboard, &key, modifiers) {

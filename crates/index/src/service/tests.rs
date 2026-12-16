@@ -45,18 +45,15 @@ async fn service_scans_searches_and_ranks_launches() {
     wait_until_ready(&handle).await;
 
     let hits = handle.search("report".to_owned(), 10).await;
-    assert!(hits.iter().any(|hit| hit.name() == "annual-report.txt"));
-    assert!(
-        hits.iter()
-            .any(|hit| hit.name() == "reports" && hit.is_dir())
-    );
+    assert!(hits.iter().any(|hit| hit.name == "annual-report.txt"));
+    assert!(hits.iter().any(|hit| hit.name == "reports" && hit.is_dir));
 
     let annual = hits
         .iter()
-        .find(|hit| hit.name() == "annual-report.txt")
+        .find(|hit| hit.name == "annual-report.txt")
         .unwrap();
-    let launched = annual.usage_key().to_owned();
-    let expected_label = annual.path().to_string_lossy().into_owned();
+    let launched = annual.item_id.clone();
+    let expected_label = annual.display.clone();
 
     let labels = handle.resolve_labels(vec![launched.clone()]).await;
     assert_eq!(labels.get(&launched), Some(&expected_label));
@@ -64,7 +61,7 @@ async fn service_scans_searches_and_ranks_launches() {
     handle.record_launch(launched);
 
     let empty = handle.search(String::new(), 10).await;
-    assert_eq!(empty[0].name(), "annual-report.txt");
+    assert_eq!(empty[0].name, "annual-report.txt");
 
     handle.reset_usage();
     assert!(
@@ -90,7 +87,7 @@ async fn wait_for_search(
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
         let hits = handle.search(term.to_owned(), 10).await;
-        let present = hits.iter().any(|hit| hit.name() == "watcher-probe.txt");
+        let present = hits.iter().any(|hit| hit.name == "watcher-probe.txt");
         if present == expected_present {
             return true;
         }
@@ -220,7 +217,7 @@ fn mailbox_coalesces_queued_searches_to_the_latest() {
     // Superseded searches are answered immediately with no hits; the
     // newest search's receiver stays open (owned by `latest`).
     for mut receiver in receivers.into_iter().take(2) {
-        assert_eq!(receiver.try_recv(), Ok(Vec::new()));
+        assert_eq!(receiver.try_recv(), Ok(Vec::<Arc<EntryMeta>>::new()));
     }
     assert!(matches!(deferred.front(), Some(Command::Usage(_))));
 }

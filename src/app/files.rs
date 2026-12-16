@@ -5,6 +5,47 @@ use pirsa_config::search_scope::IndexPhase;
 use super::*;
 
 impl Launcher {
+    pub(super) fn set_file_filter(&mut self, filter: FileFilter) -> Task {
+        self.file_search.filter = filter;
+        self.refilter_files();
+        self.selected = 0;
+        Task::none()
+    }
+
+    pub(super) fn apply_file_search_complete(
+        &mut self,
+        generation: u64,
+        files: Vec<Arc<EntryMeta>>,
+    ) -> Task {
+        if generation != self.file_search.generation {
+            return Task::none();
+        }
+
+        self.apply_file_hits(files);
+        Task::none()
+    }
+
+    pub(super) fn finish_open_path(
+        &mut self,
+        path: PathBuf,
+        result: Result<(), platform::PlatformError>,
+    ) -> Task {
+        match result {
+            Ok(()) => self.hide(),
+            Err(error) => {
+                let name = path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+
+                self.error = Some(format!("Could not open {name}: {error}"));
+                util::log(format!("open failed for {}: {error}", path.display()));
+
+                Task::none()
+            }
+        }
+    }
+
     /// Drops file/folder rows and invalidates any in-flight index search.
     pub(super) fn cancel_file_search(&mut self) {
         self.file_search.cancel.store(true, Ordering::Relaxed);
@@ -136,7 +177,7 @@ impl Launcher {
             .find(|file| file.path() == path)
             && let Some(index) = &self.file_search.index
         {
-            index.record_launch(file.usage_key().to_owned());
+            index.record_launch(file.item_id.clone());
         }
 
         Self::open_path(path)
@@ -167,7 +208,7 @@ impl Launcher {
     /// Builds file and folder rows from the index snapshot, preserving its
     /// ranking. Both kinds share one list so a folder launch records usage just
     /// like a file launch.
-    pub(super) fn apply_file_hits(&mut self, hits: Vec<FileEntry>) {
+    pub(super) fn apply_file_hits(&mut self, hits: Vec<Arc<EntryMeta>>) {
         self.file_search.entries = hits;
         self.refilter_files();
     }
@@ -217,31 +258,20 @@ impl Launcher {
         Task::from(Effect::FocusInput)
     }
 
-    pub(super) fn leave_files(&mut self) -> Task {
-        self.switch_mode(Mode::Search);
-        self.file_search.filter = FileFilter::All;
-        self.recompute();
-        Task::from(Effect::FocusInput)
-    }
-
-    pub(super) fn toggle_files(&mut self) -> Task {
-        if self.mode == Mode::Files {
-            self.leave_files()
-        } else {
-            self.enter_files()
-        }
-    }
-
-    /// Global file-search chord: show the launcher in Files mode. When it is
-    /// already visible, Alt+L toggles back out of Files instead.
+    /// File-search chord: show the launcher in Files mode. Enter-only —
+    /// pressing it while already in Files mode is a no-op, not a toggle
+    /// back to app search. (Hiding and reopening resets to app search.)
     pub(super) fn open_files(&mut self) -> Task {
         if self.visible {
-            return self.toggle_files();
+            if self.mode != Mode::Files {
+                self.enter_files();
+            }
+            Task::from(Effect::FocusInput)
+        } else {
+            let show = self.show();
+            self.enter_files();
+            Task::batch([show, Task::from(Effect::FocusInput)])
         }
-
-        let show = self.show();
-        self.enter_files();
-        Task::batch([show, Task::from(Effect::FocusInput)])
     }
 
     /// Opens Explorer with the selected file or folder selected.
@@ -253,7 +283,7 @@ impl Launcher {
             return Task::none();
         };
 
-        let name = file.name().to_owned();
+        let name = file.name.clone();
         let path = file.path().to_path_buf();
 
         if let Err(error) = platform::reveal_path(&path) {

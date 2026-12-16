@@ -10,5 +10,5 @@ mod service;
 pub use scan::{clear_usage, load_entries, load_usage, open_database, reindex};
 pub use service::{IndexConfig, IndexHandle, start};
 
-pub use pirsa_core::FileEntry;
+pub use pirsa_store::EntryMeta;
 pub use search::Snapshot;

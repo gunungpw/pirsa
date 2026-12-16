@@ -7,11 +7,12 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
+use pirsa_core::{FileCategory, file_category, file_kind_label};
 use pirsa_rank::frecency::UsageStats;
 use pirsa_rank::ids::{ItemId, file_item_id_from_display};
 
 /// One indexed file or directory.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntryMeta {
     /// Shared with the snapshot's id index so the path is not stored twice.
     pub item_id: ItemId,
@@ -55,6 +56,28 @@ impl EntryMeta {
         self.item_id
             .strip_prefix("file:")
             .unwrap_or(self.item_id.as_str())
+    }
+
+    /// The display path as a filesystem path (no allocation).
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        Path::new(&self.display)
+    }
+
+    fn extension(&self) -> Option<&str> {
+        self.path().extension().and_then(std::ffi::OsStr::to_str)
+    }
+
+    /// The filter bucket this entry belongs to.
+    #[must_use]
+    pub fn category(&self) -> FileCategory {
+        file_category(self.is_dir, self.extension())
+    }
+
+    /// A short human-readable type for the file list.
+    #[must_use]
+    pub fn kind_label(&self) -> &'static str {
+        file_kind_label(self.is_dir, self.extension())
     }
 }
 

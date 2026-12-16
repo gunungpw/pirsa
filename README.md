@@ -80,7 +80,8 @@ reports
 budget 2026
 ```
 
-Press **Alt+L** again to return to app search.
+Pressing **Alt+L** again while in file search does nothing — hide Pirsa
+(**Esc**) and reopen it to return to app search.
 
 File search uses the scope in **Settings → File search**. Only folders you add
 explicitly are indexed; on first run your user profile is added for you. You
@@ -143,7 +144,7 @@ cancels recording and a new combination replaces the old one.
 | --- | --- |
 | `Alt+Space` (default) | Open or hide Pirsa; keybindable |
 | `Alt+K` (default) | Open Pirsa in calculator mode, or switch to it when open; keybindable |
-| `Alt+L` (default) | Switch between app search and file/folder search; keybindable |
+| `Alt+L` (default) | Open Pirsa in file/folder search mode (does not toggle back); keybindable |
 | `Alt+J` (default) | Open or switch to clipboard history; keybindable |
 | `Ctrl+W` / `Ctrl+E` (default) | In Files mode, cycle the type filter forward/backward; keybindable as Next/Previous file filter |
 | `↑` / `↓` | Move the selection |

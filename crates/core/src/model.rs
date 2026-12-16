@@ -141,136 +141,150 @@ impl FileEntry {
     /// The filter bucket this entry belongs to.
     #[must_use]
     pub fn category(&self) -> FileCategory {
-        const DOCUMENTS: &[&str] = &[
-            "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "markdown", "log", "csv", "xls",
-            "xlsx", "ppt", "pptx",
-        ];
-        const IMAGES: &[&str] = &[
-            "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "tif", "tiff", "heic", "avif",
-        ];
-        const CODE: &[&str] = &[
-            "rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "c", "h", "cpp", "hpp", "cc", "hh",
-            "cs", "rb", "php", "sh", "bash", "ps1", "bat", "cmd", "json", "jsonc", "toml", "yaml",
-            "yml", "xml", "html", "htm", "css", "scss", "sass", "less", "sql", "kt", "kts",
-            "swift", "lua", "r", "dart", "vue", "svelte",
-        ];
-
-        if self.is_dir {
-            return FileCategory::Folder;
-        }
-
-        let Some(extension) = self.extension() else {
-            return FileCategory::Other;
-        };
-
-        if has_extension(DOCUMENTS, extension) {
-            FileCategory::Document
-        } else if has_extension(IMAGES, extension) {
-            FileCategory::Image
-        } else if has_extension(CODE, extension) {
-            FileCategory::Code
-        } else {
-            FileCategory::Other
-        }
+        file_category(self.is_dir, self.extension())
     }
 
     /// A short human-readable type for the file list.
     #[must_use]
     pub fn kind_label(&self) -> &'static str {
-        const LABELS: &[(&str, &str)] = &[
-            ("pdf", "PDF Document"),
-            ("doc", "Word Document"),
-            ("docx", "Word Document"),
-            ("xls", "Spreadsheet"),
-            ("xlsx", "Spreadsheet"),
-            ("csv", "Spreadsheet"),
-            ("ppt", "Presentation"),
-            ("pptx", "Presentation"),
-            ("md", "Markdown"),
-            ("markdown", "Markdown"),
-            ("txt", "Text File"),
-            ("log", "Text File"),
-            ("png", "Image"),
-            ("jpg", "Image"),
-            ("jpeg", "Image"),
-            ("gif", "Image"),
-            ("webp", "Image"),
-            ("svg", "Image"),
-            ("bmp", "Image"),
-            ("ico", "Image"),
-            ("tif", "Image"),
-            ("tiff", "Image"),
-            ("heic", "Image"),
-            ("avif", "Image"),
-            ("mp4", "Video"),
-            ("mkv", "Video"),
-            ("avi", "Video"),
-            ("mov", "Video"),
-            ("webm", "Video"),
-            ("mp3", "Audio"),
-            ("wav", "Audio"),
-            ("flac", "Audio"),
-            ("ogg", "Audio"),
-            ("m4a", "Audio"),
-            ("zip", "Archive"),
-            ("7z", "Archive"),
-            ("rar", "Archive"),
-            ("tar", "Archive"),
-            ("gz", "Archive"),
-            ("bz2", "Archive"),
-            ("xz", "Archive"),
-            ("json", "JSON File"),
-            ("jsonc", "JSON File"),
-            ("toml", "TOML File"),
-            ("yaml", "YAML File"),
-            ("yml", "YAML File"),
-            ("xml", "XML File"),
-            ("html", "HTML File"),
-            ("htm", "HTML File"),
-            ("css", "Stylesheet"),
-            ("scss", "Stylesheet"),
-            ("sass", "Stylesheet"),
-            ("less", "Stylesheet"),
-            ("rs", "Rust Source"),
-            ("ts", "TypeScript"),
-            ("tsx", "TypeScript"),
-            ("js", "JavaScript"),
-            ("jsx", "JavaScript"),
-            ("py", "Python"),
-            ("go", "Go Source"),
-            ("java", "Java Source"),
-            ("kt", "Java Source"),
-            ("kts", "Java Source"),
-            ("c", "C Source"),
-            ("h", "C Source"),
-            ("cpp", "C++ Source"),
-            ("hpp", "C++ Source"),
-            ("cc", "C++ Source"),
-            ("hh", "C++ Source"),
-            ("cs", "C# Source"),
-            ("rb", "Ruby"),
-            ("php", "PHP"),
-            ("sh", "Shell Script"),
-            ("bash", "Shell Script"),
-            ("ps1", "PowerShell Script"),
-            ("bat", "Batch File"),
-            ("cmd", "Batch File"),
-            ("exe", "Application"),
-        ];
+        file_kind_label(self.is_dir, self.extension())
+    }
+}
 
-        if self.is_dir {
-            return "Folder";
-        }
+/// A short human-readable type label for an entry described by its
+/// directory flag and file extension.
+#[must_use]
+pub fn file_kind_label(is_dir: bool, extension: Option<&str>) -> &'static str {
+    const LABELS: &[(&str, &str)] = &[
+        ("pdf", "PDF Document"),
+        ("doc", "Word Document"),
+        ("docx", "Word Document"),
+        ("xls", "Spreadsheet"),
+        ("xlsx", "Spreadsheet"),
+        ("csv", "Spreadsheet"),
+        ("ppt", "Presentation"),
+        ("pptx", "Presentation"),
+        ("md", "Markdown"),
+        ("markdown", "Markdown"),
+        ("txt", "Text File"),
+        ("log", "Text File"),
+        ("png", "Image"),
+        ("jpg", "Image"),
+        ("jpeg", "Image"),
+        ("gif", "Image"),
+        ("webp", "Image"),
+        ("svg", "Image"),
+        ("bmp", "Image"),
+        ("ico", "Image"),
+        ("tif", "Image"),
+        ("tiff", "Image"),
+        ("heic", "Image"),
+        ("avif", "Image"),
+        ("mp4", "Video"),
+        ("mkv", "Video"),
+        ("avi", "Video"),
+        ("mov", "Video"),
+        ("webm", "Video"),
+        ("mp3", "Audio"),
+        ("wav", "Audio"),
+        ("flac", "Audio"),
+        ("ogg", "Audio"),
+        ("m4a", "Audio"),
+        ("zip", "Archive"),
+        ("7z", "Archive"),
+        ("rar", "Archive"),
+        ("tar", "Archive"),
+        ("gz", "Archive"),
+        ("bz2", "Archive"),
+        ("xz", "Archive"),
+        ("json", "JSON File"),
+        ("jsonc", "JSON File"),
+        ("toml", "TOML File"),
+        ("yaml", "YAML File"),
+        ("yml", "YAML File"),
+        ("xml", "XML File"),
+        ("html", "HTML File"),
+        ("htm", "HTML File"),
+        ("css", "Stylesheet"),
+        ("scss", "Stylesheet"),
+        ("sass", "Stylesheet"),
+        ("less", "Stylesheet"),
+        ("rs", "Rust Source"),
+        ("ts", "TypeScript"),
+        ("tsx", "TypeScript"),
+        ("js", "JavaScript"),
+        ("jsx", "JavaScript"),
+        ("py", "Python"),
+        ("go", "Go Source"),
+        ("java", "Java Source"),
+        ("kt", "Java Source"),
+        ("kts", "Java Source"),
+        ("c", "C Source"),
+        ("h", "C Source"),
+        ("cpp", "C++ Source"),
+        ("hpp", "C++ Source"),
+        ("cc", "C++ Source"),
+        ("hh", "C++ Source"),
+        ("cs", "C# Source"),
+        ("rb", "Ruby"),
+        ("php", "PHP"),
+        ("sh", "Shell Script"),
+        ("bash", "Shell Script"),
+        ("ps1", "PowerShell Script"),
+        ("bat", "Batch File"),
+        ("cmd", "Batch File"),
+        ("exe", "Application"),
+    ];
 
-        let Some(extension) = self.extension() else {
-            return "File";
-        };
+    if is_dir {
+        return "Folder";
+    }
 
-        // First match wins, so keep specific labels before generic ones.
-        LABELS
-            .iter()
-            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(extension))
-            .map_or("File", |(_, label)| label)
+    let Some(extension) = extension else {
+        return "File";
+    };
+
+    // First match wins, so keep specific labels before generic ones.
+    LABELS
+        .iter()
+        .find(|(candidate, _)| candidate.eq_ignore_ascii_case(extension))
+        .map_or("File", |(_, label)| label)
+}
+
+/// The filter bucket for an entry described by its directory flag and
+/// file extension.
+#[must_use]
+pub fn file_category(is_dir: bool, extension: Option<&str>) -> FileCategory {
+    const DOCUMENTS: &[&str] = &[
+        "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "markdown", "log", "csv", "xls", "xlsx",
+        "ppt", "pptx",
+    ];
+    const IMAGES: &[&str] = &[
+        "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "tif", "tiff", "heic", "avif",
+    ];
+    const CODE: &[&str] = &[
+        "rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "c", "h", "cpp", "hpp", "cc", "hh",
+        "cs", "rb", "php", "sh", "bash", "ps1", "bat", "cmd", "json", "jsonc", "toml", "yaml",
+        "yml", "xml", "html", "htm", "css", "scss", "sass", "less", "sql", "kt", "kts", "swift",
+        "lua", "r", "dart", "vue", "svelte",
+    ];
+
+    if is_dir {
+        return FileCategory::Folder;
+    }
+
+    let Some(extension) = extension else {
+        return FileCategory::Other;
+    };
+
+    if has_extension(DOCUMENTS, extension) {
+        FileCategory::Document
+    } else if has_extension(IMAGES, extension) {
+        FileCategory::Image
+    } else if has_extension(CODE, extension) {
+        FileCategory::Code
+    } else {
+        FileCategory::Other
     }
 }
 

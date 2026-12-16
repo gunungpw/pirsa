@@ -48,6 +48,24 @@ const CALCULATOR_WINDOW_SIZE: (f32, f32) = (780.0, 560.0);
 /// message does not flash between keystrokes.
 const EMPTY_HINT_DELAY: Duration = Duration::from_millis(250);
 
+/// Clamps a logical window size to the primary display, so per-mode sizes
+/// cannot overflow small screens or large system text scaling. The native
+/// resize path additionally clamps against the window's own monitor work
+/// area; this covers window creation and the test-window fallback.
+pub(crate) fn clamped_window_size(width: f32, height: f32, cx: &App) -> (f32, f32) {
+    let Some(display) = cx.primary_display() else {
+        return (width, height);
+    };
+    let valid = display.visible_bounds();
+    let max_width = valid.size.width.to_f64() as f32;
+    let max_height = valid.size.height.to_f64() as f32;
+
+    (
+        width.min(max_width).max(1.0),
+        height.min(max_height).max(1.0),
+    )
+}
+
 /// Native window handle, when the platform window has one.
 pub(crate) fn window_hwnd_raw(window: &Window) -> Option<isize> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -82,7 +100,7 @@ actions!(
         OpenSettings,
         Quit,
         Refresh,
-        ToggleFiles,
+        OpenFiles,
         ToggleClipboard,
         DeleteClipboard,
         NextFileFilter,
@@ -92,10 +110,13 @@ actions!(
 );
 
 mod theme;
+mod theme_data;
 use theme::{apply_corner_radius, apply_font, apply_theme};
 mod smooth_scroll;
 use smooth_scroll::SmoothScroller;
 mod calc_rows;
+mod clipboard_capture;
+mod footer;
 mod rows;
 mod settings;
 mod shell;
@@ -110,7 +131,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("up", NavigateUp, None),
         KeyBinding::new("down", NavigateDown, None),
         KeyBinding::new("escape", Hide, None),
-        KeyBinding::new("alt-l", ToggleFiles, None),
+        KeyBinding::new("alt-l", OpenFiles, None),
         KeyBinding::new("alt-j", ToggleClipboard, None),
         KeyBinding::new("delete", DeleteClipboard, None),
         KeyBinding::new("ctrl-enter", RevealSelected, None),
@@ -144,12 +165,7 @@ fn gpui_keystroke(chord: &KeyChord) -> String {
 
 /// Binds the configured launcher-local keys on top of the defaults.
 pub fn bind_configured_keys(settings: &Settings, cx: &mut App) {
-    bind_configured_key(
-        settings,
-        BindingAction::FileSearch,
-        Box::new(ToggleFiles),
-        cx,
-    );
+    bind_configured_key(settings, BindingAction::FileSearch, Box::new(OpenFiles), cx);
     bind_configured_key(
         settings,
         BindingAction::Clipboard,
@@ -441,6 +457,7 @@ impl LauncherView {
             LauncherMode::Calculator => CALCULATOR_WINDOW_SIZE,
             LauncherMode::Search | LauncherMode::Clipboard => LAUNCHER_WINDOW_SIZE,
         };
+        let (width, height) = clamped_window_size(width, height, cx);
 
         let Some(hwnd) = window_hwnd_raw(window) else {
             let desired = size(px(width), px(height));
@@ -762,7 +779,97 @@ mod tests {
     use gpui_kit::component::Theme;
     use gpui_kit::{KeyBinding, point, px};
 
+    use super::clipboard_capture::ClipboardCapture;
     use super::smooth_scroll::SmoothScroller;
+
+    #[gpui_kit::test]
+    fn unchanged_clipboard_yields_nothing(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let mut capture = ClipboardCapture::new();
+            assert!(capture.take_new_text(cx).is_none());
+        });
+    }
+
+    fn contrast_rgb_of(color: gpui_kit::Hsla) -> (f64, f64, f64) {
+        let rgba = gpui_kit::Rgba::from(color);
+        (f64::from(rgba.r), f64::from(rgba.g), f64::from(rgba.b))
+    }
+
+    fn contrast_luminance(rgb: (f64, f64, f64)) -> f64 {
+        let lin = |c: f64| {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(rgb.0) + 0.7152 * lin(rgb.1) + 0.0722 * lin(rgb.2)
+    }
+
+    fn contrast_ratio(fg: gpui_kit::Hsla, bg: gpui_kit::Hsla) -> f64 {
+        let (a, b) = (
+            contrast_luminance(contrast_rgb_of(fg)),
+            contrast_luminance(contrast_rgb_of(bg)),
+        );
+        let (hi, lo) = if a >= b { (a, b) } else { (b, a) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    /// WCAG contrast floors for every bundled theme. Foreground text meets
+    /// AA for normal text (4.5:1). Muted text, accent, and danger use 3:1
+    /// (AA large-text / non-text): muted is deliberately secondary in every
+    /// upstream palette, and 4.5:1 would collapse it into the foreground;
+    /// accent and danger carry UI meaning rather than body text. Borders
+    /// are decorative and exempt.
+    #[test]
+    fn theme_text_contrast_meets_floors() {
+        use super::theme_data::theme_spec;
+
+        let mut violations = Vec::new();
+        for choice in ThemeChoice::ALL {
+            let (_, colors) = theme_spec(*choice);
+            for (pair, ratio_value, floor) in [
+                (
+                    "foreground/background",
+                    contrast_ratio(colors.foreground, colors.background),
+                    4.5,
+                ),
+                (
+                    "muted/background",
+                    contrast_ratio(colors.muted_foreground, colors.background),
+                    3.0,
+                ),
+                (
+                    "muted/secondary",
+                    contrast_ratio(colors.muted_foreground, colors.secondary),
+                    3.0,
+                ),
+                (
+                    "accent/background",
+                    contrast_ratio(colors.accent, colors.background),
+                    3.0,
+                ),
+                (
+                    "danger/background",
+                    contrast_ratio(colors.danger, colors.background),
+                    3.0,
+                ),
+            ] {
+                if ratio_value < floor {
+                    violations.push(format!(
+                        "{}: {pair} is {ratio_value:.2} (< {floor})",
+                        choice.label()
+                    ));
+                }
+            }
+        }
+
+        assert!(
+            violations.is_empty(),
+            "theme contrast violations:\n{}",
+            violations.join("\n")
+        );
+    }
     use pirsa_config::BindingAction;
     use pirsa_config::settings::{CornerRadius, Settings, ThemeChoice};
 

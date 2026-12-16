@@ -34,12 +34,15 @@ pub struct Shell {
     launcher_view: Entity<LauncherView>,
     launcher: Option<WindowHandle<Root>>,
     settings_window: Option<WindowHandle<Root>>,
+    /// True while the async settings-window open is in flight, so a
+    /// second open request cannot spawn a duplicate window.
+    settings_opening: bool,
     launcher_hwnd: isize,
     settings_hwnd: isize,
     start_visible: bool,
     /// Sequence number of the last clipboard change handled, so coalesced
     /// listener events for one copy are captured once.
-    last_clipboard_sequence: u32,
+    clipboard_capture: super::clipboard_capture::ClipboardCapture,
 }
 
 impl Shell {
@@ -48,10 +51,11 @@ impl Shell {
             launcher_view,
             launcher: None,
             settings_window: None,
+            settings_opening: false,
             launcher_hwnd: 0,
             settings_hwnd: 0,
             start_visible,
-            last_clipboard_sequence: 0,
+            clipboard_capture: super::clipboard_capture::ClipboardCapture::new(),
         }
     }
 
@@ -117,7 +121,7 @@ impl Shell {
         // The tray window registers AddClipboardFormatListener and posts a
         // request on WM_CLIPBOARDUPDATE; read the new text on the UI thread
         // when that request is drained (no polling loop).
-        self.last_clipboard_sequence = pirsa_platform::clipboard::sequence();
+        self.clipboard_capture.reset();
         self.drain_commands(cx);
         self.handle_requests(cx);
     }
@@ -145,14 +149,12 @@ impl Shell {
             self.open_settings(cx);
         }
 
-        if requests.clipboard_changed {
-            let sequence = pirsa_platform::clipboard::sequence();
-            if sequence != 0
-                && sequence != self.last_clipboard_sequence
-                && self.capture_clipboard(sequence, cx)
-            {
-                self.last_clipboard_sequence = sequence;
-            }
+        if requests.clipboard_changed
+            && let Some((text, sequence)) = self.clipboard_capture.take_new_text(cx)
+        {
+            self.launcher_view.update(cx, |view, cx| {
+                view.apply_captured_clipboard(text, sequence, cx);
+            });
         }
 
         if requests.toggle {
@@ -221,26 +223,6 @@ impl Shell {
         self.dispatch(AppAction::OpenClipboard, cx);
     }
 
-    /// Reads the current clipboard text on the UI thread (where GPUI owns
-    /// clipboard access) and hands it to the state machine.
-    fn capture_clipboard(&mut self, sequence: u32, cx: &mut Context<'_, Self>) -> bool {
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-            return false;
-        };
-
-        // A newer copy may have landed while reading; the text then
-        // belongs to a later sequence than the one reported, so fail the
-        // capture and let the next poll take the current contents.
-        if pirsa_platform::clipboard::sequence() != sequence {
-            return false;
-        }
-
-        self.launcher_view.update(cx, |view, cx| {
-            view.apply_captured_clipboard(text, sequence, cx);
-        });
-        true
-    }
-
     fn open_settings(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(handle) = self.settings_window {
             self.settings_hwnd = window_hwnd(handle, cx).unwrap_or(self.settings_hwnd);
@@ -252,36 +234,54 @@ impl Shell {
             return;
         }
 
+        if self.settings_opening {
+            return;
+        }
+        self.settings_opening = true;
+
         // Both windows reference the one shared launcher state; Settings
         // renders and updates that state directly instead of keeping a copy.
         let shared = self.launcher_view.read(cx).launcher_state();
+        let weak_launcher = self.launcher_view.downgrade();
         let opened = open_window(settings_options(cx), cx, |window, cx| {
             cx.new(|cx| SettingsView::with_shared_launcher(shared, window, cx))
         });
 
-        match opened {
-            Ok((handle, view)) => {
-                let weak = self.launcher_view.downgrade();
-                view.update(cx, |view, _cx| view.attach_launcher(weak));
-                let Some(handle) = handle.downcast::<Root>() else {
-                    pirsa_config::util::log("settings window root view has unexpected type");
-                    return;
-                };
-                self.settings_window = Some(handle);
-                self.settings_hwnd = window_hwnd(handle, cx).unwrap_or_default();
+        // gpui-kit 0.13 opens windows asynchronously; the detached task
+        // completes the wiring once the window exists.
+        cx.spawn(async move |this, cx| {
+            match opened.await {
+                Ok((handle, view)) => {
+                    let Some(handle) = handle.downcast::<Root>() else {
+                        pirsa_config::util::log("settings window root view has unexpected type");
+                        let _ = this.update(cx, |this, _cx| this.settings_opening = false);
+                        return;
+                    };
+                    view.update(cx, |view, _cx| view.attach_launcher(weak_launcher));
+                    let _ = this.update(cx, |this, cx| {
+                        this.settings_opening = false;
+                        this.settings_hwnd = window_hwnd(handle, cx).unwrap_or_default();
+                        this.settings_window = Some(handle);
+                    });
+                }
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.settings_opening = false;
+                        this.launcher_view.update(cx, |view, cx| {
+                            // The pending-open flag guards the launcher from hiding on
+                            // focus loss; clear it when there is no window to focus.
+                            let mut launcher = view.launcher_mut();
+                            launcher.set_settings_ui_opening(false);
+                            launcher.set_settings_ui_notice(Some(format!(
+                                "Could not open Settings: {error}"
+                            )));
+                            cx.notify();
+                        });
+                    });
+                }
             }
-            Err(error) => {
-                self.launcher_view.update(cx, |view, cx| {
-                    // The pending-open flag guards the launcher from hiding on
-                    // focus loss; clear it when there is no window to focus.
-                    let mut launcher = view.launcher_mut();
-                    launcher.set_settings_ui_opening(false);
-                    launcher
-                        .set_settings_ui_notice(Some(format!("Could not open Settings: {error}")));
-                    cx.notify();
-                });
-            }
-        }
+        })
+        .detach();
     }
 
     fn hide_settings(&mut self) {
@@ -320,25 +320,32 @@ pub fn run_app(settings: Settings, scope: SearchScope, start_visible: bool) {
                 let _ = pirsa::app::available_fonts();
             });
 
-        let opened = open_window(launcher_options(start_visible, cx), cx, |window, cx| {
-            let launcher_view = cx.new(|cx| LauncherView::with_launcher(state, window, cx));
-            cx.new(|_| Shell::new(launcher_view, start_visible))
-        });
+        let opened = open_window(
+            launcher_options(start_visible, cx),
+            cx,
+            move |window, cx| {
+                let launcher_view = cx.new(|cx| LauncherView::with_launcher(state, window, cx));
+                cx.new(|_| Shell::new(launcher_view, start_visible))
+            },
+        );
 
-        match opened {
+        // gpui-kit 0.13 opens windows asynchronously; attach the shell
+        // once the launcher window exists.
+        cx.spawn(async move |cx| match opened.await {
             Ok((handle, shell)) => {
                 if let Some(handle) = handle.downcast::<Root>() {
                     shell.update(cx, |shell, cx| shell.attach(handle, boot, cx));
                 } else {
                     eprintln!("pirsa: launcher root view has unexpected type");
-                    cx.quit();
+                    cx.update(|cx| cx.quit());
                 }
             }
             Err(error) => {
                 eprintln!("pirsa: could not open launcher window: {error}");
-                cx.quit();
+                cx.update(|cx| cx.quit());
             }
-        }
+        })
+        .detach();
     });
 }
 
@@ -368,6 +375,8 @@ fn settings_options(cx: &App) -> WindowOptions {
 }
 
 fn window_options(width: f32, height: f32, visible: bool, focus: bool, cx: &App) -> WindowOptions {
+    let (width, height) = super::clamped_window_size(width, height, cx);
+
     WindowOptions {
         window_bounds: Some(WindowBounds::centered(
             None,
@@ -383,7 +392,11 @@ fn window_options(width: f32, height: f32, visible: bool, focus: bool, cx: &App)
         // transparent window forces grayscale antialiasing, which looks soft.
         // The launcher's own surfaces fill the whole window anyway.
         window_background: WindowBackgroundAppearance::Opaque,
-        is_resizable: false,
+        // Resizable so content can grow on small screens / large text
+        // scaling (sizes are clamped to the display in `window_options`
+        // and the platform resize path). Minimizing stays off: Pirsa is a
+        // tray launcher without a taskbar presence to restore from.
+        is_resizable: true,
         is_minimizable: false,
         focus,
         show: visible,

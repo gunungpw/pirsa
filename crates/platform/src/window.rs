@@ -316,6 +316,17 @@ pub fn resize_content_centered(raw: isize, desired: (f32, f32), scale_factor: f3
     let x = rect.left - (width - outer_width) / 2;
     let y = rect.top - (height - outer_height) / 2;
 
+    // On small displays or with large text scaling, the desired size can
+    // exceed the monitor's work area; clamp back inside it.
+    let (x, y, width, height) = match window_area(hwnd) {
+        Some(area) => {
+            let ((x, y), (width, height)) =
+                window_placement::clamp_inside(&area, (x, y), (width, height));
+            (x, y, width, height)
+        }
+        None => (x, y, width, height),
+    };
+
     // SAFETY: plain handle/value arguments to SetWindowPos.
     unsafe {
         SetWindowPos(

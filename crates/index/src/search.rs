@@ -2,11 +2,9 @@
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use pirsa_core::FileEntry;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
 use pirsa_rank::ids::ItemId;
 use pirsa_rank::matching::{combined_score, match_tier, top_k};
@@ -24,7 +22,10 @@ type HeapEntry = Reverse<(u32, Reverse<ItemId>, usize)>;
 pub struct Snapshot {
     entries: Vec<Option<Arc<EntryMeta>>>,
     /// Slot-aligned lowercase names for match-tier scoring, computed once
-    /// at insert time instead of per candidate per keystroke.
+    /// at insert time instead of per candidate per keystroke. This is an
+    /// intentional third copy of each name (beside `EntryMeta` and the text
+    /// index tokens): it is bounded by the live entry count, and dropping
+    /// it would mean re-lowercasing per candidate per keystroke.
     names_lower: Vec<Option<Box<str>>>,
     index: HashMap<ItemId, u32>,
     names: TextIndex,
@@ -170,7 +171,13 @@ impl Snapshot {
     fn maybe_compact(&mut self) {
         let tombstones = self.entries.len().saturating_sub(self.live);
 
-        if tombstones > self.live / 4 + 1024 {
+        // Compaction rebuilds both text indexes (and every lowercase name)
+        // from scratch, so under watcher churn it must be rare: tombstone
+        // slots are cheap (a `None` plus generation-filtered stale postings
+        // in `TextIndex`). Waiting until tombstones reach half the live set
+        // (plus slack for small indexes) bounds the waste to ~2x live slots
+        // while halving rebuild frequency versus a quarter threshold.
+        if tombstones > self.live / 2 + 4096 {
             let live: Vec<Arc<EntryMeta>> =
                 self.entries.iter_mut().filter_map(Option::take).collect();
             *self = Self::new(live);
@@ -188,7 +195,7 @@ impl Snapshot {
         usage: &HashMap<ItemId, UsageStats, S>,
         config: &FrecencyConfig,
         now: i64,
-    ) -> Vec<FileEntry> {
+    ) -> Vec<Arc<EntryMeta>> {
         self.search_with_cancel(term, limit, usage, config, now, None)
             .unwrap_or_default()
     }
@@ -202,7 +209,7 @@ impl Snapshot {
         config: &FrecencyConfig,
         now: i64,
         cancel: Option<&AtomicBool>,
-    ) -> Option<Vec<FileEntry>> {
+    ) -> Option<Vec<Arc<EntryMeta>>> {
         let term = term.trim();
         let limit = limit.clamp(1, 5_000);
 
@@ -310,7 +317,7 @@ impl Snapshot {
                     self.entries
                         .get(position)
                         .and_then(Option::as_ref)
-                        .map(|entry| file_entry(entry.as_ref()))
+                        .map(Arc::clone)
                 })
                 .collect(),
         )
@@ -322,41 +329,35 @@ impl Snapshot {
         usage: &HashMap<ItemId, UsageStats, S>,
         config: &FrecencyConfig,
         now: i64,
-    ) -> Vec<FileEntry> {
+    ) -> Vec<Arc<EntryMeta>> {
         let top = limit.min(config.empty_query_top_n).max(1);
-        let used: Vec<(f64, &EntryMeta)> = self
+        let used: Vec<(f64, Arc<EntryMeta>)> = self
             .entries
             .iter()
             .flatten()
             .filter_map(|entry| {
                 usage
                     .get(&*entry.item_id)
-                    .map(|stats| (frecency::raw(stats, now, config), entry.as_ref()))
+                    .map(|stats| (frecency::raw(stats, now, config), Arc::clone(entry)))
             })
             .collect();
 
         let used = top_k(used, top, used_order);
 
-        let mut result: Vec<FileEntry> = used
-            .into_iter()
-            .take(top)
-            .map(|(_, entry)| file_entry(entry))
-            .collect();
+        let mut result: Vec<Arc<EntryMeta>> =
+            used.into_iter().take(top).map(|(_, entry)| entry).collect();
 
         if result.len() >= top {
             return result;
         }
 
-        let seen: HashSet<ItemId> = result
-            .iter()
-            .map(|entry| entry.usage_key().clone())
-            .collect();
-        let rest: Vec<&EntryMeta> = self
+        let seen: HashSet<ItemId> = result.iter().map(|entry| entry.item_id.clone()).collect();
+        let rest: Vec<Arc<EntryMeta>> = self
             .entries
             .iter()
             .flatten()
             .filter(|entry| !seen.contains(&entry.item_id))
-            .map(AsRef::as_ref)
+            .map(Arc::clone)
             .collect();
 
         let remaining = top - result.len();
@@ -368,31 +369,22 @@ impl Snapshot {
                 .then_with(|| left.item_id.cmp(&right.item_id))
         });
 
-        for entry in rest {
-            result.push(file_entry(entry));
-        }
+        result.extend(rest);
 
         result
     }
 }
 
-fn used_order(left: &(f64, &EntryMeta), right: &(f64, &EntryMeta)) -> std::cmp::Ordering {
+fn used_order(left: &(f64, Arc<EntryMeta>), right: &(f64, Arc<EntryMeta>)) -> std::cmp::Ordering {
     right
         .0
         .total_cmp(&left.0)
         .then_with(|| left.1.item_id.cmp(&right.1.item_id))
 }
-
-fn file_entry(meta: &EntryMeta) -> FileEntry {
-    FileEntry::new(
-        PathBuf::from(&meta.display),
-        meta.name.clone(),
-        meta.is_dir,
-        meta.item_id.clone(),
-    )
-}
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
     use pirsa_rank::ids::{file_item_id as item_id, path_key};
 
@@ -429,9 +421,9 @@ mod tests {
         usage_map.insert(item_id("c:\\work\\charlie.txt"), usage(30, now));
 
         let hits = snapshot.search("", 10, &usage_map, &FrecencyConfig::default(), now);
-        assert_eq!(hits[0].name(), "charlie.txt");
-        assert_eq!(hits[1].name(), "alpha.txt");
-        assert_eq!(hits[2].name(), "bravo.txt");
+        assert_eq!(hits[0].name, "charlie.txt");
+        assert_eq!(hits[1].name, "alpha.txt");
+        assert_eq!(hits[2].name, "bravo.txt");
     }
 
     #[test]
@@ -445,7 +437,7 @@ mod tests {
         usage_map.insert(item_id("c:\\work\\reports-2025"), usage(1_000_000, now));
 
         let hits = snapshot.search("reports", 10, &usage_map, &FrecencyConfig::default(), now);
-        assert_eq!(hits[0].name(), "reports");
+        assert_eq!(hits[0].name, "reports");
     }
 
     #[test]
@@ -464,7 +456,7 @@ mod tests {
             0,
         );
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].name(), "notes.txt");
+        assert_eq!(hits[0].name, "notes.txt");
     }
 
     #[test]
@@ -515,7 +507,7 @@ mod tests {
 
         let hits = snapshot.search("bravo", 10, &HashMap::new(), &FrecencyConfig::default(), 0);
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].name(), "bravo.txt");
+        assert_eq!(hits[0].name, "bravo.txt");
     }
 
     #[test]
@@ -528,7 +520,7 @@ mod tests {
 
         let hits = snapshot.search("alpha", 10, &HashMap::new(), &FrecencyConfig::default(), 0);
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].name(), "alpha.txt");
+        assert_eq!(hits[0].name, "alpha.txt");
 
         snapshot.remove_batch(&[item_id("c:\\work\\alpha.txt")]);
         let hits = snapshot.search("alpha", 10, &HashMap::new(), &FrecencyConfig::default(), 0);
