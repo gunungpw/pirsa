@@ -50,7 +50,7 @@ release process visible in the repo. There is no CI (recorded decision,
   pruned to Pirsa's used surface: ~59 component/base modules,
   `gpui-fast`/speech/syntect/tree-sitter/decimal/inspector/profiler/
   driver features, `rust-i18n`, and 1,808 of 1,830 bundled icons are
-  removed (Phase 3a/3b in `GPUI_VENDOR_PLAN.md`). Since 1.0 the
+  removed (see `vendor/gpui-kit/README.md`). Since 1.0 the
   `gpui-pre` feature selects the official Zed GPUI 0.3.0 crates
   (`gpui`, `gpui_platform`, pinned `=0.3.0`) instead of the former
   `gpui-pre` snapshot packages; the kit's proc-macros still come from
@@ -64,7 +64,7 @@ release process visible in the repo. There is no CI (recorded decision,
   `syn` 2+3, `getrandom` 0.3+0.4, `rand` 0.8/0.9/0.10, `thiserror`
   1+2, `jiff` 0.2+1 and friends from the GPUI/kit proc-macro and
   test-support ecosystems. (The former `toml` 0.8 via `rust-i18n` and
-  `itertools` 0.11 duplicates disappeared with the Phase 3a pruning.)
+  `itertools` 0.11 duplicates disappeared with the vendored-tree pruning.)
   Pirsa's own `notify` is on 9.x to match gpui-component's pin, so the
   watcher stack exists once.
 

@@ -13,7 +13,7 @@ members = [
     "crates/store",
 ]
 # vendor/gpui-kit/* are path dependencies, deliberately NOT workspace
-# members (GPUI_VENDOR_PLAN.md Phase 2): as members, `cargo check
+# members (see vendor/gpui-kit/README.md): as members, `cargo check
 # --all-targets` would build their unit-test targets, which need their
 # stripped upstream dev-dependencies. As path deps they build lib-only
 # and get cargo's dependency lint cap, like registry crates did.

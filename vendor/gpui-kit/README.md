@@ -3,8 +3,8 @@
 Local copy of [Longbridge's gpui-kit](https://github.com/longbridge/gpui-kit)
 **v1.0.0** (tag `v1.0.0`, commit
 `9c586e3a6ee147841a75aed97a33dcc8f47a870f`, 2026-12-14), vendored for Pirsa
-under `GPUI_VENDOR_PLAN.md` in the repository root (Phase 2, gate G0
-decision D2). The GPUI engine underneath is the official
+(followed an approved migration plan; the phase-by-phase record is in
+git history). The GPUI engine underneath is the official
 `gpui`/`gpui_platform` **0.3.0** family from
 [zed-industries/gpui](https://github.com/zed-industries/gpui) (crates.io,
 exact `=0.3.0` pins — same pins upstream kit 1.0 uses), not the former

@@ -105,7 +105,7 @@ windows = { version = "0.62", features = ["Wdk", "Wdk_System", "Wdk_System_Syste
 [package.metadata.cargo-machete]
 ignored = ["gpui_macros"]
 
-# Vendored (Pirsa GPUI_VENDOR_PLAN.md Phase 2): upstream code is frozen;
+# Vendored (see ../README.md): upstream code is frozen;
 # do not gate it on Pirsa's lint policy.
 [lints.cargo]
 unused_dependencies = "allow"

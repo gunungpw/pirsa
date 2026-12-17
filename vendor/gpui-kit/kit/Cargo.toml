@@ -65,7 +65,7 @@ gpui_platform = { package = "gpui_platform", version = "=0.3.0", default-feature
 gpui_web = { package = "gpui_platform_web", version = "=0.3.0", default-features = false, optional = true }
 
 
-# Vendored (Pirsa GPUI_VENDOR_PLAN.md Phase 2): upstream code is frozen;
+# Vendored (see ../README.md): upstream code is frozen;
 # do not gate it on Pirsa's lint policy.
 [lints.cargo]
 unused_dependencies = "allow"
