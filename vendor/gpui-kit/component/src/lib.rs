@@ -12,91 +12,43 @@ pub mod global_state;
 mod icon;
 mod index_path;
 #[cfg(any(feature = "inspector", debug_assertions))]
-mod inspector;
 mod root;
 mod sizing;
 mod styled;
-mod time;
 mod title_bar;
 mod touch_selection;
-mod virtual_list;
 mod window_border;
+mod virtual_list;
 mod window_ext;
 
 pub(crate) mod actions {
     pub use gpui_base::actions::*;
 }
 
-pub mod accordion;
-pub mod alert;
-pub mod attachment;
-pub mod avatar;
-pub mod badge;
-pub mod breadcrumb;
-pub mod bubble;
 pub mod button;
-pub mod carousel;
-pub mod chart;
-pub mod checkbox;
-pub mod clipboard;
-pub mod collapsible;
-pub mod color_picker;
-pub mod combobox;
-pub mod command;
-pub mod description_list;
 pub mod dialog;
-pub mod diff;
-pub mod dock;
-pub mod empty;
-pub mod form;
-pub mod grid_layout;
-pub mod group_box;
 pub mod highlighter;
 pub mod history;
-pub mod hover_card;
 pub mod input;
-pub mod kbd;
 pub mod label;
-pub mod link;
 pub mod list;
-pub mod live_region;
-pub mod marker;
 pub mod menu;
-pub mod message;
-pub mod message_scroller;
 pub mod native_menu;
 pub mod notification;
-pub mod pagination;
-pub mod plot;
 pub mod popover;
-pub mod progress;
-pub mod questionnaire;
-pub mod radio;
-pub mod rating;
-pub mod resizable;
 pub mod scroll;
 pub mod searchable_list;
 pub mod select;
-pub mod separator;
-pub mod setting;
 pub mod sheet;
-pub mod shimmer;
-pub mod sidebar;
+pub mod progress;
+pub mod separator;
+pub mod kbd;
 pub mod skeleton;
-pub mod slider;
-pub mod speech;
+pub mod description_list;
 pub mod spinner;
-pub mod status_bar;
-pub mod stepper;
-pub mod switch;
-pub mod tab;
-pub mod table;
-pub mod tag;
 pub mod text;
 pub mod theme;
-pub mod toolbar;
 pub mod tooltip;
-pub mod tree;
 
 pub use crate::Disableable;
 pub use element_ext::*;
@@ -111,18 +63,11 @@ pub use gpui_component_macros::icon_named;
 pub use icon::*;
 pub use index_path::IndexPath;
 pub use input::{Rope, RopeExt, RopeLines};
-#[cfg(any(feature = "inspector", debug_assertions))]
-pub use inspector::*;
-pub use resizable::{
-    ResizablePanel, ResizablePanelEvent, ResizablePanelGroup, ResizableState, h_resizable,
-    resizable_panel, resize_handle, resize_handle_appearance, v_resizable,
-};
 pub use styled::*;
 pub use theme::*;
-pub use time::{calendar, date_picker, time_field};
 pub use title_bar::*;
-pub use virtual_list::{VirtualList, VirtualListScrollHandle, h_virtual_list, v_virtual_list};
 pub use window_border::{WindowBorder, window_border, window_corner_radii, window_paddings};
+pub use virtual_list::{VirtualList, VirtualListScrollHandle, h_virtual_list, v_virtual_list};
 pub use window_ext::WindowExt;
 
 rust_i18n::i18n!("locales", fallback = "en");
@@ -133,23 +78,14 @@ rust_i18n::i18n!("locales", fallback = "en");
 pub fn init(cx: &mut App) {
     theme::init(cx);
     global_state::init(cx);
-    #[cfg(any(feature = "inspector", debug_assertions))]
-    inspector::init(cx);
     root::init(cx);
     gpui_base::init(cx);
     input::init(cx);
-    diff::init(cx);
-    date_picker::init(cx);
-    dock::init(cx);
     sheet::init(cx);
     list::init(cx);
-    command::init(cx);
-    carousel::init(cx);
     notification::init(cx);
     popover::init(cx);
-    questionnaire::init(cx);
     menu::init(cx);
-    table::init(cx);
     tooltip::init(cx);
 }
 

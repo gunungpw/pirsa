@@ -10,7 +10,9 @@ use gpui_base::{Progress as BaseProgress, Transition, transition};
 use std::f32::consts::TAU;
 use std::time::Duration;
 
-use crate::plot::shape::{Arc, ArcData};
+// Vendored prune (Phase 3a): component::plot was a pure re-export of
+// gpui_base::plot; import the shape primitives from base directly.
+use gpui_base::plot::shape::{Arc, ArcData};
 
 /// A circular progress indicator element.
 #[derive(IntoElement)]
