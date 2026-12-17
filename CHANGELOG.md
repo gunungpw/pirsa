@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Window corners no longer show white triangles at large corner-radius
+  presets: both windows now use a transparent background so corners
+  outside the rounded surface show the desktop (text switches from
+  ClearType subpixel to grayscale antialiasing).
 - Slow-but-healthy index builds (cold HDD, huge snapshot writes) are no
   longer marked `Failed` after 60 s: stall detection now ages on a
   worker heartbeat bumped throughout the scan, and a live worker keeps

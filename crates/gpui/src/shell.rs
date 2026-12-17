@@ -441,10 +441,11 @@ fn window_options(width: f32, height: f32, visible: bool, focus: bool, cx: &App)
             ..Default::default()
         }),
         window_decorations: Some(WindowDecorations::Client),
-        // Opaque lets GPUI use ClearType-style subpixel text rendering; a
-        // transparent window forces grayscale antialiasing, which looks soft.
-        // The launcher's own surfaces fill the whole window anyway.
-        window_background: WindowBackgroundAppearance::Opaque,
+        // Transparent so the rounded window corners (any corner-radius
+        // preset) show the desktop instead of GPUI's opaque white clear
+        // color. The tradeoff is grayscale text antialiasing instead of
+        // ClearType subpixel rendering, which opaque windows get.
+        window_background: WindowBackgroundAppearance::Transparent,
         // Resizable so content can grow on small screens / large text
         // scaling (sizes are clamped to the display in `window_options`
         // and the platform resize path). Minimizing stays off: Pirsa is a
