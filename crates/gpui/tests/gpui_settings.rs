@@ -13,7 +13,7 @@ use pirsa_gpui::{LauncherView, SettingsView, init};
 fn settings_view(
     cx: &mut TestAppContext,
 ) -> (
-    gpui_kit::WindowHandle<gpui_kit::base::Root>,
+    gpui_kit::WindowHandle<pirsa_gpui::Root>,
     gpui_kit::Entity<SettingsView>,
 ) {
     open_window(cx, Some(size(px(780.), px(600.))), |window, cx| {

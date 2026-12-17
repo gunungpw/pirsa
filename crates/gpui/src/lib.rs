@@ -115,6 +115,8 @@ actions!(
 mod theme;
 mod theme_data;
 use theme::{apply_corner_radius, apply_font, apply_theme};
+mod root;
+pub use root::{Root, Tab, TabPrev, open_window};
 mod scrollbar;
 use scrollbar::Scrollbar;
 mod smooth_scroll;
@@ -148,6 +150,8 @@ fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("alt-j", ToggleClipboard, None),
         KeyBinding::new("delete", DeleteClipboard, None),
         KeyBinding::new("ctrl-enter", RevealSelected, None),
+        KeyBinding::new("tab", Tab, Some("PirsaRoot")),
+        KeyBinding::new("shift-tab", TabPrev, Some("PirsaRoot")),
     ]);
 }
 

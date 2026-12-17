@@ -3,14 +3,13 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use gpui_kit::base::Root;
 use gpui_kit::*;
 
 use pirsa::app::{AppAction, Launcher, Message, Task, WindowId};
 use pirsa_config::SearchScope;
 use pirsa_config::settings::Settings;
 
-use super::{LauncherView, SettingsView, init};
+use super::{LauncherView, Root, SettingsView, init, open_window};
 
 pub enum ShellCommand {
     OpenSettings(WindowId),

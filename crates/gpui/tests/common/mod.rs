@@ -3,8 +3,9 @@
 
 use gpui_kit::{
     App, Bounds, Entity, Pixels, Point, Render, Size, TestAppContext, Window, WindowBounds,
-    WindowHandle, WindowOptions, base::Root,
+    WindowHandle, WindowOptions,
 };
+use pirsa_gpui::{Root, open_window as open_root_window};
 
 pub fn open_window<V: Render>(
     cx: &mut TestAppContext,
@@ -27,7 +28,7 @@ pub fn open_window<V: Render>(
                 size,
             },
         );
-        let task = gpui_kit::open_window(
+        let task = open_root_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
@@ -49,7 +50,7 @@ pub fn open_window<V: Render>(
         .take()
         .expect("test window task completed the open")
         .expect("open test window");
-    (window.downcast::<Root>().expect("Base Root"), content)
+    (window.downcast::<Root>().expect("Pirsa Root"), content)
 }
 
 /// Redirects the shared `settings.toml` to a unique temporary file for the
