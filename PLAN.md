@@ -197,6 +197,11 @@ within each group. Effort: **quick win** = hours, **medium** ≈ a day,
   the same module (preserving loop ordering), not a rewrite.
   Benefit: change locality/testability without big-bang risk.
   Effort: large, incremental.
+  (Progress: `service.rs::run` scan spawns/watcher starts deduplicated
+  behind `ScanContext` + a shared start closure when the live-scope work
+  touched the loop. Remaining field-group extraction stays opportunistic
+  per this item's own terms; `Launcher` core fields remain deferred in
+  spec/01 §8.)
 
 - [ ] **Off-thread app search — only if the bench budget is blown**
   Problem: `rank_apps` (`crates/core/src/search.rs:124-221`) runs

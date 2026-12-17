@@ -488,6 +488,15 @@ async fn run(
     let scanning = Arc::new(AtomicBool::new(false));
     let pending_paths: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
     let apply_queue = Arc::new(crate::scan::ApplyQueue::new());
+    let scan_ctx = ScanContext {
+        db: db.clone(),
+        snapshot: snapshot.clone(),
+        usage: usage.clone(),
+        status: status.clone(),
+        scanning: scanning.clone(),
+        pending: pending_paths.clone(),
+        apply_queue: apply_queue.clone(),
+    };
 
     let complete = match store::get_meta(&db, store::META_INDEX_COMPLETE) {
         Ok(value) => value.as_deref() == Some("1"),
@@ -513,20 +522,12 @@ async fn run(
             state.entries = count;
         });
     } else {
-        spawn_scan(ScanJob {
-            config: config.clone(),
-            db: db.clone(),
-            snapshot: snapshot.clone(),
-            usage: usage.clone(),
-            status: status.clone(),
-            scanning: scanning.clone(),
-            pending: pending_paths.clone(),
-            apply_queue: apply_queue.clone(),
-        });
+        scan_ctx.spawn(config.clone());
     }
 
     let (watch_tx, watch_rx) = mpsc::unbounded_channel();
-    let mut watcher = match watcher::start(
+    // Shared by the initial start and live scope restarts below.
+    let start_watcher = |config: &IndexConfig| match watcher::start(
         &config.roots,
         Arc::clone(&config.compiled),
         watch_tx.clone(),
@@ -540,6 +541,7 @@ async fn run(
             None
         }
     };
+    let mut watcher = start_watcher(&config);
     spawn_debounce(watch_rx, command_tx.clone());
 
     // Commands deferred behind a coalesced search, in arrival order.
@@ -678,16 +680,7 @@ async fn run(
             }
             Command::Rebuild => {
                 flush_usage(&db, &mut pending_usage, &mut flush_failures);
-                spawn_scan(ScanJob {
-                    config: config.clone(),
-                    db: db.clone(),
-                    snapshot: snapshot.clone(),
-                    usage: usage.clone(),
-                    status: status.clone(),
-                    scanning: scanning.clone(),
-                    pending: pending_paths.clone(),
-                    apply_queue: apply_queue.clone(),
-                });
+                scan_ctx.spawn(config.clone());
             }
             Command::UpdateScope(new_config) => {
                 flush_usage(&db, &mut pending_usage, &mut flush_failures);
@@ -699,33 +692,9 @@ async fn run(
                     // its channel persist, and ApplyPaths filtering below
                     // drops any stragglers from the old roots.
                     drop(watcher.take());
-                    watcher = match watcher::start(
-                        &config.roots,
-                        Arc::clone(&config.compiled),
-                        watch_tx.clone(),
-                    ) {
-                        Ok((restarted, failed_roots)) => {
-                            report_failed_roots(&db, &status, &failed_roots);
-                            Some(restarted)
-                        }
-                        Err(error) => {
-                            pirsa_config::util::log(format!(
-                                "could not restart the file watcher: {error}"
-                            ));
-                            None
-                        }
-                    };
+                    watcher = start_watcher(&config);
                     let was_scanning = scanning.load(Ordering::SeqCst);
-                    spawn_scan(ScanJob {
-                        config: config.clone(),
-                        db: db.clone(),
-                        snapshot: snapshot.clone(),
-                        usage: usage.clone(),
-                        status: status.clone(),
-                        scanning: scanning.clone(),
-                        pending: pending_paths.clone(),
-                        apply_queue: apply_queue.clone(),
-                    });
+                    scan_ctx.spawn(config.clone());
                     if was_scanning {
                         // spawn_scan dropped that job because a scan is
                         // already running; requeue a rebuild behind it.
@@ -792,6 +761,33 @@ async fn run(
 }
 
 use crate::scan::{ScanJob, spawn_apply, spawn_scan};
+
+/// The shared scan state, bundled once so seed/rebuild/scope-change spawns
+/// in `run` do not each rebuild the same `ScanJob` field by field.
+struct ScanContext {
+    db: Arc<Database>,
+    snapshot: Arc<RwLock<Snapshot>>,
+    usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
+    status: Arc<StatusBoard>,
+    scanning: Arc<AtomicBool>,
+    pending: Arc<Mutex<Vec<PathBuf>>>,
+    apply_queue: Arc<crate::scan::ApplyQueue>,
+}
+
+impl ScanContext {
+    fn spawn(&self, config: IndexConfig) {
+        spawn_scan(ScanJob {
+            config,
+            db: self.db.clone(),
+            snapshot: self.snapshot.clone(),
+            usage: self.usage.clone(),
+            status: self.status.clone(),
+            scanning: self.scanning.clone(),
+            pending: self.pending.clone(),
+            apply_queue: self.apply_queue.clone(),
+        });
+    }
+}
 
 fn spawn_debounce(
     mut watch_rx: mpsc::UnboundedReceiver<Vec<PathBuf>>,
