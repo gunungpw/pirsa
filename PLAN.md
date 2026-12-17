@@ -117,9 +117,10 @@ within each group. Effort: **quick win** = hours, **medium** ≈ a day,
   run to the release checklist.
   Benefit: cheap supply-chain visibility. Effort: quick win.
 
-- [ ] **(Incremental) Assert emitted effects in state-machine tests**
-  (In progress: converted the scope-toggle, depth-change, and binding-
-  reset persist assertions; quit/persist paths already asserted effects.)
+- [x] **(Incremental) Assert emitted effects in state-machine tests**
+  (Done: every discarded `update`/action call in `src/app/tests.rs` now
+  goes through `assert_no_effects` or `assert_has_effects`; no
+  `let _ = launcher...` sites remain besides `std::fs::remove_file`.)
   Problem: 97 sites in `src/app/tests.rs` discard effects via
   `let _ = launcher.update(...)`, so effect-wiring regressions
   (persist, quit-drain, focus) can pass silently. Already flagged in

@@ -120,8 +120,9 @@ Worked shape (e.g. a new keyboard command):
    `crates/gpui/src/rows.rs` render root. Add a footer hint where the
    mode's other keys are listed (`crates/gpui/src/footer.rs`).
 5. **Tests:** state-machine test in `src/app/tests.rs` (drive
-   `launcher.update`, assert state **and** emitted effects — don't
-   discard with `let _ =`); GPUI test in
+   `launcher.update`, assert state **and** emitted effects through the
+   `assert_no_effects` / `assert_has_effects` helpers — never discard a
+   `Task` with `let _ =`); GPUI test in
    `crates/gpui/tests/gpui_launcher.rs` via `window.press(...)` +
    `render_frame` (+ `simulate_next_frame` for animations).
 6. **Docs:** README shortcut table if user-visible; CHANGELOG
