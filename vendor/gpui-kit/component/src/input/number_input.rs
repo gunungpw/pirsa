@@ -14,7 +14,6 @@ use super::{Input, InputState, input::input_style};
 use crate::ThemeStyled as _;
 use gpui_base::NumberInput as BaseNumberInput;
 pub use gpui_base::{NumberInputEvent, NumberStep, StepAction};
-use rust_i18n::t;
 
 /// A number input element with increment and decrement buttons.
 #[derive(IntoElement)]
@@ -167,7 +166,7 @@ impl RenderOnce for NumberInput {
             .size_full()
             .when(self.stepper, |this| {
                 this.decrement_button(move |this| {
-                    this.accessibility_label(t!("Input.Decrement"))
+                    this.accessibility_label("Decrement")
                         .flex()
                         .items_center()
                         .justify_center()
@@ -208,7 +207,7 @@ impl RenderOnce for NumberInput {
             )
             .when(self.stepper, |this| {
                 this.increment_button(move |this| {
-                    this.accessibility_label(t!("Input.Increment"))
+                    this.accessibility_label("Increment")
                         .flex()
                         .items_center()
                         .justify_center()

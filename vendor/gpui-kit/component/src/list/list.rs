@@ -22,7 +22,6 @@ use gpui::{
     Length, MouseButton, ParentElement, Render, Styled, Task, Window, div, prelude::FluentBuilder,
 };
 use gpui_base::TestSupportExt as _;
-use rust_i18n::t;
 
 pub(crate) fn init(cx: &mut App) {
     let context: Option<&str> = Some("List");
@@ -121,7 +120,7 @@ where
 {
     pub fn new(delegate: D, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let query_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("List.search_placeholder")));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search..."));
 
         let _query_input_subscription =
             cx.subscribe_in(&query_input, window, Self::on_query_input_event);

@@ -1,38 +1,16 @@
-//! Unstyled plotting: scales, shapes, axes, grids, labels, and the element and
-//! hover tracking behind every [`Plot`].
-//!
-//! Colors are always handed in by the caller. A styled layer supplies chart
-//! defaults, the tooltip overlay, and hover and appear timing through
-//! [`PlotMotion`].
-mod appear;
-mod axis;
-mod element;
-mod grid;
-mod hover;
-pub mod label;
-mod path_cache;
-pub mod scale;
+//! Unstyled plotting primitives, trimmed by Pirsa's vendoring
+//! (Phase 3a): only the arc shape (used by gpui-component's
+//! ProgressCircle) and [`PlotMotion`] (projected by the base theme)
+//! remain. The full chart stack (scales, axes, grids, hover, labels,
+//! other shapes, and the `Plot` trait) was pruned as unused.
+
 pub mod shape;
 
 use std::{fmt::Debug, ops::Add, time::Duration};
 
-use gpui::{
-    AnyElement, App, Bounds, ElementId, IntoElement, Path, PathBuilder, Pixels, Point,
-    SharedString, Window, point, px,
-};
+use gpui::{Bounds, Path, PathBuilder, Pixels, Point, point, px};
 
 use crate::{Spring, motion::Transition};
-
-pub use appear::{PlotAppear, PlotAppearScope};
-#[allow(deprecated)]
-pub use axis::AXIS_GAP;
-pub use axis::{AxisLabelPlacement, AxisLabelSide, AxisText, PlotAxis, axis_gutter};
-pub use element::PlotElement;
-pub use grid::Grid;
-pub use hover::{PlotHover, TooltipState, hover_progress, is_hover_entering, pointer_spring};
-pub use label::PlotLabel;
-pub use path_cache::{PathCache, PathCaches, ShapeKey};
-pub use scale::PlotValue;
 
 /// The timing of a plot's motion: how its data marks appear when it is first
 /// painted, how its hover progress fades in and out, and the spring a pointer
@@ -101,137 +79,6 @@ impl PlotMotion {
 
     pub fn appear(&self) -> &Transition {
         &self.appear
-    }
-}
-
-pub trait Plot: IntoElement {
-    /// Lay out and place the child elements this plot hosts (e.g. element labels).
-    ///
-    /// Called during the element's prepaint phase, so implementations may use
-    /// [`AnyElement::layout_as_root`] / [`AnyElement::prepaint_at`] to measure and
-    /// position children — neither is legal from [`Plot::paint`]. The returned
-    /// elements are painted right after `paint`, below the tooltip overlay.
-    ///
-    /// Runs before [`Plot::tooltip_state`] and [`Plot::tooltip`], so anything
-    /// resolved here can be reused by them.
-    ///
-    /// The default returns no children.
-    fn prepaint(
-        &mut self,
-        _bounds: Bounds<Pixels>,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Vec<AnyElement> {
-        vec![]
-    }
-
-    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App);
-
-    /// A stable element id that keeps this plot's state across frames.
-    ///
-    /// Return `Some(id)` to opt in to appear motion and, unless
-    /// [`Plot::interactive`] says otherwise, tooltips and hover motion; the id
-    /// must be unique among sibling elements. Returning `None` (the default for
-    /// a hand-written plot) leaves the plot a pure element that neither appears
-    /// nor tracks hover.
-    ///
-    /// The charts in GPUI Component always return `Some`: their id defaults to the
-    /// source location they were constructed at, and `id` renames it.
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    /// The name assistive technology reads for this plot.
-    ///
-    /// A plot paints its marks directly and has no text of its own, so it is
-    /// left out of the accessibility tree unless it returns `Some`. Then it is
-    /// an image node named by the label, which needs an [`Plot::id`] too.
-    ///
-    /// The default returns `None`.
-    fn accessibility_label(&self) -> Option<SharedString> {
-        None
-    }
-
-    /// Whether a plot with an [`Plot::id`] tracks hover and shows its tooltip.
-    ///
-    /// `false` keeps the id's state — appear motion and path caches — without
-    /// the hitbox, hover tracking or overlay. The default is `true`, so a plot
-    /// opts in to tooltips by returning an id.
-    fn interactive(&self) -> bool {
-        true
-    }
-
-    /// Receive how far the plot's data marks have appeared this frame, before
-    /// [`Plot::hover`] and [`Plot::paint`] run.
-    ///
-    /// Called on every frame the plot has an [`Plot::id`]; see [`PlotAppear`].
-    /// Without an [`Plot::appear_generation`] the appear is always complete.
-    /// The default ignores it.
-    fn appear(&mut self, _appear: PlotAppear, _window: &mut Window, _cx: &mut App) {}
-
-    /// Opt in to appear motion: `Some` draws the plot in the first time its
-    /// id is painted, and again whenever the value changes, such as when a
-    /// chart switches to another symbol or period.
-    ///
-    /// The default, `None`, tracks no appear, keeps no state for it and asks
-    /// for no frames, so a plot that does not draw in costs nothing.
-    fn appear_generation(&self) -> Option<u64> {
-        None
-    }
-
-    /// Map the cursor to the tooltip state to display.
-    ///
-    /// `position` is the cursor position relative to the plot's top-left origin (already
-    /// origin-subtracted), and `bounds` is the painted area. Return the [`TooltipState`]
-    /// to display (highlighted index, crosshair point, dots), or `None` to show
-    /// nothing. Only called while the cursor is inside `bounds`.
-    ///
-    /// The default returns `None`.
-    fn tooltip_state(
-        &self,
-        _position: Point<Pixels>,
-        _bounds: Bounds<Pixels>,
-        _cx: &App,
-    ) -> Option<TooltipState> {
-        None
-    }
-
-    /// Receive the hovered datum this frame, before [`Plot::tooltip`] and
-    /// [`Plot::paint`] run.
-    ///
-    /// `hover` carries the [`TooltipState`] the cursor resolved to, and it
-    /// lingers after the cursor leaves while [`PlotHover::progress`] eases back to
-    /// zero, so a hover-driven presentation can fade out over the last datum
-    /// instead of vanishing. `None` means nothing is hovered and nothing is
-    /// fading.
-    ///
-    /// Called on every frame the plot has an [`Plot::id`], so this is where a
-    /// plot samples its hover motion ([`crate::motion::transition`],
-    /// [`PlotHover::glide`]) and keeps the result for the other two methods.
-    /// The default ignores the hover.
-    fn hover(&mut self, _hover: Option<&PlotHover>, _window: &mut Window, _cx: &mut App) {}
-
-    /// Render the tooltip overlay for the active [`TooltipState`].
-    ///
-    /// `cursor` is the live cursor position (relative to the plot origin) and `bounds` is the
-    /// plot's painted area, so the tooltip box can follow the cursor (pass `cursor` and
-    /// `bounds.size` to the styled layer's tooltip). Return the overlay element; it is
-    /// painted absolutely positioned above the plot graphics but below sibling content
-    /// drawn after the plot (a box that may overflow the plot should `deferred` itself).
-    /// The default returns `None`.
-    ///
-    /// Also called while the hover fades out, with the lingering `state` and the
-    /// last `cursor`; the overlay renders within the plot's element scope, so it can
-    /// fade with [`hover_progress`].
-    fn tooltip(
-        &self,
-        _state: &TooltipState,
-        _cursor: Point<Pixels>,
-        _bounds: Bounds<Pixels>,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Option<AnyElement> {
-        None
     }
 }
 

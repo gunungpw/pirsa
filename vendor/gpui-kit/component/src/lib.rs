@@ -1,6 +1,5 @@
 
 use gpui::App;
-use std::ops::Deref;
 use std::sync::LazyLock;
 
 mod beyond_window;
@@ -54,8 +53,6 @@ pub use styled::*;
 pub use theme::*;
 pub use virtual_list::{VirtualList, VirtualListScrollHandle, h_virtual_list, v_virtual_list};
 
-rust_i18n::i18n!("locales", fallback = "en");
-
 /// Initialize the components.
 ///
 /// You must initialize the components at your application's entry point.
@@ -67,16 +64,6 @@ pub fn init(cx: &mut App) {
     list::init(cx);
     popover::init(cx);
     menu::init(cx);
-}
-
-#[inline]
-pub fn locale() -> impl Deref<Target = str> {
-    rust_i18n::locale()
-}
-
-#[inline]
-pub fn set_locale(locale: &str) {
-    rust_i18n::set_locale(locale)
 }
 
 /// Whether measurement logging is enabled, read once per process.

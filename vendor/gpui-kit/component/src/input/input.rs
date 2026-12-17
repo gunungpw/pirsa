@@ -21,7 +21,6 @@ use gpui_base::InputBase as BaseInput;
 use gpui_base::input::Editor as BaseEditor;
 use gpui_base::input::InputContextMenuCapabilities;
 use gpui_base::{LayoutDirection, LogicalStyledExt as _};
-use rust_i18n::t;
 
 use super::state::{TextInputState, sync_focused_input_registry};
 use super::{GutterStyle, InputContentType, InputState, sync_native_content_type};
@@ -135,24 +134,24 @@ pub fn default_context_menu(
     if capabilities.is_code_editor() {
         menu = menu
             .menu_with_disabled(
-                t!("Input.Go to Definition"),
+                "Go to Definition",
                 !(enabled && capabilities.has_definition()),
                 Box::new(gpui_base::input::GoToDefinition),
             )
             .menu_with_disabled(
-                t!("Input.Show Code Actions"),
+                "Show Code Actions",
                 !(editable && capabilities.has_code_actions()),
                 Box::new(gpui_base::input::ToggleCodeActions),
             )
             .separator();
     }
     menu.menu_with_disabled(
-        t!("Input.Cut"),
+        "Cut",
         !(editable && capabilities.is_copyable()),
         Box::new(gpui_base::input::Cut),
     )
     .menu_with_disabled(
-        t!("Input.Copy"),
+        "Copy",
         !capabilities.is_copyable(),
         Box::new(gpui_base::input::Copy),
     )
@@ -160,13 +159,13 @@ pub fn default_context_menu(
     // at the clipboard: the synchronous read is always empty
     // on the web, and an empty clipboard pastes nothing.
     .menu_with_disabled(
-        t!("Input.Paste"),
+        "Paste",
         !editable,
         Box::new(gpui_base::input::Paste),
     )
     .separator()
     .menu(
-        t!("Input.Select All"),
+        "Select All",
         Box::new(gpui_base::input::SelectAll),
     )
 }
@@ -186,7 +185,7 @@ pub fn spelling_context_menu(
     };
     if misspelling.guesses.is_empty() {
         menu = menu.menu_with_disabled(
-            t!("Input.No Guesses Found"),
+            "No Guesses Found",
             true,
             Box::new(gpui_base::input::LearnSpelling),
         );
@@ -201,7 +200,7 @@ pub fn spelling_context_menu(
     }
     menu.separator()
         .menu(
-            t!("Input.Learn Spelling"),
+            "Learn Spelling",
             Box::new(gpui_base::input::LearnSpelling),
         )
         .separator()
@@ -580,28 +579,28 @@ impl Input {
         let mut items = Vec::with_capacity(4);
         if editable && copyable {
             let dispatch = dispatch.clone();
-            items.push(EditMenuItem::new(t!("Input.Cut"), move |window, cx| {
+            items.push(EditMenuItem::new("Cut", move |window, cx| {
                 dispatch(&gpui_base::input::Cut, window, cx);
             }));
         }
         if copyable {
             let dispatch = dispatch.clone();
             let state = state.clone();
-            items.push(EditMenuItem::new(t!("Input.Copy"), move |window, cx| {
+            items.push(EditMenuItem::new("Copy", move |window, cx| {
                 dispatch(&gpui_base::input::Copy, window, cx);
                 state.close_edit_menu(cx);
             }));
         }
         if pasteable {
             let dispatch = dispatch.clone();
-            items.push(EditMenuItem::new(t!("Input.Paste"), move |window, cx| {
+            items.push(EditMenuItem::new("Paste", move |window, cx| {
                 dispatch(&gpui_base::input::Paste, window, cx);
             }));
         }
         if selectable {
             let state = state.clone();
             items.push(EditMenuItem::new(
-                t!("Input.Select All"),
+                "Select All",
                 move |window, cx| state.select_all_from_edit_menu(window, cx),
             ));
         }
@@ -630,9 +629,9 @@ impl Input {
                 IconName::EyeOff
             })
             .accessibility_label(if masked {
-                t!("Input.Show Password")
+                "Show password"
             } else {
-                t!("Input.Hide Password")
+                "Hide password"
             })
             .xsmall()
             .text()
