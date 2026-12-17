@@ -64,7 +64,7 @@ fn renders_app_rows_and_filters_by_query(cx: &mut TestAppContext) {
         window.render_frame(cx);
 
         assert!(window.try_find("search").is_some());
-        // Tall enough for the large italic placeholder's descenders.
+        // Tall enough for the large placeholder's descenders.
         assert!(window.find("search").bounds().size.height >= px(40.));
         assert!(window.try_find("result-0").is_some());
         assert!(window.try_find("result-1").is_some());

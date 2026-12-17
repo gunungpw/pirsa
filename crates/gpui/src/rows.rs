@@ -617,10 +617,9 @@ impl LauncherView {
                     .appearance(false)
                     .bordered(false)
                     .focus_bordered(false)
-                    .italic()
                     .text_xl()
-                    // The default 32px input is too short for 20px italic
-                    // text, which clips the descenders (the "y" in "Type").
+                    // The default 32px input is too short for 20px text,
+                    // which clips the descenders (the "y" in "Type").
                     .h_10()
                     .flex_1(),
             );
