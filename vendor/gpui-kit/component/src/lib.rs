@@ -12,21 +12,17 @@ pub mod global_state;
 mod icon;
 mod index_path;
 #[cfg(any(feature = "inspector", debug_assertions))]
-mod root;
 mod sizing;
 mod styled;
-mod title_bar;
 mod touch_selection;
 mod window_border;
 mod virtual_list;
-mod window_ext;
 
 pub(crate) mod actions {
     pub use gpui_base::actions::*;
 }
 
 pub mod button;
-pub mod dialog;
 pub mod highlighter;
 pub mod history;
 pub mod input;
@@ -34,21 +30,16 @@ pub mod label;
 pub mod list;
 pub mod menu;
 pub mod native_menu;
-pub mod notification;
 pub mod popover;
 pub mod scroll;
 pub mod searchable_list;
 pub mod select;
-pub mod sheet;
 pub mod progress;
 pub mod separator;
 pub mod kbd;
 pub mod skeleton;
-pub mod description_list;
 pub mod spinner;
-pub mod text;
 pub mod theme;
-pub mod tooltip;
 
 pub use crate::Disableable;
 pub use element_ext::*;
@@ -65,10 +56,8 @@ pub use index_path::IndexPath;
 pub use input::{Rope, RopeExt, RopeLines};
 pub use styled::*;
 pub use theme::*;
-pub use title_bar::*;
 pub use window_border::{WindowBorder, window_border, window_corner_radii, window_paddings};
 pub use virtual_list::{VirtualList, VirtualListScrollHandle, h_virtual_list, v_virtual_list};
-pub use window_ext::WindowExt;
 
 rust_i18n::i18n!("locales", fallback = "en");
 
@@ -78,15 +67,11 @@ rust_i18n::i18n!("locales", fallback = "en");
 pub fn init(cx: &mut App) {
     theme::init(cx);
     global_state::init(cx);
-    root::init(cx);
     gpui_base::init(cx);
     input::init(cx);
-    sheet::init(cx);
     list::init(cx);
-    notification::init(cx);
     popover::init(cx);
     menu::init(cx);
-    tooltip::init(cx);
 }
 
 #[inline]

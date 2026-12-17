@@ -4,7 +4,6 @@
 //! [`crate::Root`]. Unlike a real native menu it is clipped to the window, but it keeps
 //! the [`super::NativeMenu`] API working on every platform.
 
-use crate::root::WindowState;
 use gpui::{
     App, Context, DismissEvent, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Pixels,
     Point, Render, Subscription, Window, anchored, deferred, div, px,
@@ -141,11 +140,8 @@ pub(super) fn show(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let action_context = window.focused(cx);
-    let Some(overlay) = WindowState::native_menu_overlay(window, cx) else {
-        return;
-    };
-    overlay.update(cx, |overlay, cx| {
-        overlay.show(items, position, action_context, window, cx);
-    });
+    // Vendored prune (Phase 3a): the fallback overlay was rendered by the
+    // pruned component root plugin. Pirsa targets Windows, whose native
+    // menu path (windows.rs) is unaffected.
+    let _ = (items, position, window, cx);
 }

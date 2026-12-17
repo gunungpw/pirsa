@@ -1,4 +1,3 @@
-use crate::root::WindowState;
 use gpui::{App, Bounds, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Window};
 use gpui_base::OtpState;
 use ropey::Rope;
@@ -402,22 +401,9 @@ pub(super) fn sync_focused_input_registry(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let state = state.into();
-    let focused = state.focus_handle(cx).is_focused(window);
-    // Every input syncs as it renders; only one that gains or loses focus
-    // changes the registry, and notifying the window state otherwise would
-    // draw the whole window again on every frame an input renders in.
-    let unchanged = WindowState::try_read(window, cx)
-        .is_some_and(|root| (root.focused_input.as_ref() == Some(&state)) == focused);
-    if unchanged {
-        return;
-    }
-    WindowState::try_update(window, cx, |root, _, cx| {
-        if focused {
-            root.focused_input = Some(state.clone());
-        } else if root.focused_input.as_ref() == Some(&state) {
-            root.focused_input = None;
-        }
-        cx.notify();
-    });
+    // Vendored prune (Phase 3a): the focused-input registry lived in the
+    // pruned component root plugin; nothing reads it now.
+    let _ = state;
+    let _ = window;
+    let _ = cx;
 }

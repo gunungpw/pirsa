@@ -412,7 +412,6 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
                                                     .compact()
                                                     .text()
                                                     .icon(IconName::WholeWord)
-                                                    .tooltip(t!("Input.Whole Word"))
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.toggle_whole_word(cx);
                                                     })),

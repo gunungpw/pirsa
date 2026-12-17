@@ -511,16 +511,6 @@ impl InputGroupButton {
         self
     }
 
-    pub fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
-        self.button = self.button.tooltip(tooltip);
-        self
-    }
-
-    pub fn tooltip_show_delay(mut self, delay: Duration) -> Self {
-        self.button = self.button.tooltip_show_delay(delay);
-        self
-    }
-
     pub fn loading(mut self, loading: bool) -> Self {
         self.button = self.button.loading(loading);
         self

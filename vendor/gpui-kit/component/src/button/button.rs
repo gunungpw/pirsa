@@ -9,7 +9,6 @@ use crate::{
     select::Caret,
     spinner::Spinner,
     styled::{FocusLine, focus_style, is_focus_visible},
-    tooltip::{ManagedTooltipExt as _, Tooltip},
 };
 use gpui::{
     AnyElement, App, Background, ClickEvent, Corners, Edges, ElementId, FocusHandle, Hsla,
@@ -233,13 +232,6 @@ pub struct Button {
     content_style: StyleRefinement,
     icon_size: Option<Size>,
     compact: bool,
-    tooltip: Option<(
-        SharedString,
-        Option<(Rc<Box<dyn gpui::Action>>, Option<SharedString>)>,
-    )>,
-    tooltip_placement: Option<Placement>,
-    tooltip_show_delay: Option<Duration>,
-    tooltip_builder: Option<Rc<dyn Fn(&mut Window, &mut App) -> gpui::AnyView>>,
     on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
     on_hover: Option<Rc<dyn Fn(&bool, &mut Window, &mut App)>>,
     loading: bool,
@@ -287,10 +279,6 @@ impl Button {
             size: Size::Medium,
             content_style: StyleRefinement::default(),
             icon_size: None,
-            tooltip: None,
-            tooltip_placement: None,
-            tooltip_show_delay: None,
-            tooltip_builder: None,
             on_click: None,
             focus_ring_enabled: true,
             focus_handle: None,
@@ -421,46 +409,6 @@ impl Button {
     /// Set the icon of the button, if the Button have no label, the button well in Icon Button mode.
     pub fn icon(mut self, icon: impl Into<ButtonIcon>) -> Self {
         self.icon = Some(icon.into());
-        self
-    }
-
-    /// Set the tooltip of the button.
-    pub fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
-        self.tooltip = Some((tooltip.into(), None));
-        self
-    }
-
-    /// Prefer a side for the tooltip, falling back when it does not fit.
-    ///
-    /// Applies to [`Self::tooltip`] and [`Self::tooltip_with_action`].
-    /// Omitting placement keeps automatic positioning.
-    pub fn tooltip_placement(mut self, placement: Placement) -> Self {
-        self.tooltip_placement = Some(placement);
-        self
-    }
-
-    /// Overrides how long the pointer must rest before the tooltip shows.
-    ///
-    /// Defaults to [`gpui_base::TooltipDefaults::show_delay`].
-    pub fn tooltip_show_delay(mut self, delay: Duration) -> Self {
-        self.tooltip_show_delay = Some(delay);
-        self
-    }
-
-    /// Set the tooltip of the button with action to show keybinding.
-    pub fn tooltip_with_action(
-        mut self,
-        tooltip: impl Into<SharedString>,
-        action: &dyn gpui::Action,
-        context: Option<&str>,
-    ) -> Self {
-        self.tooltip = Some((
-            tooltip.into(),
-            Some((
-                Rc::new(action.boxed_clone()),
-                context.map(|c| c.to_string().into()),
-            )),
-        ));
         self
     }
 
@@ -680,8 +628,6 @@ impl RenderOnce for Button {
         let disabled = self.disabled;
         let selected = self.shows_selected_style();
         let loading = self.loading;
-        let tooltip_placement = self.tooltip_placement;
-        let tooltip_show_delay = self.tooltip_show_delay;
         let hover_group = self.hover_group;
         let hover_group_held = self.hover_group_held;
         let (border_corners, border_edges) =
@@ -827,19 +773,13 @@ impl RenderOnce for Button {
             .line_height(relative(1.25))
             .refine_style(&instance_style);
 
-        // The explicit name wins, then the visible label. An icon-only button
-        // has neither, so its tooltip becomes the name, as it does for Toggle
-        // and as an HTML `title` is the last-resort name; a named button keeps
-        // the tooltip as its description.
-        let tooltip = self.tooltip.as_ref().map(|(tooltip, _)| tooltip.clone());
-        let (accessibility_label, description) = match self
-            .accessibility_label
-            .clone()
-            .or_else(|| self.label.clone())
-        {
-            Some(label) => (Some(label), tooltip),
-            None => (tooltip, None),
-        };
+        // The explicit name wins, then the visible label.
+        // (Vendored prune: tooltip support excised with component::tooltip;
+        // Pirsa buttons never set tooltips.)
+        let (accessibility_label, description): (Option<SharedString>, Option<SharedString>) = (
+            self.accessibility_label.clone().or_else(|| self.label.clone()),
+            None,
+        );
         // A loading button with no icon shows the spinner where an icon would sit.
         let icon = self.icon.or_else(|| {
             self.loading.then(|| {
@@ -976,32 +916,6 @@ impl RenderOnce for Button {
             this.on_hover(move |hovered, window, cx| {
                 on_hover(hovered, window, cx);
             })
-        })
-        .map(|this| {
-            if let Some(builder) = self.tooltip_builder {
-                this.managed_tooltip_with(
-                    tooltip_placement,
-                    tooltip_show_delay,
-                    move |window, cx| builder(window, cx),
-                )
-            } else if let Some((tooltip, action)) = self.tooltip {
-                this.managed_tooltip_with(
-                    tooltip_placement,
-                    tooltip_show_delay,
-                    move |window, cx| {
-                        Tooltip::new(tooltip.clone())
-                            .when_some(action.clone(), |this, (action, context)| {
-                                this.action(
-                                    action.boxed_clone().as_ref(),
-                                    context.as_ref().map(|c| c.as_ref()),
-                                )
-                            })
-                            .build(window, cx)
-                    },
-                )
-            } else {
-                this
-            }
         })
         .when(focus_visible && self.focus_ring_enabled, |this| {
             focus_style(this, focus_line, window, cx)

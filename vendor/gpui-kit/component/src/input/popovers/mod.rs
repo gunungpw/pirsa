@@ -11,60 +11,26 @@ pub(crate) use diagnostic_popover::*;
 pub(crate) use hover_popover::*;
 
 use gpui::{
-    App, Div, ElementId, InteractiveElement as _, SharedString, Stateful, StyleRefinement,
-    Styled as _, Window, div, rems,
+    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, Stateful, StyleRefinement, Styled as _, Window, div,
 };
 
-use crate::{
-    ActiveTheme, ThemeStyled as _,
-    text::{TextView, TextViewStyle},
-};
+use crate::{ActiveTheme, ThemeStyled as _};
 
 pub(super) fn render_markdown(
     id: impl Into<ElementId>,
     markdown: impl Into<SharedString>,
-    _: &mut Window,
-    cx: &mut App,
-) -> TextView {
-    TextView::markdown(id, markdown)
-        .style(
-            TextViewStyle::default()
-                .paragraph_gap(rems(0.5))
-                .heading_font_size(|level, rem_size| match level {
-                    1..=3 => rem_size * 1,
-                    4 => rem_size * 0.9,
-                    _ => rem_size * 0.8,
-                })
-                .code_block(
-                    StyleRefinement::default()
-                        .bg(cx.theme().transparent)
-                        .p_0()
-                        .border_0()
-                        .rounded_none()
-                        .text_size(rems(0.75)),
-                ),
-        )
-        // A hover is already one contextual card. Keep fenced signatures
-        // highlighted, but omit the repeated per-block language/action header.
-        .code_block_actions(|_, _, _| gpui::Empty)
-        .on_link_click(|destination, event, _, cx| {
-            // Empty/unresolved Markdown references are not URLs. In particular,
-            // NSURL accepts an empty relative URL which Launch Services rejects.
-            let activate = match event {
-                gpui::ClickEvent::Mouse(click) => matches!(
-                    click.up.button,
-                    gpui::MouseButton::Left | gpui::MouseButton::Middle
-                ),
-                gpui::ClickEvent::Keyboard(_) => true,
-                gpui::ClickEvent::Touch(click) => !click.long_press,
-            };
-            if activate
-                && (destination.starts_with("https://") || destination.starts_with("http://"))
-            {
-                cx.open_url(destination);
-            }
-        })
-        .selectable(true)
+    _window: &mut Window,
+    _cx: &mut App,
+) -> AnyElement {
+    // Vendored prune (Phase 3a): component::text (TextView) was pruned, so
+    // hover/completion documentation renders as plain text. Pirsa's plain
+    // single-line inputs never trigger these popovers.
+    div()
+        .id(id)
+        .text_xs()
+        .child(markdown.into().to_string())
+        .into_any_element()
 }
 
 pub(super) fn editor_popover(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {

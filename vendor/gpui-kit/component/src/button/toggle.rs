@@ -12,7 +12,6 @@ use smallvec::{SmallVec, smallvec};
 use crate::{
     ActiveTheme, Disableable, Icon, Sizable, Size, StyledExt,
     styled::{FocusLine, FocusRingLayer, focus_style_in, is_focus_visible},
-    tooltip::ComponentTooltip,
 };
 
 #[derive(Default, Copy, Debug, Clone, PartialEq, Eq, Hash)]
@@ -47,7 +46,6 @@ pub struct Toggle {
     border_edges: Edges<bool>,
     children: SmallVec<[AnyElement; 1]>,
     on_click: Option<Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>>,
-    tooltip: ComponentTooltip,
     /// The text of the first [`label`](Self::label), used as the accessible name.
     label: Option<SharedString>,
     /// Set by a segmented group, which paints the focus ring above the items.
@@ -73,24 +71,9 @@ impl Toggle {
             border_edges: Edges::all(true),
             children: smallvec![],
             on_click: None,
-            tooltip: ComponentTooltip::default(),
             label: None,
             focus_ring_layer: None,
         }
-    }
-
-    /// Set tooltip text for the toggle.
-    pub fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
-        self.tooltip.text = Some((tooltip.into(), None));
-        self
-    }
-
-    /// Overrides how long the pointer must rest before the tooltip shows.
-    ///
-    /// Defaults to [`gpui_base::TooltipDefaults::show_delay`].
-    pub fn tooltip_show_delay(mut self, delay: Duration) -> Self {
-        self.tooltip.show_delay = Some(delay);
-        self
     }
 
     /// Add a label to the toggle.
@@ -177,14 +160,10 @@ impl RenderOnce for Toggle {
             .read(cx)
             .clone();
         let focus_visible = is_focus_visible(&focus_handle, window);
-        let tooltip_text = self.tooltip.text.as_ref().map(|(text, _)| text.clone());
-        // The visible label names the toggle, as it does a Button. An
-        // icon-only toggle falls back to its tooltip; with a label, the
-        // tooltip describes it instead.
-        let (accessibility_label, description) = match self.label.clone() {
-            Some(label) => (Some(label), tooltip_text),
-            None => (tooltip_text, None),
-        };
+        // The visible label names the toggle, as it does a Button.
+        // (Vendored prune: tooltip support excised with component::tooltip.)
+        let (accessibility_label, description): (Option<SharedString>, Option<SharedString>) =
+            (self.label.clone(), None);
         let hoverable = !disabled && !checked;
         let rounding = cx.theme().radius;
         let pressed_background = cx.theme().tokens.accent;
@@ -262,7 +241,6 @@ impl RenderOnce for Toggle {
                     cx,
                 )
             })
-            .map(|this| self.tooltip.apply(this))
     }
 }
 

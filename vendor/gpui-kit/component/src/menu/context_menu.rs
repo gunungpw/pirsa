@@ -12,7 +12,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
-use crate::{input::AnyInputState, menu::PopupMenu, root::WindowState};
+use crate::{input::AnyInputState, menu::PopupMenu};
 
 actions!(
     menu,
@@ -535,12 +535,6 @@ thread_local! {
 /// menu of its own does). The press then falls through to the enclosing
 /// triggers under the pointer, innermost first.
 fn open_menu(trigger: &Rc<Trigger>, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    // A managed tooltip on the trigger (a Kit `Button`'s, say) only hides on a
-    // left press; the menu opening over it must not leave it up.
-    if let Some(overlay) = WindowState::tooltip_overlay(window, cx) {
-        overlay.update(cx, |overlay, cx| overlay.hide(cx));
-    }
-
     let mut candidates = vec![trigger.clone()];
     let mut parent = trigger.parent.clone();
     while let Some(trigger) = parent {
@@ -594,11 +588,9 @@ fn open_menu(trigger: &Rc<Trigger>, position: Point<Pixels>, window: &mut Window
             // Resolve after pointer dispatch: the inner input has
             // now taken focus and published its state, even if it
             // was unfocused in the last rendered frame.
-            let selection_input =
-                WindowState::try_update(window, cx, |state, _, _| state.focused_input.clone())
-                    .flatten()
-                    .filter(|input| input.focus_handle(cx).is_focused(window))
-                    .or(previous_selection_input);
+            // Vendored prune (Phase 3a): the focused-input registry lived in
+            // the pruned component root plugin; keep the captured fallback.
+            let selection_input = previous_selection_input;
             // An empty menu is never drawn, so nothing would dismiss it and
             // hand focus back: skip it and leave focus where it is.
             let Some((shared_state, menu)) = candidates.into_iter().find_map(|trigger| {
