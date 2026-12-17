@@ -1,9 +1,6 @@
 //! GPUI Settings window: appearance, keybindings, file search, maintenance.
 
-use gpui_kit::component::IndexPath;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::searchable_list::SearchableVec;
-use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -14,7 +11,8 @@ use pirsa_config::search_scope::{IndexPhase, IndexStatus, SearchScope};
 use pirsa_config::settings::{CornerRadius, FontChoice, Settings, ThemeChoice};
 
 use super::{
-    ICON_CLOSE, ICON_FOLDER, LauncherView, Palette, Scrollbar, smooth_scroll::SmoothScroller,
+    ICON_CLOSE, ICON_FOLDER, IndexPath, LauncherView, Palette, Scrollbar, SearchableVec, Select,
+    SelectEvent, SelectState, smooth_scroll::SmoothScroller,
 };
 
 const ICON_PALETTE: &[u8] = include_bytes!("../../../../assets/material/palette.svg");

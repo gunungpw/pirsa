@@ -119,6 +119,8 @@ mod root;
 pub use root::{Root, Tab, TabPrev, open_window};
 mod scrollbar;
 use scrollbar::Scrollbar;
+mod select;
+pub(crate) use select::{IndexPath, SearchableVec, Select, SelectEvent, SelectState};
 mod smooth_scroll;
 use smooth_scroll::SmoothScroller;
 mod calc_rows;
