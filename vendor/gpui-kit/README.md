@@ -61,8 +61,61 @@ travel with the vendored code.
    / `doctest = false`, and the tree is in `rustfmt.toml`'s `ignore`
    list, so Pirsa's `-D warnings` gate and formatter never gate frozen
    upstream code. Pirsa's own GPUI tests still cover every used path.
-4. *(Future phases append here: `gpui-fast` removal (D4), module
-   pruning (Phase 3a), asset trim (Phase 3b).)*
+4. **`gpui-fast` deleted** (Phase 3a, decision D4): the dual-backend
+   feature, its optional deps, and the `extern crate gpui_fast as gpui`
+   shims are gone from all crates. Dormant `cfg(feature = "gpui-fast")`
+   branches remain in sources but are never compiled (the feature no
+   longer exists).
+5. **Module pruning** (Phase 3a): ~127k LOC removed by compiler-guided
+   batches. Component went 255 → 99 `.rs` files (141,681 → 48,891 LOC);
+   base 227 → 148 files (177,054 → 130,103 LOC). Kept-module surgery
+   that came with it: Button/Toggle tooltip support excised, Theme
+   notification/sheet fields removed, component Root plugin and
+   `window_ext` deleted, input focused-input registry no-opped,
+   native-menu fallback and context-menu root hooks removed,
+   `render_markdown` returns plain text instead of `TextView`,
+   `progress_circle` imports `gpui_base::plot::shape` directly, and
+   base `plot` trimmed to `shape::Arc` + `PlotMotion` (chart stack and
+   `Arc::paint_cached` excised).
+6. **Features deleted** (Phase 3a): `speech`, `syntect`, `tree-sitter*`,
+   `decimal`, `inspector`, `profiler`, `driver` — definitions and their
+   optional deps (cpal, objc2-speech, syntect/two-face, tree-sitter
+   grammars, rust_decimal) removed from the manifests.
+7. **`rust-i18n` deleted** (Phase 3a): the 26 remaining `t!()` sites in
+   kept modules now use their English literals; `locale()`/
+   `set_locale()`, the `i18n!` invocation, and `locales/` are gone.
+   (This also removed the `toml` 0.8 duplicate from the lock.)
+8. *(Future phases append here: asset trim (Phase 3b).)*
+
+## Modules present after pruning (Phase 3a actuals)
+
+Measured 2026-12-17 (same counting method as the Phase 2 baseline):
+vendor total 505 → 269 `.rs` files, ~296k → ~169k LOC, 12.67 → 7.69 MB;
+`cargo tree -p pirsa-gpui` unique packages 561 → 527; `Cargo.lock`
+8,478 → 7,592 lines. Remaining duplicate majors are upstream-forced
+only: `bitflags` 1+2, `getrandom` 0.3+0.4, `syn` 2+3,
+`windows-sys` 0.61+0.101.
+
+- **component** (28 modules): the Pirsa-used seeds (`input`, `button`,
+  `select`, `searchable_list`, `theme`, `icon`, `index_path`) plus what
+  they provably pull in (`list`, `popover`, `menu`, `native_menu`,
+  `scroll`, `highlighter`, `label`, `touch_selection`, `virtual_list`,
+  `progress`, `separator`, `kbd`, `skeleton`, `spinner`, `styled`,
+  `sizing`, `beyond_window`, `component_traits`, `element_ext`,
+  `global_state`, `window_border` deleted).
+- **base** (48 modules): the input/text engine core (`input`, `text`,
+  `text_selection`, `text_boundary`, `undo_history`, `theme`,
+  `theme_tokens`…) plus
+  `root`, `scrollbar`, `button`, `toggle`, `toggle_group`, `select`,
+  `popover`, `popup`, `positioner`, `motion`, `animation`, `plot`
+  (arc only), `virtual_list`, `number_input`, `otp_input`,
+  `auto_scroll`, `scroll_bounce`, `scrollable_mask`, `overscroll`, and
+  the small infra modules (`geometry`, `styled`, `event`, `measure`,
+  `observe`, `focus_trap`, `reveal_tab_focus`, `layout_direction`,
+  `reduce_motion`, `state_style`, `global_state`, `component_traits`,
+  `actions`, `async_util`, `a11y_disabled`, `element_ext`,
+  `index_path`, `list_settings`, `theme_tokens`, `touch_selection`,
+  `beyond_window`, `progress`, `test_support`).
 
 ## Upgrading
 

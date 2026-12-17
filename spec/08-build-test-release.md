@@ -53,15 +53,13 @@ release process visible in the repo. There is no CI (recorded decision,
   source is unchanged by the switch and the vendoring (zero `.rs`
   edits were needed for either).
   Duplicate major versions in the tree are forced by upstream pins, not
-  Pirsa's manifests: `toml` 0.8 (via `rust-i18n` in gpui-component)
-  alongside the `toml` 1.x Pirsa uses directly; `windows-sys` 0.61
-  (via the `windows` 0.62 bindings) and 0.101 (via gpui-base's
-  smol/polling chain); `syn` 2+3, `bitflags` 1+2, `itertools` 0.11+0.14,
-  and `getrandom` 0.3+0.4 from the gpui-component proc-macro/plugin
-  ecosystem. Pirsa's own `notify` is on 9.x to match gpui-component's
-  pin, so the watcher stack exists once. The remaining duplicates are
-  kit-ecosystem pins; the vendoring/pruning work tracked in
-  `GPUI_VENDOR_PLAN.md` revisits them module by module.
+  Pirsa's manifests: `windows-sys` 0.61 (via the `windows` 0.62
+  bindings) and 0.101 (via gpui-base's smol/polling chain); `syn` 2+3,
+  `bitflags` 1+2, and `getrandom` 0.3+0.4 from the GPUI/kit proc-macro
+  ecosystem. (The former `toml` 0.8 via `rust-i18n` and `itertools`
+  0.11 duplicates disappeared with the vendored-tree pruning in
+  `GPUI_VENDOR_PLAN.md` Phase 3a.) Pirsa's own `notify` is on 9.x to
+  match gpui-component's pin, so the watcher stack exists once.
 
 ## 3. The quality gate (`scripts/check.ps1`)
 

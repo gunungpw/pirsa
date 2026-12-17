@@ -580,6 +580,35 @@ Order (safest first — leaf modules with no Pirsa path):
    estimate in `vendor/gpui-kit/README.md` (maintainer-facing map:
    "modules present, and why").
 
+**Outcome (2026-12-17, done):** pruned in compiler-guided batches
+(commits `340bff7`, `b3dd66e`, `5d34e25`, `3a62fe3`, `f24a7cf`,
+`6a66840`), each ending green; full gate + audit green at the end
+(317 passed, 3 skipped; audit unchanged at 9 warnings). Actuals vs
+the §2.3 textual estimate: **component 141,681 → 48,891 LOC** (99
+files; the 28-module closure estimate was accurate — `list`,
+`popover`, `scroll`, `highlighter`, `label`, `touch_selection`,
+`virtual_list`, `progress`, `separator`, `kbd`, `skeleton` all proved
+load-bearing for kept Input/Select/Theme/Button and were restored
+where first cut), **base 177,054 → 130,103 LOC** (148 files; input/
+text engine dominates what remains, as predicted). Vendor total:
+505 → 269 `.rs` files, ~296k → ~169k LOC, 12.67 → 7.69 MB;
+`cargo tree -p pirsa-gpui` unique packages 561 → 527; `Cargo.lock`
+8,478 → 7,592 lines. Step 4 went further than "only if unneeded":
+the 26 remaining `t!()` sites were replaced with English literals,
+deleting `rust-i18n` entirely — which also removed the `toml` 0.8
+duplicate (and `itertools` 0.11 fell out with pruned modules).
+Remaining duplicates are upstream-forced only (`bitflags` 1+2,
+`getrandom` 0.3+0.4, `syn` 2+3, `windows-sys` 0.61+0.101); spec/08 §2
+updated. Feature deletion (step 2) removed `gpui-fast` (D4), `speech`,
+`syntect`, `tree-sitter*`, `decimal`, `inspector`, `profiler`, `driver`
+plus their optional deps; dormant cfg branches remain uncompiled.
+Kept-module surgery (tooltip excision in Button/Toggle, Root plugin
+and `window_ext` deletion, Theme field removals, `render_markdown`
+→ plain text, base `plot` → arc-only) is itemized in
+`vendor/gpui-kit/README.md` divergences 4–7. Notable: the settings
+tab-traversal test passes without the component Root plugin (base
+Root covers it).
+
 **Risks/fallback:** the failure mode is a kept component (Input's
 popovers, Select's list popup) secretly depending on a pruned module
 (`menu`, `list`, `popover`, `tooltip`, `native_menu` are the likely
