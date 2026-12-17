@@ -1,5 +1,3 @@
-use gpui_kit::component::button::ButtonVariants as _;
-
 use super::*;
 
 const ICON_DELETE: &[u8] = include_bytes!("../../../../assets/material/delete.svg");
@@ -83,12 +81,15 @@ impl SettingsView {
             .child(scope_section(
                 section_title("Included folders", palette),
                 div().child(
-                    Button::new("add-folder")
-                        .label("+ Add folder…")
-                        .primary()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.apply_action(SettingsAction::AddFolderRequested, window, cx);
-                        })),
+                    self.settings_button(
+                        "add-folder",
+                        "+ Add folder…",
+                        ButtonKind::Primary,
+                        false,
+                        palette,
+                        SettingsAction::AddFolderRequested,
+                        cx,
+                    ),
                 ),
                 scope_table(
                     SettingsScroll::Include,
@@ -109,12 +110,15 @@ impl SettingsView {
                     .gap_2()
                     .child(Input::new(&self.exclude_input).id("exclude-input").flex_1())
                     .child(
-                        Button::new("exclude-add")
-                            .label("Add")
-                            .secondary()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.apply_action(SettingsAction::ExcludeAdded, window, cx);
-                            })),
+                        self.settings_button(
+                            "exclude-add",
+                            "Add",
+                            ButtonKind::Secondary,
+                            false,
+                            palette,
+                            SettingsAction::ExcludeAdded,
+                            cx,
+                        ),
                     ),
                 scope_table(
                     SettingsScroll::Exclude,
@@ -141,12 +145,15 @@ impl SettingsView {
                     .gap_2()
                     .child(Input::new(&self.dot_input).id("dot-input").flex_1())
                     .child(
-                        Button::new("dot-add")
-                            .label("Add")
-                            .secondary()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.apply_action(SettingsAction::DotNameAdded, window, cx);
-                            })),
+                        self.settings_button(
+                            "dot-add",
+                            "Add",
+                            ButtonKind::Secondary,
+                            false,
+                            palette,
+                            SettingsAction::DotNameAdded,
+                            cx,
+                        ),
                     ),
                 scope_table(
                     SettingsScroll::Dot,
@@ -166,24 +173,24 @@ impl SettingsView {
                         .items_center()
                         .gap_2()
                         .child(div().text_sm().child("Depth"))
-                        .child(Button::new("depth-minus").label("−").compact().on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                this.apply_action(
-                                    SettingsAction::DepthChanged(depth.saturating_sub(1)),
-                                    window,
-                                    cx,
-                                );
-                            }),
+                        .child(self.settings_button(
+                            "depth-minus",
+                            "−",
+                            ButtonKind::Default,
+                            true,
+                            palette,
+                            SettingsAction::DepthChanged(depth.saturating_sub(1)),
+                            cx,
                         ))
                         .child(div().text_sm().w(px(20.)).child(depth.to_string()))
-                        .child(Button::new("depth-plus").label("+").compact().on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                this.apply_action(
-                                    SettingsAction::DepthChanged(depth.saturating_add(1)),
-                                    window,
-                                    cx,
-                                );
-                            }),
+                        .child(self.settings_button(
+                            "depth-plus",
+                            "+",
+                            ButtonKind::Default,
+                            true,
+                            palette,
+                            SettingsAction::DepthChanged(depth.saturating_add(1)),
+                            cx,
                         )),
                 ),
             )

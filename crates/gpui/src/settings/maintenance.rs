@@ -23,18 +23,26 @@ impl SettingsView {
                 .flex()
                 .gap_2()
                 .child(
-                    Button::new("refresh-usage")
-                        .label("Refresh usage")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.apply_action(SettingsAction::RefreshUsage, window, cx);
-                        })),
+                    self.settings_button(
+                        "refresh-usage",
+                        "Refresh usage",
+                        ButtonKind::Default,
+                        false,
+                        palette,
+                        SettingsAction::RefreshUsage,
+                        cx,
+                    ),
                 )
                 .child(
-                    Button::new("rebuild-index")
-                        .label("Rebuild index")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.apply_action(SettingsAction::RebuildIndex, window, cx);
-                        })),
+                    self.settings_button(
+                        "rebuild-index",
+                        "Rebuild index",
+                        ButtonKind::Default,
+                        false,
+                        palette,
+                        SettingsAction::RebuildIndex,
+                        cx,
+                    ),
                 ),
         );
 
@@ -73,44 +81,64 @@ impl SettingsView {
                     .gap_2()
                     .child("Reset all launch history?")
                     .child(
-                        Button::new("reset-confirm")
-                            .label("Reset")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.apply_action(SettingsAction::ResetUsageConfirmed, window, cx);
-                            })),
+                        self.settings_button(
+                            "reset-confirm",
+                            "Reset",
+                            ButtonKind::Default,
+                            false,
+                            palette,
+                            SettingsAction::ResetUsageConfirmed,
+                            cx,
+                        ),
                     )
                     .child(
-                        Button::new("reset-cancel")
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.apply_action(SettingsAction::ResetUsageCancelled, window, cx);
-                            })),
+                        self.settings_button(
+                            "reset-cancel",
+                            "Cancel",
+                            ButtonKind::Default,
+                            false,
+                            palette,
+                            SettingsAction::ResetUsageCancelled,
+                            cx,
+                        ),
                     ),
             );
         } else {
-            pane = pane.child(Button::new("reset-usage").label("Reset history…").on_click(
-                cx.listener(|this, _, window, cx| {
-                    this.apply_action(SettingsAction::ResetUsageRequested, window, cx);
-                }),
+            pane = pane.child(self.settings_button(
+                "reset-usage",
+                "Reset history…",
+                ButtonKind::Default,
+                false,
+                palette,
+                SettingsAction::ResetUsageRequested,
+                cx,
             ));
         }
 
         pane = pane.child(section_title("Calculator history", palette));
         pane = pane.child(
-            Button::new("clear-calc-history")
-                .label("Clear calculator history")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.apply_action(SettingsAction::ClearCalculatorHistory, window, cx);
-                })),
+            self.settings_button(
+                "clear-calc-history",
+                "Clear calculator history",
+                ButtonKind::Default,
+                false,
+                palette,
+                SettingsAction::ClearCalculatorHistory,
+                cx,
+            ),
         );
 
         pane = pane.child(section_title("Clipboard history", palette));
         pane = pane.child(
-            Button::new("clear-clipboard-history")
-                .label("Clear clipboard history")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.apply_action(SettingsAction::ClearClipboardHistory, window, cx);
-                })),
+            self.settings_button(
+                "clear-clipboard-history",
+                "Clear clipboard history",
+                ButtonKind::Default,
+                false,
+                palette,
+                SettingsAction::ClearClipboardHistory,
+                cx,
+            ),
         );
 
         pane.into_any_element()

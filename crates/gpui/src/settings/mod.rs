@@ -1,7 +1,6 @@
 //! GPUI Settings window: appearance, keybindings, file search, maintenance.
 
 use gpui_kit::component::IndexPath;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::searchable_list::SearchableVec;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
@@ -254,6 +253,63 @@ impl SettingsView {
                 this.apply_action(action.clone(), window, cx);
             }
         }
+    }
+
+    /// Tier II local button (replaces gpui-kit `Button`): a focused,
+    /// keyboard-activatable control styled from `Palette` tokens.
+    /// Sizing mirrors kit's Medium button (`h_8`, `px_2p5`; compact
+    /// `min_w_8`/`px_2`). Click and Enter/Space both apply `action`.
+    #[allow(clippy::too_many_arguments)]
+    fn settings_button(
+        &self,
+        id: &str,
+        label: &str,
+        kind: ButtonKind,
+        compact: bool,
+        palette: Palette,
+        action: SettingsAction,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let handle = self.focus_handle_for(id, cx);
+        let (bg, fg, border) = match kind {
+            ButtonKind::Primary => (palette.accent, palette.background, palette.accent),
+            ButtonKind::Default | ButtonKind::Secondary => {
+                (palette.secondary, palette.foreground, palette.border)
+            }
+        };
+        // Hover steps the surface lightness 10% toward the foreground.
+        let hover_bg = Hsla {
+            l: bg.l + (palette.foreground.l - bg.l) * 0.1,
+            ..bg
+        };
+        div()
+            .id(id.to_owned())
+            .test_support()
+            .track_focus(&handle)
+            .tab_index(0)
+            .role(Role::Button)
+            .aria_label(label.to_owned())
+            .focus_visible(|style| style.border_color(palette.accent))
+            .on_key_down(cx.listener(Self::activate_on_key(action.clone())))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.apply_action(action.clone(), window, cx);
+            }))
+            .flex()
+            .items_center()
+            .justify_center()
+            .h_8()
+            .px_2p5()
+            .when(compact, |this| this.min_w_8().px_2())
+            .text_sm()
+            .text_color(fg)
+            .bg(bg)
+            .border_1()
+            .border_color(border)
+            .rounded(palette.radius_md)
+            .cursor_pointer()
+            .hover(|style| style.bg(hover_bg))
+            .child(label.to_owned())
+            .into_any_element()
     }
 
     /// The shared launcher state handle.
@@ -841,6 +897,14 @@ fn divider(palette: Palette) -> AnyElement {
         .w_full()
         .bg(palette.border)
         .into_any_element()
+}
+
+/// Visual kind of [`SettingsView::settings_button`].
+#[derive(Clone, Copy)]
+enum ButtonKind {
+    Default,
+    Primary,
+    Secondary,
 }
 
 pub(crate) fn material_icon(bytes: &[u8], color: Hsla, size: f32) -> AnyElement {
