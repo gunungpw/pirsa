@@ -12,6 +12,20 @@ members = [
     "crates/search",
     "crates/store",
 ]
+# vendor/gpui-kit/* are path dependencies, deliberately NOT workspace
+# members (GPUI_VENDOR_PLAN.md Phase 2): as members, `cargo check
+# --all-targets` would build their unit-test targets, which need their
+# stripped upstream dev-dependencies. As path deps they build lib-only
+# and get cargo's dependency lint cap, like registry crates did.
+# Cargo auto-adds in-tree path deps as members, hence the explicit
+# exclude list.
+exclude = [
+    "vendor/gpui-kit/assets",
+    "vendor/gpui-kit/base",
+    "vendor/gpui-kit/component",
+    "vendor/gpui-kit/component-macros",
+    "vendor/gpui-kit/kit",
+]
 default-members = [".", "crates/gpui"]
 resolver = "3"
 
@@ -60,7 +74,7 @@ bincode = { version = "2", features = ["serde"] }
 criterion = "0.5"
 fontdb = { version = "0.24", default-features = false, features = ["std", "fs", "memmap"] }
 fs2 = "0.4"
-gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+gpui-kit = { path = "vendor/gpui-kit/kit", version = "1.0.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 raw-window-handle = "0.6"
 ignore = "0.4"
 notify = "9"

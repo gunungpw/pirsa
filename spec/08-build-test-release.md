@@ -44,11 +44,14 @@ release process visible in the repo. There is no CI (recorded decision,
   `CARGO_MANIFEST_DIR`).
 - `gpui-kit` 1.0.0 is consumed with `default-features = false` +
   `gpui-pre`, `component`, `assets` only (tree-sitter/syntect/speech
-  stay out). Since 1.0 the `gpui-pre` feature selects the official Zed
+  stay out), vendored at `vendor/gpui-kit/` as path dependencies
+  (deliberately not workspace members — see that directory's README).
+  Since 1.0 the `gpui-pre` feature selects the official Zed
   GPUI 0.3.0 crates (`gpui`, `gpui_platform`, pinned `=0.3.0` by the
   kit) instead of the former `gpui-pre` snapshot packages; the kit's
   proc-macros still come from `gpui-pre-macros` 0.3.16. Pirsa's own
-  source is unchanged by the switch (zero `.rs` edits were needed).
+  source is unchanged by the switch and the vendoring (zero `.rs`
+  edits were needed for either).
   Duplicate major versions in the tree are forced by upstream pins, not
   Pirsa's manifests: `toml` 0.8 (via `rust-i18n` in gpui-component)
   alongside the `toml` 1.x Pirsa uses directly; `windows-sys` 0.61

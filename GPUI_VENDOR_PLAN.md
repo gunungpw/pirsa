@@ -502,6 +502,36 @@ spec/05 still says "gpui-kit 0.13" — owned by Phase 4.
    zero Pirsa `.rs` changes. Any source change needed here is a smell —
    stop and diagnose.
 
+**Outcome (2026-12-17, done):** vendored `kit/base/component/
+component-macros/assets` from `v1.0.0` (`9c586e3`) into
+`vendor/gpui-kit/` (2,387 files, 505 `.rs`, ~296k LOC measured,
+12.67 MB incl. 1,830 bundled SVGs), examples/tests/benches stripped,
+manifests rewritten (workspace inheritance inlined; `publish = false`;
+dev/example/test targets dropped). Exactly as predicted: **zero Pirsa
+`.rs` changes** and the `Cargo.lock` diff vs the Phase 1 commit is
+10 deleted lines (the five crates' `source`/`checksum` going
+registry → path). Full gate green (317 passed, 3 skipped), audit exit
+0. Two implementation findings worth recording:
+
+- **`gpui-pre-macros` kept (Phase 1's open question, resolved):**
+  upstream's root manifest documents why — its expansions name GPUI
+  through the kit facade (`::gpui_kit::`), which official
+  `gpui-macros` (`::gpui::`) cannot do for facade-only consumers.
+  Engine crates are all official; only this proc-macro shim remains a
+  snapshot package. Revisit only if D5's naming ever changes.
+- **D6 implemented as path-only deps, not members (deviation, with
+  evidence):** as workspace members, `cargo check --all-targets`
+  builds the vendored crates' unit-test targets despite `[lib]
+  test = false` (2,839 errors in gpui-base's lib test — its inline
+  tests need the stripped upstream dev-dependencies). Cargo also
+  auto-adds in-tree path deps as members unless `exclude`d. So the
+  root manifest lists the five dirs under `[workspace] exclude`;
+  they build lib-only with Cargo's dependency lint cap, like the
+  registry crates did. Per-crate `[lints]` allow tables +
+  `test/doctest = false` + rustfmt `ignore` remain as
+  belt-and-braces. Provenance and cumulative divergences are recorded
+  in `vendor/gpui-kit/README.md`.
+
 **Risks/fallback:** build-script friction (`assets` `links =
 "gpui-kit-default-icons"` + `build.rs`; `component/build.rs`) is the
 main unknown. Fallback: vendor only `kit+base+component+macros` and
