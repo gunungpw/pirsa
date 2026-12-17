@@ -8,7 +8,6 @@ mod element_ext;
 pub mod global_state;
 mod icon;
 mod index_path;
-#[cfg(any(feature = "inspector", debug_assertions))]
 mod sizing;
 mod styled;
 mod touch_selection;
