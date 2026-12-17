@@ -10,7 +10,6 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use gpui_kit::component::ThemeMode;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -125,6 +124,8 @@ mod smooth_scroll;
 use smooth_scroll::SmoothScroller;
 mod calc_rows;
 mod clipboard_capture;
+mod input;
+use input::{Input, InputEvent, InputState};
 mod footer;
 mod rows;
 mod settings;
@@ -155,6 +156,7 @@ fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("tab", Tab, Some("PirsaRoot")),
         KeyBinding::new("shift-tab", TabPrev, Some("PirsaRoot")),
     ]);
+    input::bind_keys(cx);
 }
 
 /// Rebinds every key from `settings` so binding edits take effect
@@ -665,7 +667,7 @@ impl LauncherView {
 
     fn sync_input(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let query = self.launcher.borrow().query().to_owned();
-        if *self.input.read(cx).value() != query {
+        if self.input.read(cx).value() != query.as_str() {
             self.input
                 .update(cx, |input, cx| input.set_value(query, window, cx));
         }

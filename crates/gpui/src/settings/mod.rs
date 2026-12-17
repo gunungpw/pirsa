@@ -1,6 +1,5 @@
 //! GPUI Settings window: appearance, keybindings, file search, maintenance.
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -11,8 +10,8 @@ use pirsa_config::search_scope::{IndexPhase, IndexStatus, SearchScope};
 use pirsa_config::settings::{CornerRadius, FontChoice, Settings, ThemeChoice};
 
 use super::{
-    ICON_CLOSE, ICON_FOLDER, IndexPath, LauncherView, Palette, Scrollbar, SearchableVec, Select,
-    SelectEvent, SelectState, smooth_scroll::SmoothScroller,
+    ICON_CLOSE, ICON_FOLDER, IndexPath, Input, InputEvent, InputState, LauncherView, Palette,
+    Scrollbar, SearchableVec, Select, SelectEvent, SelectState, smooth_scroll::SmoothScroller,
 };
 
 const ICON_PALETTE: &[u8] = include_bytes!("../../../../assets/material/palette.svg");
@@ -472,12 +471,12 @@ impl SettingsView {
             )
         };
 
-        if *self.exclude_input.read(cx).value() != exclude_draft {
+        if self.exclude_input.read(cx).value() != exclude_draft.as_str() {
             self.exclude_input
                 .update(cx, |input, cx| input.set_value(exclude_draft, window, cx));
         }
 
-        if *self.dot_input.read(cx).value() != dot_name_draft {
+        if self.dot_input.read(cx).value() != dot_name_draft.as_str() {
             self.dot_input
                 .update(cx, |input, cx| input.set_value(dot_name_draft, window, cx));
         }
