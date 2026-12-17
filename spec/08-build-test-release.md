@@ -42,8 +42,13 @@ release process visible in the repo. There is no CI (recorded decision,
 - `crates/gpui/build.rs` embeds icon + version resources via
   `winresource` (Windows-only build dependency; icon path derives from
   `CARGO_MANIFEST_DIR`).
-- `gpui-kit` is consumed with `default-features = false` + `gpui-pre`,
-  `component`, `assets` only (tree-sitter/syntect/speech stay out).
+- `gpui-kit` 1.0.0 is consumed with `default-features = false` +
+  `gpui-pre`, `component`, `assets` only (tree-sitter/syntect/speech
+  stay out). Since 1.0 the `gpui-pre` feature selects the official Zed
+  GPUI 0.3.0 crates (`gpui`, `gpui_platform`, pinned `=0.3.0` by the
+  kit) instead of the former `gpui-pre` snapshot packages; the kit's
+  proc-macros still come from `gpui-pre-macros` 0.3.16. Pirsa's own
+  source is unchanged by the switch (zero `.rs` edits were needed).
   Duplicate major versions in the tree are forced by upstream pins, not
   Pirsa's manifests: `toml` 0.8 (via `rust-i18n` in gpui-component)
   alongside the `toml` 1.x Pirsa uses directly; `windows-sys` 0.61
@@ -51,8 +56,9 @@ release process visible in the repo. There is no CI (recorded decision,
   smol/polling chain); `syn` 2+3, `bitflags` 1+2, `itertools` 0.11+0.14,
   and `getrandom` 0.3+0.4 from the gpui-component proc-macro/plugin
   ecosystem. Pirsa's own `notify` is on 9.x to match gpui-component's
-  pin, so the watcher stack exists once. Revisit the rest when
-  gpui-kit moves its backend to official GPUI.
+  pin, so the watcher stack exists once. The remaining duplicates are
+  kit-ecosystem pins; the vendoring/pruning work tracked in
+  `GPUI_VENDOR_PLAN.md` revisits them module by module.
 
 ## 3. The quality gate (`scripts/check.ps1`)
 
@@ -65,10 +71,10 @@ The canonical pre-commit check — there is no CI (see §5):
 Options: `-Audit` runs `cargo audit` (installed on the dev machine as
 `cargo-audit` 0.23.0; a deliberate release-time run is part of the
 release checklist even though it is not in the default gate); the last
-run reported 0 vulnerabilities and 11 non-fatal warnings (7 unmaintained
-crates — `bincode` 2.0.1, `instant`, `paste`, `rustls-pemfile`,
-`ttf-parser`, `zbus_names`, `zvariant`, `zvariant_derive` — and yanked
-`serde`/`serde_core`/`serde_derive` 1.0.229). `-Msrv` additionally runs
+run reported 0 vulnerabilities and 9 non-fatal warnings (6 unmaintained
+crates — `bincode` 2.0.1, `paste`, `ttf-parser`, `zbus_names`,
+`zvariant`, `zvariant_derive` — and yanked `serde`/`serde_core`/
+`serde_derive` 1.0.229). `-Msrv` additionally runs
 `cargo +1.100.1 check` if that toolchain is present. Run
 `cargo check --workspace --all-targets` (not `-p pirsa-gpui --lib`)
 before nextest: nextest enables gpui-kit's `test-support` feature, and

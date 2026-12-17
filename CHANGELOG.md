@@ -34,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   512 characters instead of a full copy of the text.
 - `cargo-audit` is installed and run at release time (first run: no
   vulnerabilities; only unmaintained-crate and yanked-crate warnings).
+- Dependencies: gpui-kit bumped 0.13 → 1.0.0, moving the GPUI backend
+  from the `gpui-pre` snapshot packages to the official Zed GPUI 0.3.0
+  crates (`gpui`/`gpui_platform`); no UI or behavior changes in Pirsa's
+  own code. One upstream behavior change is visible: pasting into a
+  single-line input now replaces line breaks with spaces instead of
+  joining the lines.
 - Follow-up audit cleanups: removed the dead `Message::Event` keyboard
   protocol and wired `SettingsOpened` so the launcher's settings-window
   state is real again; system-directory exclusions now anchor at drive

@@ -60,7 +60,7 @@ bincode = { version = "2", features = ["serde"] }
 criterion = "0.5"
 fontdb = { version = "0.24", default-features = false, features = ["std", "fs", "memmap"] }
 fs2 = "0.4"
-gpui-kit = { version = "0.13", default-features = false, features = ["gpui-pre", "component", "assets"] }
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 raw-window-handle = "0.6"
 ignore = "0.4"
 notify = "9"
