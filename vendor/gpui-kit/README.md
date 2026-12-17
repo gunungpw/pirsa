@@ -85,7 +85,20 @@ travel with the vendored code.
    kept modules now use their English literals; `locale()`/
    `set_locale()`, the `i18n!` invocation, and `locales/` are gone.
    (This also removed the `toml` 0.8 duplicate from the lock.)
-8. *(Future phases append here: asset trim (Phase 3b).)*
+8. **Bundled assets trimmed** (Phase 3b): `assets/assets/icons/` keeps
+   only the 22 SVGs referenced by kept code (enumerated by grepping
+   `IconName::` and `icons/…` paths across the pruned tree) —
+   asterisk, case-sensitive, check, chevron-down/left/right, close,
+   copy, delete, external-link, eye, eye-off, file, github, inbox,
+   loader, minus, plus, replace, search, whole-word, plus arrow-up
+   (referenced by component icon tests via `include_bytes!`).
+   `default-icons.txt` was trimmed to the same 22 (107 → 22), so the
+   generated `IconName` catalog, the component compatibility enum,
+   and the `Assets` bundle all contain exactly those. Pirsa's own
+   icons were never part of this set (they are `Icon::data` bytes from
+   Pirsa's `assets/material/`). Two test-only fake paths
+   (`icons/replacement.svg`, `icons/gutter-icon.svg`) never were files
+   upstream and are not missed. 1,808 SVGs deleted.
 
 ## Modules present after pruning (Phase 3a actuals)
 

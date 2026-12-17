@@ -630,6 +630,18 @@ value is monotonic — stop wherever the cost/benefit turns.
    assets crate and the `assets` feature instead (only viable if
    internal component icons are also pruned — unlikely in Tier I).
 
+**Outcome (2026-12-17, done):** enumerated every `IconName::` variant
+and `icons/…` path in the pruned tree (21 real referenced variants,
+all already in `default-icons.txt`; plus `arrow-up` used by component
+icon tests). Deleted the other 1,808 of 1,830 SVGs and trimmed
+`default-icons.txt` 107 → 22 entries, so the generated catalog, the
+component compatibility enum, and the `Assets` bundle all shrink
+together (the build script asserts defaults ⊆ files). Verified:
+referenced ⊆ kept (except two test-only fake paths that were never
+files upstream), targeted tests 130/130, full gate + audit green.
+Vendor tree now 334 files / 6.96 MB. Recorded as divergence 8 in
+`vendor/gpui-kit/README.md`.
+
 ### Phase 3c — Tier II local replacements (only if D3 chooses it) (5–10 days)
 
 Sequence matters: replacements land one at a time behind the vendored
