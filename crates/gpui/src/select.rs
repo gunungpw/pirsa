@@ -7,10 +7,10 @@
 //! trigger, search-by-typing filter, arrow navigation, Enter to confirm,
 //! Escape/click-outside to dismiss.
 
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use gpui::prelude::FluentBuilder as _;
+use gpui::*;
 
-use super::Palette;
+use super::{Palette, TestSupportExt};
 
 /// One position in a selectable list (kept as a distinct type to preserve the
 /// kit call shape).
@@ -94,9 +94,7 @@ impl<D: SelectSource + 'static> SelectState<D> {
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let len = source.items().len();
-        let selected = selected
-            .map(|index| index.0)
-            .filter(|index| *index < len);
+        let selected = selected.map(|index| index.0).filter(|index| *index < len);
         Self {
             source,
             selected,
@@ -118,7 +116,10 @@ impl<D: SelectSource + 'static> SelectState<D> {
     fn selected_label(&self) -> String {
         self.selected
             .and_then(|index| self.source.items().get(index))
-            .map_or_else(|| "Please select".to_owned(), |value| D::label(value).to_owned())
+            .map_or_else(
+                || "Please select".to_owned(),
+                |value| D::label(value).to_owned(),
+            )
     }
 
     /// Indices into `source` matching the current query, in source order.
@@ -236,9 +237,11 @@ impl<D: SelectSource + 'static> SelectState<D> {
                 cx.notify();
             }
             _ if !modified && self.searchable => {
-                let typed = event.keystroke.key_char.clone().or_else(|| {
-                    (key.chars().count() == 1).then(|| key.to_owned())
-                });
+                let typed = event
+                    .keystroke
+                    .key_char
+                    .clone()
+                    .or_else(|| (key.chars().count() == 1).then(|| key.to_owned()));
                 if let Some(text) = typed {
                     cx.stop_propagation();
                     self.query.push_str(&text);

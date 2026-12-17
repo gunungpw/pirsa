@@ -1,5 +1,2 @@
 edition = "2024"
 style_edition = "2024"
-# Vendored gpui-kit tree is frozen upstream code (see
-# vendor/gpui-kit/README.md); never reformat it as part of Pirsa's gate.
-ignore = ["vendor/**"]

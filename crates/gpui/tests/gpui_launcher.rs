@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::open_window;
-use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext, ScrollDelta, TestAppContext, point, px, size};
+use gpui::{AppContext, ScrollDelta, TestAppContext, point, px, size};
+use pirsa_gpui::TestWindowExt;
 
 use pirsa::app::{AppAction, Launcher, LauncherMode};
 use pirsa_calc::CalcResult;
@@ -52,7 +52,7 @@ fn calc_result() -> CalcResult {
     }
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn renders_app_rows_and_filters_by_query(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -81,7 +81,7 @@ fn renders_app_rows_and_filters_by_query(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn arrow_keys_move_the_selection(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -103,7 +103,7 @@ fn arrow_keys_move_the_selection(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn activating_a_calculator_result_copies_and_hides(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -129,7 +129,7 @@ fn activating_a_calculator_result_copies_and_hides(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn escape_hides_the_launcher(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -147,7 +147,7 @@ fn escape_hides_the_launcher(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn calculator_renders_result_and_history(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -200,7 +200,7 @@ fn calculator_renders_result_and_history(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn calculator_mode_has_no_section_label(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -219,7 +219,7 @@ fn calculator_mode_has_no_section_label(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn typing_an_invalid_formula_shows_no_error(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -240,7 +240,7 @@ fn typing_an_invalid_formula_shows_no_error(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn typing_updates_the_query(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -281,7 +281,7 @@ fn typing_updates_the_query(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn clicking_the_result_card_copies_and_hides(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -301,7 +301,7 @@ fn clicking_the_result_card_copies_and_hides(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn clicking_history_copies_and_hides(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -322,7 +322,7 @@ fn clicking_history_copies_and_hides(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn calculator_arrow_keys_navigate_history(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -386,7 +386,7 @@ fn calculator_arrow_keys_navigate_history(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn calculator_expression_renders(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -408,7 +408,7 @@ fn calculator_expression_renders(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn footer_has_settings_and_quit_icons(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -426,7 +426,7 @@ fn footer_has_settings_and_quit_icons(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn footer_settings_icon_requests_settings(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -442,7 +442,7 @@ fn footer_settings_icon_requests_settings(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn calculator_action_toggles_calculator(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -470,7 +470,7 @@ fn calculator_action_toggles_calculator(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn footer_stays_visible_with_a_long_result_list(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -499,7 +499,7 @@ fn footer_stays_visible_with_a_long_result_list(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn arrow_keys_scroll_the_selected_row_into_view(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -538,7 +538,7 @@ fn arrow_keys_scroll_the_selected_row_into_view(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn page_home_and_end_keys_jump_the_selection(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -590,7 +590,7 @@ fn page_home_and_end_keys_jump_the_selection(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn arrow_key_reversal_during_a_scroll_animation_keeps_the_selection_visible(
     cx: &mut TestAppContext,
 ) {
@@ -651,7 +651,7 @@ fn arrow_key_reversal_during_a_scroll_animation_keeps_the_selection_visible(
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn wheel_scrolling_animates_and_settles(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -722,7 +722,7 @@ fn launcher_with_files() -> Launcher {
     launcher
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn files_mode_shows_chips_columns_and_footer(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -746,7 +746,7 @@ fn files_mode_shows_chips_columns_and_footer(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn no_match_hint_waits_for_typing_to_settle(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -783,7 +783,7 @@ fn no_match_hint_waits_for_typing_to_settle(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn clipboard_delete_button_and_key_remove_the_selected_entry(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -823,7 +823,7 @@ fn clipboard_delete_button_and_key_remove_the_selected_entry(cx: &mut TestAppCon
     })
     .unwrap();
 }
-#[gpui_kit::test]
+#[gpui::test]
 fn alt_j_toggles_clipboard_mode_and_renders_entries(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -858,7 +858,7 @@ fn alt_j_toggles_clipboard_mode_and_renders_entries(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn clipboard_mode_shows_empty_history_state(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -889,7 +889,7 @@ fn clipboard_mode_shows_empty_history_state(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn long_file_lists_render_only_the_visible_window(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -944,7 +944,7 @@ fn long_file_lists_render_only_the_visible_window(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn ctrl_w_e_cycles_the_file_filter_in_the_view(cx: &mut TestAppContext) {
     cx.update(init);
     cx.update(|cx| pirsa_gpui::bind_configured_keys(&Settings::default(), cx));
@@ -973,7 +973,7 @@ fn ctrl_w_e_cycles_the_file_filter_in_the_view(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn alt_l_opens_file_mode_without_toggling(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -1002,7 +1002,7 @@ fn alt_l_opens_file_mode_without_toggling(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn ctrl_digit_launches_the_numbered_row(cx: &mut TestAppContext) {
     cx.update(init);
 
@@ -1031,7 +1031,7 @@ fn ctrl_digit_launches_the_numbered_row(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn rebinding_keys_takes_effect_without_restart(cx: &mut TestAppContext) {
     cx.update(init);
     cx.update(|cx| pirsa_gpui::bind_configured_keys(&Settings::default(), cx));

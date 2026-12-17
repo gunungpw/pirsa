@@ -9,9 +9,8 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use gpui_kit::component::ThemeMode;
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use gpui::prelude::FluentBuilder as _;
+use gpui::*;
 
 use pirsa::app::{AppAction, Effect, FileFilter, Launcher, LauncherMode, Message, Task, WindowId};
 use pirsa_config::settings::{CornerRadius, FontChoice, Settings, ThemeChoice};
@@ -113,7 +112,7 @@ actions!(
 
 mod theme;
 mod theme_data;
-use theme::{apply_corner_radius, apply_font, apply_theme};
+use theme::{apply_corner_radius, apply_theme};
 mod root;
 pub use root::{Root, Tab, TabPrev, open_window};
 mod scrollbar;
@@ -126,6 +125,8 @@ mod calc_rows;
 mod clipboard_capture;
 mod input;
 use input::{Input, InputEvent, InputState};
+mod test_support;
+pub use test_support::{TestSupportExt, TestWindowExt};
 mod footer;
 mod rows;
 mod settings;
@@ -134,9 +135,8 @@ mod shell;
 pub use settings::SettingsView;
 pub use shell::run_app;
 
-/// Initializes the GPUI Kit layers and Pirsa's launcher key bindings.
+/// Initializes Pirsa's launcher key bindings.
 pub fn init(cx: &mut App) {
-    gpui_kit::init(cx);
     bind_default_keys(cx);
 }
 
@@ -161,15 +161,13 @@ fn bind_default_keys(cx: &mut App) {
 
 /// Rebinds every key from `settings` so binding edits take effect
 /// immediately instead of at the next restart. GPUI has no per-binding
-/// unbind, so this clears the keymap, re-runs init (component defaults
-/// plus Pirsa's), binds the configured chords, and re-applies the
-/// appearance the re-init may have reset.
+/// unbind, so this clears the keymap, re-runs init, binds the configured
+/// chords, and re-applies the appearance the re-init may have reset.
 pub fn rebind_all_keys(settings: &Settings, cx: &mut App) {
     cx.clear_key_bindings();
     init(cx);
     bind_configured_keys(settings, cx);
     apply_theme(settings.theme, cx);
-    apply_font(settings.font, cx);
     apply_corner_radius(settings.corner_radius, cx);
 }
 
@@ -810,15 +808,13 @@ pub(crate) fn kbd_combo(label: &str, palette: Palette) -> AnyElement {
 }
 #[cfg(test)]
 mod tests {
-    use gpui_kit::TestAppContext;
-    use gpui_kit::component::Theme;
-    use gpui_kit::{KeyBinding, point, px};
+    use gpui::{Hsla, KeyBinding, Rgba, TestAppContext, point, px};
 
     use super::Palette;
     use super::clipboard_capture::ClipboardCapture;
     use super::smooth_scroll::SmoothScroller;
 
-    #[gpui_kit::test]
+    #[gpui::test]
     fn unchanged_clipboard_yields_nothing(cx: &mut TestAppContext) {
         cx.update(|cx| {
             let mut capture = ClipboardCapture::new();
@@ -826,8 +822,8 @@ mod tests {
         });
     }
 
-    fn contrast_rgb_of(color: gpui_kit::Hsla) -> (f64, f64, f64) {
-        let rgba = gpui_kit::Rgba::from(color);
+    fn contrast_rgb_of(color: Hsla) -> (f64, f64, f64) {
+        let rgba = Rgba::from(color);
         (f64::from(rgba.r), f64::from(rgba.g), f64::from(rgba.b))
     }
 
@@ -842,7 +838,7 @@ mod tests {
         0.2126 * lin(rgb.0) + 0.7152 * lin(rgb.1) + 0.0722 * lin(rgb.2)
     }
 
-    fn contrast_ratio(fg: gpui_kit::Hsla, bg: gpui_kit::Hsla) -> f64 {
+    fn contrast_ratio(fg: Hsla, bg: Hsla) -> f64 {
         let (a, b) = (
             contrast_luminance(contrast_rgb_of(fg)),
             contrast_luminance(contrast_rgb_of(bg)),
@@ -863,7 +859,7 @@ mod tests {
 
         let mut violations = Vec::new();
         for choice in ThemeChoice::ALL {
-            let (_, colors) = theme_spec(*choice);
+            let colors = theme_spec(*choice);
             for (pair, ratio_value, floor) in [
                 (
                     "foreground/background",
@@ -919,7 +915,7 @@ mod tests {
     use pirsa_config::BindingAction;
     use pirsa_config::settings::{CornerRadius, Settings, ThemeChoice};
 
-    #[gpui_kit::test]
+    #[gpui::test]
     fn default_local_chords_render_as_valid_gpui_keystrokes(cx: &mut TestAppContext) {
         let settings = Settings::default();
 
@@ -961,14 +957,14 @@ mod tests {
         assert_eq!(value, 42);
     }
 
-    fn snapshot(cx: &mut TestAppContext) -> (gpui_kit::Hsla, gpui_kit::Hsla, gpui_kit::Hsla) {
+    fn snapshot(cx: &mut TestAppContext) -> (Hsla, Hsla, Hsla) {
         cx.update(|cx| {
             let palette = Palette::new(cx);
             (palette.background, palette.foreground, palette.accent)
         })
     }
 
-    #[gpui_kit::test]
+    #[gpui::test]
     fn corner_radius_preset_scales_theme_radii(cx: &mut TestAppContext) {
         cx.update(super::init);
 
@@ -979,35 +975,31 @@ mod tests {
                 let palette = Palette::new(cx);
                 assert_eq!(palette.radius_md, px(choice.radius()), "{choice}");
                 assert_eq!(palette.radius_lg, px(choice.radius_lg()), "{choice}");
-                assert_eq!(palette.window_radius, px(choice.window_radius()), "{choice}");
+                assert_eq!(
+                    palette.window_radius,
+                    px(choice.window_radius()),
+                    "{choice}"
+                );
                 if *choice == CornerRadius::Square {
                     assert_eq!(palette.radius_full, px(0.));
-                }
-                // …and the kit theme (still used by kit Input/Select).
-                let theme = Theme::global(cx);
-                assert_eq!(theme.radius, px(choice.radius()), "{choice}");
-                assert_eq!(theme.radius_lg, px(choice.radius_lg()), "{choice}");
-                assert_eq!(theme.window_radius, px(choice.window_radius()), "{choice}");
-                if *choice == CornerRadius::Square {
-                    assert_eq!(theme.radius_full(), px(0.));
                 }
             });
         }
 
-        // A theme change reloads the mode config but must keep the preset.
+        // A theme change must keep the corner radius preset.
         cx.update(|cx| super::apply_corner_radius(CornerRadius::Large, cx));
         cx.update(|cx| super::apply_theme(ThemeChoice::Nord, cx));
         cx.update(|cx| {
             let palette = Palette::new(cx);
             assert_eq!(palette.radius_md, px(CornerRadius::Large.radius()));
-            assert_eq!(palette.window_radius, px(CornerRadius::Large.window_radius()));
-            let theme = Theme::global(cx);
-            assert_eq!(theme.radius, px(CornerRadius::Large.radius()));
-            assert_eq!(theme.window_radius, px(CornerRadius::Large.window_radius()));
+            assert_eq!(
+                palette.window_radius,
+                px(CornerRadius::Large.window_radius())
+            );
         });
     }
 
-    #[gpui_kit::test]
+    #[gpui::test]
     fn named_themes_have_distinct_colors(cx: &mut TestAppContext) {
         cx.update(super::init);
 

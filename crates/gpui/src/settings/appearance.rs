@@ -230,7 +230,7 @@ fn theme_preview_card(
     palette: Palette,
     cx: &mut Context<'_, SettingsView>,
 ) -> AnyElement {
-    let (_, colors) = crate::theme::theme_spec(choice);
+    let colors = crate::theme::theme_spec(choice);
     let is_selected = choice == selected;
     let handle = view.focus_handle_for(&format!("theme-preview-{}", choice.key()), cx);
     let label = if is_selected {

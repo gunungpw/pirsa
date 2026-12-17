@@ -44,14 +44,13 @@ The binary is `[[bin]] name = "pirsa"` in `crates/gpui/Cargo.toml`;
 ### 3.1 Window lifecycle
 
 `run_app` (`shell.rs:328-399`): `Launcher::boot_with_scope` → GPUI
-`application().with_assets(...).run(...)` → `init(cx)` (gpui-kit init +
-default Pirsa keybindings, `lib.rs:128-143`) → `bind_configured_keys`,
-`apply_theme`, `apply_corner_radius`, async custom-font load,
-`apply_font`, background font-cache warm (`pirsa-fonts` thread calling
-`available_fonts()` so the first Settings open doesn't parse every
-local font on the UI thread) → async `open_window` for the launcher
-(the vendored gpui-kit facade opens windows asynchronously; see
-`vendor/gpui-kit/README.md`) → `Shell::attach`.
+`application().run(...)` → `init(cx)` (default Pirsa keybindings,
+`lib.rs:128-143`) → `bind_configured_keys`, `apply_theme`,
+`apply_corner_radius`, async custom-font load, background font-cache
+warm (`pirsa-fonts` thread calling `available_fonts()` so the first
+Settings open doesn't parse every local font on the UI thread) → async
+`open_window` for the launcher (Pirsa's local root helper wraps the
+window in `Root` and resolves once the window exists) → `Shell::attach`.
 
 Window options (`window_options`, `:426-454`): centered bounds clamped
 to the primary display (`clamped_window_size`, `lib.rs:55-67`),
@@ -236,9 +235,10 @@ fallback launcher for tests/previews only. Rendering reads a borrowed
 per-frame `SettingsSnapshot` (`:27-55`) — no cloned `Settings`/`Scope`.
 `apply_action` (`:342-396`) updates the shared state, then applies
 view-side effects in a fixed order: theme (immediate), `Close`→shell
-request, capture-focus flag, task effects, font, corner radius,
-key rebind (`rebind_all_keys`), input sync, `notify_launcher` repaint,
-notify. Panes: `appearance.rs` (theme/corner/font pickers),
+request, capture-focus flag, task effects (including `LoadFont`),
+corner radius, key rebind (`rebind_all_keys`), input sync,
+`notify_launcher` repaint, notify. Panes: `appearance.rs`
+(theme/corner/font pickers),
 `keybindings.rs` (recording UI), `file_search.rs` (roots/excludes/
 depth/index controls), `maintenance.rs` (status, usage list, reset
 launch history, clear calculator & clipboard history). Each pane is
@@ -247,10 +247,12 @@ id (GPUI mints a new id per call).
 
 ## 8. Theming and keybindings (`lib.rs:93-231`, `theme.rs`)
 
-- `Palette::new(cx)` (`lib.rs:719-738`) snapshots the gpui-kit theme
-  (colors + radius tokens) per render. `apply_theme`/`apply_font`/
-  `apply_corner_radius` (`theme.rs:10,51,62`) write gpui-kit globals;
-  the theme data table lives in `pirsa-config` (RFC 0006 §2).
+- `Palette::new(cx)` (`lib.rs:719-738`) snapshots Pirsa's own
+  `ThemeState` global (`theme.rs`: colors + corner-radius preset) per
+  render; `apply_theme`/`apply_corner_radius` write that global. Custom
+  fonts are registered via the `LoadFont` effect (`load_font`), while
+  app-name and category rows set their font family directly. The theme
+  data table lives in `pirsa-config` (RFC 0006 §2).
 - Default keys (`bind_default_keys`, `:133-143`): up/down, pageup/
   pagedown, home/end, escape→Hide, alt-l→OpenFiles,
   alt-j→ToggleClipboard, delete→DeleteClipboard,

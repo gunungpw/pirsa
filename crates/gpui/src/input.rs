@@ -9,9 +9,9 @@
 
 use std::ops::Range;
 
-use gpui_kit::*;
+use gpui::*;
 
-use super::Palette;
+use super::{Palette, TestSupportExt};
 
 actions!(
     pirsa_input,
@@ -67,10 +67,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
 #[allow(dead_code)] // kit-shaped event surface; Focus/Blur and PressEnter payload are unused by Pirsa today
 pub(crate) enum InputEvent {
     Change,
-    PressEnter {
-        secondary: bool,
-        shift: bool,
-    },
+    PressEnter { secondary: bool, shift: bool },
     Focus,
     Blur,
 }
@@ -463,19 +460,10 @@ impl InputState {
         }
     }
 
-    fn apply_replacement(
-        &mut self,
-        range: Range<usize>,
-        new_text: &str,
-    ) -> (usize, String) {
+    fn apply_replacement(&mut self, range: Range<usize>, new_text: &str) -> (usize, String) {
         let new_text = sanitize_single_line(new_text);
         let old = self.value.clone();
-        self.value = format!(
-            "{}{}{}",
-            &old[..range.start],
-            new_text,
-            &old[range.end..]
-        );
+        self.value = format!("{}{}{}", &old[..range.start], new_text, &old[range.end..]);
         let cursor = range.start + new_text.len();
         self.selected_range = cursor..cursor;
         self.selection_reversed = false;
@@ -495,8 +483,7 @@ impl EventEmitter<InputEvent> for InputState {}
 /// Replaces line breaks with spaces (single-line input behavior).
 fn sanitize_single_line(text: &str) -> String {
     if text.contains(['\r', '\n']) {
-        text.replace("\r\n", " ")
-            .replace(['\r', '\n'], " ")
+        text.replace("\r\n", " ").replace(['\r', '\n'], " ")
     } else {
         text.to_owned()
     }
@@ -539,7 +526,11 @@ impl EntityInputHandler for InputState {
         cx.notify();
     }
 
-    fn text_length_utf16(&mut self, _window: &mut Window, _cx: &mut Context<'_, Self>) -> Option<usize> {
+    fn text_length_utf16(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<'_, Self>,
+    ) -> Option<usize> {
         Some(self.value.encode_utf16().count())
     }
 
@@ -593,8 +584,7 @@ impl EntityInputHandler for InputState {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
         let (inserted_len, old) = self.apply_replacement(range.clone(), new_text);
-        self.marked_range = (!new_text.is_empty())
-            .then(|| range.start..range.start + inserted_len);
+        self.marked_range = (!new_text.is_empty()).then(|| range.start..range.start + inserted_len);
         let insertion_start_utf16 = self.offset_to_utf16(range.start);
         let inserted_length_utf16 = self.value[range.start..range.start + inserted_len]
             .encode_utf16()
@@ -938,7 +928,9 @@ impl RenderOnce for Input {
         let on_mouse_up_out_state = state.clone();
         let on_mouse_move_state = state.clone();
         root = root
-            .child(TextElement { input: state.clone() })
+            .child(TextElement {
+                input: state.clone(),
+            })
             .on_action(send_action(&state, InputState::backspace))
             .on_action(send_action(&state, InputState::delete))
             .on_action(send_action(&state, InputState::left))

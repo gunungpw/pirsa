@@ -16,7 +16,7 @@
 //! Callers then schedule `SmoothScroller::tick` once per frame while it
 //! reports still running; see `schedule_tick`.
 
-use gpui_kit::*;
+use gpui::*;
 
 /// Fraction of the remaining distance covered per animation frame.
 const STEP_FRACTION: f32 = 0.4;

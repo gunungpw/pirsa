@@ -10,7 +10,7 @@ use std::panic::Location;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::*;
+use gpui::*;
 
 use super::Palette;
 
@@ -309,10 +309,9 @@ impl Element for Scrollbar {
             let duration = full.mul_f32(distance);
             inner.fade.start(current, target_opacity, duration, now);
         }
-        let (opacity, fade_running) = inner.fade.sample(
-            now,
-            if visible { |t| t } else { ease_in_cubic },
-        );
+        let (opacity, fade_running) = inner
+            .fade
+            .sample(now, if visible { |t| t } else { ease_in_cubic });
         if fade_running {
             window.request_animation_frame();
         }
@@ -351,7 +350,9 @@ impl Element for Scrollbar {
             inner.width.settle(target_width.as_f32(), now);
         } else if (inner.width.target - target_width.as_f32()).abs() > f32::EPSILON {
             let current = inner.width.sample(now, ease_out_cubic).0;
-            inner.width.start(current, target_width.as_f32(), EXPAND, now);
+            inner
+                .width
+                .start(current, target_width.as_f32(), EXPAND, now);
         }
         let (width_value, width_running) = inner.width.sample(now, ease_out_cubic);
         if width_running {
@@ -396,9 +397,10 @@ impl Element for Scrollbar {
             size(inner.thumb_width, geometry.length),
         );
 
-        let bar_hitbox = window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
-            window.insert_hitbox(track_bounds, HitboxBehavior::Normal)
-        });
+        let bar_hitbox = window
+            .with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
+                window.insert_hitbox(track_bounds, HitboxBehavior::Normal)
+            });
 
         let radius = self
             .palette
@@ -410,12 +412,10 @@ impl Element for Scrollbar {
             a: 0.,
             ..self.palette.background
         });
-        let thumb_bg = self
-            .thumb
-            .unwrap_or(Hsla {
-                a: 0.9,
-                ..self.palette.muted
-            });
+        let thumb_bg = self.thumb.unwrap_or(Hsla {
+            a: 0.9,
+            ..self.palette.muted
+        });
 
         Some(Prepared {
             state: state.clone(),
@@ -450,140 +450,144 @@ impl Element for Scrollbar {
         let view_id = window.current_view();
         let state = prepaint.state.clone();
 
-        window.with_content_mask(Some(ContentMask { bounds: prepaint.viewport }), |window| {
-            let track_bg = prepaint.track_bg.opacity(prepaint.opacity);
-            let thumb_bg = prepaint.thumb_bg.opacity(prepaint.opacity);
-            let track_bounds = prepaint.track_bounds;
-            let thumb_bounds = prepaint.thumb_bounds;
-            let radius = prepaint.radius;
-
-            window.paint_layer(|window| {
-                if track_bg.a > 0.0 {
-                    window.paint_quad(fill(track_bounds, track_bg));
-                }
-                window.paint_quad(fill(thumb_bounds, thumb_bg).corner_radii(radius));
-            });
-
-            // Wheel scrolling updates the last-scroll time while inside the bar.
-            window.on_mouse_event({
-                let state = state.clone();
-                let handle = self.handle.clone();
-                let viewport = prepaint.viewport;
-                move |event: &ScrollEvent, phase, _, cx| {
-                    if phase.bubble()
-                        && viewport.contains(&event.position)
-                        && handle.offset() != state.get().last_scroll_offset
-                    {
-                        let mut inner = state.get();
-                        inner.last_scroll_offset = handle.offset();
-                        inner.last_scroll_time = Some(Instant::now());
-                        state.set(inner);
-                        cx.notify(view_id);
-                    }
-                }
-            });
-
-            // Hover tracking (reveals the bar in Hover mode, widens the thumb).
-            window.on_mouse_event({
-                let state = state.clone();
-                let hitbox = prepaint.bar_hitbox.clone();
+        window.with_content_mask(
+            Some(ContentMask {
+                bounds: prepaint.viewport,
+            }),
+            |window| {
+                let track_bg = prepaint.track_bg.opacity(prepaint.opacity);
+                let thumb_bg = prepaint.thumb_bg.opacity(prepaint.opacity);
+                let track_bounds = prepaint.track_bounds;
                 let thumb_bounds = prepaint.thumb_bounds;
-                move |event: &MouseMoveEvent, _, window, cx| {
-                    let mut inner = state.get();
-                    let mut changed = false;
-                    let bar_hovered = hitbox.is_hovered(window);
-                    if inner.hovered != bar_hovered {
-                        inner.hovered = bar_hovered;
-                        changed = true;
-                    }
-                    let thumb_hovered = bar_hovered && thumb_bounds.contains(&event.position);
-                    if inner.hovered_thumb != thumb_hovered {
-                        inner.hovered_thumb = thumb_hovered;
-                        changed = true;
-                    }
-                    if changed {
-                        state.set(inner);
-                        cx.notify(view_id);
-                    }
-                }
-            });
+                let radius = prepaint.radius;
 
-            // Press: grab the thumb, or jump so the thumb centers on the click.
-            if prepaint.visible {
+                window.paint_layer(|window| {
+                    if track_bg.a > 0.0 {
+                        window.paint_quad(fill(track_bounds, track_bg));
+                    }
+                    window.paint_quad(fill(thumb_bounds, thumb_bg).corner_radii(radius));
+                });
+
+                // Wheel scrolling updates the last-scroll time while inside the bar.
                 window.on_mouse_event({
                     let state = state.clone();
                     let handle = self.handle.clone();
-                    let hitbox = prepaint.bar_hitbox.clone();
-                    let thumb_bounds = prepaint.thumb_bounds;
-                    let geometry = prepaint.geometry;
-                    let active_geometry = prepaint.active_geometry;
-                    move |event: &MouseDownEvent, phase, window, cx| {
+                    let viewport = prepaint.viewport;
+                    move |event: &ScrollEvent, phase, _, cx| {
                         if phase.bubble()
-                            && event.button == MouseButton::Left
-                            && hitbox.is_hovered(window)
+                            && viewport.contains(&event.position)
+                            && handle.offset() != state.get().last_scroll_offset
                         {
-                            cx.stop_propagation();
                             let mut inner = state.get();
-                            if thumb_bounds.contains(&event.position) {
-                                let grab = event.position.y - thumb_bounds.origin.y;
-                                inner.dragging = Some(grab);
-                                let offset_y = active_geometry
-                                    .offset(event.position.y, grab);
-                                handle.set_offset(point(handle.offset().x, offset_y));
-                            } else {
-                                let center = geometry.length / 2.;
-                                let offset_y = geometry.offset(event.position.y, center);
-                                handle.set_offset(point(handle.offset().x, offset_y));
-                            }
+                            inner.last_scroll_offset = handle.offset();
+                            inner.last_scroll_time = Some(Instant::now());
                             state.set(inner);
                             cx.notify(view_id);
                         }
                     }
                 });
-            }
 
-            // Drag the thumb.
-            window.on_mouse_event({
-                let state = state.clone();
-                let handle = self.handle.clone();
-                let active_geometry = prepaint.active_geometry;
-                move |event: &MouseMoveEvent, _, _, cx| {
-                    let Some(grab) = state.get().dragging else {
-                        return;
-                    };
-                    if !event.dragging() {
-                        return;
+                // Hover tracking (reveals the bar in Hover mode, widens the thumb).
+                window.on_mouse_event({
+                    let state = state.clone();
+                    let hitbox = prepaint.bar_hitbox.clone();
+                    let thumb_bounds = prepaint.thumb_bounds;
+                    move |event: &MouseMoveEvent, _, window, cx| {
+                        let mut inner = state.get();
+                        let mut changed = false;
+                        let bar_hovered = hitbox.is_hovered(window);
+                        if inner.hovered != bar_hovered {
+                            inner.hovered = bar_hovered;
+                            changed = true;
+                        }
+                        let thumb_hovered = bar_hovered && thumb_bounds.contains(&event.position);
+                        if inner.hovered_thumb != thumb_hovered {
+                            inner.hovered_thumb = thumb_hovered;
+                            changed = true;
+                        }
+                        if changed {
+                            state.set(inner);
+                            cx.notify(view_id);
+                        }
                     }
-                    cx.stop_propagation();
-                    let offset_y = active_geometry.offset(event.position.y, grab);
-                    let current = handle.offset();
-                    if current.y != offset_y {
-                        handle.set_offset(point(current.x, offset_y));
-                        cx.notify(view_id);
-                    }
+                });
+
+                // Press: grab the thumb, or jump so the thumb centers on the click.
+                if prepaint.visible {
+                    window.on_mouse_event({
+                        let state = state.clone();
+                        let handle = self.handle.clone();
+                        let hitbox = prepaint.bar_hitbox.clone();
+                        let thumb_bounds = prepaint.thumb_bounds;
+                        let geometry = prepaint.geometry;
+                        let active_geometry = prepaint.active_geometry;
+                        move |event: &MouseDownEvent, phase, window, cx| {
+                            if phase.bubble()
+                                && event.button == MouseButton::Left
+                                && hitbox.is_hovered(window)
+                            {
+                                cx.stop_propagation();
+                                let mut inner = state.get();
+                                if thumb_bounds.contains(&event.position) {
+                                    let grab = event.position.y - thumb_bounds.origin.y;
+                                    inner.dragging = Some(grab);
+                                    let offset_y = active_geometry.offset(event.position.y, grab);
+                                    handle.set_offset(point(handle.offset().x, offset_y));
+                                } else {
+                                    let center = geometry.length / 2.;
+                                    let offset_y = geometry.offset(event.position.y, center);
+                                    handle.set_offset(point(handle.offset().x, offset_y));
+                                }
+                                state.set(inner);
+                                cx.notify(view_id);
+                            }
+                        }
+                    });
                 }
-            });
 
-            // Release ends the drag.
-            window.on_mouse_event({
-                let state = state.clone();
-                let handle = self.handle.clone();
-                let active_geometry = prepaint.active_geometry;
-                move |event: &MouseUpEvent, phase, _, cx| {
-                    let Some(grab) = state.get().dragging else {
-                        return;
-                    };
-                    if phase.bubble() && event.button == MouseButton::Left {
+                // Drag the thumb.
+                window.on_mouse_event({
+                    let state = state.clone();
+                    let handle = self.handle.clone();
+                    let active_geometry = prepaint.active_geometry;
+                    move |event: &MouseMoveEvent, _, _, cx| {
+                        let Some(grab) = state.get().dragging else {
+                            return;
+                        };
+                        if !event.dragging() {
+                            return;
+                        }
+                        cx.stop_propagation();
                         let offset_y = active_geometry.offset(event.position.y, grab);
                         let current = handle.offset();
-                        handle.set_offset(point(current.x, offset_y));
-                        let mut inner = state.get();
-                        inner.dragging = None;
-                        state.set(inner);
-                        cx.notify(view_id);
+                        if current.y != offset_y {
+                            handle.set_offset(point(current.x, offset_y));
+                            cx.notify(view_id);
+                        }
                     }
-                }
-            });
-        });
+                });
+
+                // Release ends the drag.
+                window.on_mouse_event({
+                    let state = state.clone();
+                    let handle = self.handle.clone();
+                    let active_geometry = prepaint.active_geometry;
+                    move |event: &MouseUpEvent, phase, _, cx| {
+                        let Some(grab) = state.get().dragging else {
+                            return;
+                        };
+                        if phase.bubble() && event.button == MouseButton::Left {
+                            let offset_y = active_geometry.offset(event.position.y, grab);
+                            let current = handle.offset();
+                            handle.set_offset(point(current.x, offset_y));
+                            let mut inner = state.get();
+                            inner.dragging = None;
+                            state.set(inner);
+                            cx.notify(view_id);
+                        }
+                    }
+                });
+            },
+        );
     }
 }

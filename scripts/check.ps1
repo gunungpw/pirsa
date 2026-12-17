@@ -5,7 +5,7 @@
 # Windows-only GPUI project; dependency auditing is opt-in via -Audit.
 #
 # Tip: run `cargo check --workspace --all-targets` rather than `cargo check -p
-# pirsa-gpui --lib` when you also run nextest. Nextest enables gpui-kit's
+# pirsa-gpui --lib` when you also run nextest. Nextest enables gpui's
 # `test-support` feature; checking without it flips feature unification and
 # rebuilds the whole GPUI stack.
 [CmdletBinding()]

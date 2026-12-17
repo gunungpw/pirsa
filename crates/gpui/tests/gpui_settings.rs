@@ -1,8 +1,8 @@
 mod common;
 
 use common::{ConfigTestGuard, open_window};
-use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext, ScrollDelta, TestAppContext, point, px, size};
+use gpui::{AppContext, ScrollDelta, TestAppContext, point, px, size};
+use pirsa_gpui::TestWindowExt;
 
 use pirsa::app::{Launcher, SettingsAction, SettingsCategory};
 use pirsa_config::SearchScope;
@@ -13,15 +13,15 @@ use pirsa_gpui::{LauncherView, SettingsView, init};
 fn settings_view(
     cx: &mut TestAppContext,
 ) -> (
-    gpui_kit::WindowHandle<pirsa_gpui::Root>,
-    gpui_kit::Entity<SettingsView>,
+    gpui::WindowHandle<pirsa_gpui::Root>,
+    gpui::Entity<SettingsView>,
 ) {
     open_window(cx, Some(size(px(780.), px(600.))), |window, cx| {
         cx.new(|cx| SettingsView::with_launcher(Launcher::empty(Settings::default()), window, cx))
     })
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn categories_switch_the_detail_pane(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -44,7 +44,7 @@ fn categories_switch_the_detail_pane(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn tab_and_enter_activate_settings_controls(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -77,7 +77,7 @@ fn tab_and_enter_activate_settings_controls(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn recording_a_non_global_binding_updates_settings(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -105,7 +105,7 @@ fn recording_a_non_global_binding_updates_settings(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn filter_cycle_bindings_can_be_recorded(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -138,7 +138,7 @@ fn filter_cycle_bindings_can_be_recorded(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn reset_button_restores_the_default_binding(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -179,7 +179,7 @@ fn reset_button_restores_the_default_binding(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn duplicate_binding_shows_a_notice(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -212,7 +212,7 @@ fn duplicate_binding_shows_a_notice(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn global_binding_cannot_be_cleared(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -237,7 +237,7 @@ fn global_binding_cannot_be_cleared(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn theme_choice_updates_the_launcher(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -254,7 +254,7 @@ fn theme_choice_updates_the_launcher(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn corner_radius_picker_applies_on_click(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -288,7 +288,7 @@ fn corner_radius_picker_applies_on_click(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn theme_preview_cards_apply_on_click(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -407,7 +407,7 @@ fn theme_preview_cards_apply_on_click(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn font_change_updates_settings(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -428,7 +428,7 @@ fn font_change_updates_settings(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn maintenance_reset_flow_updates_state(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -445,7 +445,7 @@ fn maintenance_reset_flow_updates_state(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn settings_view_starts_from_the_given_scope(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -471,7 +471,7 @@ fn settings_view_starts_from_the_given_scope(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn file_search_actions_update_scope(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -499,7 +499,7 @@ fn file_search_actions_update_scope(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn close_action_clears_recording(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -521,7 +521,7 @@ fn close_action_clears_recording(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn appearance_dropdowns_align_right(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -557,7 +557,7 @@ fn appearance_dropdowns_align_right(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn keybinding_rows_put_controls_on_the_right(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
@@ -580,7 +580,7 @@ fn keybinding_rows_put_controls_on_the_right(cx: &mut TestAppContext) {
 /// Production wiring: the launcher and settings windows share one
 /// `Launcher`; a settings action updates the state the main launcher sees,
 /// with no second/fallback launcher to synchronize.
-#[gpui_kit::test]
+#[gpui::test]
 fn settings_actions_update_the_shared_launcher(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);

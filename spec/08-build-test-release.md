@@ -42,31 +42,23 @@ release process visible in the repo. There is no CI (recorded decision,
 - `crates/gpui/build.rs` embeds icon + version resources via
   `winresource` (Windows-only build dependency; icon path derives from
   `CARGO_MANIFEST_DIR`).
-- `gpui-kit` 1.0.0 is consumed with `default-features = false` +
-  `gpui-pre`, `component`, `assets` only, from the trimmed vendored
-  copy at `vendor/gpui-kit/` (path dependencies, deliberately not
-  workspace members — see that directory's README for provenance,
-  divergences, and the modules-present map). The vendored tree is
-  pruned to Pirsa's used surface: ~59 component/base modules,
-  `gpui-fast`/speech/syntect/tree-sitter/decimal/inspector/profiler/
-  driver features, `rust-i18n`, and 1,808 of 1,830 bundled icons are
-  removed (see `vendor/gpui-kit/README.md`). Since 1.0 the
-  `gpui-pre` feature selects the official Zed GPUI 0.3.0 crates
-  (`gpui`, `gpui_platform`, pinned `=0.3.0`) instead of the former
-  `gpui-pre` snapshot packages; the kit's proc-macros still come from
-  `gpui-pre-macros` 0.3.16 (kept deliberately: its expansions name
-  GPUI through the kit facade). Pirsa's own source needed no changes
-  for the switch, the vendoring, or the pruning.
+- `pirsa-gpui` depends directly on the official Zed GPUI 0.3.0 crates:
+  `gpui = "=0.3.0"` and `gpui_platform = "=0.3.0"` with
+  `default-features = false` and `font-kit`, `wayland`,
+  `runtime_shaders`; dev builds enable `gpui`/`gpui_platform`'s
+  `test-support` feature. There is no vendored gpui-kit tree: the
+  former kit components (`Icon`, `Button`, `Theme`, `Scrollbar`,
+  `Root`/`open_window`, `Select`, `Input`) and the headless test
+  observation layer (`TestSupportExt`/`TestWindowExt`) are local to
+  `crates/gpui/src/` (`theme.rs`, `scrollbar.rs`, `root.rs`,
+  `select.rs`, `input.rs`, `test_support.rs`). Macros come from
+  official `gpui` (`actions!`, `#[gpui::test]`, derives), so the lock
+  file carries no gpui-kit/gpui-base/gpui-component crates.
   Duplicate major versions in the tree are forced by upstream pins, not
-  Pirsa's manifests: `windows-sys` 0.61 (via the `windows` 0.62
-  bindings) and 0.101 (via vendored base's smol/polling chain);
-  `bitflags` 1 (via `lsp-types`' `fluent-uri`) + 2 (via `gpui`);
-  `syn` 2+3, `getrandom` 0.3+0.4, `rand` 0.8/0.9/0.10, `thiserror`
-  1+2, `jiff` 0.2+1 and friends from the GPUI/kit proc-macro and
-  test-support ecosystems. (The former `toml` 0.8 via `rust-i18n` and
-  `itertools` 0.11 duplicates disappeared with the vendored-tree pruning.)
-  Pirsa's own `notify` is on 9.x to match gpui-component's pin, so the
-  watcher stack exists once.
+  Pirsa's manifests (e.g. `bitflags` 1 via `lsp-types`' `fluent-uri` +
+  2 via `gpui`; `syn` 2+3, `getrandom` 0.3+0.4, `rand`
+  0.8/0.9/0.10, `thiserror` 1+2, `jiff` 0.2+1 and friends from the
+  GPUI proc-macro and test-support ecosystems).
 
 ## 3. The quality gate (`scripts/check.ps1`)
 
@@ -85,7 +77,7 @@ crates — `bincode` 2.0.1, `paste`, `ttf-parser`, `zbus_names`,
 `serde_derive` 1.0.229). `-Msrv` additionally runs
 `cargo +1.100.1 check` if that toolchain is present. Run
 `cargo check --workspace --all-targets` (not `-p pirsa-gpui --lib`)
-before nextest: nextest enables gpui-kit's `test-support` feature, and
+before nextest: nextest enables gpui's `test-support` feature, and
 checking without it flips feature unification and rebuilds the whole
 GPUI stack.
 
@@ -102,8 +94,10 @@ Install nextest itself via `cargo install cargo-nextest --locked`.
   `gpui_settings.rs`, fixtures in `tests/common/mod.rs`).
 - **No doctests exist** — nextest is the whole suite; never run
   `--doc`.
-- **GUI tests are headless only:** use gpui-kit's `TestAppContext`
-  (`open_window`, `window.press/render_frame/simulate_next_frame`,
+- **GUI tests are headless only:** use official `gpui`'s
+  `TestAppContext` plus Pirsa's local `TestWindowExt` helpers
+  (`crates/gpui/src/test_support.rs`: `open_window`,
+  `window.press/input/click/scroll/render_frame/try_find`,
   `cx.run_until_parked()`). Never launch the app, drive real windows,
   use UI automation, or screenshot-test.
 - **Test data isolation:** tests must never touch the installed app's

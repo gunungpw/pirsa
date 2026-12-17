@@ -3,7 +3,8 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use gpui_kit::*;
+use gpui::*;
+use gpui_platform::application;
 
 use pirsa::app::{AppAction, Launcher, Message, Task, WindowId};
 use pirsa_config::SearchScope;
@@ -273,8 +274,8 @@ impl Shell {
             cx.new(|cx| SettingsView::with_shared_launcher(shared, window, cx))
         });
 
-        // gpui-kit 0.13 opens windows asynchronously; the detached task
-        // completes the wiring once the window exists.
+        // GPUI opens windows asynchronously; the detached task completes
+        // the wiring once the window exists.
         cx.spawn(async move |this, cx| {
             match opened.await {
                 Ok((handle, view)) => {
@@ -331,7 +332,7 @@ pub fn run_app(settings: Settings, scope: SearchScope, start_visible: bool) {
     let key_settings = settings.clone();
     let (state, boot) = Launcher::boot_with_scope(settings, scope);
 
-    application().with_assets(assets::Assets).run(move |cx| {
+    application().run(move |cx| {
         init(cx);
         super::bind_configured_keys(&key_settings, cx);
         super::apply_theme(theme, cx);
@@ -358,8 +359,6 @@ pub fn run_app(settings: Settings, scope: SearchScope, start_visible: bool) {
             })
             .detach();
         }
-        super::apply_font(font, cx);
-
         // Warm the font-family cache off-thread so the first Settings open
         // does not stall the UI thread parsing every local font file.
         let _ = std::thread::Builder::new()
@@ -377,8 +376,8 @@ pub fn run_app(settings: Settings, scope: SearchScope, start_visible: bool) {
             },
         );
 
-        // gpui-kit 0.13 opens windows asynchronously; attach the shell
-        // once the launcher window exists.
+        // GPUI opens windows asynchronously; attach the shell once the
+        // launcher window exists.
         cx.spawn(async move |cx| match opened.await {
             Ok((handle, shell)) => {
                 if let Some(handle) = handle.downcast::<Root>() {

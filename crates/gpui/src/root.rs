@@ -8,7 +8,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui_kit::*;
+use gpui::*;
 
 actions!(pirsa_root, [Tab, TabPrev]);
 const CONTEXT: &str = "PirsaRoot";

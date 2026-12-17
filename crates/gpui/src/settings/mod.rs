@@ -1,7 +1,7 @@
 //! GPUI Settings window: appearance, keybindings, file search, maintenance.
 
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use gpui::prelude::FluentBuilder as _;
+use gpui::*;
 use std::rc::Rc;
 
 use pirsa::app::{Launcher, Message, SettingsAction, SettingsCategory, Task, UsageRow};
@@ -11,7 +11,8 @@ use pirsa_config::settings::{CornerRadius, FontChoice, Settings, ThemeChoice};
 
 use super::{
     ICON_CLOSE, ICON_FOLDER, IndexPath, Input, InputEvent, InputState, LauncherView, Palette,
-    Scrollbar, SearchableVec, Select, SelectEvent, SelectState, smooth_scroll::SmoothScroller,
+    Scrollbar, SearchableVec, Select, SelectEvent, SelectState, TestSupportExt,
+    smooth_scroll::SmoothScroller,
 };
 
 const ICON_PALETTE: &[u8] = include_bytes!("../../../../assets/material/palette.svg");
@@ -405,10 +406,6 @@ impl SettingsView {
             SettingsAction::ThemeChanged(theme) => Some(*theme),
             _ => None,
         };
-        let font = match &action {
-            SettingsAction::FontChanged(font) => Some(*font),
-            _ => None,
-        };
         let corner_radius = match &action {
             SettingsAction::CornerRadiusChanged(radius) => Some(*radius),
             _ => None,
@@ -434,9 +431,6 @@ impl SettingsView {
         }
 
         self.run_task(task, cx);
-        if let Some(font) = font {
-            super::apply_font(font, cx);
-        }
         if let Some(radius) = corner_radius {
             super::apply_corner_radius(radius, cx);
         }

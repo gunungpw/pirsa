@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Removed the vendored `gpui-kit` tree. `pirsa-gpui` now depends only
+  on the official `gpui`/`gpui_platform` `=0.3.0` crates and owns the
+  small UI layer it used from the kit: `Theme` state, vertical
+  scrollbar, window `Root`/`open_window`, font `Select`, single-line
+  `Input` (with IME/marked text), Settings buttons/icons, and the
+  headless test helpers (`TestSupportExt`/`TestWindowExt`). No UI or
+  behavior changes; the dependency tree is much smaller and tests run
+  on official GPUI's `TestAppContext`/`#[gpui::test]`.
+
 ## [0.21.0] - 2026-12-17
 
 ### Added

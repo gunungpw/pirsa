@@ -22,15 +22,9 @@ fn c(hex: u32) -> Hsla {
     Hsla::from(rgb(hex))
 }
 
-pub(crate) fn theme_spec(choice: ThemeChoice) -> (ThemeMode, ThemeColors) {
-    let mode = if choice.dark() {
-        ThemeMode::Dark
-    } else {
-        ThemeMode::Light
-    };
-
+pub(crate) fn theme_spec(choice: ThemeChoice) -> ThemeColors {
     let hex = choice.palette_hex();
-    let colors = ThemeColors {
+    ThemeColors {
         background: c(hex[0]),
         foreground: c(hex[1]),
         muted_foreground: c(hex[2]),
@@ -40,7 +34,5 @@ pub(crate) fn theme_spec(choice: ThemeChoice) -> (ThemeMode, ThemeColors) {
         danger: c(hex[6]),
         warning: c(hex[7]),
         success: c(hex[8]),
-    };
-
-    (mode, colors)
+    }
 }

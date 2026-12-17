@@ -15,7 +15,7 @@
 //! `lib.rs`), and the state machine ignores a capture with that exact
 //! sequence in `record_clipboard`.
 
-use gpui_kit::*;
+use gpui::*;
 
 /// Tracks the last clipboard sequence handed to the state machine.
 #[derive(Debug)]

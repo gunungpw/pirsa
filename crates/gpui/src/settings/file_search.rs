@@ -80,17 +80,15 @@ impl SettingsView {
             // Included folders.
             .child(scope_section(
                 section_title("Included folders", palette),
-                div().child(
-                    self.settings_button(
-                        "add-folder",
-                        "+ Add folder…",
-                        ButtonKind::Primary,
-                        false,
-                        palette,
-                        SettingsAction::AddFolderRequested,
-                        cx,
-                    ),
-                ),
+                div().child(self.settings_button(
+                    "add-folder",
+                    "+ Add folder…",
+                    ButtonKind::Primary,
+                    false,
+                    palette,
+                    SettingsAction::AddFolderRequested,
+                    cx,
+                )),
                 scope_table(
                     SettingsScroll::Include,
                     self.scroller(SettingsScroll::Include).handle(),
@@ -109,17 +107,15 @@ impl SettingsView {
                     .items_center()
                     .gap_2()
                     .child(Input::new(&self.exclude_input).id("exclude-input").flex_1())
-                    .child(
-                        self.settings_button(
-                            "exclude-add",
-                            "Add",
-                            ButtonKind::Secondary,
-                            false,
-                            palette,
-                            SettingsAction::ExcludeAdded,
-                            cx,
-                        ),
-                    ),
+                    .child(self.settings_button(
+                        "exclude-add",
+                        "Add",
+                        ButtonKind::Secondary,
+                        false,
+                        palette,
+                        SettingsAction::ExcludeAdded,
+                        cx,
+                    )),
                 scope_table(
                     SettingsScroll::Exclude,
                     self.scroller(SettingsScroll::Exclude).handle(),
@@ -144,17 +140,15 @@ impl SettingsView {
                     .items_center()
                     .gap_2()
                     .child(Input::new(&self.dot_input).id("dot-input").flex_1())
-                    .child(
-                        self.settings_button(
-                            "dot-add",
-                            "Add",
-                            ButtonKind::Secondary,
-                            false,
-                            palette,
-                            SettingsAction::DotNameAdded,
-                            cx,
-                        ),
-                    ),
+                    .child(self.settings_button(
+                        "dot-add",
+                        "Add",
+                        ButtonKind::Secondary,
+                        false,
+                        palette,
+                        SettingsAction::DotNameAdded,
+                        cx,
+                    )),
                 scope_table(
                     SettingsScroll::Dot,
                     self.scroller(SettingsScroll::Dot).handle(),

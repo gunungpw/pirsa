@@ -1,7 +1,7 @@
 //! Fixtures using the production GPUI Kit window entry point.
 #![allow(dead_code)]
 
-use gpui_kit::{
+use gpui::{
     App, Bounds, Entity, Pixels, Point, Render, Size, TestAppContext, Window, WindowBounds,
     WindowHandle, WindowOptions,
 };
@@ -15,9 +15,9 @@ pub fn open_window<V: Render>(
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    // gpui-kit 0.13 opens windows asynchronously; collect the task result
-    // through the test scheduler and hand back the opened window.
-    type Opened<V> = Result<(gpui_kit::AnyWindowHandle, Entity<V>), String>;
+    // GPUI opens windows asynchronously; collect the task result through
+    // the test scheduler and hand back the opened window.
+    type Opened<V> = Result<(gpui::AnyWindowHandle, Entity<V>), String>;
     let collected: Rc<RefCell<Option<Opened<V>>>> = Rc::new(RefCell::new(None));
 
     cx.update(|cx| {

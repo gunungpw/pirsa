@@ -22,28 +22,24 @@ impl SettingsView {
             div()
                 .flex()
                 .gap_2()
-                .child(
-                    self.settings_button(
-                        "refresh-usage",
-                        "Refresh usage",
-                        ButtonKind::Default,
-                        false,
-                        palette,
-                        SettingsAction::RefreshUsage,
-                        cx,
-                    ),
-                )
-                .child(
-                    self.settings_button(
-                        "rebuild-index",
-                        "Rebuild index",
-                        ButtonKind::Default,
-                        false,
-                        palette,
-                        SettingsAction::RebuildIndex,
-                        cx,
-                    ),
-                ),
+                .child(self.settings_button(
+                    "refresh-usage",
+                    "Refresh usage",
+                    ButtonKind::Default,
+                    false,
+                    palette,
+                    SettingsAction::RefreshUsage,
+                    cx,
+                ))
+                .child(self.settings_button(
+                    "rebuild-index",
+                    "Rebuild index",
+                    ButtonKind::Default,
+                    false,
+                    palette,
+                    SettingsAction::RebuildIndex,
+                    cx,
+                )),
         );
 
         pane = pane.child(section_title("Most used", palette));
@@ -80,28 +76,24 @@ impl SettingsView {
                     .items_center()
                     .gap_2()
                     .child("Reset all launch history?")
-                    .child(
-                        self.settings_button(
-                            "reset-confirm",
-                            "Reset",
-                            ButtonKind::Default,
-                            false,
-                            palette,
-                            SettingsAction::ResetUsageConfirmed,
-                            cx,
-                        ),
-                    )
-                    .child(
-                        self.settings_button(
-                            "reset-cancel",
-                            "Cancel",
-                            ButtonKind::Default,
-                            false,
-                            palette,
-                            SettingsAction::ResetUsageCancelled,
-                            cx,
-                        ),
-                    ),
+                    .child(self.settings_button(
+                        "reset-confirm",
+                        "Reset",
+                        ButtonKind::Default,
+                        false,
+                        palette,
+                        SettingsAction::ResetUsageConfirmed,
+                        cx,
+                    ))
+                    .child(self.settings_button(
+                        "reset-cancel",
+                        "Cancel",
+                        ButtonKind::Default,
+                        false,
+                        palette,
+                        SettingsAction::ResetUsageCancelled,
+                        cx,
+                    )),
             );
         } else {
             pane = pane.child(self.settings_button(
@@ -116,30 +108,26 @@ impl SettingsView {
         }
 
         pane = pane.child(section_title("Calculator history", palette));
-        pane = pane.child(
-            self.settings_button(
-                "clear-calc-history",
-                "Clear calculator history",
-                ButtonKind::Default,
-                false,
-                palette,
-                SettingsAction::ClearCalculatorHistory,
-                cx,
-            ),
-        );
+        pane = pane.child(self.settings_button(
+            "clear-calc-history",
+            "Clear calculator history",
+            ButtonKind::Default,
+            false,
+            palette,
+            SettingsAction::ClearCalculatorHistory,
+            cx,
+        ));
 
         pane = pane.child(section_title("Clipboard history", palette));
-        pane = pane.child(
-            self.settings_button(
-                "clear-clipboard-history",
-                "Clear clipboard history",
-                ButtonKind::Default,
-                false,
-                palette,
-                SettingsAction::ClearClipboardHistory,
-                cx,
-            ),
-        );
+        pane = pane.child(self.settings_button(
+            "clear-clipboard-history",
+            "Clear clipboard history",
+            ButtonKind::Default,
+            false,
+            palette,
+            SettingsAction::ClearClipboardHistory,
+            cx,
+        ));
 
         pane.into_any_element()
     }

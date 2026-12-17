@@ -244,9 +244,9 @@ no payload — the shell reads the text itself (RFC 0007 §4).
 - **Icon extraction does not exist** (resolved doc drift): the former
   design doc claimed an icon-extraction worker and a
   `%LOCALAPPDATA%\Pirsa\icons` cache; no such code exists (the only
-  `Icon` usage is `gpui_kit`'s component for bundled SVGs in Settings;
-  the worker in `shell.rs` is scan-only). Docs corrected; app rows are
-  text-only by current design.
+  `Icon` usage is Settings' local `material_icon()` helper rendering
+  bundled SVGs via `gpui::svg().data(...)`; the worker in `shell.rs` is
+  scan-only). Docs corrected; app rows are text-only by current design.
 - **Window placement is computed, not persisted** (resolved doc drift):
   center on the foreground monitor at show/resize time (§3.3, RFC 0006
   §6). There is no `[window]` settings section.

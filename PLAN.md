@@ -228,7 +228,8 @@ re-investigated:
   (`crates/activation/src/instance.rs:34-43`); store decode limit.
 - Workflow: no CI is a recorded decision (solo, Windows-only GPUI
   tree; `scripts/check.ps1` is the gate); duplicate dependency
-  versions are forced by `gpui-kit` and tracked in spec/08-build-test-release.md §2.
+  versions are forced by upstream GPUI pins and tracked in
+  spec/08-build-test-release.md §2.
 - Accessibility/UX: per-theme WCAG contrast-floor tests,
   reduced-motion scroll snapping, ARIA labels/roles on rows,
   per-monitor placement with tested clamping.
