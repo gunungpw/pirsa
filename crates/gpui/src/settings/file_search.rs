@@ -347,7 +347,7 @@ fn scope_table(
                 }))
                 .child(body),
         )
-        .child(base::Scrollbar::vertical(scroll_handle))
+        .child(Scrollbar::vertical(scroll_handle, palette))
         .into_any_element()
 }
 

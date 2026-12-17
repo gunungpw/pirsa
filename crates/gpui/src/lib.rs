@@ -115,6 +115,8 @@ actions!(
 mod theme;
 mod theme_data;
 use theme::{apply_corner_radius, apply_font, apply_theme};
+mod scrollbar;
+use scrollbar::Scrollbar;
 mod smooth_scroll;
 use smooth_scroll::SmoothScroller;
 mod calc_rows;

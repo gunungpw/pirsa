@@ -44,8 +44,9 @@ impl SettingsView {
                                 }))
                                 .child(theme_preview_grid(self, selected, palette, cx)),
                         )
-                        .child(base::Scrollbar::vertical(
+                        .child(Scrollbar::vertical(
                             self.scroller(SettingsScroll::ThemePreview).handle(),
+                            palette,
                         )),
                 ),
         );

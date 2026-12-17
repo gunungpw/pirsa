@@ -13,7 +13,9 @@ use pirsa_config::keybind::{BindingAction, KeyChord};
 use pirsa_config::search_scope::{IndexPhase, IndexStatus, SearchScope};
 use pirsa_config::settings::{CornerRadius, FontChoice, Settings, ThemeChoice};
 
-use super::{ICON_CLOSE, ICON_FOLDER, LauncherView, Palette, smooth_scroll::SmoothScroller};
+use super::{
+    ICON_CLOSE, ICON_FOLDER, LauncherView, Palette, Scrollbar, smooth_scroll::SmoothScroller,
+};
 
 const ICON_PALETTE: &[u8] = include_bytes!("../../../../assets/material/palette.svg");
 const ICON_KEYBOARD: &[u8] = include_bytes!("../../../../assets/material/keyboard.svg");
@@ -679,8 +681,9 @@ impl SettingsView {
                         }))
                         .child(div().p_5().child(self.detail(snapshot, palette, cx))),
                 )
-                .child(base::Scrollbar::vertical(
+                .child(Scrollbar::vertical(
                     self.scroller(SettingsScroll::Page).handle(),
+                    palette,
                 ))
                 .into_any_element()
         }

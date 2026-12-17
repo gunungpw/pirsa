@@ -1,7 +1,7 @@
 use super::*;
 
 impl SettingsView {
-    #[allow(clippy::unused_self)]
+    #[allow(clippy::unused_self, clippy::too_many_lines)]
     pub(super) fn maintenance(
         &self,
         snapshot: &SettingsSnapshot<'_>,
