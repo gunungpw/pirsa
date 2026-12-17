@@ -7,10 +7,6 @@
 //! `Assets`, `AllAssets` and `icon_assets!` need the `bundled` feature, on
 //! by default. Without it, the crate provides only the icon names.
 
-#[cfg(feature = "gpui-fast")]
-extern crate gpui_fast as gpui;
-#[cfg(all(feature = "gpui-fast", test))]
-extern crate gpui_fast_platform as gpui_platform;
 
 mod icon;
 pub use icon::{IconName, IconNamed};

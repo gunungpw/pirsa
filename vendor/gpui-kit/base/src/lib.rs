@@ -8,10 +8,6 @@
 compile_error!(
     "gpui-base needs a GPUI engine: enable the `gpui-pre` feature (the default) or `gpui-fast`"
 );
-#[cfg(feature = "gpui-fast")]
-extern crate gpui_fast as gpui;
-#[cfg(all(feature = "gpui-fast", test))]
-extern crate gpui_fast_platform as gpui_platform;
 
 mod a11y_disabled;
 mod auto_scroll;
