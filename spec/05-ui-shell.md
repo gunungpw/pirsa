@@ -57,7 +57,8 @@ to the primary display (`clamped_window_size`, `lib.rs:55-67`),
 transparent titlebar, client decorations, **transparent** background
 (so rounded window corners at any radius preset show the desktop
 instead of GPUI's opaque white clear; tradeoff is grayscale text AA
-instead of ClearType subpixel rendering), resizable,
+instead of ClearType subpixel rendering), not user-resizable
+(programmatic per-mode sizing only),
 not minimizable. The launcher window is always *created* visible (so
 GPUI applies bounds — with `show:false` Win32 keeps GPUI's default
 size), then `attach` hides it natively when start-hidden (`:408-420`).

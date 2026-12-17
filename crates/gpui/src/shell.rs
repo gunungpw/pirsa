@@ -446,11 +446,11 @@ fn window_options(width: f32, height: f32, visible: bool, focus: bool, cx: &App)
         // color. The tradeoff is grayscale text antialiasing instead of
         // ClearType subpixel rendering, which opaque windows get.
         window_background: WindowBackgroundAppearance::Transparent,
-        // Resizable so content can grow on small screens / large text
-        // scaling (sizes are clamped to the display in `window_options`
-        // and the platform resize path). Minimizing stays off: Pirsa is a
-        // tray launcher without a taskbar presence to restore from.
-        is_resizable: true,
+        // Not user-resizable: window sizes are fixed per mode and only
+        // ever changed programmatically (`resize_for_mode`, clamped to
+        // the display in `window_options`). Minimizing stays off: Pirsa
+        // is a tray launcher without a taskbar presence to restore from.
+        is_resizable: false,
         is_minimizable: false,
         focus,
         show: visible,

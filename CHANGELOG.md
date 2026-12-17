@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Windows are no longer user-resizable; sizes stay fixed per mode and
+  are only changed programmatically by the launcher itself.
 - The local GPUI components (theme, input, select, scrollbar, root,
   smooth scrolling, test support) moved from `crates/gpui/src/` into a
   new `pirsa-gpui-components` crate depending only on `gpui`; no
