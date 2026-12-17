@@ -1,6 +1,5 @@
 //! GPUI Settings window: appearance, keybindings, file search, maintenance.
 
-use gpui_kit::component::Icon;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -845,8 +844,11 @@ fn divider(palette: Palette) -> AnyElement {
 }
 
 pub(crate) fn material_icon(bytes: &[u8], color: Hsla, size: f32) -> AnyElement {
-    Icon::empty()
+    // Tier II: GPUI core's Svg element directly (kit's Icon was a thin
+    // wrapper with the same data/size/color surface).
+    svg()
         .data(bytes)
+        .flex_shrink_0()
         .size(px(size))
         .text_color(color)
         .into_any_element()
