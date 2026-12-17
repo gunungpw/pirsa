@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Clipboard capture can be paused from Settings → Maintenance
+  (persisted as `[clipboard] paused`); while paused, copies are skipped
+  without being read, and resuming never backfills paused content.
+
 ### Fixed
 
 - Slow-but-healthy index builds (cold HDD, huge snapshot writes) are no

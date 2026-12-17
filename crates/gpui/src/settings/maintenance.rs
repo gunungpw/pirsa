@@ -128,6 +128,20 @@ impl SettingsView {
             SettingsAction::ClearClipboardHistory,
             cx,
         ));
+        let clipboard_paused = snapshot.settings.clipboard_paused;
+        pane = pane.child(self.settings_button(
+            "clipboard-capture-toggle",
+            if clipboard_paused {
+                "Resume clipboard capture"
+            } else {
+                "Pause clipboard capture"
+            },
+            ButtonKind::Default,
+            false,
+            palette,
+            SettingsAction::ClipboardCapturePausedChanged(!clipboard_paused),
+            cx,
+        ));
 
         pane.into_any_element()
     }

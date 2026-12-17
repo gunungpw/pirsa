@@ -106,8 +106,9 @@ empty with a log line (`load_calculator_from`, `:291+`).
    `crates/gpui/src/shell.rs:152-158`) and calls
    `ClipboardCapture::take_new_text` (`crates/gpui/src/clipboard_capture.rs:41-60`):
    reads `pirsa_platform::clipboard::sequence()`, skips if unchanged,
-   skips (and advances past the sequence without reading the text) if
-   `pirsa_platform::clipboard::excluded_from_monitoring()` is true —
+   skips (and advances past the sequence without reading the text) while
+   capture is paused (`settings.clipboard_paused`, §3.4) or if
+   `pirsa_platform::clipboard::excluded_from_monitoring()` is true -
    content carrying the `ExcludeClipboardContentFromMonitorProcessing`
    format (e.g. password-manager copies) is never captured — otherwise
    reads text via GPUI, then **re-checks the sequence** — a copy landing
@@ -165,8 +166,13 @@ entries captured after the clear are kept. Persistence goes through the
 same coalesced writer as every other clipboard change.
 
 - Text only: images/files on the clipboard are ignored (GPUI text API).
-- No pause-capture toggle exists; exclusion relies on the producing
-  application setting `ExcludeClipboardContentFromMonitorProcessing`.
+- Capture can be paused from Settings → Maintenance
+  (`clipboard-capture-toggle` → `ClipboardCapturePausedChanged`, persisted
+  as `[clipboard] paused` in `settings.toml`, RFC 0006 §2): while paused,
+  copies are advanced past without being read, so resuming never
+  backfills paused content. Exclusion for individual copies still relies
+  on the producing application setting
+  `ExcludeClipboardContentFromMonitorProcessing`.
 - History is plaintext TOML in the per-user data dir (RFC 0006 §2);
   there is no encryption or retention setting.
 

@@ -346,6 +346,10 @@ impl Launcher {
             }
             SettingsAction::ClearCalculatorHistory => self.clear_calculator_history(),
             SettingsAction::ClearClipboardHistory => self.clear_clipboard_history(),
+            SettingsAction::ClipboardCapturePausedChanged(paused) => {
+                self.settings.clipboard_paused = paused;
+                self.persist_settings()
+            }
             SettingsAction::RefreshUsage => self.refresh_usage(),
             SettingsAction::RebuildIndex => self.rebuild_index(),
             SettingsAction::CategorySelected(category) => {

@@ -818,7 +818,8 @@ mod tests {
     fn unchanged_clipboard_yields_nothing(cx: &mut TestAppContext) {
         cx.update(|cx| {
             let mut capture = ClipboardCapture::new();
-            assert!(capture.take_new_text(cx).is_none());
+            assert!(capture.take_new_text(cx, false).is_none());
+            assert!(capture.take_new_text(cx, true).is_none());
         });
     }
 

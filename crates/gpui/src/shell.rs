@@ -149,12 +149,18 @@ impl Shell {
             self.open_settings(WindowId::next(), cx);
         }
 
-        if requests.clipboard_changed
-            && let Some((text, sequence)) = self.clipboard_capture.take_new_text(cx)
-        {
-            self.launcher_view.update(cx, |view, cx| {
-                view.apply_captured_clipboard(text, sequence, cx);
-            });
+        if requests.clipboard_changed {
+            let paused = self
+                .launcher_view
+                .read(cx)
+                .launcher()
+                .settings()
+                .clipboard_paused;
+            if let Some((text, sequence)) = self.clipboard_capture.take_new_text(cx, paused) {
+                self.launcher_view.update(cx, |view, cx| {
+                    view.apply_captured_clipboard(text, sequence, cx);
+                });
+            }
         }
 
         if requests.toggle {

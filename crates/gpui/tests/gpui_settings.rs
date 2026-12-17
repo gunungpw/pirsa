@@ -455,6 +455,26 @@ fn app_font_setting_applies_to_rendered_text(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn clipboard_capture_toggle_updates_settings(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
+    cx.update(init);
+    let (handle, view) = settings_view(cx);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("category-Maintenance", cx);
+        assert!(window.try_find("clipboard-capture-toggle").is_some());
+        assert!(!view.read(cx).launcher().settings().clipboard_paused);
+
+        window.click("clipboard-capture-toggle", cx);
+        assert!(view.read(cx).launcher().settings().clipboard_paused);
+
+        window.click("clipboard-capture-toggle", cx);
+        assert!(!view.read(cx).launcher().settings().clipboard_paused);
+    })
+    .unwrap();
+}
+
+#[gpui::test]
 fn maintenance_reset_flow_updates_state(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);

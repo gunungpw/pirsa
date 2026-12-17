@@ -38,6 +38,9 @@ pub struct Settings {
     pub corner_radius: CornerRadius,
     /// Recordable key chords for launcher commands.
     pub bindings: Bindings,
+    /// When true, clipboard changes are skipped (advanced past without
+    /// being read or stored) until capture resumes.
+    pub clipboard_paused: bool,
 }
 
 impl Default for Settings {
@@ -49,6 +52,7 @@ impl Default for Settings {
             theme: ThemeChoice::Dark,
             corner_radius: CornerRadius::Medium,
             bindings: default_bindings(),
+            clipboard_paused: false,
         }
     }
 }
@@ -151,6 +155,16 @@ impl Settings {
             }
         }
 
+        if let Some(Value::Table(clipboard)) = table.get("clipboard") {
+            match clipboard.get("paused") {
+                Some(Value::Boolean(paused)) => settings.clipboard_paused = *paused,
+                Some(_) => {
+                    crate::util::log("ignoring invalid clipboard.paused in settings");
+                }
+                None => {}
+            }
+        }
+
         // Older files only had one font. It applied to everything.
         settings.app_name_font = app_name_font.unwrap_or(settings.font);
         settings.category_font = category_font.unwrap_or(settings.font);
@@ -186,6 +200,10 @@ impl Settings {
             }
         }
         let _ = table.insert("bindings".to_owned(), Value::Table(bindings_table));
+
+        let mut clipboard_table = Table::new();
+        let _ = clipboard_table.insert("paused".to_owned(), Value::Boolean(self.clipboard_paused));
+        let _ = table.insert("clipboard".to_owned(), Value::Table(clipboard_table));
 
         let _ = table.insert("appearance".to_owned(), Value::Table(appearance));
     }
@@ -291,6 +309,7 @@ mod tests {
             theme: ThemeChoice::CatppuccinMocha,
             corner_radius: CornerRadius::Large,
             bindings: default_bindings(),
+            clipboard_paused: true,
         };
 
         settings.save_to(&path).unwrap();

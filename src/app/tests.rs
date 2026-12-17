@@ -333,6 +333,35 @@ fn clearing_clipboard_history_persists_empty_history() {
 }
 
 #[test]
+fn clipboard_capture_pause_toggle_persists_the_setting() {
+    let mut launcher = launcher_with_results(0);
+    assert!(!launcher.settings().clipboard_paused);
+
+    let effects = launcher
+        .update(Message::Settings(
+            SettingsAction::ClipboardCapturePausedChanged(true),
+        ))
+        .into_effects();
+
+    assert!(launcher.settings().clipboard_paused);
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Perform(_))),
+        "toggling capture must persist settings"
+    );
+
+    // The resume coalesces into the still in-flight persist above, so
+    // the flag change is the assertion here (PersistState re-writes on
+    // completion when dirty).
+    assert_no_effects(launcher.update(Message::Settings(
+        SettingsAction::ClipboardCapturePausedChanged(false),
+    )));
+    assert!(!launcher.settings().clipboard_paused);
+    assert!(launcher.settings_persist.in_flight.is_some());
+}
+
+#[test]
 fn clearing_clipboard_history_before_load_discards_old_file_entries() {
     let mut launcher = launcher_with_results(0);
     launcher.clipboard.loaded = false;

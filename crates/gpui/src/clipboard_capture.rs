@@ -37,11 +37,18 @@ impl ClipboardCapture {
     }
 
     /// Returns the current clipboard text and its sequence when the
-    /// clipboard changed since the last successful capture.
-    pub(crate) fn take_new_text(&mut self, cx: &mut App) -> Option<(String, u32)> {
+    /// clipboard changed since the last successful capture. While capture
+    /// is paused the copy is advanced past without being read, so
+    /// resuming never backfills content copied during the pause.
+    pub(crate) fn take_new_text(&mut self, cx: &mut App, paused: bool) -> Option<(String, u32)> {
         let sequence = pirsa_platform::clipboard::sequence();
 
         if sequence == 0 || sequence == self.last_sequence {
+            return None;
+        }
+
+        if paused {
+            self.last_sequence = sequence;
             return None;
         }
 

@@ -44,6 +44,8 @@ implementations):
   is `KeyChord::storage()` (`ctrl+alt+shift+logo+key`, lowercase).
 - `[file-search]`: scope fields (§3) including frecency tunables
   (`frecency-half-life-days`, `frecency-boost`, `empty-query-top-n`).
+- `[clipboard]`: `paused` (bool, default false) — clipboard capture is
+  skipped entirely while paused (RFC 0007 §3.4).
 
 ## 3. Typed model (`crates/config/src`)
 

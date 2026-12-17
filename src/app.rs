@@ -294,6 +294,7 @@ pub enum SettingsAction {
     ResetUsageCancelled,
     ClearCalculatorHistory,
     ClearClipboardHistory,
+    ClipboardCapturePausedChanged(bool),
     RefreshUsage,
     RebuildIndex,
     CategorySelected(SettingsCategory),

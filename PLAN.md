@@ -48,7 +48,10 @@ within each group. Effort: **quick win** = hours, **medium** ≈ a day,
   (b) "Clear clipboard history" in Settings → Maintenance mirroring
   the calculator clear, including the not-yet-loaded discard case
   (cf. `CalculatorState::discard_loaded`, `src/app.rs:480`).
-  Optional: pause-capture toggle.
+  Optional: pause-capture toggle. (Done later:
+  `SettingsAction::ClipboardCapturePausedChanged` + Maintenance toggle
+  button; paused copies are advanced past unread, persisted as
+  `[clipboard] paused`.)
   Benefit: passwords from managers never reach the plaintext history;
   obvious erase path. Effort: (a) quick win, (b) quick–medium.
 
