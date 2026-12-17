@@ -63,7 +63,7 @@ criterion = "0.5"
 fontdb = { version = "0.24", default-features = false, features = ["std", "fs", "memmap"] }
 fs2 = "0.4"
 gpui = "=0.3.0"
-gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "runtime_shaders"] }
+gpui_platform = { version = "=0.3.0", default-features = false }
 raw-window-handle = "0.6"
 ignore = "0.4"
 notify = "9"
