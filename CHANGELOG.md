@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own code. One upstream behavior change is visible: pasting into a
   single-line input now replaces line breaks with spaces instead of
   joining the lines.
+- gpui-kit 1.0.0 is now vendored at `vendor/gpui-kit/` on the official
+  GPUI 0.3.0 crates and pruned to the parts Pirsa uses (unused
+  component/base modules, the `gpui-fast`/speech/tree-sitter features,
+  `rust-i18n`, and 1,808 bundled icons removed). No UI or behavior
+  changes; see `vendor/gpui-kit/README.md` for provenance and the
+  recorded divergences from upstream.
 - Follow-up audit cleanups: removed the dead `Message::Event` keyboard
   protocol and wired `SettingsOpened` so the launcher's settings-window
   state is real again; system-directory exclusions now anchor at drive

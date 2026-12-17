@@ -699,6 +699,25 @@ is explicitly allowed to end as a hybrid.
   asynchronously` → vendored-facade or direct `cx.open_window` wording),
   CHANGELOG `[Unreleased]` (bundled with the release that ships it).
 
+**Outcome (2026-12-17, done):** duplicates audited with inverters —
+remaining version forks are upstream-forced (`windows-sys` 0.61 via
+`windows` 0.62 bindings + 0.101 via vendored base's smol/polling
+chain; `bitflags` 1 via `lsp-types`/`fluent-uri` + 2 via `gpui`;
+`syn` 2+3, `getrandom` 0.3+0.4, `rand` 0.8/0.9/0.10, `thiserror` 1+2,
+`jiff` 0.2+1 from the GPUI/kit proc-macro and test-support
+ecosystems); spec/08 §2 now records the final vendored/pruned state
+and these reasons. `cargo audit`: exit 0, 0 vulnerabilities, 9
+warnings — the same set as after Phase 1 (nothing new entered with
+vendoring/pruning). Compiled-graph residue check: `cargo tree -p
+pirsa-gpui` shows **no** `gpui-pre`/`gpui-fast` runtime crates — the
+only snapshot package left anywhere is `gpui-pre-macros` 0.3.16
+(proc-macro, kept per Phase 2's recorded decision); lock residue is
+the same single entry (the Phase 1 expectation that `gpui-fast*`
+would linger as unresolved optionals was superseded by the Phase 3a
+feature deletion). Docs updated: spec/08 §2, spec/05 §3.1 (vendored
+facade wording), CHANGELOG `[Unreleased]` (vendoring bullet).
+Full gate + audit green.
+
 ### Phase 5 — Full validation and land (½ day)
 
 - `scripts/check.ps1` clean; `scripts/check.ps1 -Msrv` if toolchain

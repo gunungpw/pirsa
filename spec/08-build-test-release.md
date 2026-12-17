@@ -43,23 +43,30 @@ release process visible in the repo. There is no CI (recorded decision,
   `winresource` (Windows-only build dependency; icon path derives from
   `CARGO_MANIFEST_DIR`).
 - `gpui-kit` 1.0.0 is consumed with `default-features = false` +
-  `gpui-pre`, `component`, `assets` only (tree-sitter/syntect/speech
-  stay out), vendored at `vendor/gpui-kit/` as path dependencies
-  (deliberately not workspace members — see that directory's README).
-  Since 1.0 the `gpui-pre` feature selects the official Zed
-  GPUI 0.3.0 crates (`gpui`, `gpui_platform`, pinned `=0.3.0` by the
-  kit) instead of the former `gpui-pre` snapshot packages; the kit's
-  proc-macros still come from `gpui-pre-macros` 0.3.16. Pirsa's own
-  source is unchanged by the switch and the vendoring (zero `.rs`
-  edits were needed for either).
+  `gpui-pre`, `component`, `assets` only, from the trimmed vendored
+  copy at `vendor/gpui-kit/` (path dependencies, deliberately not
+  workspace members — see that directory's README for provenance,
+  divergences, and the modules-present map). The vendored tree is
+  pruned to Pirsa's used surface: ~59 component/base modules,
+  `gpui-fast`/speech/syntect/tree-sitter/decimal/inspector/profiler/
+  driver features, `rust-i18n`, and 1,808 of 1,830 bundled icons are
+  removed (Phase 3a/3b in `GPUI_VENDOR_PLAN.md`). Since 1.0 the
+  `gpui-pre` feature selects the official Zed GPUI 0.3.0 crates
+  (`gpui`, `gpui_platform`, pinned `=0.3.0`) instead of the former
+  `gpui-pre` snapshot packages; the kit's proc-macros still come from
+  `gpui-pre-macros` 0.3.16 (kept deliberately: its expansions name
+  GPUI through the kit facade). Pirsa's own source needed no changes
+  for the switch, the vendoring, or the pruning.
   Duplicate major versions in the tree are forced by upstream pins, not
   Pirsa's manifests: `windows-sys` 0.61 (via the `windows` 0.62
-  bindings) and 0.101 (via gpui-base's smol/polling chain); `syn` 2+3,
-  `bitflags` 1+2, and `getrandom` 0.3+0.4 from the GPUI/kit proc-macro
-  ecosystem. (The former `toml` 0.8 via `rust-i18n` and `itertools`
-  0.11 duplicates disappeared with the vendored-tree pruning in
-  `GPUI_VENDOR_PLAN.md` Phase 3a.) Pirsa's own `notify` is on 9.x to
-  match gpui-component's pin, so the watcher stack exists once.
+  bindings) and 0.101 (via vendored base's smol/polling chain);
+  `bitflags` 1 (via `lsp-types`' `fluent-uri`) + 2 (via `gpui`);
+  `syn` 2+3, `getrandom` 0.3+0.4, `rand` 0.8/0.9/0.10, `thiserror`
+  1+2, `jiff` 0.2+1 and friends from the GPUI/kit proc-macro and
+  test-support ecosystems. (The former `toml` 0.8 via `rust-i18n` and
+  `itertools` 0.11 duplicates disappeared with the Phase 3a pruning.)
+  Pirsa's own `notify` is on 9.x to match gpui-component's pin, so the
+  watcher stack exists once.
 
 ## 3. The quality gate (`scripts/check.ps1`)
 

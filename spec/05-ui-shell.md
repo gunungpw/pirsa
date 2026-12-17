@@ -50,7 +50,8 @@ default Pirsa keybindings, `lib.rs:128-143`) → `bind_configured_keys`,
 `apply_font`, background font-cache warm (`pirsa-fonts` thread calling
 `available_fonts()` so the first Settings open doesn't parse every
 local font on the UI thread) → async `open_window` for the launcher
-(gpui-kit 0.13 opens windows asynchronously) → `Shell::attach`.
+(the vendored gpui-kit facade opens windows asynchronously; see
+`vendor/gpui-kit/README.md`) → `Shell::attach`.
 
 Window options (`window_options`, `:426-454`): centered bounds clamped
 to the primary display (`clamped_window_size`, `lib.rs:55-67`),
