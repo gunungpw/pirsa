@@ -429,6 +429,32 @@ fn font_change_updates_settings(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn app_font_setting_applies_to_rendered_text(cx: &mut TestAppContext) {
+    let _config = ConfigTestGuard::new();
+    cx.update(init);
+    let (handle, view) = settings_view(cx);
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let default_font = Settings::default().font.name();
+        assert_eq!(
+            window.find("category-Keybindings").font_family().as_ref(),
+            default_font
+        );
+
+        view.update(cx, |view, cx| {
+            view.apply_action(SettingsAction::FontChanged(FontChoice::Georgia), window, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("category-Keybindings").font_family().as_ref(),
+            "Georgia"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui::test]
 fn maintenance_reset_flow_updates_state(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);

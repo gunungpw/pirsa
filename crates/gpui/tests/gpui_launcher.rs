@@ -9,7 +9,7 @@ use pirsa_gpui::TestWindowExt;
 
 use pirsa::app::{AppAction, Launcher, LauncherMode};
 use pirsa_calc::CalcResult;
-use pirsa_config::settings::Settings;
+use pirsa_config::settings::{FontChoice, Settings};
 use pirsa_core::{AppEntry, LaunchTarget, ResultRow};
 use pirsa_gpui::{LauncherView, init};
 use pirsa_store::EntryMeta;
@@ -77,6 +77,24 @@ fn renders_app_rows_and_filters_by_query(cx: &mut TestAppContext) {
         assert_eq!(view.read(cx).launcher().query(), "note");
         assert!(window.try_find("result-0").is_some());
         assert!(window.try_find("result-1").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui::test]
+fn app_font_applies_to_launcher_text_and_input(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let mut launcher = launcher_with_apps();
+    launcher.settings_mut().font = FontChoice::Georgia;
+    let (handle, _view) = open_window(cx, Some(size(px(820.), px(540.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher, window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("search").font_family().as_ref(), "Georgia");
+        assert_eq!(window.find("result-0").font_family().as_ref(), "Georgia");
     })
     .unwrap();
 }

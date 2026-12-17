@@ -14,7 +14,7 @@ use std::rc::{Rc, Weak};
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, Hitbox, InputEvent as _, InspectorElementId,
     InteractiveElement, Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, ScrollDelta, ScrollEvent, Styled, Visibility, Window, px,
+    MouseUpEvent, Pixels, ScrollDelta, ScrollEvent, SharedString, Styled, Visibility, Window, px,
 };
 
 /// Owned facts from the last paint of an observed element.
@@ -23,6 +23,7 @@ pub struct ElementSnapshot {
     path: Vec<ElementId>,
     bounds: Bounds<Pixels>,
     visible: bool,
+    font_family: SharedString,
 }
 
 impl ElementSnapshot {
@@ -36,6 +37,11 @@ impl ElementSnapshot {
 
     pub fn visible(&self) -> bool {
         self.visible
+    }
+
+    /// The text font family in effect for this element when it painted.
+    pub fn font_family(&self) -> &SharedString {
+        &self.font_family
     }
 }
 
@@ -169,6 +175,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
             path: global_id.to_vec(),
             bounds,
             visible: false,
+            font_family: window.text_style().font_family,
         };
         let registration =
             window.with_element_state(global_id, |state: Option<Rc<Registration>>, window| {
@@ -219,6 +226,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
                 && style.opacity.unwrap_or(1.) > 0.
                 && clipped.size.width > px(0.)
                 && clipped.size.height > px(0.);
+            facts.font_family = window.text_style().font_family;
         }
         self.inner
             .paint(id, inspector, bounds, layout, &mut paint.0, window, cx);

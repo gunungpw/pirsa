@@ -250,9 +250,12 @@ id (GPUI mints a new id per call).
 - `Palette::new(cx)` (`lib.rs:719-738`) snapshots Pirsa's own
   `ThemeState` global (`theme.rs`: colors + corner-radius preset) per
   render; `apply_theme`/`apply_corner_radius` write that global. Custom
-  fonts are registered via the `LoadFont` effect (`load_font`), while
-  app-name and category rows set their font family directly. The theme
-  data table lives in `pirsa-config` (RFC 0006 §2).
+  fonts are registered via the `LoadFont` effect (`load_font`), and the
+  launcher and Settings root surfaces set `font_family` from
+  `settings.font` so all child text (including inputs and popups)
+  inherits the app font; app-name and category rows override it with
+  their dedicated choices. The theme data table lives in `pirsa-config`
+  (RFC 0006 §2).
 - Default keys (`bind_default_keys`, `:133-143`): up/down, pageup/
   pagedown, home/end, escape→Hide, alt-l→OpenFiles,
   alt-j→ToggleClipboard, delete→DeleteClipboard,

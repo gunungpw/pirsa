@@ -152,6 +152,7 @@ impl Render for LauncherView {
             .bg(palette.background)
             .rounded(palette.window_radius)
             .overflow_hidden()
+            .font_family(self.launcher().settings().font.name())
             .text_color(palette.foreground)
             .child(self.search_row(cx))
             .child(div().h(px(1.)).w_full().bg(palette.border))

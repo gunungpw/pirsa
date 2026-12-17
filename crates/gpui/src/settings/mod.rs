@@ -743,6 +743,7 @@ impl Render for SettingsView {
         let snapshot = SettingsSnapshot::of(&launcher);
         let recording = snapshot.recording;
         let notice = snapshot.settings_notice.map(ToOwned::to_owned);
+        let font_family = snapshot.settings.font.name();
 
         div()
             .id("settings-root")
@@ -776,6 +777,7 @@ impl Render for SettingsView {
             .bg(palette.background)
             .rounded(palette.window_radius)
             .overflow_hidden()
+            .font_family(font_family)
             .text_color(palette.foreground)
             .child(self.nav(&snapshot, palette, cx))
             .child(div().w(px(1.)).h_full().bg(palette.border))

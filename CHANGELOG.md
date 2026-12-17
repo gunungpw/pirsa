@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The App font setting now applies immediately to launcher and Settings
+  text (including the search box and dropdowns); app-name and category
+  fonts continue to override it for their rows.
+
 ### Changed
 
 - Removed the vendored `gpui-kit` tree. `pirsa-gpui` now depends only
