@@ -345,6 +345,7 @@ impl Launcher {
                 Task::none()
             }
             SettingsAction::ClearCalculatorHistory => self.clear_calculator_history(),
+            SettingsAction::ClearClipboardHistory => self.clear_clipboard_history(),
             SettingsAction::RefreshUsage => self.refresh_usage(),
             SettingsAction::RebuildIndex => self.rebuild_index(),
             SettingsAction::CategorySelected(category) => {

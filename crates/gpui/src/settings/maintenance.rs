@@ -104,6 +104,15 @@ impl SettingsView {
                 })),
         );
 
+        pane = pane.child(section_title("Clipboard history", palette));
+        pane = pane.child(
+            Button::new("clear-clipboard-history")
+                .label("Clear clipboard history")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.apply_action(SettingsAction::ClearClipboardHistory, window, cx);
+                })),
+        );
+
         pane.into_any_element()
     }
 }

@@ -134,9 +134,14 @@ reduced-motion from `cx.reduce_motion()`, starts the scroll tick loop
 if `request_tick()` wins, computes edge fades from the scroll handle
 (only edges that actually hide content fade), and defers one re-notify
 after first layout so the bottom fade can appear. The root carries all
-`on_action` listeners (`NavigateUp/Down` → `AppAction::Navigate(∓1)`,
-activate/hide/settings/files/clipboard/filter/reveal/quit) and the
-Ctrl+1…9, Ctrl+0, Ctrl+-, Ctrl+= direct-open keydown handler (`:110-132`).
+`on_action` listeners (`NavigateUp/Down` → `AppAction::Navigate(∓1)`;
+`NavigatePageUp/PageDown` → `∓page_rows()`; `NavigateTop` → `i32::MIN`
+and `NavigateBottom` → `i32::MAX`, both clamped by the saturating
+`Navigate` handler; activate/hide/settings/files/clipboard/filter/
+reveal/quit) and the Ctrl+1…9, Ctrl+0, Ctrl+-, Ctrl+= direct-open
+keydown handler (`:110-132`). `LauncherView::page_rows()` (`lib.rs`)
+derives the page size from the results viewport height divided by the
+mode's row stride (calculator history rows have no gap), at least 1.
 
 Results are **windowed**: `visible_row_range(total, scroll_pos,
 viewport_h, selected)` (`rows.rs:480-513`) renders viewport rows ±
@@ -234,9 +239,10 @@ request, capture-focus flag, task effects, font, corner radius,
 key rebind (`rebind_all_keys`), input sync, `notify_launcher` repaint,
 notify. Panes: `appearance.rs` (theme/corner/font pickers),
 `keybindings.rs` (recording UI), `file_search.rs` (roots/excludes/
-depth/index controls), `maintenance.rs` (status, usage list, reset /
-clear actions). Each pane is `&self` render over the snapshot; focus
-handles are cached by control id (GPUI mints a new id per call).
+depth/index controls), `maintenance.rs` (status, usage list, reset
+launch history, clear calculator & clipboard history). Each pane is
+`&self` render over the snapshot; focus handles are cached by control
+id (GPUI mints a new id per call).
 
 ## 8. Theming and keybindings (`lib.rs:93-231`, `theme.rs`)
 
@@ -244,8 +250,9 @@ handles are cached by control id (GPUI mints a new id per call).
   (colors + radius tokens) per render. `apply_theme`/`apply_font`/
   `apply_corner_radius` (`theme.rs:10,51,62`) write gpui-kit globals;
   the theme data table lives in `pirsa-config` (RFC 0006 §2).
-- Default keys (`bind_default_keys`, `:133-143`): up/down, escape→Hide,
-  alt-l→OpenFiles, alt-j→ToggleClipboard, delete→DeleteClipboard,
+- Default keys (`bind_default_keys`, `:133-143`): up/down, pageup/
+  pagedown, home/end, escape→Hide, alt-l→OpenFiles,
+  alt-j→ToggleClipboard, delete→DeleteClipboard,
   ctrl-enter→RevealSelected. Configured chords bind on top
   (`bind_configured_keys`). Any binding change calls
   `rebind_all_keys` (`:150-157`): **clear all key bindings** (GPUI has

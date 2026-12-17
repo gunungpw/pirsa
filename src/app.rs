@@ -154,11 +154,16 @@ pub struct ClipboardEntry {
     preview: String,
 }
 
+/// Maximum characters kept in a clipboard entry's display preview. Rows
+/// truncate visually anyway, so storing a full copy of a 256 KiB text
+/// (×3 with the search lowercase) would be pure waste.
+pub const CLIPBOARD_PREVIEW_MAX_CHARS: usize = 512;
+
 impl ClipboardEntry {
     #[must_use]
     pub fn new(text: String, copied_at: i64) -> Self {
         let lowercase = text.to_lowercase();
-        let preview = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let preview = collapsed_preview(&text);
         Self {
             text,
             copied_at,
@@ -178,6 +183,29 @@ impl ClipboardEntry {
     pub fn contains_lowercase(&self, needle: &str) -> bool {
         self.lowercase.contains(needle)
     }
+}
+
+/// Whitespace-collapsed one-line preview, truncated to
+/// [`CLIPBOARD_PREVIEW_MAX_CHARS`] characters (char-boundary safe).
+fn collapsed_preview(text: &str) -> String {
+    let mut preview = String::new();
+    for word in text.split_whitespace() {
+        let separator = usize::from(!preview.is_empty());
+        let remaining =
+            CLIPBOARD_PREVIEW_MAX_CHARS.saturating_sub(preview.chars().count() + separator);
+        if remaining == 0 {
+            break;
+        }
+        if separator == 1 {
+            preview.push(' ');
+        }
+        let word_chars = word.chars().count();
+        preview.extend(word.chars().take(remaining));
+        if word_chars > remaining {
+            break;
+        }
+    }
+    preview
 }
 
 /// How many clipboard entries are kept.
@@ -265,6 +293,7 @@ pub enum SettingsAction {
     ResetUsageConfirmed,
     ResetUsageCancelled,
     ClearCalculatorHistory,
+    ClearClipboardHistory,
     RefreshUsage,
     RebuildIndex,
     CategorySelected(SettingsCategory),
@@ -452,6 +481,10 @@ pub struct ClipboardState {
     /// cannot resurrect entries removed during the boot window.
     loaded: bool,
     deleted_before_load: Vec<String>,
+    /// History was cleared before the boot load landed; discard the
+    /// loaded file entries instead of resurrecting them (mirrors the
+    /// calculator history's `discard_loaded`).
+    discard_loaded: bool,
 }
 
 /// Calculator-mode state: the Fend engine, the live result and error for
@@ -1020,6 +1053,7 @@ impl Launcher {
                 own_write_sequence: None,
                 loaded: clipboard_loaded,
                 deleted_before_load: Vec::new(),
+                discard_loaded: false,
             },
             usage,
             frecency,

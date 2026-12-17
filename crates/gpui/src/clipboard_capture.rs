@@ -45,6 +45,14 @@ impl ClipboardCapture {
             return None;
         }
 
+        // Content that opted out of monitoring (password managers set
+        // ExcludeClipboardContentFromMonitorProcessing): advance past it
+        // without ever reading the text.
+        if pirsa_platform::clipboard::excluded_from_monitoring() {
+            self.last_sequence = sequence;
+            return None;
+        }
+
         let text = cx.read_from_clipboard()?.text()?;
 
         // A newer copy may have landed while reading; the text then

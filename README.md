@@ -151,6 +151,8 @@ cancels recording and a new combination replaces the old one.
 | `Alt+J` (default) | Open or switch to clipboard history; keybindable |
 | `Ctrl+W` / `Ctrl+E` (default) | In Files mode, cycle the type filter forward/backward; keybindable as Next/Previous file filter |
 | `↑` / `↓` | Move the selection |
+| `PageUp` / `PageDown` | Move the selection by one viewport of rows |
+| `Home` / `End` | Jump the selection to the first / last row |
 | `Enter` | Open the selected app, file, or folder; copy a calculator result or clipboard entry |
 | `Delete` in clipboard mode | Remove the selected clipboard entry |
 | `Ctrl+1` … `Ctrl+9` | Open result 1–9 directly |

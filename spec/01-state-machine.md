@@ -78,7 +78,8 @@ them (`app.rs:1120-1167`).
 folder/scope editing (`AddFolderRequested`, `IncludeAdded/Removed`,
 `ExcludeAdded/Removed`, `DepthChanged`, `DotFilesToggled`,
 `DotNameAdded/Removed`, …), maintenance (`ResetUsageRequested/Confirmed/
-Cancelled`, `RefreshUsage`, `RebuildIndex`, `ClearCalculatorHistory`),
+Cancelled`, `RefreshUsage`, `RebuildIndex`, `ClearCalculatorHistory`,
+`ClearClipboardHistory`),
 `CategorySelected`.
 
 ### 2.4 Effects and tasks (`app.rs:278-343`)

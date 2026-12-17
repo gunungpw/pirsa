@@ -20,6 +20,14 @@ impl Launcher {
         let deleted = std::mem::take(&mut self.clipboard.deleted_before_load);
         self.clipboard.loaded = true;
 
+        if self.clipboard.discard_loaded {
+            self.clipboard.discard_loaded = false;
+            if self.mode == Mode::Clipboard {
+                self.refilter_clipboard();
+            }
+            return;
+        }
+
         let mut merged = std::mem::take(&mut self.clipboard.entries);
 
         for entry in loaded {
@@ -168,6 +176,24 @@ impl Launcher {
         util::log("copied clipboard history entry");
 
         Task::batch([Task::from(effect), self.hide()])
+    }
+
+    /// Clears all clipboard history and persists the empty list. A clear
+    /// before the boot load lands discards the loaded file entries (see
+    /// `discard_loaded`) instead of resurrecting them; entries captured
+    /// after the clear are kept.
+    pub(super) fn clear_clipboard_history(&mut self) -> Task {
+        self.clipboard.entries.clear();
+        self.clipboard.deleted_before_load.clear();
+        if !self.clipboard.loaded {
+            self.clipboard.discard_loaded = true;
+        }
+        let persist = self.persist_clipboard();
+
+        if self.mode == Mode::Clipboard {
+            self.refilter_clipboard();
+        }
+        persist
     }
 
     /// Deletes the selected clipboard entry, if any.

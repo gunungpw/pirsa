@@ -95,6 +95,10 @@ actions!(
     [
         NavigateUp,
         NavigateDown,
+        NavigatePageUp,
+        NavigatePageDown,
+        NavigateTop,
+        NavigateBottom,
         Activate,
         Hide,
         OpenSettings,
@@ -134,6 +138,10 @@ fn bind_default_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("up", NavigateUp, None),
         KeyBinding::new("down", NavigateDown, None),
+        KeyBinding::new("pageup", NavigatePageUp, None),
+        KeyBinding::new("pagedown", NavigatePageDown, None),
+        KeyBinding::new("home", NavigateTop, None),
+        KeyBinding::new("end", NavigateBottom, None),
         KeyBinding::new("escape", Hide, None),
         KeyBinding::new("alt-l", OpenFiles, None),
         KeyBinding::new("alt-j", ToggleClipboard, None),
@@ -567,6 +575,19 @@ impl LauncherView {
         } else if row_bottom > destination + viewport {
             self.scroll.scroll_to(row_bottom - viewport);
         }
+    }
+
+    /// Rows per page for PageUp/PageDown: the visible row count from the
+    /// results viewport height and the mode's row stride (calculator
+    /// history rows have no gap). At least 1 before first layout.
+    pub(crate) fn page_rows(&self) -> i32 {
+        let stride = if self.launcher().mode() == LauncherMode::Calculator {
+            RESULT_ROW_HEIGHT
+        } else {
+            RESULT_ROW_HEIGHT + RESULT_ROW_GAP
+        };
+        let viewport = f32::from(self.scroll.bounds().size.height);
+        (viewport / stride).floor().clamp(1.0, 1_000.0) as i32
     }
 
     /// Runs one step of the results-list scroll animation per frame until

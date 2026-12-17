@@ -178,6 +178,14 @@ snapshot, debounced 40 ms and cancellable end-to-end (RFC 0001 §4.1).
   iteration). A SymSpell-style deletion index and mid-scan truncation
   were explicitly deferred (revisit only with bench evidence
   beating the recorded no-match figure; see `PLAN.md`).
+- **`rank_apps` budget:** the synchronous UI-thread ranking stays
+  on-thread until the bench exceeds a recorded budget of **≤ 2 ms per
+  keystroke at 300 apps** (cold generation, so the index rebuild is
+  included). Recorded baseline (2026-12-17, dev machine, reduced
+  sampling): empty query ≈ 20.8 µs, exact word ≈ 730 µs, fuzzy ≈ 766 µs
+  — well inside budget. Re-measure with
+  `cargo bench -p pirsa-core --bench rank_apps` before revisiting the
+  off-thread option (`spec/08` §6, `PLAN.md`).
 
 ## 7. Error handling
 

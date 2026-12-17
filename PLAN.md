@@ -7,7 +7,11 @@ within each group. Effort: **quick win** = hours, **medium** ≈ a day,
 
 ## Quick wins
 
-- [ ] **PageUp/PageDown/Home/End navigation for long lists**
+- [x] **PageUp/PageDown/Home/End navigation for long lists**
+  (Done: `NavigatePageUp/PageDown/Top/Bottom` actions + default keys in
+  `crates/gpui/src/lib.rs`, handlers in `rows.rs`, `LauncherView::page_rows()`;
+  GPUI test `page_home_and_end_keys_jump_the_selection`; README shortcut
+  table and RFC 0005 §4.2/§8 updated.)
   Problem: result lists include every match (potentially thousands of
   rows), but keyboard movement is one row at a time (↑/↓), plus
   Ctrl+1…12 to open rows 1–12 directly. Evidence: only
@@ -21,7 +25,13 @@ within each group. Effort: **quick win** = hours, **medium** ≈ a day,
   view; GPUI test pressing `pagedown`/`end`.
   Benefit: fast navigation of long lists. Effort: quick win.
 
-- [ ] **Clipboard privacy: honor the exclusion format; add Clear history**
+- [x] **Clipboard privacy: honor the exclusion format; add Clear history**
+  (Done: `pirsa_platform::clipboard::excluded_from_monitoring` +
+  skip-without-reading in `ClipboardCapture::take_new_text`;
+  `SettingsAction::ClearClipboardHistory` → `clear_clipboard_history`
+  with `discard_loaded` boot-window handling + Maintenance button;
+  tests in `clipboard.rs`, `src/app/tests.rs`; RFC 0004 §3.4 and
+  RFC 0007 §3 updated.)
   Problem: every clipboard text change is captured and persisted in
   plaintext to `clipboard-history.toml`, including texts that password
   managers flag with `ExcludeClipboardContentFromMonitorProcessing`.
@@ -49,7 +59,10 @@ within each group. Effort: **quick win** = hours, **medium** ≈ a day,
   Both files were subsequently consolidated into `spec/` and deleted;
   see the “Already addressed” section below.)
 
-- [ ] **Tests for zero-test modules: `fs::watcher`, `activation::instance`**
+- [x] **Tests for zero-test modules: `fs::watcher`, `activation::instance`**
+  (Done: watcher failed-root/all-missing tests with tempdirs;
+  `claim_named` split + pid-unique mutex contention and event-signalling
+  tests in `instance.rs`; RFC 0008 §4 notes helpers.)
   Problem: startup-critical modules have no tests (remnant of
   spec/08-build-test-release.md §4). Evidence: zero `#[test]` in
   `crates/fs/src/watcher.rs` (57 lines) and
@@ -63,7 +76,10 @@ within each group. Effort: **quick win** = hours, **medium** ≈ a day,
   Benefit: single-instance and watcher-startup regressions caught by
   the gate. Effort: quick win per module.
 
-- [ ] **Cap clipboard preview length at capture**
+- [x] **Cap clipboard preview length at capture**
+  (Done: `collapsed_preview` capped at `CLIPBOARD_PREVIEW_MAX_CHARS` =
+  512 chars, char-boundary safe; `lowercase` stays full; test
+  `clipboard_preview_is_collapsed_and_capped`; RFC 0007 §3.2 updated.)
   Problem: `ClipboardEntry::new` (`src/app.rs:159-168`) stores a full
   whitespace-collapsed `preview` copy (up to 256 KiB × 50 entries)
   that is only displayed truncated in a 32px row, and re-owned per
@@ -73,7 +89,10 @@ within each group. Effort: **quick win** = hours, **medium** ≈ a day,
   Benefit: bounded memory/CPU for pathological clipboard contents.
   Effort: quick win.
 
-- [ ] **Record a `rank_apps` baseline and budget**
+- [x] **Record a `rank_apps` baseline and budget**
+  (Done: 2026-12-17 baseline — empty ≈ 20.8 µs, exact word ≈ 730 µs,
+  fuzzy ≈ 766 µs at 300 apps; budget ≤ 2 ms recorded in RFC 0002 §6 and
+  RFC 0008 §6.)
   Problem: app search runs synchronously on the UI thread per
   keystroke; RFC 0009 §1 (measure-first) gates moving it off-thread on
   a benchmark budget, but no baseline was recorded (baselines at
@@ -84,7 +103,12 @@ within each group. Effort: **quick win** = hours, **medium** ≈ a day,
   next to principle 8.
   Benefit: deferred decision becomes monitored. Effort: quick win.
 
-- [ ] **Run `cargo audit` at release time**
+- [x] **Run `cargo audit` at release time**
+  (Done: `cargo-audit` 0.23.0 installed; first run: 0 vulnerabilities,
+  11 warnings — 7 unmaintained crates (`bincode` 2.0.1, `instant`,
+  `paste`, `rustls-pemfile`, `ttf-parser`, `zbus_names`, `zvariant`,
+  `zvariant_derive`) and yanked `serde*` 1.0.229. Release checklist in
+  RFC 0008 §3 updated.)
   Problem: `scripts/check.ps1 -Audit` warns-and-skips when
   `cargo-audit` is absent (not installed here), so advisories in the
   large GPUI dependency tree are effectively never checked
@@ -94,6 +118,8 @@ within each group. Effort: **quick win** = hours, **medium** ≈ a day,
   Benefit: cheap supply-chain visibility. Effort: quick win.
 
 - [ ] **(Incremental) Assert emitted effects in state-machine tests**
+  (In progress: converted the scope-toggle, depth-change, and binding-
+  reset persist assertions; quit/persist paths already asserted effects.)
   Problem: 97 sites in `src/app/tests.rs` discard effects via
   `let _ = launcher.update(...)`, so effect-wiring regressions
   (persist, quit-drain, focus) can pass silently. Already flagged in

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- PageUp/PageDown move the selection by one viewport of rows, and
+  Home/End jump to the first/last row, across result lists and
+  calculator history.
+- Clipboard capture honors the
+  `ExcludeClipboardContentFromMonitorProcessing` format (used by
+  password managers), skipping such content without reading it.
+  Settings → Maintenance can now clear clipboard history; a clear
+  before the boot-time load finishes discards the pending file entries
+  instead of resurrecting them.
 - Calculator history now persists across restarts in
   `%LOCALAPPDATA%\Pirsa\calculator-history.toml` (newest 50 completed
   calculations). It loads off the UI thread at boot, merges behind
@@ -17,6 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Empty app queries now report the frecency boost as `AppHit.score`
+  (instead of the scan position), matching the score meaning of
+  non-empty queries; `crates/config/src/drives.rs` was renamed to
+  `index_status.rs`.
+- Clipboard history stores a whitespace-collapsed preview capped at
+  512 characters instead of a full copy of the text.
+- `cargo-audit` is installed and run at release time (first run: no
+  vulnerabilities; only unmaintained-crate and yanked-crate warnings).
 - Follow-up audit cleanups: removed the dead `Message::Event` keyboard
   protocol and wired `SettingsOpened` so the launcher's settings-window
   state is real again; system-directory exclusions now anchor at drive

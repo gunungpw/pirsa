@@ -65,3 +65,43 @@ pub fn start(
 
     Ok((watcher, failed_roots))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use pirsa_config::{CompiledScope, SearchScope};
+    use tokio::sync::mpsc;
+
+    use super::start;
+
+    fn scope() -> Arc<CompiledScope> {
+        Arc::new(CompiledScope::new(&SearchScope::default()))
+    }
+
+    #[test]
+    fn start_with_only_missing_roots_errors() {
+        let directory = tempfile::tempdir().unwrap();
+        let missing = directory.path().join("does-not-exist");
+        let (sender, _receiver) = mpsc::unbounded_channel();
+
+        let result = start(&[missing], scope(), sender);
+
+        assert!(result.is_err(), "no watchable root must be an error");
+    }
+
+    #[test]
+    fn start_reports_failed_roots_alongside_watched_ones() {
+        let directory = tempfile::tempdir().unwrap();
+        let watching = directory.path().join("watching");
+        std::fs::create_dir(&watching).unwrap();
+        let missing = directory.path().join("does-not-exist");
+        let (sender, _receiver) = mpsc::unbounded_channel();
+
+        let (watcher, failed_roots) = start(&[watching, missing.clone()], scope(), sender)
+            .expect("one watchable root is enough to start");
+
+        assert_eq!(failed_roots, [missing]);
+        drop(watcher);
+    }
+}

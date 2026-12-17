@@ -72,6 +72,22 @@ impl Render for LauncherView {
             .on_action(cx.listener(|this, _: &NavigateDown, window, cx| {
                 this.apply_action(AppAction::Navigate(1), window, cx);
             }))
+            .on_action(cx.listener(|this, _: &NavigatePageUp, window, cx| {
+                let delta = -this.page_rows();
+                this.apply_action(AppAction::Navigate(delta), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NavigatePageDown, window, cx| {
+                let delta = this.page_rows();
+                this.apply_action(AppAction::Navigate(delta), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NavigateTop, window, cx| {
+                // Saturating Navigate clamps to the first row (or the
+                // calculator live result).
+                this.apply_action(AppAction::Navigate(i32::MIN), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NavigateBottom, window, cx| {
+                this.apply_action(AppAction::Navigate(i32::MAX), window, cx);
+            }))
             .on_action(cx.listener(|this, _: &Activate, window, cx| {
                 this.apply_action(AppAction::ActivateSelected, window, cx);
             }))

@@ -118,9 +118,11 @@ nested-init tolerant) on shell-touching threads.
 - `pick_folder` (`folder_picker.rs`, re-exported `pick_async`): native
   `IFileOpenDialog` on a spawned STA thread; result returns through a
   channel the caller awaits off the UI thread.
-- `clipboard::sequence()` (`clipboard.rs:16`): `GetClipboardSequenceNumber`
-  — the only clipboard primitive platform exposes (capture protocol in
-  RFC 0007 §4).
+- `clipboard::sequence()` (`clipboard.rs:26`): `GetClipboardSequenceNumber`
+  and `clipboard::excluded_from_monitoring()` (`clipboard.rs:47`): checks
+  `IsClipboardFormatAvailable` for the registered
+  `ExcludeClipboardContentFromMonitorProcessing` format id (capture
+  protocol in RFC 0007 §3.1).
 - `attach_console()` (`console.rs`): lets the GUI-subsystem binary run
   maintenance commands against the invoking terminal.
 

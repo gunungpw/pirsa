@@ -106,6 +106,10 @@ empty with a log line (`load_calculator_from`, `:291+`).
    `crates/gpui/src/shell.rs:152-158`) and calls
    `ClipboardCapture::take_new_text` (`crates/gpui/src/clipboard_capture.rs:41-60`):
    reads `pirsa_platform::clipboard::sequence()`, skips if unchanged,
+   skips (and advances past the sequence without reading the text) if
+   `pirsa_platform::clipboard::excluded_from_monitoring()` is true —
+   content carrying the `ExcludeClipboardContentFromMonitorProcessing`
+   format (e.g. password-manager copies) is never captured — otherwise
    reads text via GPUI, then **re-checks the sequence** — a copy landing
    mid-read fails the capture (retried on the next notification) rather
    than recording text under the wrong sequence.
@@ -131,10 +135,11 @@ recorded.
   (`CLIPBOARD_MAX_TEXT_BYTES`, `src/app.rs:187`).
 - Re-copying an existing text moves it to the front with a fresh
   timestamp; history caps at 50 entries (`CLIPBOARD_LIMIT`, `:184`).
-- Each `ClipboardEntry` precomputes `lowercase` (search) and `preview`
-  (whitespace-collapsed display) at capture (`src/app.rs:159-168`);
-  neither is persisted. Filtering is a substring match on the
-  pre-lowercased text (`refilter_clipboard`).
+- Each `ClipboardEntry` precomputes `lowercase` (search, full length)
+  and `preview` (whitespace-collapsed display, capped at
+  `CLIPBOARD_PREVIEW_MAX_CHARS` = 512 chars on a char boundary) at
+  capture (`src/app.rs:162-186`); neither is persisted. Filtering is a
+  substring match on the pre-lowercased text (`refilter_clipboard`).
 
 ### 3.3 Reading back and deleting
 
@@ -148,13 +153,20 @@ Persistence (`clipboard-history.toml`) goes through the clipboard
 `PersistState` writer; load mirrors the calculator pattern
 (`load_clipboard_history`, merge-behind-newer, dedupe by text).
 
-### 3.4 Known limitations
+### 3.4 Clearing history and limitations
 
-- **No exclusion-format honouring:** capture reads any clipboard text;
-  content flagged `ExcludeClipboardContentFromMonitorProcessing` by
-  password managers is recorded like anything else. No pause toggle
-  and no clear-all action exist today (PLAN.md quick wins).
+`ClearClipboardHistory` (Settings → Maintenance, button
+`clear-clipboard-history`, `crates/gpui/src/settings/maintenance.rs`)
+clears all entries, `deleted_before_load`, and persists the empty
+list. If the boot load had not landed yet, `ClipboardState::discard_loaded`
+makes the pending load discard its file entries instead of resurrecting
+them (the same pattern as `CalculatorState::discard_loaded`, `src/app.rs`);
+entries captured after the clear are kept. Persistence goes through the
+same coalesced writer as every other clipboard change.
+
 - Text only: images/files on the clipboard are ignored (GPUI text API).
+- No pause-capture toggle exists; exclusion relies on the producing
+  application setting `ExcludeClipboardContentFromMonitorProcessing`.
 - History is plaintext TOML in the per-user data dir (RFC 0006 §2);
   there is no encryption or retention setting.
 
@@ -188,6 +200,6 @@ fire-and-forget through GPUI's clipboard.
 - The entry/toggle asymmetries in §1 are implemented in the `open_*` /
   `toggle_*` pairs but only partially documented elsewhere (this RFC
   is the reference).
-- Clipboard capture has no documented exclusion-format story in code
-  comments; §3.4 states current behavior explicitly so the gap is
-  visible.
+- Exclusion-format handling is implemented in
+  `pirsa_platform::clipboard::excluded_from_monitoring` and documented
+  in `clipboard_capture.rs` (§3.1); no gap remains.

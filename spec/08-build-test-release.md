@@ -62,13 +62,18 @@ The canonical pre-commit check — there is no CI (see §5):
 2. `cargo clippy --workspace --all-targets --locked -- -D warnings`
 3. `cargo nextest run --workspace --locked`
 
-Options: `-Audit` runs `cargo audit` if installed (warns and skips if
-not — currently it is not installed on the dev machine; see `PLAN.md`);
-`-Msrv` additionally runs `cargo +1.100.1 check` if that toolchain is
-present. Run `cargo check --workspace --all-targets` (not
-`-p pirsa-gpui --lib`) before nextest: nextest enables gpui-kit's
-`test-support` feature, and checking without it flips feature
-unification and rebuilds the whole GPUI stack.
+Options: `-Audit` runs `cargo audit` (installed on the dev machine as
+`cargo-audit` 0.23.0; a deliberate release-time run is part of the
+release checklist even though it is not in the default gate); the last
+run reported 0 vulnerabilities and 11 non-fatal warnings (7 unmaintained
+crates — `bincode` 2.0.1, `instant`, `paste`, `rustls-pemfile`,
+`ttf-parser`, `zbus_names`, `zvariant`, `zvariant_derive` — and yanked
+`serde`/`serde_core`/`serde_derive` 1.0.229). `-Msrv` additionally runs
+`cargo +1.100.1 check` if that toolchain is present. Run
+`cargo check --workspace --all-targets` (not `-p pirsa-gpui --lib`)
+before nextest: nextest enables gpui-kit's `test-support` feature, and
+checking without it flips feature unification and rebuilds the whole
+GPUI stack.
 
 Nextest config (`.config/nextest.toml`): `fail-fast = false` (show all
 failures), `slow-timeout = 120s` terminating after 2 periods.
@@ -76,8 +81,8 @@ Install nextest itself via `cargo install cargo-nextest --locked`.
 
 ## 4. Test layout and rules
 
-- **Suite:** ~308 tests (`cargo nextest run --workspace`), unit tests
-  per crate (heaviest: `src/app/tests.rs` 73 state-machine tests,
+- **Suite:** ~317 tests (`cargo nextest run --workspace`), unit tests
+  per crate (heaviest: `src/app/tests.rs` state-machine tests,
   `crates/store/src/tests.rs`, `crates/config/...`) plus headless GPUI
   integration tests in `crates/gpui/tests/` (`gpui_launcher.rs`,
   `gpui_settings.rs`, fixtures in `tests/common/mod.rs`).
@@ -102,7 +107,10 @@ Install nextest itself via `cargo install cargo-nextest --locked`.
   `settle_scroll` (`crates/gpui/src/lib.rs` tests), `temp_db`
   (`crates/store/src/tests.rs`), `FakeRegistrar`
   (`crates/activation/src/hotkey.rs:429` — the pattern for testing
-  platform protocols without a message loop).
+  platform protocols without a message loop). `crates/activation/src/instance.rs`
+  tests use pid-unique `Local\` mutex/event names via `claim_named`/
+  `create_event`/`signal_event`; `crates/fs/src/watcher.rs` tests
+  failed-root reporting with tempdirs.
 
 ## 5. CI decision
 
@@ -121,7 +129,9 @@ false` per crate:
 - `crates/index/benches/snapshot_search.rs` — 50k snapshot, limit 24.
 - `crates/fs/benches/walker.rs` — 5,020-entry temp tree.
 - `crates/core/benches/rank_apps.rs` — 300 apps, cold generation per
-  iteration (UI-thread budget question, RFC 0002 §6).
+  iteration (UI-thread budget question, RFC 0002 §6). Baseline recorded
+  2026-12-17 (reduced sampling, dev machine): empty query ≈ 20.8 µs,
+  exact word ≈ 730 µs, fuzzy ≈ 766 µs per keystroke; budget ≤ 2 ms.
 
 Run e.g. `cargo bench -p pirsa-search --bench text_index`; quick
 checks append `-- --sample-size 20 --warm-up-time 1 --measurement-time 2`.

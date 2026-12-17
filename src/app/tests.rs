@@ -226,6 +226,62 @@ fn clipboard_ignores_blank_oversized_and_own_writes() {
 }
 
 #[test]
+fn clipboard_preview_is_collapsed_and_capped() {
+    let mut launcher = launcher_with_results(0);
+
+    launcher.record_clipboard("word  \n\t".repeat(300), 1);
+    let preview = launcher.clipboard.entries[0].preview();
+    assert_eq!(preview.chars().count(), CLIPBOARD_PREVIEW_MAX_CHARS);
+    assert!(!preview.contains("  "), "preview is whitespace-collapsed");
+    assert!(preview.starts_with("word word"));
+
+    launcher.record_clipboard("x".repeat(1_000), 2);
+    assert_eq!(
+        launcher.clipboard.entries[0].preview().chars().count(),
+        CLIPBOARD_PREVIEW_MAX_CHARS,
+        "a single over-long word is truncated on a char boundary"
+    );
+}
+
+#[test]
+fn clearing_clipboard_history_persists_empty_history() {
+    let mut launcher = launcher_with_results(0);
+    launcher.apply_loaded_clipboard(vec![ClipboardEntry::new("secret".to_owned(), 1)]);
+    assert_eq!(launcher.clipboard.entries.len(), 1);
+
+    let effects = launcher
+        .update(Message::Settings(SettingsAction::ClearClipboardHistory))
+        .into_effects();
+
+    assert!(launcher.clipboard.entries.is_empty());
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Perform(_)))
+    );
+    assert!(launcher.clipboard_persist.in_flight.is_some());
+}
+
+#[test]
+fn clearing_clipboard_history_before_load_discards_old_file_entries() {
+    let mut launcher = launcher_with_results(0);
+    launcher.clipboard.loaded = false;
+    launcher.record_clipboard("before clear".to_owned(), 1);
+
+    let _ = launcher.clear_clipboard_history();
+    launcher.record_clipboard("after clear".to_owned(), 2);
+    launcher.apply_loaded_clipboard(vec![ClipboardEntry::new("old file entry".to_owned(), 0)]);
+
+    let texts: Vec<&str> = launcher
+        .clipboard
+        .entries
+        .iter()
+        .map(|entry| entry.text.as_str())
+        .collect();
+    assert_eq!(texts, ["after clear"]);
+}
+
+#[test]
 fn calculator_copies_are_suppressed_as_own_writes() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Calculator;
@@ -743,8 +799,16 @@ fn stale_file_searches_are_ignored() {
 fn dot_file_settings_toggle_and_list() {
     let mut launcher = launcher_with_results(0);
 
-    let _ = launcher.update(Message::Settings(SettingsAction::DotFilesToggled(false)));
+    let effects = launcher
+        .update(Message::Settings(SettingsAction::DotFilesToggled(false)))
+        .into_effects();
     assert!(!launcher.scope.skip_dotfiles);
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Perform(_))),
+        "a scope toggle must persist asynchronously, not inline"
+    );
 
     launcher.settings_ui.dot_name_draft = ".scratch".to_owned();
     let _ = launcher.update(Message::Settings(SettingsAction::DotNameAdded));
@@ -765,8 +829,16 @@ fn a_scope_change_clears_stale_file_results() {
         .push(file_entry("C:\\Users\\me\\reports", false));
     launcher.rows.push(ResultRow::File(0));
 
-    let _ = launcher.update(Message::Settings(SettingsAction::DepthChanged(9)));
+    let effects = launcher
+        .update(Message::Settings(SettingsAction::DepthChanged(9)))
+        .into_effects();
 
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Perform(_))),
+        "a scope change must persist asynchronously"
+    );
     assert!(launcher.file_search.entries.is_empty());
     assert!(launcher.rows.is_empty(), "rows index the dropped files");
     assert_eq!(launcher.scope.depth, 9);
@@ -1549,19 +1621,31 @@ fn resetting_a_binding_restores_its_default_chord() {
         KeyChord::new("N").with_ctrl(),
     );
 
-    let _ = launcher.update(Message::Settings(SettingsAction::BindingReset(
-        BindingAction::NextFileFilter,
-    )));
+    let effects = launcher
+        .update(Message::Settings(SettingsAction::BindingReset(
+            BindingAction::NextFileFilter,
+        )))
+        .into_effects();
 
     assert_eq!(
         launcher.settings.binding(BindingAction::NextFileFilter),
         Some(&KeyChord::new("W").with_ctrl())
     );
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Perform(_))),
+        "a binding reset must persist asynchronously"
+    );
 
-    // Resetting an already-default binding is a quiet no-op.
-    let _ = launcher.update(Message::Settings(SettingsAction::BindingReset(
-        BindingAction::NextFileFilter,
-    )));
+    // Resetting an already-default binding is a quiet no-op: no notice
+    // and no effects at all.
+    let effects = launcher
+        .update(Message::Settings(SettingsAction::BindingReset(
+            BindingAction::NextFileFilter,
+        )))
+        .into_effects();
+    assert!(effects.is_empty());
     assert!(launcher.settings_ui.notice.is_none());
 }
 

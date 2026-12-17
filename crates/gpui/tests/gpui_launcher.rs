@@ -539,6 +539,58 @@ fn arrow_keys_scroll_the_selected_row_into_view(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn page_home_and_end_keys_jump_the_selection(cx: &mut TestAppContext) {
+    cx.update(init);
+
+    let (handle, view) = open_window(cx, Some(size(px(780.), px(480.))), |window, cx| {
+        cx.new(|cx| LauncherView::with_launcher(launcher_with_many_apps(40), window, cx))
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let focus = view.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+
+        window.press("pagedown", cx);
+        let first_page = view.read(cx).launcher().selected();
+        assert!(
+            first_page > 1 && first_page < 39,
+            "pagedown should jump about a viewport-height, got {first_page}"
+        );
+
+        window.press("pagedown", cx);
+        assert_eq!(
+            view.read(cx).launcher().selected(),
+            first_page * 2,
+            "second pagedown advances by the same page"
+        );
+
+        window.press("pageup", cx);
+        assert_eq!(view.read(cx).launcher().selected(), first_page);
+
+        window.press("end", cx);
+        assert_eq!(view.read(cx).launcher().selected(), 39);
+
+        window.press("home", cx);
+        assert_eq!(view.read(cx).launcher().selected(), 0);
+
+        // Jumping to the end also scrolls the selected row into view.
+        window.press("end", cx);
+        for _ in 0..40 {
+            window.simulate_next_frame(cx);
+            window.render_frame(cx);
+        }
+        let row = window.try_find("result-39").expect("last row");
+        assert!(
+            row.visible(),
+            "last row should be in view: {:?}",
+            row.bounds()
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn arrow_key_reversal_during_a_scroll_animation_keeps_the_selection_visible(
     cx: &mut TestAppContext,
 ) {

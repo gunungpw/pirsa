@@ -17,12 +17,18 @@ use pirsa_config::util::log;
 
 /// Returns `true` when this process owns the single-instance mutex.
 pub fn claim() -> bool {
+    claim_named(w!("Local\\Pirsa.SingleInstance.v1"))
+}
+
+/// `claim` with an explicit mutex name (tests use a pid-unique name so
+/// they never contend with a running Pirsa).
+fn claim_named(name: PCWSTR) -> bool {
     // Clear the thread's last error so ERROR_ALREADY_EXISTS can only come from
     // this call.
     // SAFETY: none of these calls take pointers that must outlive the call
-    // (the mutex name is a static wide literal).
+    // (the mutex name outlives the call at every call site).
     unsafe { SetLastError(ERROR_SUCCESS) };
-    let mutex = unsafe { CreateMutexW(None, false, w!("Local\\Pirsa.SingleInstance.v1")) };
+    let mutex = unsafe { CreateMutexW(None, false, name) };
     let last_error = unsafe { GetLastError() };
 
     match mutex {
@@ -107,7 +113,7 @@ fn create_event(name: PCWSTR, label: &str) -> Option<isize> {
 
 fn signal_event(name: PCWSTR, label: &str) {
     // SAFETY: the handle from OpenEventW is ours to signal and close;
-    // `name` is a static literal at every call site.
+    // `name` outlives the call at every call site.
     match unsafe { OpenEventW(EVENT_MODIFY_STATE, false, name) } {
         Ok(handle) => {
             let _ = unsafe { SetEvent(handle) };
@@ -119,6 +125,60 @@ fn signal_event(name: PCWSTR, label: &str) {
             log(format!(
                 "could not open the running launcher's {label}: {error}"
             ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::WaitForSingleObject;
+    use windows::core::PCWSTR;
+
+    use super::{claim_named, create_event, signal_event};
+
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+    /// A pid+counter-unique `Local\` name in a NUL-terminated buffer the
+    /// caller keeps alive for the call.
+    fn unique_name(tag: &str) -> Vec<u16> {
+        let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+        format!("Local\\Pirsa.Test.{tag}.{}.{}", std::process::id(), unique)
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+
+    #[test]
+    fn second_claim_of_the_same_mutex_fails() {
+        let name = unique_name("mutex");
+        let name_ptr = PCWSTR(name.as_ptr());
+
+        assert!(claim_named(name_ptr), "first claim owns the mutex");
+        assert!(
+            !claim_named(name_ptr),
+            "second claim sees ERROR_ALREADY_EXISTS"
+        );
+    }
+
+    #[test]
+    fn signalling_a_created_event_sets_it() {
+        let name = unique_name("event");
+        let name_ptr = PCWSTR(name.as_ptr());
+
+        let raw = create_event(name_ptr, "test event").expect("event creation succeeds");
+        signal_event(name_ptr, "test event");
+
+        // SAFETY: `raw` is the handle create_event just returned; waiting
+        // with a timeout only queries its state.
+        let waited = unsafe { WaitForSingleObject(HANDLE(raw as *mut c_void), 1_000) };
+        assert_eq!(waited, WAIT_OBJECT_0, "signalled event must be set");
+        // SAFETY: closes the handle create_event opened, exactly once.
+        unsafe {
+            let _ = CloseHandle(HANDLE(raw as *mut c_void));
         }
     }
 }
