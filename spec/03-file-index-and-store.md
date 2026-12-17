@@ -121,6 +121,10 @@ pending event so a continuous stream cannot starve the flush).
   the snapshot. `complete` is false if any root was unavailable during
   the walk (partial index is stored but flagged incomplete → rescan next
   start). Usage pruning (`prune_usage`) runs only on complete scans.
+  Every publish also bumps the status `heartbeat`: at build start, every
+  4,096 entries, time-throttled (≥500 ms, checked every 512 entries)
+  during the walk, bracketed around `replace_entries`, and on the
+  `Ready`/`restore_status` publishes (§7).
 - `apply_paths` (`scan.rs:283-357`, the highest fan-out function in the
   index crate): re-stats watcher paths — create/modify = upsert,
   remove = delete path (+ descendants for directories, by path-key
@@ -233,9 +237,12 @@ updated incrementally, no rebuild).
   app search keeps working (index is optional to the launcher).
 - Scan task panic is caught (`catch_unwind` in `spawn_scan`,
   `scan.rs:75-91`) and degrades to `Failed` with the snapshot count.
-- UI-side consequences are specified in RFC 0001 §6; the stall-detector
-  false-positive (60 s without a 4,096-entry publish, or during
-  `replace_entries`) is a known limitation tracked in `PLAN.md`.
+- UI-side consequences are specified in RFC 0001 §6. Stall detection is
+  heartbeat-based: the UI ages consecutive 400 ms ticks without a
+  heartbeat advance (150 ticks = 60 s) while `Building`. A dead worker
+  fails the build and stops polling; a live-but-stalled worker is marked
+  `Failed` but keeps being polled, so a resumed heartbeat (e.g. after a
+  long `replace_entries` write) clears the failure without a rebuild.
 
 ## 8. Performance constraints
 

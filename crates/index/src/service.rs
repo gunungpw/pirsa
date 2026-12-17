@@ -176,6 +176,11 @@ impl StatusBoard {
         self.tx.send_modify(update);
     }
 
+    /// Records worker progress without publishing a new entry count.
+    pub(crate) fn heartbeat(&self) {
+        self.update(|state| state.heartbeat = state.heartbeat.wrapping_add(1));
+    }
+
     fn subscribe(&self) -> watch::Receiver<IndexStatus> {
         self.tx.subscribe()
     }

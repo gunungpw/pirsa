@@ -4,6 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use pirsa_store::Database;
@@ -131,6 +132,7 @@ pub(crate) fn scan(
     status.update(|state| {
         state.phase = IndexPhase::Building;
         state.entries = 0;
+        state.heartbeat = state.heartbeat.wrapping_add(1);
     });
 
     let result = scan_entries(config, db, snapshot, status);
@@ -149,6 +151,7 @@ pub(crate) fn scan(
             status.update(|state| {
                 state.entries = count;
                 state.phase = IndexPhase::Ready;
+                state.heartbeat = state.heartbeat.wrapping_add(1);
             });
 
             if *complete {
@@ -169,22 +172,40 @@ pub(crate) fn scan_entries(
 ) -> Result<bool> {
     let mut entries: Vec<Arc<EntryMeta>> = Vec::new();
     let mut total = 0_u64;
+    // Heartbeat cadence during the walk: the entry-count publish every
+    // 4,096 entries, plus a time-throttled bump so a slow-but-healthy
+    // scan (cold HDD, sparse trees) still reads as progressing.
+    let mut last_heartbeat = Instant::now();
 
     let report = walker::walk(&config.roots, &config.compiled, |entry| {
         entries.push(Arc::new(entry));
         total += 1;
 
         if total.is_multiple_of(4_096) {
-            status.update(|state| state.entries = total);
+            status.update(|state| {
+                state.entries = total;
+                state.heartbeat = state.heartbeat.wrapping_add(1);
+            });
+            last_heartbeat = Instant::now();
+        } else if total.is_multiple_of(512)
+            && last_heartbeat.elapsed() >= Duration::from_millis(500)
+        {
+            status.heartbeat();
+            last_heartbeat = Instant::now();
         }
     });
 
     let complete = report.is_complete(config.roots.len());
 
+    // The snapshot write can take a while on huge indexes and publishes
+    // nothing; bracket it with heartbeats so the UI stall decision ages
+    // on real work, not on the write's duration.
+    status.heartbeat();
     store::replace_entries(db, &entries, &config.fingerprint.to_string(), complete)?;
 
     let next = Snapshot::new(entries);
     *pirsa_config::util::write_recover(snapshot) = next;
+    status.heartbeat();
 
     Ok(complete)
 }
@@ -197,6 +218,7 @@ pub(crate) fn restore_status(
     let count = pirsa_config::util::read_recover(snapshot).len() as u64;
     status.update(|state| {
         state.entries = count;
+        state.heartbeat = state.heartbeat.wrapping_add(1);
         // A previously-ready index keeps serving its old snapshot; anything
         // else means the build failed with nothing usable to show as ready.
         state.phase = match previous_phase {
@@ -481,6 +503,7 @@ mod tests {
         let status = StatusBoard::new(IndexStatus {
             phase: IndexPhase::Building,
             entries: 999,
+            heartbeat: 0,
         });
 
         restore_status(&snapshot, &status, IndexPhase::Ready);
@@ -506,6 +529,7 @@ mod tests {
         let status = StatusBoard::new(IndexStatus {
             phase: IndexPhase::Ready,
             entries: 42,
+            heartbeat: 0,
         });
         let config = test_config(vec![directory.path().join("missing-drive")]);
 
@@ -515,6 +539,7 @@ mod tests {
         let state = status.get();
         assert_eq!(state.phase, IndexPhase::Ready);
         assert_eq!(state.entries, 1);
+        assert!(state.heartbeat > 0, "the scan must advance the heartbeat");
     }
 
     #[test]
@@ -526,6 +551,7 @@ mod tests {
         let status = StatusBoard::new(IndexStatus {
             phase: IndexPhase::Building,
             entries: 0,
+            heartbeat: 0,
         });
         let config = test_config(vec![directory.path().join("missing-drive")]);
 

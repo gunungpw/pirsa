@@ -131,7 +131,13 @@ within each group. Effort: **quick win** = hours, **medium** ≈ a day,
 
 ## Larger investments
 
-- [ ] **Index stall detector: heartbeat-based progress (correctness)**
+- [x] **Index stall detector: heartbeat-based progress (correctness)**
+  (Done: `IndexStatus.heartbeat` bumped time-throttled during the walk,
+  at every 4,096-entry publish, and bracketing `replace_entries`;
+  `handle_index_tick` ages heartbeat-less ticks (150 × 400 ms), fails a
+  dead worker outright, and keeps polling a live-but-stalled one so a
+  resumed heartbeat self-heals. Tests: `advancing_heartbeat_prevents_the_stall_failure`,
+  updated stall test, scan heartbeat assertion; RFC 0001/0003 updated.)
   Problem: the UI marks a build `Failed` after 150 ticks (60 s) of
   unchanged status and then stops polling
   (`src/app/files.rs:106-119` re-arm gate, `142-156` stall →

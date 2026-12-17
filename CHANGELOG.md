@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Slow-but-healthy index builds (cold HDD, huge snapshot writes) are no
+  longer marked `Failed` after 60 s: stall detection now ages on a
+  worker heartbeat bumped throughout the scan, and a live worker keeps
+  being polled so a resumed build clears the failure by itself.
 - The App font setting now applies immediately to launcher and Settings
   text (including the search box and dropdowns); app-name and category
   fonts continue to override it for their rows.

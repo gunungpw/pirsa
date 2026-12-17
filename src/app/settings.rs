@@ -87,7 +87,7 @@ impl Launcher {
             .index
             .as_ref()
             .map_or_else(IndexStatus::default, IndexHandle::status);
-        self.file_search.tick_stalled = 0;
+        self.file_search.heartbeat_age = 0;
         Task::batch([refresh, self.start_index_tick()])
     }
 
@@ -165,7 +165,7 @@ impl Launcher {
             .index
             .as_ref()
             .map_or_else(IndexStatus::default, IndexHandle::status);
-        self.file_search.tick_stalled = 0;
+        self.file_search.heartbeat_age = 0;
         Task::batch([persist, refresh, self.start_index_tick()])
     }
 

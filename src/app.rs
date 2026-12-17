@@ -404,10 +404,12 @@ pub struct SettingsUiState {
 const INDEX_TICK_INTERVAL: Duration = Duration::from_millis(400);
 /// Bounded wait for the index worker to flush and exit during graceful quit.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
-/// Consecutive ticks with an unchanged `Building` status before the build is
-/// treated as stalled. A scan updates the entry count every 4,096 entries, so
-/// 150 ticks (60 seconds) without any status change means the worker is stuck
-/// rather than merely busy.
+/// Consecutive ticks (400 ms each) without the worker heartbeat advancing
+/// before a `Building` build is treated as stalled: the heartbeat is bumped
+/// throughout the walk and around the snapshot write, so 150 ticks
+/// (60 seconds) of no heartbeat means the worker is stuck rather than
+/// merely busy. A stalled-but-alive worker keeps being polled, so a build
+/// that resumes heartbeating clears the failure on its own.
 const INDEX_TICK_STALL_LIMIT: u32 = 150;
 
 /// File-search state: indexed entries and filter, the durable index
@@ -440,10 +442,13 @@ pub struct FileSearchState {
     /// single-flight prevents rebuilds/scope edits and tick completions from
     /// multiplying 400 ms tick chains.
     tick_pending: bool,
-    /// Consecutive ticks that observed no change while the index stayed
-    /// `Building`. Reaching `INDEX_TICK_STALL_LIMIT` marks the build failed
-    /// and stops ticking.
-    tick_stalled: u32,
+    /// Consecutive ticks that observed no heartbeat advance while the
+    /// index stayed `Building`. Reaching `INDEX_TICK_STALL_LIMIT` marks
+    /// the build failed; polling continues while the worker is alive.
+    heartbeat_age: u32,
+    /// Last worker heartbeat observed by the tick handler. Any change
+    /// resets `heartbeat_age`.
+    last_heartbeat: u64,
 }
 
 impl Default for FileSearchState {
@@ -459,7 +464,8 @@ impl Default for FileSearchState {
             cancel: Arc::new(AtomicBool::new(false)),
             tick_generation: 0,
             tick_pending: false,
-            tick_stalled: 0,
+            heartbeat_age: 0,
+            last_heartbeat: 0,
         }
     }
 }

@@ -1531,6 +1531,7 @@ fn index_tick_is_single_flight_and_stops_when_not_building() {
     launcher.file_search.status = IndexStatus {
         phase: IndexPhase::Building,
         entries: 0,
+        heartbeat: 0,
     };
 
     let first = launcher.start_index_tick().into_effects();
@@ -1568,6 +1569,7 @@ fn index_tick_is_single_flight_and_stops_when_not_building() {
     launcher.file_search.status = IndexStatus {
         phase: IndexPhase::Ready,
         entries: 0,
+        heartbeat: 0,
     };
     let generation = launcher.file_search.tick_generation;
     let done = launcher
@@ -1583,6 +1585,7 @@ fn stalled_index_build_stops_ticking_and_marks_failed() {
     launcher.file_search.status = IndexStatus {
         phase: IndexPhase::Building,
         entries: 0,
+        heartbeat: 0,
     };
     assert_eq!(launcher.start_index_tick().into_effects().len(), 1);
 
@@ -1606,7 +1609,48 @@ fn stalled_index_build_stops_ticking_and_marks_failed() {
     }
 
     assert!(!launcher.file_search.tick_pending);
-    assert_eq!(launcher.file_search.tick_stalled, 0);
+    // No worker heartbeat ever advanced, so the age sits at the limit:
+    // with no live worker to poll, ticking stops (see the alive-worker
+    // variant in `spec/03` §7).
+    assert_eq!(launcher.file_search.heartbeat_age, INDEX_TICK_STALL_LIMIT);
+}
+
+#[test]
+fn advancing_heartbeat_prevents_the_stall_failure() {
+    let mut launcher = launcher_with_results(0);
+    launcher.file_search.status = IndexStatus {
+        phase: IndexPhase::Building,
+        entries: 0,
+        heartbeat: 0,
+    };
+    assert_eq!(launcher.start_index_tick().into_effects().len(), 1);
+
+    // Age the build almost to the stall limit on a frozen heartbeat.
+    for _ in 1..INDEX_TICK_STALL_LIMIT {
+        let generation = launcher.file_search.tick_generation;
+        let effects = launcher
+            .update(Message::IndexTick { generation })
+            .into_effects();
+        assert_eq!(effects.len(), 1, "a building tick re-arms its successor");
+        assert_eq!(launcher.file_search.status.phase, IndexPhase::Building);
+    }
+    assert_eq!(
+        launcher.file_search.heartbeat_age,
+        INDEX_TICK_STALL_LIMIT - 1
+    );
+
+    // The worker reports progress: the heartbeat advance alone (no entry
+    // count change) resets the stall age.
+    launcher.file_search.status.heartbeat = 1;
+    for _ in 0..INDEX_TICK_STALL_LIMIT {
+        let generation = launcher.file_search.tick_generation;
+        let effects = launcher
+            .update(Message::IndexTick { generation })
+            .into_effects();
+        assert_eq!(effects.len(), 1, "a building tick re-arms its successor");
+        assert_eq!(launcher.file_search.status.phase, IndexPhase::Building);
+    }
+    assert!(launcher.file_search.heartbeat_age < INDEX_TICK_STALL_LIMIT);
 }
 
 #[test]

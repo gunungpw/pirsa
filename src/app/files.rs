@@ -104,7 +104,19 @@ impl Launcher {
     }
 
     pub(super) fn start_index_tick(&mut self) -> Task {
-        if !self.file_search.status.is_building() || self.file_search.tick_pending {
+        // Poll while building, and also while a build is marked stalled
+        // but its worker is still alive: the heartbeat may resume, and
+        // the next tick then clears the failure by itself.
+        let worker_alive = self
+            .file_search
+            .index
+            .as_ref()
+            .is_some_and(IndexHandle::is_worker_alive);
+        let stalled_but_alive =
+            self.file_search.heartbeat_age >= INDEX_TICK_STALL_LIMIT && worker_alive;
+        if (!self.file_search.status.is_building() && !stalled_but_alive)
+            || self.file_search.tick_pending
+        {
             return Task::none();
         }
 
@@ -120,8 +132,10 @@ impl Launcher {
 
     /// Handles one index-status poll. Only the currently armed tick is
     /// accepted (single-flight); it either re-arms exactly one successor or
-    /// stops. A dead or non-progressing worker is marked `Failed` so the UI
-    /// never polls a stuck build forever.
+    /// stops. Stall ages on the worker heartbeat, not on entry-count
+    /// changes: a dead worker fails the build and stops polling, while a
+    /// live-but-stalled worker is marked `Failed` yet keeps being polled
+    /// so a resumed heartbeat clears the failure.
     pub(super) fn handle_index_tick(&mut self, generation: u64) -> Task {
         if !self.file_search.tick_pending || generation != self.file_search.tick_generation {
             return Task::none();
@@ -129,33 +143,48 @@ impl Launcher {
         self.file_search.tick_pending = false;
 
         let previous = self.file_search.status;
+        let worker_alive = self
+            .file_search
+            .index
+            .as_ref()
+            .is_some_and(IndexHandle::is_worker_alive);
+        let fresh = self
+            .file_search
+            .index
+            .as_ref()
+            .map_or(previous, IndexHandle::status);
 
-        if let Some(index) = &self.file_search.index {
-            if self.file_search.status.is_building() && !index.is_worker_alive() {
-                util::log("file index worker stopped during a build; marking the index failed");
-                self.file_search.status.phase = IndexPhase::Failed;
-            } else {
-                self.file_search.status = index.status();
-            }
+        if fresh.heartbeat != self.file_search.last_heartbeat {
+            self.file_search.last_heartbeat = fresh.heartbeat;
+            self.file_search.heartbeat_age = 0;
+        } else if fresh.is_building() {
+            self.file_search.heartbeat_age = self.file_search.heartbeat_age.saturating_add(1);
+        } else {
+            self.file_search.heartbeat_age = 0;
         }
 
-        if self.file_search.status.is_building() {
-            if self.file_search.status == previous {
-                self.file_search.tick_stalled = self.file_search.tick_stalled.saturating_add(1);
-            } else {
-                self.file_search.tick_stalled = 0;
-            }
-
-            if self.file_search.tick_stalled >= INDEX_TICK_STALL_LIMIT {
+        if fresh.is_building() && self.file_search.index.is_some() && !worker_alive {
+            util::log("file index worker stopped during a build; marking the index failed");
+            self.file_search.status = IndexStatus {
+                phase: IndexPhase::Failed,
+                ..fresh
+            };
+        } else if fresh.is_building() && self.file_search.heartbeat_age >= INDEX_TICK_STALL_LIMIT {
+            // Log once per stall episode: after the first marking tick the
+            // local status is already `Failed`, suppressing repeats until
+            // a heartbeat advance re-adopts the worker's `Building`.
+            if previous.phase != IndexPhase::Failed {
                 util::log(format!(
-                    "file index build made no progress for {} ticks; marking the index failed",
-                    self.file_search.tick_stalled
+                    "file index build heartbeat stalled for {} ticks; marking the index failed",
+                    self.file_search.heartbeat_age
                 ));
-                self.file_search.status.phase = IndexPhase::Failed;
-                self.file_search.tick_stalled = 0;
             }
+            self.file_search.status = IndexStatus {
+                phase: IndexPhase::Failed,
+                ..fresh
+            };
         } else {
-            self.file_search.tick_stalled = 0;
+            self.file_search.status = fresh;
         }
 
         // Only re-run the search when the build finished (or the entry

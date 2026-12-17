@@ -210,9 +210,10 @@ invariants: Tokio runtime creation, built-in default binding).
   (`TextIndex::search_with_cancel`).
 - No filesystem/font IO on the UI thread: loads run via
   `Task::perform` + `spawn_blocking` (RFC 0005 §5).
-- Index-status polling is single-flight (400 ms, `INDEX_TICK_INTERVAL`)
-  and stops when the build ends or stalls (§4.5; stall edge case in
-  RFC 0003 §7 / PLAN.md).
+- Index-status polling is single-flight (400 ms, `INDEX_TICK_INTERVAL`).
+  It stops when the build ends, or when the worker is dead; a
+  heartbeat-stalled but live worker keeps being polled (§4.5; heartbeat
+  semantics in RFC 0003 §7).
 
 ## 8. Known limitations / open questions
 

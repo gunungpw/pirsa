@@ -20,6 +20,12 @@ pub enum IndexPhase {
 pub struct IndexStatus {
     pub phase: IndexPhase,
     pub entries: u64,
+    /// Monotonic progress counter bumped by the index worker while a scan
+    /// runs (throttled during the walk, and around the snapshot write).
+    /// A heartbeat that stops advancing while the worker stays alive means
+    /// a slow-but-healthy build, not a stuck one — the UI stall decision
+    /// ages on this counter, not on `entries` alone.
+    pub heartbeat: u64,
 }
 
 impl IndexStatus {
