@@ -9,7 +9,6 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::ThemeMode;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -739,21 +738,29 @@ pub(crate) struct Palette {
 
 impl Palette {
     pub(crate) fn new(cx: &App) -> Self {
-        let theme = cx.theme();
-        let radii = theme.radius_tokens();
+        let state = theme::ThemeState::global(cx);
+        let colors = state.colors;
+        let radius = state.corner_radius;
         Self {
-            background: theme.background,
-            foreground: theme.foreground,
-            muted: theme.muted_foreground,
-            border: theme.border,
-            accent: theme.accent,
-            secondary: theme.secondary,
-            danger: theme.danger,
-            radius_sm: radii.sm,
-            radius_md: radii.md,
-            radius_lg: radii.lg,
-            radius_full: radii.full,
-            window_radius: theme.window_radius,
+            background: colors.background,
+            foreground: colors.foreground,
+            muted: colors.muted_foreground,
+            border: colors.border,
+            accent: colors.accent,
+            secondary: colors.secondary,
+            danger: colors.danger,
+            // Same tier derivation the kit theme used: sm is half the
+            // base radius, md the base, lg the large tier, full a pill
+            // unless the preset is Square.
+            radius_sm: px(radius.radius() / 2.),
+            radius_md: px(radius.radius()),
+            radius_lg: px(radius.radius_lg()),
+            radius_full: if radius == CornerRadius::Square {
+                px(0.)
+            } else {
+                px(9999.)
+            },
+            window_radius: px(radius.window_radius()),
         }
     }
 }
@@ -797,6 +804,7 @@ mod tests {
     use gpui_kit::component::Theme;
     use gpui_kit::{KeyBinding, point, px};
 
+    use super::Palette;
     use super::clipboard_capture::ClipboardCapture;
     use super::smooth_scroll::SmoothScroller;
 
@@ -945,8 +953,8 @@ mod tests {
 
     fn snapshot(cx: &mut TestAppContext) -> (gpui_kit::Hsla, gpui_kit::Hsla, gpui_kit::Hsla) {
         cx.update(|cx| {
-            let theme = Theme::global(cx);
-            (theme.background, theme.foreground, theme.accent)
+            let palette = Palette::new(cx);
+            (palette.background, palette.foreground, palette.accent)
         })
     }
 
@@ -957,6 +965,15 @@ mod tests {
         for choice in CornerRadius::ALL {
             cx.update(|cx| super::apply_corner_radius(*choice, cx));
             cx.update(|cx| {
+                // Pirsa's own palette tiers…
+                let palette = Palette::new(cx);
+                assert_eq!(palette.radius_md, px(choice.radius()), "{choice}");
+                assert_eq!(palette.radius_lg, px(choice.radius_lg()), "{choice}");
+                assert_eq!(palette.window_radius, px(choice.window_radius()), "{choice}");
+                if *choice == CornerRadius::Square {
+                    assert_eq!(palette.radius_full, px(0.));
+                }
+                // …and the kit theme (still used by kit Input/Select).
                 let theme = Theme::global(cx);
                 assert_eq!(theme.radius, px(choice.radius()), "{choice}");
                 assert_eq!(theme.radius_lg, px(choice.radius_lg()), "{choice}");
@@ -971,6 +988,9 @@ mod tests {
         cx.update(|cx| super::apply_corner_radius(CornerRadius::Large, cx));
         cx.update(|cx| super::apply_theme(ThemeChoice::Nord, cx));
         cx.update(|cx| {
+            let palette = Palette::new(cx);
+            assert_eq!(palette.radius_md, px(CornerRadius::Large.radius()));
+            assert_eq!(palette.window_radius, px(CornerRadius::Large.window_radius()));
             let theme = Theme::global(cx);
             assert_eq!(theme.radius, px(CornerRadius::Large.radius()));
             assert_eq!(theme.window_radius, px(CornerRadius::Large.window_radius()));
