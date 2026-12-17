@@ -22,7 +22,6 @@ pub(crate) mod actions {
 }
 
 pub mod button;
-pub mod history;
 pub mod input;
 pub mod menu;
 pub mod native_menu;
