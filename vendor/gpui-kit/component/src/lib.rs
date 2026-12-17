@@ -15,7 +15,6 @@ mod index_path;
 mod sizing;
 mod styled;
 mod touch_selection;
-mod window_border;
 mod virtual_list;
 
 pub(crate) mod actions {
@@ -23,21 +22,21 @@ pub(crate) mod actions {
 }
 
 pub mod button;
-pub mod highlighter;
 pub mod history;
 pub mod input;
-pub mod label;
-pub mod list;
 pub mod menu;
 pub mod native_menu;
-pub mod popover;
-pub mod scroll;
 pub mod searchable_list;
 pub mod select;
 pub mod progress;
 pub mod separator;
 pub mod kbd;
 pub mod skeleton;
+pub mod label;
+pub mod list;
+pub mod popover;
+pub mod scroll;
+pub mod highlighter;
 pub mod spinner;
 pub mod theme;
 
@@ -56,7 +55,6 @@ pub use index_path::IndexPath;
 pub use input::{Rope, RopeExt, RopeLines};
 pub use styled::*;
 pub use theme::*;
-pub use window_border::{WindowBorder, window_border, window_corner_radii, window_paddings};
 pub use virtual_list::{VirtualList, VirtualListScrollHandle, h_virtual_list, v_virtual_list};
 
 rust_i18n::i18n!("locales", fallback = "en");
