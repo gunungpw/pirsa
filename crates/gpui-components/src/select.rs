@@ -10,33 +10,35 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 
-use super::{Palette, TestSupportExt};
+use super::{TestSupportExt, Theme};
 
 /// One position in a selectable list (kept as a distinct type to preserve the
 /// kit call shape).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct IndexPath(usize);
+pub struct IndexPath(usize);
 
 impl IndexPath {
-    pub(crate) fn new(index: usize) -> Self {
+    #[must_use]
+    pub fn new(index: usize) -> Self {
         Self(index)
     }
 }
 
 /// The string list a [`SelectState`] chooses from.
 #[derive(Debug, Clone)]
-pub(crate) struct SearchableVec<T> {
+pub struct SearchableVec<T> {
     items: Vec<T>,
 }
 
 impl<T> SearchableVec<T> {
-    pub(crate) fn new(items: Vec<T>) -> Self {
+    #[must_use]
+    pub fn new(items: Vec<T>) -> Self {
         Self { items }
     }
 }
 
 /// Source of select labels. Only `SearchableVec<String>` exists today.
-pub(crate) trait SelectSource {
+pub trait SelectSource {
     type Value: Clone + PartialEq;
     fn items(&self) -> &[Self::Value];
     fn label(value: &Self::Value) -> &str;
@@ -60,7 +62,8 @@ impl SelectSource for SearchableVec<String> {
 }
 
 /// Events emitted by a [`SelectState`].
-pub(crate) enum SelectEvent<D: SelectSource> {
+#[allow(missing_debug_implementations)]
+pub enum SelectEvent<D: SelectSource> {
     Confirm(Option<D::Value>),
 }
 
@@ -73,7 +76,8 @@ impl<D: SelectSource> Clone for SelectEvent<D> {
 }
 
 /// Select state: committed selection, popup state, and filter query.
-pub(crate) struct SelectState<D: SelectSource> {
+#[allow(missing_debug_implementations)]
+pub struct SelectState<D: SelectSource> {
     source: D,
     selected: Option<usize>,
     searchable: bool,
@@ -87,7 +91,7 @@ pub(crate) struct SelectState<D: SelectSource> {
 }
 
 impl<D: SelectSource + 'static> SelectState<D> {
-    pub(crate) fn new(
+    pub fn new(
         source: D,
         selected: Option<IndexPath>,
         _window: &mut Window,
@@ -108,7 +112,8 @@ impl<D: SelectSource + 'static> SelectState<D> {
         }
     }
 
-    pub(crate) fn searchable(mut self, searchable: bool) -> Self {
+    #[must_use]
+    pub fn searchable(mut self, searchable: bool) -> Self {
         self.searchable = searchable;
         self
     }
@@ -259,7 +264,7 @@ impl<D: SelectSource + 'static> EventEmitter<SelectEvent<D>> for SelectState<D> 
 #[allow(clippy::too_many_lines)] // one cohesive view render
 impl<D: SelectSource + 'static> Render for SelectState<D> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let palette = Palette::new(cx);
+        let theme = Theme::global(cx);
         let open = self.open;
         let focused = self.focus_handle.is_focused(window);
         let selected_label = self.selected_label();
@@ -276,16 +281,16 @@ impl<D: SelectSource + 'static> Render for SelectState<D> {
             .h_8()
             .w_full()
             .px_2p5()
-            .rounded(palette.radius_md)
+            .rounded(theme.radius_md)
             .border_1()
             .border_color(if open || focused {
-                palette.accent
+                theme.accent
             } else {
-                palette.border
+                theme.border
             })
-            .bg(palette.secondary)
+            .bg(theme.secondary)
             .text_sm()
-            .text_color(palette.foreground)
+            .text_color(theme.foreground)
             .cursor_pointer()
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_menu(window, cx);
@@ -300,11 +305,11 @@ impl<D: SelectSource + 'static> Render for SelectState<D> {
                     .truncate()
                     .child(selected_label),
             )
-            .child(
-                div()
-                    .text_color(palette.muted)
-                    .child(if open { "▴" } else { "▾" }),
-            );
+            .child(div().text_color(theme.muted_foreground).child(if open {
+                "▴"
+            } else {
+                "▾"
+            }));
 
         let popup = open.then(|| {
             let filtered = self.filtered();
@@ -327,10 +332,10 @@ impl<D: SelectSource + 'static> Render for SelectState<D> {
                 .w(px(320.))
                 .flex()
                 .flex_col()
-                .bg(palette.background)
+                .bg(theme.background)
                 .border_1()
-                .border_color(palette.border)
-                .rounded(palette.radius_md)
+                .border_color(theme.border)
+                .rounded(theme.radius_md)
                 .shadow_md()
                 .child(
                     div()
@@ -339,12 +344,12 @@ impl<D: SelectSource + 'static> Render for SelectState<D> {
                         .h_8()
                         .px_2p5()
                         .border_b_1()
-                        .border_color(palette.border)
+                        .border_color(theme.border)
                         .text_sm()
                         .text_color(if query_empty {
-                            palette.muted
+                            theme.muted_foreground
                         } else {
-                            palette.foreground
+                            theme.foreground
                         })
                         .child(search_label),
                 )
@@ -361,7 +366,7 @@ impl<D: SelectSource + 'static> Render for SelectState<D> {
                                     .px_2p5()
                                     .py_2()
                                     .text_sm()
-                                    .text_color(palette.muted)
+                                    .text_color(theme.muted_foreground)
                                     .child("No matches"),
                             )
                         })
@@ -377,12 +382,12 @@ impl<D: SelectSource + 'static> Render for SelectState<D> {
                                 .px_2p5()
                                 .text_sm()
                                 .text_color(if selected {
-                                    palette.accent
+                                    theme.accent
                                 } else {
-                                    palette.foreground
+                                    theme.foreground
                                 })
-                                .when(highlighted, |this| this.bg(palette.secondary))
-                                .hover(|style| style.bg(palette.secondary))
+                                .when(highlighted, |this| this.bg(theme.secondary))
+                                .hover(|style| style.bg(theme.secondary))
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.confirm(index, window, cx);
@@ -425,20 +430,23 @@ impl<D: SelectSource + 'static> Render for SelectState<D> {
 
 /// Builder element wrapping a `SelectState` at a fixed width.
 #[derive(IntoElement)]
-pub(crate) struct Select<D: SelectSource + 'static> {
+#[allow(missing_debug_implementations)]
+pub struct Select<D: SelectSource + 'static> {
     state: Entity<SelectState<D>>,
     width: Option<Pixels>,
 }
 
 impl<D: SelectSource + 'static> Select<D> {
-    pub(crate) fn new(state: &Entity<SelectState<D>>) -> Self {
+    #[must_use]
+    pub fn new(state: &Entity<SelectState<D>>) -> Self {
         Self {
             state: state.clone(),
             width: None,
         }
     }
 
-    pub(crate) fn w(mut self, width: Pixels) -> Self {
+    #[must_use]
+    pub fn w(mut self, width: Pixels) -> Self {
         self.width = Some(width);
         self
     }

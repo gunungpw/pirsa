@@ -8,10 +8,10 @@ release process visible in the repo. There is no CI (recorded decision,
 
 ## 1. Workspace and toolchain
 
-- Workspace (`Cargo.toml`): 11 member crates under `crates/` plus the
+- Workspace (`Cargo.toml`): 12 member crates under `crates/` plus the
   root `pirsa` library crate (`src/`). `default-members = [".", "crates/gpui"]`
   so bare `cargo build` builds the library + shipped binary. Layout:
-  `crates/{activation,calc,config,core,fs,gpui,index,platform,rank,search,store}`,
+  `crates/{activation,calc,config,core,fs,gpui,gpui-components,index,platform,rank,search,store}`,
   `src/{lib.rs,cli.rs,app.rs,app/*.rs}` (state machine, RFC 0001),
   `scripts/{check,install,make-icon}.ps1`, `assets/` (icons/SVGs),
   `spec/` (this series), `PLAN.md` (backlog).
@@ -49,9 +49,13 @@ release process visible in the repo. There is no CI (recorded decision,
   `test-support` feature. There is no vendored gpui-kit tree: the
   former kit components (`Icon`, `Button`, `Theme`, `Scrollbar`,
   `Root`/`open_window`, `Select`, `Input`) and the headless test
-  observation layer (`TestSupportExt`/`TestWindowExt`) are local to
-  `crates/gpui/src/` (`theme.rs`, `scrollbar.rs`, `root.rs`,
-  `select.rs`, `input.rs`, `test_support.rs`). Macros come from
+  observation layer (`TestSupportExt`/`TestWindowExt`) live in the
+  `pirsa-gpui-components` crate (`crates/gpui-components/src/`: `theme.rs`
+  runtime theme global, `scrollbar.rs`, `root.rs`, `select.rs`,
+  `input.rs`, `smooth_scroll.rs`, `test_support.rs`), which depends only
+  on `gpui`; `pirsa-gpui` keeps the per-app palette conversion
+  (`theme.rs`/`theme_data.rs`) and re-exports the component surface.
+  Macros come from
   official `gpui` (`actions!`, `#[gpui::test]`, derives), so the lock
   file carries no gpui-kit/gpui-base/gpui-component crates.
   Duplicate major versions in the tree are forced by upstream pins, not

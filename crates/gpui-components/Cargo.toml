@@ -1,0 +1,17 @@
+[package]
+name = "pirsa-gpui-components"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Local GPUI components for Pirsa: theme, input, select, scrollbar, root, smooth scrolling, and headless test support"
+
+[lib]
+name = "pirsa_gpui_components"
+path = "src/lib.rs"
+
+[dependencies]
+gpui.workspace = true
+
+[lints]
+workspace = true

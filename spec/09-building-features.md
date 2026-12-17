@@ -77,7 +77,12 @@ encode:
   gain a GPUI/Win32 dependency: platform calls from `src/app/` go
   through `pirsa_platform` functions (the existing `window::show/hide`
   calls in `src/app/window.rs` are legacy — don't add more, §1.2).
-- `pirsa-gpui` → all of the above + `gpui`/`gpui_platform`. **No direct Win32 FFI**
+- `pirsa-gpui-components` → `gpui` only (the reusable component layer:
+  theme/input/select/scrollbar/root/test-support). It must not depend on
+  Pirsa app/config crates; app-specific palette conversion stays in
+  `pirsa-gpui`.
+- `pirsa-gpui` → all of the above + `gpui`/`gpui_platform` +
+  `pirsa-gpui-components`. **No direct Win32 FFI**
   except obtaining the raw HWND (`window_hwnd_raw`); all native calls
   go through `pirsa-platform`/`pirsa-activation` public functions.
 - New external dependency: justify it against this graph first

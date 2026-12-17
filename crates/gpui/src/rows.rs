@@ -567,7 +567,7 @@ impl LauncherView {
                 area.when(fade_top, |area| area.child(scroll_fade(palette, true)))
                     .when(fade_bottom, |area| area.child(scroll_fade(palette, false)))
                     .child(
-                        Scrollbar::vertical(self.scroll.handle(), palette)
+                        Scrollbar::vertical(self.scroll.handle(), Theme::global(cx))
                             .always()
                             .track(palette.background)
                             .thumb(palette.border),

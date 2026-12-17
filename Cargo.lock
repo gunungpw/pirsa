@@ -4188,11 +4188,19 @@ dependencies = [
  "pirsa-calc",
  "pirsa-config",
  "pirsa-core",
+ "pirsa-gpui-components",
  "pirsa-platform",
  "pirsa-store",
  "raw-window-handle",
  "tokio",
  "winresource",
+]
+
+[[package]]
+name = "pirsa-gpui-components"
+version = "0.21.0"
+dependencies = [
+ "gpui",
 ]
 
 [[package]]

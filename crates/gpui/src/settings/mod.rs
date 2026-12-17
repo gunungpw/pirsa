@@ -11,8 +11,8 @@ use pirsa_config::settings::{CornerRadius, FontChoice, Settings, ThemeChoice};
 
 use super::{
     ICON_CLOSE, ICON_FOLDER, IndexPath, Input, InputEvent, InputState, LauncherView, Palette,
-    Scrollbar, SearchableVec, Select, SelectEvent, SelectState, TestSupportExt,
-    smooth_scroll::SmoothScroller,
+    Scrollbar, SearchableVec, Select, SelectEvent, SelectState, SmoothScroller, TestSupportExt,
+    Theme,
 };
 
 const ICON_PALETTE: &[u8] = include_bytes!("../../../../assets/material/palette.svg");
@@ -383,7 +383,7 @@ impl SettingsView {
                 .set_reduced_motion(cx.reduce_motion());
             let needs_tick = self.scroller_mut(which).request_tick();
             if needs_tick {
-                super::smooth_scroll::schedule_tick(cx, window, move |this, _window, cx| {
+                super::schedule_tick(cx, window, move |this, _window, cx| {
                     let running = this.scroller_mut(which).tick();
                     if running {
                         cx.notify();
@@ -674,7 +674,7 @@ impl SettingsView {
                 )
                 .child(Scrollbar::vertical(
                     self.scroller(SettingsScroll::Page).handle(),
-                    palette,
+                    Theme::global(cx),
                 ))
                 .into_any_element()
         }

@@ -27,19 +27,23 @@ pub struct ElementSnapshot {
 }
 
 impl ElementSnapshot {
+    #[must_use]
     pub fn path(&self) -> &[ElementId] {
         &self.path
     }
 
+    #[must_use]
     pub fn bounds(&self) -> Bounds<Pixels> {
         self.bounds
     }
 
+    #[must_use]
     pub fn visible(&self) -> bool {
         self.visible
     }
 
     /// The text font family in effect for this element when it painted.
+    #[must_use]
     pub fn font_family(&self) -> &SharedString {
         &self.font_family
     }

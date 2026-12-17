@@ -46,7 +46,7 @@ impl SettingsView {
                         )
                         .child(Scrollbar::vertical(
                             self.scroller(SettingsScroll::ThemePreview).handle(),
-                            palette,
+                            Theme::global(cx),
                         )),
                 ),
         );

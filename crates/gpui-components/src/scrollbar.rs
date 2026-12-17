@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use gpui::*;
 
-use super::Palette;
+use super::Theme;
 
 const WIDTH: Pixels = px(4. * 2. + 8.);
 const MIN_THUMB_SIZE: Pixels = px(48.);
@@ -174,11 +174,12 @@ impl ThumbGeometry {
     }
 }
 
-/// A vertical scrollbar overlay for `handle`, styled from `palette`.
-pub(crate) struct Scrollbar {
+/// A vertical scrollbar overlay for `handle`, styled from `theme`.
+#[allow(missing_debug_implementations)]
+pub struct Scrollbar {
     id: ElementId,
     handle: ScrollHandle,
-    palette: Palette,
+    theme: Theme,
     always: bool,
     track: Option<Hsla>,
     thumb: Option<Hsla>,
@@ -186,35 +187,40 @@ pub(crate) struct Scrollbar {
 
 impl Scrollbar {
     #[track_caller]
-    pub(crate) fn vertical(handle: &ScrollHandle, palette: Palette) -> Self {
+    #[must_use]
+    pub fn vertical(handle: &ScrollHandle, theme: Theme) -> Self {
         let caller = Location::caller();
         Self {
             id: ElementId::CodeLocation(*caller),
             handle: handle.clone(),
-            palette,
+            theme,
             always: false,
             track: None,
             thumb: None,
         }
     }
 
-    pub(crate) fn always(mut self) -> Self {
+    #[must_use]
+    pub fn always(mut self) -> Self {
         self.always = true;
         self
     }
 
-    pub(crate) fn track(mut self, color: Hsla) -> Self {
+    #[must_use]
+    pub fn track(mut self, color: Hsla) -> Self {
         self.track = Some(color);
         self
     }
 
-    pub(crate) fn thumb(mut self, color: Hsla) -> Self {
+    #[must_use]
+    pub fn thumb(mut self, color: Hsla) -> Self {
         self.thumb = Some(color);
         self
     }
 }
 
-pub(crate) struct Prepared {
+#[allow(missing_debug_implementations)]
+pub struct Prepared {
     state: ScrollbarState,
     viewport: Bounds<Pixels>,
     bar_hitbox: Hitbox,
@@ -403,18 +409,18 @@ impl Element for Scrollbar {
             });
 
         let radius = self
-            .palette
+            .theme
             .radius_md
             .min(thumb_bounds.size.width / 2.)
             .min(thumb_bounds.size.height / 2.);
 
         let track_bg = self.track.unwrap_or(Hsla {
             a: 0.,
-            ..self.palette.background
+            ..self.theme.background
         });
         let thumb_bg = self.thumb.unwrap_or(Hsla {
             a: 0.9,
-            ..self.palette.muted
+            ..self.theme.muted_foreground
         });
 
         Some(Prepared {

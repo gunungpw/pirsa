@@ -11,7 +11,7 @@ use std::ops::Range;
 
 use gpui::*;
 
-use super::{Palette, TestSupportExt};
+use super::{TestSupportExt, Theme};
 
 actions!(
     pirsa_input,
@@ -39,7 +39,7 @@ actions!(
 const CONTEXT: &str = "PirsaInput";
 
 /// Keys bound for the input context. Called from `bind_default_keys`.
-pub(crate) fn bind_keys(cx: &mut App) {
+pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, Some(CONTEXT)),
         KeyBinding::new("ctrl-h", Backspace, Some(CONTEXT)),
@@ -65,7 +65,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
 /// Events emitted by an [`InputState`].
 #[derive(Clone, Debug)]
 #[allow(dead_code)] // kit-shaped event surface; Focus/Blur and PressEnter payload are unused by Pirsa today
-pub(crate) enum InputEvent {
+#[allow(missing_debug_implementations)]
+pub enum InputEvent {
     Change,
     PressEnter { secondary: bool, shift: bool },
     Focus,
@@ -74,7 +75,8 @@ pub(crate) enum InputEvent {
 
 /// Single-line input state: text, selection, IME marked range, and layout
 /// info captured during paint for hit testing.
-pub(crate) struct InputState {
+#[allow(missing_debug_implementations)]
+pub struct InputState {
     focus_handle: FocusHandle,
     value: String,
     placeholder: SharedString,
@@ -87,7 +89,7 @@ pub(crate) struct InputState {
 }
 
 impl InputState {
-    pub(crate) fn new(_window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+    pub fn new(_window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle().tab_stop(true).tab_index(0),
             value: String::new(),
@@ -101,29 +103,32 @@ impl InputState {
         }
     }
 
-    pub(crate) fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
+    #[must_use]
+    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = placeholder.into();
         self
     }
 
-    pub(crate) fn default_value(mut self, value: impl Into<String>) -> Self {
+    #[must_use]
+    pub fn default_value(mut self, value: impl Into<String>) -> Self {
         self.value = sanitize_single_line(&value.into());
         let end = self.value.len();
         self.selected_range = end..end;
         self
     }
 
-    pub(crate) fn value(&self) -> &str {
+    #[must_use]
+    pub fn value(&self) -> &str {
         &self.value
     }
 
-    pub(crate) fn focus_handle(&self, _cx: &App) -> FocusHandle {
+    pub fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
 
     /// Programmatically replaces the text without emitting `Change` (so the
     /// state machine's `sync_input` cannot loop).
-    pub(crate) fn set_value(
+    pub fn set_value(
         &mut self,
         value: impl Into<String>,
         window: &mut Window,
@@ -704,7 +709,7 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let palette = Palette::new(cx);
+        let theme = Theme::global(cx);
         let input = self.input.read(cx);
         let content = input.value.clone();
         let selected_range = input.selected_range.clone();
@@ -712,7 +717,7 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), palette.muted)
+            (input.placeholder.clone(), theme.muted_foreground)
         } else {
             (SharedString::from(content), style.color)
         };
@@ -766,7 +771,7 @@ impl Element for TextElement {
                         point(bounds.left() + cursor_x, bounds.top()),
                         size(px(1.5), bounds.bottom() - bounds.top()),
                     ),
-                    palette.accent,
+                    theme.accent,
                 )),
             )
         } else {
@@ -782,7 +787,7 @@ impl Element for TextElement {
                             bounds.bottom(),
                         ),
                     ),
-                    palette.accent.opacity(0.25),
+                    theme.accent.opacity(0.25),
                 )),
                 None,
             )
@@ -837,7 +842,8 @@ impl Element for TextElement {
 
 /// Builder element rendering an [`InputState`] with optional box styling.
 #[derive(IntoElement)]
-pub(crate) struct Input {
+#[allow(missing_debug_implementations)]
+pub struct Input {
     state: Entity<InputState>,
     id: Option<ElementId>,
     style: StyleRefinement,
@@ -847,7 +853,8 @@ pub(crate) struct Input {
 }
 
 impl Input {
-    pub(crate) fn new(state: &Entity<InputState>) -> Self {
+    #[must_use]
+    pub fn new(state: &Entity<InputState>) -> Self {
         Self {
             state: state.clone(),
             id: None,
@@ -858,22 +865,26 @@ impl Input {
         }
     }
 
-    pub(crate) fn id(mut self, id: impl Into<ElementId>) -> Self {
+    #[must_use]
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
         self
     }
 
-    pub(crate) fn appearance(mut self, appearance: bool) -> Self {
+    #[must_use]
+    pub fn appearance(mut self, appearance: bool) -> Self {
         self.appearance = appearance;
         self
     }
 
-    pub(crate) fn bordered(mut self, bordered: bool) -> Self {
+    #[must_use]
+    pub fn bordered(mut self, bordered: bool) -> Self {
         self.bordered = bordered;
         self
     }
 
-    pub(crate) fn focus_bordered(mut self, focus_bordered: bool) -> Self {
+    #[must_use]
+    pub fn focus_bordered(mut self, focus_bordered: bool) -> Self {
         self.focus_bordered = focus_bordered;
         self
     }
@@ -888,7 +899,7 @@ impl Styled for Input {
 impl RenderOnce for Input {
     #[allow(clippy::too_many_lines)]
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let palette = Palette::new(cx);
+        let theme = Theme::global(cx);
         let state = self.state;
         let focus_handle = state.read(cx).focus_handle.clone();
         let focused = focus_handle.is_focused(window);
@@ -909,19 +920,19 @@ impl RenderOnce for Input {
             root = root
                 .h_8()
                 .px_2p5()
-                .rounded(palette.radius_md)
-                .bg(palette.secondary)
+                .rounded(theme.radius_md)
+                .bg(theme.secondary)
                 .border_1()
                 .border_color(if focused && self.focus_bordered {
-                    palette.accent
+                    theme.accent
                 } else if self.bordered {
-                    palette.border
+                    theme.border
                 } else {
                     transparent_black()
                 })
                 .text_sm();
         }
-        root = root.text_color(palette.foreground);
+        root = root.text_color(theme.foreground);
 
         let on_mouse_down_state = state.clone();
         let on_mouse_up_state = state.clone();

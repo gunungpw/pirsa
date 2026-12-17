@@ -6,6 +6,7 @@ members = [
     "crates/core",
     "crates/fs",
     "crates/gpui",
+    "crates/gpui-components",
     "crates/index",
     "crates/platform",
     "crates/rank",
@@ -52,6 +53,7 @@ pirsa-core = { path = "crates/core" }
 pirsa-fs = { path = "crates/fs" }
 pirsa-index = { path = "crates/index" }
 pirsa-platform = { path = "crates/platform" }
+pirsa-gpui-components = { path = "crates/gpui-components" }
 pirsa-rank = { path = "crates/rank" }
 pirsa-search = { path = "crates/search" }
 pirsa-store = { path = "crates/store" }

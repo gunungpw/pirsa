@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The local GPUI components (theme, input, select, scrollbar, root,
+  smooth scrolling, test support) moved from `crates/gpui/src/` into a
+  new `pirsa-gpui-components` crate depending only on `gpui`; no
+  behavior change.
 - File-index scope changes (roots, exclusions, depth) now apply live:
   the index worker swaps its watcher and rescans under the new scope
   instead of asking for a restart.

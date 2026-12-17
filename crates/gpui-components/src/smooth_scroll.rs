@@ -27,7 +27,7 @@ const MAX_STEP: f32 = 120.0;
 const SNAP_DISTANCE: f32 = 0.5;
 
 #[derive(Debug)]
-pub(crate) struct SmoothScroller {
+pub struct SmoothScroller {
     handle: ScrollHandle,
     /// Destination scroll position (pixels scrolled down from the top)
     /// while an animation is in flight.
@@ -44,6 +44,7 @@ pub(crate) struct SmoothScroller {
 }
 
 impl SmoothScroller {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             handle: ScrollHandle::new(),
@@ -60,23 +61,28 @@ impl SmoothScroller {
         self.reduced_motion = reduced;
     }
 
+    #[must_use]
     pub fn handle(&self) -> &ScrollHandle {
         &self.handle
     }
 
+    #[must_use]
     pub fn offset(&self) -> Point<Pixels> {
         self.handle.offset()
     }
 
+    #[must_use]
     pub fn max_offset(&self) -> Point<Pixels> {
         self.handle.max_offset()
     }
 
+    #[must_use]
     pub fn bounds(&self) -> Bounds<Pixels> {
         self.handle.bounds()
     }
 
     /// Current scroll position: pixels scrolled down from the top.
+    #[must_use]
     pub fn position(&self) -> Pixels {
         -self.handle.offset().y
     }
@@ -86,6 +92,7 @@ impl SmoothScroller {
     /// Visibility checks must use this instead of `position`: while an
     /// animation is chasing its target, a row can be inside the lagging
     /// current viewport yet outside the viewport at the destination.
+    #[must_use]
     pub fn destination_position(&self) -> Pixels {
         self.target
             .map_or_else(|| self.position(), |target| self.clamp_position(target))
@@ -140,7 +147,7 @@ impl SmoothScroller {
         self.wheel(delta_y)
     }
 
-    pub(crate) fn wheel(&mut self, delta_y: Pixels) -> bool {
+    pub fn wheel(&mut self, delta_y: Pixels) -> bool {
         if delta_y == px(0.) {
             return false;
         }
@@ -209,10 +216,16 @@ impl SmoothScroller {
     }
 }
 
+impl Default for SmoothScroller {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Queues `tick` to run on the next frame, re-queuing itself while it
 /// returns true. Drives `SmoothScroller::tick` loops from any view
 /// without each view hand-rolling the frame callback.
-pub(crate) fn schedule_tick<V>(
+pub fn schedule_tick<V>(
     cx: &mut Context<'_, V>,
     window: &mut Window,
     mut tick: impl FnMut(&mut V, &mut Window, &mut Context<'_, V>) -> bool + 'static,

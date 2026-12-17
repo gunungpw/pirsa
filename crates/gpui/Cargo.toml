@@ -24,6 +24,7 @@ pirsa-platform.workspace = true
 pirsa-store.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
+pirsa-gpui-components.workspace = true
 raw-window-handle.workspace = true
 tokio.workspace = true
 

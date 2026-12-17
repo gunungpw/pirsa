@@ -112,21 +112,14 @@ actions!(
 
 mod theme;
 mod theme_data;
+pub(crate) use pirsa_gpui_components::{
+    IndexPath, Input, InputEvent, InputState, Scrollbar, SearchableVec, Select, SelectEvent,
+    SelectState, SmoothScroller, Theme, bind_input_keys, schedule_tick,
+};
+pub use pirsa_gpui_components::{Root, Tab, TabPrev, TestSupportExt, TestWindowExt, open_window};
 use theme::{apply_corner_radius, apply_theme};
-mod root;
-pub use root::{Root, Tab, TabPrev, open_window};
-mod scrollbar;
-use scrollbar::Scrollbar;
-mod select;
-pub(crate) use select::{IndexPath, SearchableVec, Select, SelectEvent, SelectState};
-mod smooth_scroll;
-use smooth_scroll::SmoothScroller;
 mod calc_rows;
 mod clipboard_capture;
-mod input;
-use input::{Input, InputEvent, InputState};
-mod test_support;
-pub use test_support::{TestSupportExt, TestWindowExt};
 mod footer;
 mod rows;
 mod settings;
@@ -156,7 +149,7 @@ fn bind_default_keys(cx: &mut App) {
         KeyBinding::new("tab", Tab, Some("PirsaRoot")),
         KeyBinding::new("shift-tab", TabPrev, Some("PirsaRoot")),
     ]);
-    input::bind_keys(cx);
+    bind_input_keys(cx);
 }
 
 /// Rebinds every key from `settings` so binding edits take effect
@@ -600,7 +593,7 @@ impl LauncherView {
     /// Runs one step of the results-list scroll animation per frame until
     /// it settles. Started from `render`, which always has a window.
     fn schedule_scroll_tick(window: &mut Window, cx: &mut Context<'_, Self>) {
-        smooth_scroll::schedule_tick(cx, window, |this, _window, cx| {
+        schedule_tick(cx, window, |this, _window, cx| {
             let running = this.scroll.tick();
             if running {
                 cx.notify();
@@ -746,29 +739,20 @@ pub(crate) struct Palette {
 
 impl Palette {
     pub(crate) fn new(cx: &App) -> Self {
-        let state = theme::ThemeState::global(cx);
-        let colors = state.colors;
-        let radius = state.corner_radius;
+        let theme = Theme::global(cx);
         Self {
-            background: colors.background,
-            foreground: colors.foreground,
-            muted: colors.muted_foreground,
-            border: colors.border,
-            accent: colors.accent,
-            secondary: colors.secondary,
-            danger: colors.danger,
-            // Same tier derivation the kit theme used: sm is half the
-            // base radius, md the base, lg the large tier, full a pill
-            // unless the preset is Square.
-            radius_sm: px(radius.radius() / 2.),
-            radius_md: px(radius.radius()),
-            radius_lg: px(radius.radius_lg()),
-            radius_full: if radius == CornerRadius::Square {
-                px(0.)
-            } else {
-                px(9999.)
-            },
-            window_radius: px(radius.window_radius()),
+            background: theme.background,
+            foreground: theme.foreground,
+            muted: theme.muted_foreground,
+            border: theme.border,
+            accent: theme.accent,
+            secondary: theme.secondary,
+            danger: theme.danger,
+            radius_sm: theme.radius_sm,
+            radius_md: theme.radius_md,
+            radius_lg: theme.radius_lg,
+            radius_full: theme.radius_full,
+            window_radius: theme.window_radius,
         }
     }
 }
@@ -811,8 +795,8 @@ mod tests {
     use gpui::{Hsla, KeyBinding, Rgba, TestAppContext, point, px};
 
     use super::Palette;
+    use super::SmoothScroller;
     use super::clipboard_capture::ClipboardCapture;
-    use super::smooth_scroll::SmoothScroller;
 
     #[gpui::test]
     fn unchanged_clipboard_yields_nothing(cx: &mut TestAppContext) {
