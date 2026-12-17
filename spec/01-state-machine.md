@@ -1,6 +1,6 @@
 # RFC 0001: Application State Machine (`pirsa` library)
 
-**Status:** Living specification — matches code at 0.20.0 + Unreleased.
+**Status:** Living specification — matches code at 0.21.0.
 **Scope:** `src/lib.rs`, `src/app.rs`, `src/app/*.rs`, `src/cli.rs`.
 This crate has no GUI dependency; it is the single source of truth for
 application behavior. Rendering and OS effects live in `pirsa-gpui`

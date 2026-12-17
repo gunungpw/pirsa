@@ -1,6 +1,6 @@
 # RFC 0004: Platform and Activation
 
-**Status:** Living specification — matches code at 0.20.0 + Unreleased.
+**Status:** Living specification — matches code at 0.21.0.
 **Scope:** `crates/platform` (`pirsa-platform`) and `crates/activation`
 (`pirsa-activation`). These are the only crates permitted to call Win32
 directly; `pirsa-gpui` must go through them for native operations

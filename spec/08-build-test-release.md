@@ -1,6 +1,6 @@
 # RFC 0008: Build, Test, and Release
 
-**Status:** Living specification — matches code at 0.20.0 + Unreleased.
+**Status:** Living specification — matches code at 0.21.0.
 **Scope:** workspace/toolchain setup, profiles, the local quality gate,
 test layout and rules, benchmarks, `scripts/install.ps1`, and the manual
 release process visible in the repo. There is no CI (recorded decision,

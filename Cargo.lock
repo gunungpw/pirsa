@@ -4672,7 +4672,7 @@ dependencies = [
 
 [[package]]
 name = "pirsa"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "pirsa-activation",
@@ -4689,7 +4689,7 @@ dependencies = [
 
 [[package]]
 name = "pirsa-activation"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "pirsa-config",
  "pirsa-core",
@@ -4699,14 +4699,14 @@ dependencies = [
 
 [[package]]
 name = "pirsa-calc"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "fend-core",
 ]
 
 [[package]]
 name = "pirsa-config"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "fs2",
  "toml 1.2.3+spec-1.1.0",
@@ -4714,7 +4714,7 @@ dependencies = [
 
 [[package]]
 name = "pirsa-core"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "criterion 0.5.1",
  "pirsa-config",
@@ -4724,7 +4724,7 @@ dependencies = [
 
 [[package]]
 name = "pirsa-fs"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "criterion 0.5.1",
  "ignore",
@@ -4737,7 +4737,7 @@ dependencies = [
 
 [[package]]
 name = "pirsa-gpui"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "gpui-kit",
  "pirsa",
@@ -4754,7 +4754,7 @@ dependencies = [
 
 [[package]]
 name = "pirsa-index"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "criterion 0.5.1",
@@ -4771,7 +4771,7 @@ dependencies = [
 
 [[package]]
 name = "pirsa-platform"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "fontdb 0.24.0",
  "pirsa-activation",
@@ -4784,7 +4784,7 @@ dependencies = [
 
 [[package]]
 name = "pirsa-rank"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "pirsa-config",
  "serde",
@@ -4792,14 +4792,14 @@ dependencies = [
 
 [[package]]
 name = "pirsa-search"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "criterion 0.5.1",
 ]
 
 [[package]]
 name = "pirsa-store"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "bincode",

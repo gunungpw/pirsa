@@ -1,6 +1,6 @@
 # RFC 0009: Building Features in Pirsa
 
-**Status:** Living specification — matches code at 0.20.0 + Unreleased.
+**Status:** Living specification — matches code at 0.21.0.
 **Scope:** how to add functionality consistently with the existing
 architecture. Read with the subsystem RFCs (index in `spec/README.md`)
 and the principles in §1 below.

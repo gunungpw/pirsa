@@ -1,6 +1,6 @@
 # RFC 0007: Modes — Calculator and Clipboard
 
-**Status:** Living specification — matches code at 0.20.0 + Unreleased.
+**Status:** Living specification — matches code at 0.21.0.
 **Scope:** mode machinery in `src/app.rs` + `src/app/{window,calculator,clipboard,files}.rs`,
 the `pirsa-calc` wrapper, and the clipboard capture protocol spanning
 `pirsa-activation` (tray listener), `pirsa-gpui` (capture + copy-back),

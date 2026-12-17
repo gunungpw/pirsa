@@ -1,6 +1,6 @@
 # RFC 0005: UI Shell (`pirsa-gpui`)
 
-**Status:** Living specification — matches code at 0.20.0 + Unreleased.
+**Status:** Living specification — matches code at 0.21.0.
 **Scope:** `crates/gpui` — `src/main.rs` (binary), `src/shell.rs`,
 `src/lib.rs` (`LauncherView`, actions, effect execution), `src/rows.rs`,
 `src/calc_rows.rs`, `src/footer.rs`, `src/theme.rs`, `src/smooth_scroll.rs`,

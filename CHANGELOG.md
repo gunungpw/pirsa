@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-17
+
 ### Added
 
 - PageUp/PageDown move the selection by one viewport of rows, and

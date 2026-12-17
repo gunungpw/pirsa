@@ -1,6 +1,6 @@
 # Pirsa Architecture Specification (RFC Series)
 
-**Status:** Living specification — describes the code as of version 0.20.0
+**Status:** Living specification — describes the code as of version 0.21.0
 plus the `## [Unreleased]` changelog entries. When code and this spec
 disagree, the code wins and the spec should be updated in the same change.
 

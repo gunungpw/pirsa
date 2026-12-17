@@ -1,6 +1,6 @@
 # RFC 0006: Settings and Persistence
 
-**Status:** Living specification — matches code at 0.20.0 + Unreleased.
+**Status:** Living specification — matches code at 0.21.0.
 **Scope:** `crates/config` (`pirsa-config`), the `%LOCALAPPDATA%\Pirsa`
 data directory layout, and the app-level history files. Durable index
 storage is RFC 0003 §4; load/save call sites in the state machine are

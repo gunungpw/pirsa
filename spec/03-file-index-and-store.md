@@ -1,6 +1,6 @@
 # RFC 0003: File Index and Store
 
-**Status:** Living specification — matches code at 0.20.0 + Unreleased.
+**Status:** Living specification — matches code at 0.21.0.
 **Scope:** `crates/fs` (walker/watcher), `crates/index` (snapshot, service
 loop, scans), `crates/store` (durable snapshot + journal). Scope *types*
 live in `pirsa-config` (RFC 0006 §3); ranking semantics in RFC 0002 §2.5.

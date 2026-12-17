@@ -1,6 +1,6 @@
 # RFC 0002: Search and Ranking
 
-**Status:** Living specification — matches code at 0.20.0 + Unreleased.
+**Status:** Living specification — matches code at 0.21.0.
 **Scope:** `crates/search` (`pirsa-search`), `crates/rank` (`pirsa-rank`),
 `crates/core` (`pirsa-core`) ranking, and the ranking half of
 `pirsa-index::Snapshot` search (`crates/index/src/search.rs`; storage and
