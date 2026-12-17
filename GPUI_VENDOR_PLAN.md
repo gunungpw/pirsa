@@ -732,6 +732,24 @@ Full gate + audit green.
   delete this plan's checkbox trail into `vendor/gpui-kit/README.md`'s
   upgrade procedure.
 
+**Outcome (2026-12-17, done):** `scripts/check.ps1 -Msrv -Audit` green
+(MSRV 1.100.1 toolchain present and checked the vendored crates;
+audit 0 vulnerabilities / 9 warnings). Release build initially
+failed: the Phase 3a inspector prune had left its
+`#[cfg(any(feature = "inspector", debug_assertions))]` line above
+`mod sizing` in component `lib.rs` — debug masked it, release
+excluded the module (fixed in `acc1afb`; all vendored `lib.rs` cfg
+lines audited, no other strays). Release exe: **27,943,424 bytes** —
+−17.0% vs the 33,674,752-byte pre-migration baseline and −6.1 MB vs
+Phase 1's unpruned 34,044,416 (pruned modules/parsers/assets were
+retained by the linker before). `scripts/install.ps1`'s build leg is
+the identical `cargo build --release --locked` (its line 203), which
+succeeded; the full installer was not run (it would quit a running
+instance and replace the installed exe — beyond the build-leg scope).
+Landed on `main` by fast-forward (per-phase commits preserved); this
+plan file is then deleted, with references repointed to
+`vendor/gpui-kit/README.md` (full record remains in git history).
+
 ## 6. Validation (project-standard commands, from `scripts/check.ps1` / spec/08)
 
 | When | Command |
