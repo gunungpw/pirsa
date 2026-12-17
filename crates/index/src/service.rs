@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use pirsa_store::Database;
@@ -55,6 +55,7 @@ enum Command {
     },
     ResetUsage,
     Rebuild,
+    UpdateScope(IndexConfig),
     ApplyPaths(Vec<PathBuf>),
     Shutdown,
 }
@@ -193,6 +194,10 @@ pub struct IndexHandle {
     status: Arc<StatusBoard>,
     usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
     search: Arc<Mutex<SearchState>>,
+    /// Fingerprint of the scope the worker is running (or queued to run).
+    /// `update_scope` dedups against it so a revert-to-current edit does
+    /// not flip the status to `Building` for a scan that never happens.
+    scope_fingerprint: Arc<AtomicU64>,
 }
 
 impl IndexHandle {
@@ -314,6 +319,24 @@ impl IndexHandle {
         let _ = self.tx.send(Command::Rebuild);
     }
 
+    /// Applies a new file-search scope live: the worker stops its watcher,
+    /// rescans under the new roots/compilation, and respawns the watcher,
+    /// so no restart is needed. Returns false when the worker channel is
+    /// closed (the caller keeps its restart notice in that case). A scope
+    /// whose fingerprint matches the running one is a no-op success.
+    #[must_use]
+    pub fn update_scope(&self, scope: &SearchScope) -> bool {
+        let config = IndexConfig::from_scope(scope);
+        if self.scope_fingerprint.load(Ordering::SeqCst) == config.fingerprint {
+            return true;
+        }
+        self.scope_fingerprint
+            .store(config.fingerprint, Ordering::SeqCst);
+        self.status
+            .update(|status| status.phase = IndexPhase::Building);
+        self.tx.send(Command::UpdateScope(config)).is_ok()
+    }
+
     #[must_use]
     pub fn status(&self) -> IndexStatus {
         self.status.get()
@@ -374,12 +397,14 @@ pub fn start(db_path: PathBuf, config: IndexConfig) -> IndexHandle {
     // read usage, and then immediately throw it away.
     let usage = Arc::new(RwLock::new(HashMap::new()));
     let search = Arc::new(Mutex::new(SearchState::default()));
+    let scope_fingerprint = Arc::new(AtomicU64::new(config.fingerprint));
     let (tx, rx) = mpsc::unbounded_channel();
     let handle = IndexHandle {
         tx: tx.clone(),
         status: status.clone(),
         usage: usage.clone(),
         search: search.clone(),
+        scope_fingerprint,
     };
 
     let worker_status = status.clone();
@@ -418,7 +443,7 @@ pub fn start(db_path: PathBuf, config: IndexConfig) -> IndexHandle {
 #[allow(clippy::too_many_lines)]
 async fn run(
     db_path: PathBuf,
-    config: IndexConfig,
+    mut config: IndexConfig,
     mut rx: mpsc::UnboundedReceiver<Command>,
     command_tx: mpsc::UnboundedSender<Command>,
     status: Arc<StatusBoard>,
@@ -501,7 +526,11 @@ async fn run(
     }
 
     let (watch_tx, watch_rx) = mpsc::unbounded_channel();
-    let watcher = match watcher::start(&config.roots, Arc::clone(&config.compiled), watch_tx) {
+    let mut watcher = match watcher::start(
+        &config.roots,
+        Arc::clone(&config.compiled),
+        watch_tx.clone(),
+    ) {
         Ok((watcher, failed_roots)) => {
             report_failed_roots(&db, &status, &failed_roots);
             Some(watcher)
@@ -660,8 +689,71 @@ async fn run(
                     apply_queue: apply_queue.clone(),
                 });
             }
+            Command::UpdateScope(new_config) => {
+                flush_usage(&db, &mut pending_usage, &mut flush_failures);
+                if new_config.fingerprint != config.fingerprint {
+                    config = new_config;
+                    // Applies queued for the old scope's snapshot are stale.
+                    pirsa_config::util::lock_recover(&pending_paths).clear();
+                    // Dropping the watcher stops it; the debounce task and
+                    // its channel persist, and ApplyPaths filtering below
+                    // drops any stragglers from the old roots.
+                    drop(watcher.take());
+                    watcher = match watcher::start(
+                        &config.roots,
+                        Arc::clone(&config.compiled),
+                        watch_tx.clone(),
+                    ) {
+                        Ok((restarted, failed_roots)) => {
+                            report_failed_roots(&db, &status, &failed_roots);
+                            Some(restarted)
+                        }
+                        Err(error) => {
+                            pirsa_config::util::log(format!(
+                                "could not restart the file watcher: {error}"
+                            ));
+                            None
+                        }
+                    };
+                    let was_scanning = scanning.load(Ordering::SeqCst);
+                    spawn_scan(ScanJob {
+                        config: config.clone(),
+                        db: db.clone(),
+                        snapshot: snapshot.clone(),
+                        usage: usage.clone(),
+                        status: status.clone(),
+                        scanning: scanning.clone(),
+                        pending: pending_paths.clone(),
+                        apply_queue: apply_queue.clone(),
+                    });
+                    if was_scanning {
+                        // spawn_scan dropped that job because a scan is
+                        // already running; requeue a rebuild behind it.
+                        // It clones the then-current config when processed,
+                        // so rapid successive scope edits coalesce.
+                        let rebuild_tx = command_tx.clone();
+                        let scanning_wait = scanning.clone();
+                        tokio::spawn(async move {
+                            while scanning_wait.load(Ordering::SeqCst) {
+                                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                            }
+                            let _ = rebuild_tx.send(Command::Rebuild);
+                        });
+                    }
+                }
+            }
             Command::ApplyPaths(paths) => {
                 flush_usage(&db, &mut pending_usage, &mut flush_failures);
+                // Drop stragglers from a replaced watcher's roots: after a
+                // live scope change only paths under the current roots may
+                // enter the new snapshot.
+                let paths: Vec<PathBuf> = paths
+                    .into_iter()
+                    .filter(|path| config.roots.iter().any(|root| path.starts_with(root)))
+                    .collect();
+                if paths.is_empty() {
+                    continue 'command_loop;
+                }
                 // While a scan runs, paths wait in the pending queue for
                 // the scan's drain. Reading the flag under the same lock
                 // that extends the queue pairs with the scan's

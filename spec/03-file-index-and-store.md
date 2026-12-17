@@ -106,7 +106,9 @@ load entries (failure ⇒ empty + `entries_loaded=false`) → build snapshot
 fingerprint current **and** entries loaded, publish `Ready`; else spawn
 a scan. Then start the watcher (failed roots reported into status/DB)
 and the debounce task (500 ms, `WATCH_DEBOUNCE`, measured from the first
-pending event so a continuous stream cannot starve the flush).
+pending event so a continuous stream cannot starve the flush). The
+watcher/debounce pair survives live scope changes (§7): only the watcher
+is replaced, on the same debounce channel.
 
 ### 3.3 Scans and incremental applies (`crates/index/src/scan.rs`)
 
@@ -222,9 +224,13 @@ updated incrementally, no rebuild).
   `index_complete=0` ⇒ rescan next start.
 - **Case-only renames** cannot duplicate: identity is the lowercased
   `path_key`; display spelling is retained separately in `EntryMeta`.
-- **Scope changes require restart** to take effect in the running
-  worker (roots/watcher are baked into `IndexConfig` at start) — see
-  RFC 0001 §5.
+- **Scope changes apply live**: `Command::UpdateScope` swaps the running
+  `IndexConfig`, drops and respawns the watcher on the new roots, clears
+  queued applies, and rescans (requeued behind a running scan when one
+  is in flight; `ApplyPaths` batches are filtered to the current roots
+  so stragglers from the old watcher cannot enter the new snapshot).
+  The restart notice remains only when no worker is reachable
+  (RFC 0001 §5).
 - Watcher coverage gaps are surfaced, not silent: failed roots are
   reported into DB meta/status at startup (`report_failed_roots`).
 
@@ -260,10 +266,10 @@ updated incrementally, no rebuild).
 - Linear memory + whole-snapshot rebuilds on clear (old capacity
   released on swap). Streaming scans and a deletion index for fuzzy
   matching were deferred by decision (see `PLAN.md`).
-- **Stall detection:** progress publishes every 4,096 entries and not at
-  all during `replace_entries`; the UI stall detector (RFC 0001 §4.5)
-  can false-positive on slow-but-healthy scans and then stop polling.
-  Heartbeat-based progress is planned (`PLAN.md`).
+- **Stall detection** is heartbeat-based (§7): the worker bumps
+  `heartbeat` throughout the walk and bracketing `replace_entries`, and
+  the UI ages heartbeat-less ticks while keeps polling a live worker, so
+  slow-but-healthy scans no longer false-positive into a stuck `Failed`.
 - Watcher follows gitignore semantics of the `ignore` crate; files
   changed while Pirsa is closed are reconciled only by the next scan's
   fingerprint/completeness checks, not by a diff — a completed index

@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- File-index scope changes (roots, exclusions, depth) now apply live:
+  the index worker swaps its watcher and rescans under the new scope
+  instead of asking for a restart.
 - Removed the vendored `gpui-kit` tree. `pirsa-gpui` now depends only
   on the official `gpui`/`gpui_platform` `=0.3.0` crates and owns the
   small UI layer it used from the kit: `Theme` state, vertical

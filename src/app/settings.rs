@@ -73,12 +73,17 @@ impl Launcher {
         self.cancel_file_search();
         let refresh = self.refresh_active_rows();
 
-        if self.scope_dirty() {
+        // A pending scope edit applies live (the worker rescans under the
+        // new scope, which subsumes the rebuild); only without a live
+        // worker does the restart notice remain.
+        let was_dirty = self.scope_dirty();
+        let applied = was_dirty && self.apply_scope_to_index();
+        if was_dirty && !applied {
             self.settings_ui.notice = Some(SCOPE_RESTART_NOTICE.to_owned());
             return refresh;
         }
 
-        if let Some(index) = &self.file_search.index {
+        if !applied && let Some(index) = &self.file_search.index {
             index.rebuild();
         }
 
@@ -152,14 +157,31 @@ impl Launcher {
         self.scope.fingerprint() != self.file_search.fingerprint
     }
 
-    /// Persists a scope edit. The running index keeps its old scope until the
-    /// next start, so say so instead of pretending the change is live.
+    /// Hands the current scope to the live index worker, which stops its
+    /// watcher, rescans under the new roots/compilation, and respawns the
+    /// watcher. On success the tracked fingerprint follows and no notice
+    /// is shown; without a live worker the restart notice remains.
+    fn apply_scope_to_index(&mut self) -> bool {
+        let Some(index) = self.file_search.index.clone() else {
+            return false;
+        };
+        if !index.update_scope(&self.scope) {
+            return false;
+        }
+        self.file_search.fingerprint = self.scope.fingerprint();
+        self.settings_ui.notice = None;
+        true
+    }
+
+    /// Persists a scope edit and applies it to the running index live.
     pub(super) fn scope_changed(&mut self) -> Task {
         let persist = self.persist_scope();
         self.frecency = FrecencyConfig::from_scope(&self.scope);
         self.cancel_file_search();
         let refresh = self.refresh_active_rows();
-        self.settings_ui.notice = self.scope_dirty().then(|| SCOPE_RESTART_NOTICE.to_owned());
+        if !self.apply_scope_to_index() {
+            self.settings_ui.notice = self.scope_dirty().then(|| SCOPE_RESTART_NOTICE.to_owned());
+        }
         self.file_search.status = self
             .file_search
             .index

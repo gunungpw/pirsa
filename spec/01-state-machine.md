@@ -220,8 +220,8 @@ invariants: Tokio runtime creation, built-in default binding).
 - Remaining core `Launcher` fields (query/mode/rows/window identity) are
   not yet a sub-state; recorded as deferred (see `PLAN.md`)
   because every GPUI view reads them per frame.
-- Scope changes require restart (§5) — tracked as a deliberate tradeoff
-  in RFC 0009 §5, backlog in `PLAN.md`.
+- Scope changes apply live to the running index worker (§5; RFC 0003
+  §7); the restart notice appears only when no worker is reachable.
 - The `update` dispatch and several `finish_*` handlers are long linear
   matches; adding a `Message` variant requires touching dispatch +
   handler + tests (see RFC 0009 §4.3).

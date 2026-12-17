@@ -163,7 +163,15 @@ within each group. Effort: **quick win** = hours, **medium** ≈ a day,
   Benefit: no stuck-`Failed` UI on large/slow indexes.
   Effort: medium. Highest correctness priority.
 
-- [ ] **Live file-index scope reload (remove restart requirement)**
+- [x] **Live file-index scope reload (remove restart requirement)**
+  (Done: `Command::UpdateScope` + `IndexHandle::update_scope` with
+  fingerprint dedup; worker swaps config, clears queued applies, drops/
+  respawns the watcher on the new roots, rescans (rebuild requeued
+  behind a running scan), and `ApplyPaths` batches are filtered to the
+  current roots. `scope_changed`/`rebuild_index` apply live and update
+  the tracked fingerprint; restart notice remains only with no live
+  worker. Tests: service rescan+watcher-restart, Launcher live-apply,
+  no-worker fallback; RFC 0001/0003/0009 updated.)
   Problem: scope changes (roots/exclusions) save immediately but
   require a restart (`SCOPE_RESTART_NOTICE`, `src/app.rs:188`;
   watcher started once with boot roots,

@@ -144,6 +144,83 @@ async fn watcher_updates_the_live_snapshot() {
     stop_worker(&handle).await;
 }
 
+/// Bounded poll until `name` appears in (or leaves) search results.
+async fn wait_for_name(handle: &IndexHandle, name: &str, present: bool) -> bool {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let hits = handle.search(name.to_owned(), 10).await;
+        if hits.iter().any(|hit| hit.name == name) == present {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+}
+
+#[tokio::test]
+async fn update_scope_rescans_under_the_new_roots_without_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let root_a = directory.path().join("root-a");
+    let root_b = directory.path().join("root-b");
+    std::fs::create_dir_all(&root_a).unwrap();
+    std::fs::create_dir_all(&root_b).unwrap();
+    std::fs::write(root_a.join("alpha-probe.txt"), b"a").unwrap();
+    std::fs::write(root_b.join("beta-probe.txt"), b"b").unwrap();
+
+    let scope_a = SearchScope {
+        include: vec![root_a.clone()],
+        exclude: Vec::new(),
+        skip_dotfiles: false,
+        depth: 8,
+        ..SearchScope::default()
+    };
+    let handle = start(
+        directory.path().join("index"),
+        IndexConfig::from_scope(&scope_a),
+    );
+    wait_until_ready(&handle).await;
+    assert!(
+        wait_for_name(&handle, "alpha-probe.txt", true).await,
+        "the initial scope indexes root-a"
+    );
+
+    let scope_b = SearchScope {
+        include: vec![root_b.clone()],
+        exclude: Vec::new(),
+        skip_dotfiles: false,
+        depth: 8,
+        ..SearchScope::default()
+    };
+    assert!(
+        handle.update_scope(&scope_b),
+        "the worker accepts the scope"
+    );
+
+    assert!(
+        wait_for_name(&handle, "beta-probe.txt", true).await,
+        "the live rescan indexes root-b"
+    );
+    assert!(
+        wait_for_name(&handle, "alpha-probe.txt", false).await,
+        "the old root leaves the snapshot"
+    );
+
+    // Re-applying the running scope is a no-op, not a rebuild.
+    assert!(handle.update_scope(&scope_b));
+    assert!(handle.status().is_ready());
+
+    // The watcher was restarted on the new roots.
+    std::fs::write(root_b.join("gamma-probe.txt"), b"g").unwrap();
+    assert!(
+        wait_for_name(&handle, "gamma-probe.txt", true).await,
+        "the restarted watcher sees new files under root-b"
+    );
+
+    stop_worker(&handle).await;
+}
+
 #[tokio::test]
 async fn worker_channel_closes_after_shutdown() {
     let directory = tempfile::tempdir().unwrap();

@@ -981,7 +981,7 @@ fn corner_radius_change_updates_settings() {
 }
 
 #[test]
-fn a_scope_change_asks_for_a_restart_until_reverted() {
+fn a_scope_change_without_a_live_index_asks_for_a_restart_until_reverted() {
     let mut launcher = launcher_with_results(0);
     let original = launcher.scope.depth;
 
@@ -1005,6 +1005,46 @@ fn a_scope_change_asks_for_a_restart_until_reverted() {
 
     assert!(!launcher.scope_dirty());
     assert!(launcher.settings_ui.notice.is_none());
+}
+
+#[test]
+fn a_scope_change_applies_to_the_live_index_without_a_restart() {
+    let directory = unique_temp_path("pirsa-test-live-scope");
+    std::fs::create_dir_all(&directory).unwrap();
+    let root = directory.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+
+    let mut launcher = launcher_with_results(0);
+    launcher.scope.include = vec![root];
+    let handle = pirsa_index::start(
+        directory.join("index"),
+        pirsa_index::IndexConfig::from_scope(&launcher.scope),
+    );
+    launcher.file_search.fingerprint = launcher.scope.fingerprint();
+    launcher.file_search.index = Some(handle.clone());
+
+    let effects = launcher
+        .update(Message::Settings(SettingsAction::DepthChanged(
+            launcher.scope.depth + 1,
+        )))
+        .into_effects();
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Perform(_))),
+        "the scope edit still persists"
+    );
+    assert!(!launcher.scope_dirty(), "the live index took the new scope");
+    assert_eq!(
+        launcher.file_search.fingerprint,
+        launcher.scope.fingerprint()
+    );
+    assert!(
+        launcher.settings_ui.notice.is_none(),
+        "no restart notice when the scope applied live"
+    );
+
+    handle.shutdown();
 }
 
 #[test]

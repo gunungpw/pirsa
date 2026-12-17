@@ -214,8 +214,9 @@ CHANGELOG (RFC 0003 §4).
   lock-free per-keystroke search (RFC 0003 §9).
 - **Tiers dominate frecency absolutely** — exact matches always win;
   usage only breaks ties within a tier (RFC 0002 §4).
-- **Scope changes need a restart** — simpler/safer than live-reloading
-  watcher+snapshot (§5 below; backlog in `PLAN.md`).
+- **Scope changes apply live** — the worker swaps its config, respawns
+  the watcher, and rescans on `Command::UpdateScope` (RFC 0003 §7);
+  restart is only the no-worker fallback notice.
 - **Unwind panics ship** (~31 MB) so `catch_unwind` worker guards are
   real (RFC 0008 §2).
 - **No follow-system theme, no network, no telemetry, no MSI/updater**
