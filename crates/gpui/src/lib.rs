@@ -30,9 +30,6 @@ const ICON_CLIPBOARD: &[u8] = include_bytes!("../../../assets/material/clipboard
 
 const RESULT_ROW_HEIGHT: f32 = 32.0;
 const RESULT_ROW_GAP: f32 = 1.0;
-/// Width reserved for the results scrollbar; selected rows extend into
-/// it so their highlight reaches the right edge.
-const SCROLLBAR_GUTTER_WIDTH: f32 = 8.0;
 const FILE_TYPE_WIDTH: f32 = 110.0;
 
 /// Content size of the launcher in search mode.

@@ -2,23 +2,18 @@
 
 use super::*;
 
-/// Alternating-row background, extended into the scrollbar gutter so
-/// the stripe reaches the right edge with the same right padding.
+/// Alternating-row background.
 pub(super) fn striped_row<E: Styled>(row: E, palette: Palette) -> E {
     row.bg(palette.secondary.opacity(0.35))
-        .mr(px(-SCROLLBAR_GUTTER_WIDTH))
-        .pr(px(16. + SCROLLBAR_GUTTER_WIDTH))
 }
 
 /// Selected-row highlight shared by the result lists and calculator
-/// history: accent left bar, extended into the scrollbar gutter so it
-/// reaches the right edge with the same right padding inside.
+/// history: accent left bar.
 pub(super) fn selected_row<E: Styled>(row: E, palette: Palette, padding: f32) -> E {
     row.bg(palette.border)
         .border_l(px(3.))
         .border_color(palette.accent)
-        .mr(px(-SCROLLBAR_GUTTER_WIDTH))
-        .pr(px(padding + SCROLLBAR_GUTTER_WIDTH))
+        .pr(px(padding))
 }
 
 impl Render for LauncherView {
@@ -551,12 +546,10 @@ impl LauncherView {
                     .test_support()
                     .absolute()
                     .inset_0()
+                    // No GPUI scrollbar gutter is reserved: the overlay
+                    // scrollbar below draws over the rows' right edge, so
+                    // row highlights reach the window edge.
                     .overflow_y_scroll()
-                    .scrollbar_width(if has_scroll {
-                        px(SCROLLBAR_GUTTER_WIDTH)
-                    } else {
-                        px(0.)
-                    })
                     .track_scroll(self.scroll.handle())
                     .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                         this.on_results_scroll_wheel(event, window, cx);
@@ -567,9 +560,10 @@ impl LauncherView {
                 area.when(fade_top, |area| area.child(scroll_fade(palette, true)))
                     .when(fade_bottom, |area| area.child(scroll_fade(palette, false)))
                     .child(
+                        // Transparent track: only the thumb paints, over
+                        // the row highlights at the right edge.
                         Scrollbar::vertical(self.scroll.handle(), Theme::global(cx))
                             .always()
-                            .track(palette.background)
                             .thumb(palette.border),
                     )
             })
