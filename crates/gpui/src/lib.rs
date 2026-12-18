@@ -25,6 +25,7 @@ const ICON_CLOSE: &[u8] = include_bytes!("../../../assets/material/close.svg");
 const ICON_SEARCH: &[u8] = include_bytes!("../../../assets/material/search.svg");
 const ICON_FOLDER: &[u8] = include_bytes!("../../../assets/material/folder.svg");
 const ICON_CALCULATOR: &[u8] = include_bytes!("../../../assets/material/calculator.svg");
+const ICON_ARROW_FORWARD: &[u8] = include_bytes!("../../../assets/material/arrow_forward.svg");
 const ICON_CLIPBOARD: &[u8] = include_bytes!("../../../assets/material/clipboard.svg");
 
 const RESULT_ROW_HEIGHT: f32 = 32.0;
@@ -895,6 +896,16 @@ mod tests {
         assert_eq!(display_expression("3/1"), "3÷1");
         assert_eq!(display_expression("10 / 2 + 1"), "10 ÷ 2 + 1");
         assert_eq!(display_expression("2 * 3"), "2 * 3");
+        // Dividing quantities is still an operator…
+        assert_eq!(display_expression("2 inch / 2 inch"), "2 inch ÷ 2 inch");
+        assert_eq!(display_expression("10km/2h"), "10km÷2h");
+        // …but a slash inside a compound unit is part of the unit name.
+        assert_eq!(display_expression("km/h"), "km/h");
+        assert_eq!(display_expression("100 km/h to mph"), "100 km/h to mph");
+        assert_eq!(display_expression("100km/h"), "100km/h");
+        assert_eq!(display_expression("m/s"), "m/s");
+        assert_eq!(display_expression("1 g/cm^3"), "1 g/cm^3");
+        assert_eq!(display_expression("g/cm3"), "g/cm3");
     }
 
     use pirsa_config::BindingAction;
