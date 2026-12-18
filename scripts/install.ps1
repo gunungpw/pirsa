@@ -1,10 +1,13 @@
 ﻿[CmdletBinding()]
 # -Dev installs a dev-profile (debug) build instead of release, for faster
-# test cycles. The default (no -Dev) is the shipped release build.
+# test cycles. -ReleaseOpt installs the optimized release profile (fat
+# LTO, single codegen unit). The default (no -Dev) is the shipped
+# release build.
 param(
     [switch]$Startup,
     [switch]$NoLaunch,
-    [switch]$Dev
+    [switch]$Dev,
+    [switch]$ReleaseOpt
 )
 
 Set-StrictMode -Version Latest
@@ -31,8 +34,12 @@ if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
 # history, and index survive a reinstall.
 Write-Host "User data preserved: $localAppData\Pirsa" -ForegroundColor DarkGray
 
-$profileDirectory = if ($Dev) { 'debug' } else { 'release' }
-$profileLabel = if ($Dev) { 'dev' } else { 'release' }
+if ($Dev -and $ReleaseOpt) {
+    throw 'Pass only one of -Dev and -ReleaseOpt.'
+}
+
+$profileDirectory = if ($Dev) { 'debug' } elseif ($ReleaseOpt) { 'release-opt' } else { 'release' }
+$profileLabel = if ($Dev) { 'dev' } elseif ($ReleaseOpt) { 'release-opt' } else { 'release' }
 $source = Join-Path $root "target\$profileDirectory\pirsa.exe"
 $destination = Join-Path $localAppData 'Programs\Pirsa'
 $target = Join-Path $destination 'pirsa.exe'
@@ -198,6 +205,9 @@ try {
     Write-Host "Building Pirsa ($profileLabel)..." -ForegroundColor Cyan
     if ($Dev) {
         cargo build --locked
+    }
+    elseif ($ReleaseOpt) {
+        cargo build --profile release-opt --locked
     }
     else {
         cargo build --release --locked
