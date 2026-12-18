@@ -932,7 +932,9 @@ impl RenderOnce for Input {
                 })
                 .text_sm();
         }
-        root = root.text_color(theme.foreground);
+        root = root
+            .text_color(theme.foreground)
+            .font_weight(FontWeight::SEMIBOLD);
 
         let on_mouse_down_state = state.clone();
         let on_mouse_up_state = state.clone();
