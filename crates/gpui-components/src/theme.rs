@@ -28,8 +28,6 @@ pub struct Theme {
     pub radius_lg: Pixels,
     /// Pill radius; zero for square corners.
     pub radius_full: Pixels,
-    /// Radius for the window corners themselves.
-    pub window_radius: Pixels,
 }
 
 fn c(hex: u32) -> Hsla {
@@ -55,7 +53,6 @@ impl Default for Theme {
             radius_md: px(6.),
             radius_lg: px(8.),
             radius_full: px(9999.),
-            window_radius: px(10.),
         }
     }
 }

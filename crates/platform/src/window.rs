@@ -9,6 +9,9 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 use windows::Win32::Foundation::{ERROR_SUCCESS, GetLastError, HWND, RECT, SetLastError};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DwmSetWindowAttribute,
+};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromWindow,
 };
@@ -76,6 +79,36 @@ pub fn hide_from_taskbar(raw: isize) {
         }
         let style = (style | WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_APPWINDOW.0 as isize);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
+    }
+}
+
+/// Makes the window corners follow the system setting instead of any
+/// radius the app paints.
+///
+/// `DWMWCP_DEFAULT` lets Windows decide: rounded corners (with the
+/// matching border and shadow) on Windows 11, square corners where the
+/// system does not round. Pirsa's content fills the window square, so
+/// this single system clip is the only one at the corners — there is no
+/// second, app-sized arc slicing through the background/border colors.
+/// Failure (e.g. pre-Windows-11, where the attribute does not exist)
+/// only logs; the window simply stays square, as every window does there.
+pub fn follow_system_corners(raw: isize) {
+    let Some(hwnd) = ValidatedHwnd::new(raw).map(ValidatedHwnd::get) else {
+        return;
+    };
+
+    // SAFETY: `hwnd` was validated above; `DWMWCP_DEFAULT` is a plain
+    // value whose address/size are valid for the duration of the call.
+    let result = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            std::ptr::from_ref(&DWMWCP_DEFAULT).cast::<c_void>(),
+            size_of_val(&DWMWCP_DEFAULT) as u32,
+        )
+    };
+    if let Err(error) = result {
+        log(format!("could not follow system window corners: {error}"));
     }
 }
 

@@ -175,8 +175,8 @@ Changes apply immediately.
 
 - **Appearance** — fonts, custom local fonts, themes picked from a
   clickable palette preview card per theme in a three-column scrollable
-  grid, and a corner radius preset (Square, S, M, L, or XL) for the
-  window, cards, and controls.
+  grid, and a corner radius preset (Square, S, M, or L) for cards and
+  controls. The window corners themselves always follow Windows.
 - **Keybindings** — record a key combination for Toggle launcher, Calculator,
   File search, Clipboard, Next/Previous file filter, Settings, Quit, and
   Refresh index. Toggle launcher, Calculator, File search, and Clipboard work

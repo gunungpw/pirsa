@@ -54,10 +54,13 @@ window in `Root` and resolves once the window exists) → `Shell::attach`.
 
 Window options (`window_options`, `:426-454`): centered bounds clamped
 to the primary display (`clamped_window_size`, `lib.rs:55-67`),
-transparent titlebar, client decorations, **transparent** background
-(so rounded window corners at any radius preset show the desktop
-instead of GPUI's opaque white clear; tradeoff is grayscale text AA
-instead of ClearType subpixel rendering), not user-resizable
+transparent titlebar, client decorations, **opaque** background
+(ClearType subpixel text). The window corners always follow the system
+setting: content fills the window square and
+`pirsa_platform::window::follow_system_corners` sets
+`DWMWA_WINDOW_CORNER_PREFERENCE` to `DWMWCP_DEFAULT` on both HWNDs, so
+DWM's rounded clip is the only corner clip and background/border colors
+are never sliced by a mismatched app-painted arc. Not user-resizable
 (programmatic per-mode sizing only),
 not minimizable. The launcher window is always *created* visible (so
 GPUI applies bounds — with `show:false` Win32 keeps GPUI's default

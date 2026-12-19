@@ -145,7 +145,9 @@ impl Render for LauncherView {
             .flex()
             .flex_col()
             .bg(palette.background)
-            .rounded(palette.window_radius)
+            // Square fill: the system clips/rounds the window corners
+            // (see `follow_system_corners`), so painting our own radius
+            // would double-clip colors at mismatched arcs.
             .overflow_hidden()
             .font_family(self.launcher().settings().font.name())
             .text_color(palette.foreground)
@@ -561,10 +563,11 @@ impl LauncherView {
                     .when(fade_bottom, |area| area.child(scroll_fade(palette, false)))
                     .child(
                         // Transparent track: only the thumb paints, over
-                        // the row highlights at the right edge.
+                        // the row highlights at the right edge, in the
+                        // accent color of the selected-row highlight.
                         Scrollbar::vertical(self.scroll.handle(), Theme::global(cx))
                             .always()
-                            .thumb(palette.border),
+                            .thumb(palette.accent),
                     )
             })
             .into_any_element()

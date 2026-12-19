@@ -32,6 +32,7 @@ pub(crate) fn apply_corner_radius(choice: CornerRadius, cx: &mut App) {
         } else {
             px(9999.)
         };
-        theme.window_radius = px(choice.window_radius());
+        // No window tier: the window corners follow the system setting
+        // (see `follow_system_corners` in the shell), not this preset.
     });
 }

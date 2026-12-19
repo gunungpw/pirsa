@@ -229,7 +229,8 @@ impl LauncherView {
             .into_any_element()
     }
 
-    /// Scrollable calculator history with the same row rhythm as the lists.
+    /// Scrollable calculator history; rows are taller than the result
+    /// lists so the larger expression/result text fits comfortably.
     pub(super) fn calculator_history(&self, cx: &mut Context<'_, Self>) -> AnyElement {
         let palette = Self::palette(cx);
         let mut body = div().flex().flex_col();
@@ -247,7 +248,7 @@ impl LauncherView {
                         .items_center()
                         .justify_between()
                         .gap_3()
-                        .h(px(RESULT_ROW_HEIGHT))
+                        .h(px(CALC_HISTORY_ROW_HEIGHT))
                         .px_4()
                         .text_color(palette.foreground)
                         .when(index % 2 == 1, |row| striped_row(row, palette))
@@ -261,19 +262,19 @@ impl LauncherView {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_sm()
+                                .text_lg()
                                 .child(display_expression(&entry.expression)),
                         )
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .px_2()
-                                .py(px(2.))
+                                .px_3()
+                                .py(px(1.))
                                 .rounded(palette.radius_md)
                                 .bg(palette.accent.opacity(0.10))
                                 .border_1()
                                 .border_color(palette.accent.opacity(0.18))
-                                .text_xs()
+                                .text_sm()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(palette.accent)
                                 .child(entry.primary.clone()),

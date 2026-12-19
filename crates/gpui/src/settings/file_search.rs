@@ -341,7 +341,7 @@ fn scope_table(
                 }))
                 .child(body),
         )
-        .child(Scrollbar::vertical(scroll_handle, Theme::global(cx)))
+        .child(Scrollbar::vertical(scroll_handle, Theme::global(cx)).thumb(palette.accent))
         .into_any_element()
 }
 

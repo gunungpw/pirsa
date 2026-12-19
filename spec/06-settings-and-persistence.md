@@ -57,8 +57,10 @@ implementations):
 HashMap<BindingAction, KeyChord>` (defaults from
 `BindingAction::default_chord`). Submodules: `fonts.rs` (`FontChoice`),
 `themes.rs` (`ThemeChoice` + the single-row-per-theme palette table,
-905 lines), `corner.rs` (`CornerRadius` presets square/s/m/l/xl scaling
-sm/base/lg/full/window radii together). Each enum parses from its TOML
+905 lines), `corner.rs` (`CornerRadius` presets square/s/m/l scaling
+sm/base/lg/full radii together for cards and controls; the window
+corners follow the system setting and are not part of the preset, and a
+saved `xl` loads as `l`). Each enum parses from its TOML
 key string (`from_key`) with **logged fallback to default** for
 present-but-invalid values — a hand-edited typo must not silently
 reset appearance without a log line (pattern at `settings/mod.rs:89-120`).

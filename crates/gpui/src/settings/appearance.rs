@@ -44,10 +44,13 @@ impl SettingsView {
                                 }))
                                 .child(theme_preview_grid(self, selected, palette, cx)),
                         )
-                        .child(Scrollbar::vertical(
-                            self.scroller(SettingsScroll::ThemePreview).handle(),
-                            Theme::global(cx),
-                        )),
+                        .child(
+                            Scrollbar::vertical(
+                                self.scroller(SettingsScroll::ThemePreview).handle(),
+                                Theme::global(cx),
+                            )
+                            .thumb(palette.accent),
+                        ),
                 ),
         );
 
@@ -172,7 +175,7 @@ fn corner_radius_card(
             div()
                 .text_xs()
                 .text_color(palette.muted)
-                .child("Window, cards, and controls. Applies immediately."),
+                .child("Cards and controls. Window corners follow Windows. Applies immediately."),
         )
         .into_any_element()
 }

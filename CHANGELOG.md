@@ -15,10 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Window corners no longer show white triangles at large corner-radius
-  presets: both windows now use a transparent background so corners
-  outside the rounded surface show the desktop (text switches from
-  ClearType subpixel to grayscale antialiasing).
+- Window corners now follow the system setting instead of the
+  corner-radius preset: both windows paint square and opaque while DWM
+  rounds/clips them to the system shape, so background and border colors
+  are no longer sliced by mismatched app-vs-system corner arcs (and
+  ClearType subpixel text rendering is back).
 - Slow-but-healthy index builds (cold HDD, huge snapshot writes) are no
   longer marked `Failed` after 60 s: stall detection now ages on a
   worker heartbeat bumped throughout the scan, and a live worker keeps
@@ -29,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Scrollbar thumbs now use the theme's accent color (the selected-row
+  highlight color) in the launcher and Settings windows, instead of the
+  muted border/muted-foreground grays.
+- Removed the XL corner-radius preset: Settings → Appearance now offers
+  Square, S, M, or L for cards and controls (a saved `xl` setting loads
+  as L). The preset no longer changes the window corners, which always
+  follow Windows.
 - Windows are no longer user-resizable; sizes stay fixed per mode and
   are only changed programmatically by the launcher itself.
 - The local GPUI components (theme, input, select, scrollbar, root,

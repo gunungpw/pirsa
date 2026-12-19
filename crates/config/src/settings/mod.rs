@@ -34,7 +34,8 @@ pub struct Settings {
     /// Font used for the app category/detail text.
     pub category_font: FontChoice,
     pub theme: ThemeChoice,
-    /// Corner radius preset for windows, cards, and controls.
+    /// Corner radius preset for cards and controls; the window corners
+    /// themselves always follow the system setting.
     pub corner_radius: CornerRadius,
     /// Recordable key chords for launcher commands.
     pub bindings: Bindings,
@@ -387,27 +388,24 @@ mod tests {
         }
         // Long names in a hand-edited file mean the same as the short keys.
         assert_eq!(CornerRadius::from_key("large"), Some(CornerRadius::Large));
+        // The removed XL preset migrates to Large rather than Medium.
         assert_eq!(
             CornerRadius::from_key(" Extra Large "),
-            Some(CornerRadius::ExtraLarge)
+            Some(CornerRadius::Large)
         );
+        assert_eq!(CornerRadius::from_key("xl"), Some(CornerRadius::Large));
     }
 
     #[test]
     fn corner_radius_scales_grow_together_and_square_is_sharp() {
         assert_eq!(CornerRadius::Square.radius(), 0.);
         assert_eq!(CornerRadius::Square.radius_lg(), 0.);
-        assert_eq!(CornerRadius::Square.window_radius(), 0.);
 
         for pair in CornerRadius::ALL.windows(2) {
             let (smaller, larger) = (pair[0], pair[1]);
             assert!(smaller.radius() < larger.radius(), "{smaller} < {larger}");
             assert!(
                 smaller.radius_lg() < larger.radius_lg(),
-                "{smaller} < {larger}"
-            );
-            assert!(
-                smaller.window_radius() < larger.window_radius(),
                 "{smaller} < {larger}"
             );
         }

@@ -972,12 +972,12 @@ fn corner_radius_change_updates_settings() {
 
     assert_has_effects(
         launcher.update(Message::Settings(SettingsAction::CornerRadiusChanged(
-            CornerRadius::ExtraLarge,
+            CornerRadius::Large,
         ))),
         &["Perform"],
     );
 
-    assert_eq!(launcher.settings.corner_radius, CornerRadius::ExtraLarge);
+    assert_eq!(launcher.settings.corner_radius, CornerRadius::Large);
 }
 
 #[test]

@@ -30,6 +30,9 @@ const ICON_CLIPBOARD: &[u8] = include_bytes!("../../../assets/material/clipboard
 
 const RESULT_ROW_HEIGHT: f32 = 32.0;
 const RESULT_ROW_GAP: f32 = 1.0;
+/// Calculator history rows are taller than result rows so their larger
+/// text (expression and result pill) has room to breathe.
+const CALC_HISTORY_ROW_HEIGHT: f32 = 40.0;
 const FILE_TYPE_WIDTH: f32 = 110.0;
 
 /// Content size of the launcher in search mode.
@@ -547,8 +550,8 @@ impl LauncherView {
                 let Some(index) = launcher.calculator().history_selected() else {
                     return;
                 };
-                let row_top = px(RESULT_ROW_HEIGHT) * index as f32;
-                (row_top, row_top + px(RESULT_ROW_HEIGHT))
+                let row_top = px(CALC_HISTORY_ROW_HEIGHT) * index as f32;
+                (row_top, row_top + px(CALC_HISTORY_ROW_HEIGHT))
             } else {
                 let stride = px(RESULT_ROW_HEIGHT + RESULT_ROW_GAP);
                 let row_top = stride * launcher.selected() as f32;
@@ -580,7 +583,7 @@ impl LauncherView {
     /// history rows have no gap). At least 1 before first layout.
     pub(crate) fn page_rows(&self) -> i32 {
         let stride = if self.launcher().mode() == LauncherMode::Calculator {
-            RESULT_ROW_HEIGHT
+            CALC_HISTORY_ROW_HEIGHT
         } else {
             RESULT_ROW_HEIGHT + RESULT_ROW_GAP
         };
@@ -731,8 +734,6 @@ pub(crate) struct Palette {
     radius_lg: Pixels,
     /// Pill radius; zero when the preset is Square.
     radius_full: Pixels,
-    /// Radius for the window corners themselves.
-    window_radius: Pixels,
 }
 
 impl Palette {
@@ -750,7 +751,6 @@ impl Palette {
             radius_md: theme.radius_md,
             radius_lg: theme.radius_lg,
             radius_full: theme.radius_full,
-            window_radius: theme.window_radius,
         }
     }
 }
@@ -968,11 +968,6 @@ mod tests {
                 let palette = Palette::new(cx);
                 assert_eq!(palette.radius_md, px(choice.radius()), "{choice}");
                 assert_eq!(palette.radius_lg, px(choice.radius_lg()), "{choice}");
-                assert_eq!(
-                    palette.window_radius,
-                    px(choice.window_radius()),
-                    "{choice}"
-                );
                 if *choice == CornerRadius::Square {
                     assert_eq!(palette.radius_full, px(0.));
                 }
@@ -985,10 +980,7 @@ mod tests {
         cx.update(|cx| {
             let palette = Palette::new(cx);
             assert_eq!(palette.radius_md, px(CornerRadius::Large.radius()));
-            assert_eq!(
-                palette.window_radius,
-                px(CornerRadius::Large.window_radius())
-            );
+            assert_eq!(palette.radius_lg, px(CornerRadius::Large.radius_lg()));
         });
     }
 

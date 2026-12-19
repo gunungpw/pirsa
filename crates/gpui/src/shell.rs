@@ -77,6 +77,7 @@ impl Shell {
         });
 
         if hwnd != 0 {
+            nudger::follow_system_corners(hwnd);
             nudger::hide_from_taskbar(hwnd);
         }
 
@@ -294,6 +295,9 @@ impl Shell {
                     let _ = this.update(cx, |this, cx| {
                         this.settings_opening = false;
                         this.settings_hwnd = window_hwnd(handle, cx).unwrap_or_default();
+                        if this.settings_hwnd != 0 {
+                            nudger::follow_system_corners(this.settings_hwnd);
+                        }
                         this.settings_window = Some(handle);
                         this.notify_settings_opened(cx, id);
                     });
@@ -441,11 +445,11 @@ fn window_options(width: f32, height: f32, visible: bool, focus: bool, cx: &App)
             ..Default::default()
         }),
         window_decorations: Some(WindowDecorations::Client),
-        // Transparent so the rounded window corners (any corner-radius
-        // preset) show the desktop instead of GPUI's opaque white clear
-        // color. The tradeoff is grayscale text antialiasing instead of
-        // ClearType subpixel rendering, which opaque windows get.
-        window_background: WindowBackgroundAppearance::Transparent,
+        // Opaque (ClearType subpixel text): the content fills the window
+        // square and DWM clips/rounds the corners to the system setting
+        // (`follow_system_corners`), so no clear color ever shows at the
+        // corners and no app-painted arc can slice the background colors.
+        window_background: WindowBackgroundAppearance::Opaque,
         // Not user-resizable: window sizes are fixed per mode and only
         // ever changed programmatically (`resize_for_mode`, clamped to
         // the display in `window_options`). Minimizing stays off: Pirsa
@@ -469,6 +473,10 @@ mod nudger {
 
     pub fn hide_from_taskbar(hwnd: isize) {
         pirsa_platform::window::hide_from_taskbar(hwnd);
+    }
+
+    pub fn follow_system_corners(hwnd: isize) {
+        pirsa_platform::window::follow_system_corners(hwnd);
     }
 
     pub fn focus(hwnd: isize) -> bool {

@@ -259,7 +259,7 @@ fn corner_radius_picker_applies_on_click(cx: &mut TestAppContext) {
     let _config = ConfigTestGuard::new();
     cx.update(init);
     // Production-sized window: the 780px test window is narrower than
-    // the appearance pane's content, which would put the XL option
+    // the appearance pane's content, which would put the last option
     // past the right edge.
     let (handle, view) = open_window(cx, Some(size(px(980.), px(680.))), |window, cx| {
         cx.new(|cx| SettingsView::with_launcher(Launcher::empty(Settings::default()), window, cx))
@@ -273,10 +273,10 @@ fn corner_radius_picker_applies_on_click(cx: &mut TestAppContext) {
             assert!(window.try_find(id.clone()).is_some(), "{id} is rendered");
         }
 
-        window.click("corner-radius-xl", cx);
+        window.click("corner-radius-l", cx);
         assert_eq!(
             view.read(cx).launcher().settings().corner_radius,
-            CornerRadius::ExtraLarge
+            CornerRadius::Large
         );
 
         window.click("corner-radius-square", cx);

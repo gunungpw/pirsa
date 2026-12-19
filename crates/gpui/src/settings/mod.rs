@@ -672,10 +672,13 @@ impl SettingsView {
                         }))
                         .child(div().p_5().child(self.detail(snapshot, palette, cx))),
                 )
-                .child(Scrollbar::vertical(
-                    self.scroller(SettingsScroll::Page).handle(),
-                    Theme::global(cx),
-                ))
+                .child(
+                    Scrollbar::vertical(
+                        self.scroller(SettingsScroll::Page).handle(),
+                        Theme::global(cx),
+                    )
+                    .thumb(palette.accent),
+                )
                 .into_any_element()
         }
     }
@@ -775,7 +778,9 @@ impl Render for SettingsView {
             .size_full()
             .flex()
             .bg(palette.background)
-            .rounded(palette.window_radius)
+            // Square fill: the system clips/rounds the window corners
+            // (see `follow_system_corners`), so painting our own radius
+            // would double-clip colors at mismatched arcs.
             .overflow_hidden()
             .font_family(font_family)
             .text_color(palette.foreground)

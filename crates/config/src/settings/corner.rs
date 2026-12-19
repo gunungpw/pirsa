@@ -2,11 +2,14 @@
 
 use std::fmt;
 
-/// Corner radius preset for windows, cards, and controls.
+/// Corner radius preset for cards and controls.
 ///
 /// Medium preserves the historical look (6px controls, 8px large
-/// surfaces, 10px window corners); every other preset scales all three
-/// tiers together, and Square removes rounding everywhere.
+/// surfaces); every other preset scales both tiers together, and Square
+/// removes rounding everywhere. The window corners themselves are not
+/// part of the preset: they always follow the system setting (see
+/// `pirsa_platform::window::follow_system_corners`), so the painted
+/// content never fights the system's own corner clip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CornerRadius {
     Square,
@@ -14,17 +17,10 @@ pub enum CornerRadius {
     #[default]
     Medium,
     Large,
-    ExtraLarge,
 }
 
 impl CornerRadius {
-    pub const ALL: &'static [Self] = &[
-        Self::Square,
-        Self::Small,
-        Self::Medium,
-        Self::Large,
-        Self::ExtraLarge,
-    ];
+    pub const ALL: &'static [Self] = &[Self::Square, Self::Small, Self::Medium, Self::Large];
 
     #[must_use]
     pub const fn key(self) -> &'static str {
@@ -33,7 +29,6 @@ impl CornerRadius {
             Self::Small => "s",
             Self::Medium => "m",
             Self::Large => "l",
-            Self::ExtraLarge => "xl",
         }
     }
 
@@ -44,7 +39,6 @@ impl CornerRadius {
             Self::Small => "S",
             Self::Medium => "M",
             Self::Large => "L",
-            Self::ExtraLarge => "XL",
         }
     }
 
@@ -56,7 +50,6 @@ impl CornerRadius {
             Self::Small => 3.,
             Self::Medium => 6.,
             Self::Large => 9.,
-            Self::ExtraLarge => 12.,
         }
     }
 
@@ -68,19 +61,6 @@ impl CornerRadius {
             Self::Small => 4.,
             Self::Medium => 8.,
             Self::Large => 12.,
-            Self::ExtraLarge => 16.,
-        }
-    }
-
-    /// Corner radius in pixels for the window itself.
-    #[must_use]
-    pub const fn window_radius(self) -> f32 {
-        match self {
-            Self::Square => 0.,
-            Self::Small => 4.,
-            Self::Medium => 10.,
-            Self::Large => 12.,
-            Self::ExtraLarge => 16.,
         }
     }
 
@@ -91,8 +71,9 @@ impl CornerRadius {
             "square" => Some(Self::Square),
             "s" | "small" => Some(Self::Small),
             "m" | "medium" => Some(Self::Medium),
-            "l" | "large" => Some(Self::Large),
-            "xl" | "extra-large" => Some(Self::ExtraLarge),
+            // `xl`/`extra-large` (the removed XL preset) migrates to the
+            // nearest remaining size instead of resetting to Medium.
+            "l" | "large" | "xl" | "extra-large" => Some(Self::Large),
             _ => None,
         }
     }
