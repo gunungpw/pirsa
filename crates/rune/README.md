@@ -52,8 +52,10 @@ port proceeds mode by mode on top of the same framework-free
   thread that wakes the app on Win32 clipboard sequence changes.
 
 UI parity: bundled Material SVG icons are rasterized through Rune's
-`ImageCache` and drawn as tinted alpha masks, result lists use
-content-aware scroll edge fades (`scroll_edge_fade`), font settings
+`ImageCache` and drawn as tinted alpha masks, result lists are
+virtualized (`virtual_rows`) with content-aware scroll edge fades
+(`scroll_edge_fade`), corner-radius presets update every component
+tier live, and font settings
 apply live (app font via `Tx::set_font_families`, local custom
 families via `Tx::add_font` loaded off-thread, app-name/category
 fonts via `Family::Named`), clipboard writes go through `Tx::copy`,

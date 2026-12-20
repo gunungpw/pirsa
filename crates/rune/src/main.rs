@@ -50,6 +50,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -59,15 +60,15 @@ use pirsa::app::{
     AppAction, Effect, FileFilter, Launcher, Message, Mode, SettingsAction, Task, WindowId,
 };
 use pirsa_config::keybind::{BindingAction, KeyChord};
-use pirsa_config::settings::{FontChoice, Settings, ThemeChoice};
+use pirsa_config::settings::{CornerRadius, FontChoice, Settings, ThemeChoice};
 use pirsa_core::model::{AppEntry, HotkeyStatus, LaunchTarget, ScanResult};
 use pirsa_core::results::ResultRow;
 use pirsa_rank::ids::file_item_id_from_display;
 use pirsa_store::EntryMeta;
 use rune::{
-    App, AppHandle, AppSpec, Color, Cx, El, Family, Key, KeyEvent, ResizeAnchor, ScrollSpec,
-    Shortcut, Spring, TextEdit, TextStyle, Tray, Tx, Waker, WindowHandle, WindowOptions, col, el,
-    row, text, text_input,
+    App, AppHandle, AppSpec, Color, Cx, El, Family, GrowthSpec, Key, KeyEvent, ResizeAnchor,
+    ScrollSpec, Shortcut, Spring, TextEdit, TextStyle, Tray, Tx, Waker, WindowHandle,
+    WindowOptions, col, el, row, text, text_input,
 };
 
 /// Native HWND behind a Rune window handle (Windows only; other platforms
@@ -141,10 +142,16 @@ struct Palette {
     danger: Color,
     warning: Color,
     success: Color,
+    /// Component radius tiers derived from the CornerRadius preset
+    /// (GPUI `apply_corner_radius` parity).
+    radius_sm: f32,
+    radius_md: f32,
+    radius_lg: f32,
+    radius_full: f32,
 }
 
 impl Palette {
-    fn new(theme: ThemeChoice) -> Self {
+    fn new(theme: ThemeChoice, corner_radius: CornerRadius) -> Self {
         let p = theme.palette_hex();
         let color = |hex: u32| rune::color::hex(&format!("#{hex:06x}")).unwrap_or(Color::WHITE);
         Self {
@@ -157,6 +164,14 @@ impl Palette {
             danger: color(p[6]),
             warning: color(p[7]),
             success: color(p[8]),
+            radius_sm: corner_radius.radius() / 2.0,
+            radius_md: corner_radius.radius(),
+            radius_lg: corner_radius.radius_lg(),
+            radius_full: if corner_radius == CornerRadius::Square {
+                0.0
+            } else {
+                9999.0
+            },
         }
     }
 }
@@ -230,6 +245,10 @@ struct State {
     /// Custom local font families already requested (loading or
     /// loaded), so each family's files are read at most once.
     font_attempts: HashSet<String>,
+    /// WindowId of the currently open settings window. The state
+    /// machine clears its own copy before emitting `CloseWindow`, so
+    /// this id is what routes that effect to the settings window.
+    settings_window_id: Option<WindowId>,
 }
 
 impl State {
@@ -291,6 +310,7 @@ impl State {
             show_on_start,
             applied_sans_font: None,
             font_attempts: HashSet::new(),
+            settings_window_id: None,
         }
     }
 
@@ -330,6 +350,7 @@ impl State {
             show_on_start: true,
             applied_sans_font: None,
             font_attempts: HashSet::new(),
+            settings_window_id: None,
         }
     }
 
@@ -563,14 +584,18 @@ impl State {
                     self.pending_open_settings = Some(id);
                 }
                 Effect::CloseWindow(id) => {
-                    if self.launcher.settings_ui().window() == Some(id) {
+                    if self.settings_window_id == Some(id)
+                        || self.launcher.settings_ui().window() == Some(id)
+                    {
                         self.pending_close_settings = true;
                     } else if let Some(handle) = &self.app_handle {
                         handle.hide();
                     }
                 }
                 Effect::FocusWindow(id) => {
-                    if self.launcher.settings_ui().window() == Some(id) {
+                    if self.settings_window_id == Some(id)
+                        || self.launcher.settings_ui().window() == Some(id)
+                    {
                         self.pending_focus_settings = true;
                     } else if let Some(handle) = &self.app_handle {
                         handle.open();
@@ -731,6 +756,7 @@ fn poll_settings_window(s: &mut State, tx: &mut Tx) -> bool {
             }
         } else {
             tx.open_shared_window(settings::spec(s.settings_handle.clone()));
+            s.settings_window_id = Some(id);
             s.exclude_input = TextEdit::new(s.launcher.settings_ui().exclude_draft().to_owned());
             s.dot_input = TextEdit::new(s.launcher.settings_ui().dot_name_draft().to_owned());
             s.synced_exclude
@@ -913,7 +939,7 @@ fn small(dim: f32) -> TextStyle {
 fn kbd_chip(label: &str, palette: Palette) -> El {
     el().h(22.0)
         .px(6.0)
-        .radius(6.0)
+        .radius(palette.radius_md)
         .fill(palette.secondary)
         .border(1.0, palette.muted.alpha(0.45))
         .items_center()
@@ -947,6 +973,7 @@ fn footer_hint(
         .gap(4.0)
         .px(4.0)
         .py(4.0)
+        .radius(palette.radius_sm)
         .on_press(on_press);
     if let Some(shortcut) = shortcut {
         hint = hint.child(kbd_combo(&shortcut, palette));
@@ -987,19 +1014,15 @@ fn app_row(s: &State, palette: Palette, position: usize, app: &AppEntry) -> El {
     let selected = position == s.launcher.selected();
     let name_style = TextStyle::new(14.0, 400.0)
         .family(Family::Named(s.launcher.settings().app_name_font.name()));
+    let action_key = app.search_key().to_owned();
     result_row(
         palette,
         position,
         selected,
-        format!("row-{position}"),
+        format!("app-{}", app.search_key()),
         app.name().to_owned(),
         move |s: &mut State| {
-            if let Some(ResultRow::App(index)) = s.launcher.rows().get(position).copied()
-                && let Some(app) = s.launcher.apps().get(index)
-            {
-                let key = app.search_key().to_owned();
-                s.apply(Message::Ui(AppAction::Activate(key)));
-            }
+            s.apply(Message::Ui(AppAction::Activate(action_key.clone())));
         },
         |row| {
             row.child(
@@ -1029,19 +1052,15 @@ fn entry_kind(target: &LaunchTarget) -> &'static str {
 fn file_row(palette: Palette, position: usize, selected: bool, file: &EntryMeta) -> El {
     let parent = file_parent_label(file.path());
     let kind = file.kind_label();
+    let action_path = file.path().to_path_buf();
     result_row(
         palette,
         position,
         selected,
-        format!("row-{position}"),
+        format!("file-{}", file.path_key()),
         file.name.clone(),
         move |s: &mut State| {
-            if let Some(ResultRow::File(index)) = s.launcher.rows().get(position).copied()
-                && let Some(file) = s.launcher.file_search().entries().get(index)
-            {
-                let path = file.path().to_path_buf();
-                s.apply(Message::Ui(AppAction::ActivateFile(path)));
-            }
+            s.apply(Message::Ui(AppAction::ActivateFile(action_path.clone())));
         },
         |row| {
             row.gap(12.0)
@@ -1085,6 +1104,7 @@ fn clipboard_row(
     palette: Palette,
     position: usize,
     selected: bool,
+    entry_index: usize,
     preview: &str,
     copied_at: i64,
 ) -> El {
@@ -1092,12 +1112,10 @@ fn clipboard_row(
         palette,
         position,
         selected,
-        format!("row-{position}"),
+        format!("clip-{entry_index}"),
         preview.to_owned(),
         move |s: &mut State| {
-            if let Some(ResultRow::Clipboard(index)) = s.launcher.rows().get(position).copied() {
-                s.apply(Message::Ui(AppAction::CopyClipboardEntry(index)));
-            }
+            s.apply(Message::Ui(AppAction::CopyClipboardEntry(entry_index)));
         },
         |row| {
             row.gap(12.0)
@@ -1237,7 +1255,7 @@ fn calculator_band(s: &State, palette: Palette) -> El {
                         .child(
                             el().w(34.0)
                                 .h(34.0)
-                                .radius(17.0)
+                                .radius(palette.radius_full)
                                 .fill(palette.background)
                                 .border(1.0, palette.border)
                                 .items_center()
@@ -1290,7 +1308,7 @@ fn calculator_history_row(
     .child(
         el().px(12.0)
             .py(2.0)
-            .radius(6.0)
+            .radius(palette.radius_md)
             .fill(palette.accent.alpha(0.10))
             .border(1.0, palette.accent.alpha(0.18))
             .child(
@@ -1332,6 +1350,7 @@ fn search_row(s: &State, palette: Palette) -> El {
             el().key("clear")
                 .label("Clear query")
                 .padding(4.0)
+                .radius(palette.radius_md)
                 .items_center()
                 .on_press(|s: &mut State| {
                     s.query = TextEdit::default();
@@ -1384,7 +1403,7 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
                 .label(filter.label())
                 .px(8.0)
                 .py(4.0)
-                .radius(4.0)
+                .radius(palette.radius_sm)
                 .fill(if selected {
                     palette.foreground
                 } else {
@@ -1427,18 +1446,33 @@ fn body(s: &State, palette: Palette) -> El {
     let mode = launcher.mode();
 
     if mode == Mode::Calculator {
-        let history = launcher.calculator().history();
-        let mut rows = col().key("rows").w_full();
-        for (index, entry) in history.iter().enumerate() {
-            let selected = launcher.calculator().history_selected() == Some(index);
-            rows = rows.child(calculator_history_row(
-                palette,
-                index,
-                selected,
-                &entry.expression,
-                &entry.primary,
-            ));
-        }
+        let history_count = launcher.calculator().history().len();
+        let rows = col()
+            .key("rows")
+            .w_full()
+            .gap(ROW_GAP)
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                history_count,
+                CALC_ROW_H,
+                |_s: &State, index| Cow::Owned(format!("history-{index}")),
+                move |s: &State, index| {
+                    let calculator = s.launcher.calculator();
+                    calculator.history().get(index).map_or_else(
+                        || el().h(CALC_ROW_H),
+                        |entry| {
+                            let selected = calculator.history_selected() == Some(index);
+                            calculator_history_row(
+                                palette,
+                                index,
+                                selected,
+                                &entry.expression,
+                                &entry.primary,
+                            )
+                        },
+                    )
+                },
+            );
         return col()
             .key("results")
             .w_full()
@@ -1513,35 +1547,51 @@ fn body(s: &State, palette: Palette) -> El {
         return empty_state(title, subtitle, palette, key);
     }
 
-    let mut rows = col().key("rows").w_full().gap(ROW_GAP);
-    for (position, row) in launcher.rows().iter().enumerate() {
-        let selected = position == launcher.selected();
-        let row_el = match row {
-            ResultRow::App(index) => launcher
-                .apps()
-                .get(*index)
-                .map(|app| app_row(s, palette, position, app)),
-            ResultRow::File(index) => launcher
-                .file_search()
-                .entries()
-                .get(*index)
-                .map(|file| file_row(palette, position, selected, file)),
-            ResultRow::Clipboard(index) => {
-                launcher.clipboard().entries().get(*index).map(|entry| {
-                    clipboard_row(
-                        palette,
-                        position,
-                        selected,
-                        entry.preview(),
-                        entry.copied_at,
-                    )
-                })
-            }
-        };
-        if let Some(row_el) = row_el {
-            rows = rows.child(row_el);
-        }
-    }
+    let row_count = launcher.rows().len();
+    let rows = col()
+        .key("rows")
+        .w_full()
+        .gap(ROW_GAP)
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            row_count,
+            ROW_H,
+            result_row_key,
+            move |s: &State, position| {
+                let launcher = &s.launcher;
+                let selected = position == launcher.selected();
+                let Some(row) = launcher.rows().get(position).copied() else {
+                    return el().h(ROW_H);
+                };
+                match row {
+                    ResultRow::App(index) => launcher
+                        .apps()
+                        .get(index)
+                        .map_or_else(|| el().h(ROW_H), |app| app_row(s, palette, position, app)),
+                    ResultRow::File(index) => {
+                        launcher.file_search().entries().get(index).map_or_else(
+                            || el().h(ROW_H),
+                            |file| file_row(palette, position, selected, file),
+                        )
+                    }
+                    ResultRow::Clipboard(index) => {
+                        launcher.clipboard().entries().get(index).map_or_else(
+                            || el().h(ROW_H),
+                            |entry| {
+                                clipboard_row(
+                                    palette,
+                                    position,
+                                    selected,
+                                    index,
+                                    entry.preview(),
+                                    entry.copied_at,
+                                )
+                            },
+                        )
+                    }
+                }
+            },
+        );
 
     col()
         .key("results")
@@ -1551,6 +1601,30 @@ fn body(s: &State, palette: Palette) -> El {
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(16.0)
         .child(rows)
+}
+
+/// Stable key for a virtualized result row: apps by search key,
+/// files by normalized path key, clipboard by entry index.
+fn result_row_key(s: &State, position: usize) -> Cow<'_, str> {
+    match s.launcher.rows().get(position) {
+        Some(ResultRow::App(index)) => s
+            .launcher
+            .apps()
+            .get(*index)
+            .map_or(Cow::Borrowed("missing-app"), |app| {
+                Cow::Borrowed(app.search_key())
+            }),
+        Some(ResultRow::File(index)) => s
+            .launcher
+            .file_search()
+            .entries()
+            .get(*index)
+            .map_or(Cow::Borrowed("missing-file"), |file| {
+                Cow::Borrowed(file.path_key())
+            }),
+        Some(ResultRow::Clipboard(index)) => Cow::Owned(format!("clip-{index}")),
+        None => Cow::Borrowed("missing-row"),
+    }
 }
 
 // Per-mode footer hint assembly in one match (GPUI's footer
@@ -1650,6 +1724,7 @@ fn footer(s: &State, palette: Palette) -> El {
             el().key("footer-settings")
                 .label("Open settings")
                 .padding(4.0)
+                .radius(palette.radius_sm)
                 .items_center()
                 .on_press(|s: &mut State| s.apply(Message::Ui(AppAction::OpenSettings)))
                 .child(icons::icon(&icons::set().settings, palette.muted, 14.0)),
@@ -1658,6 +1733,7 @@ fn footer(s: &State, palette: Palette) -> El {
             el().key("footer-quit")
                 .label("Quit Pirsa")
                 .padding(4.0)
+                .radius(palette.radius_sm)
                 .items_center()
                 .on_press(|s: &mut State| s.apply(Message::Ui(AppAction::Quit)))
                 .child(icons::icon(&icons::set().quit, palette.muted, 14.0)),
@@ -1665,7 +1741,7 @@ fn footer(s: &State, palette: Palette) -> El {
 }
 
 fn view(s: &State, _: &mut Cx<State>) -> El {
-    let palette = Palette::new(s.launcher.theme());
+    let palette = Palette::new(s.launcher.theme(), s.launcher.settings().corner_radius);
     let launcher = &s.launcher;
     let mode = launcher.mode();
     let calculator = mode == Mode::Calculator;
@@ -2009,9 +2085,9 @@ mod tests {
         rt.frame(0.0);
 
         assert_eq!(rt.state.launcher.rows().len(), 2, "Calculator + Calendar");
-        assert!(rt.find("row-0").is_some(), "first match rendered");
-        assert!(rt.find("row-1").is_some(), "second match rendered");
-        assert!(rt.find("row-2").is_none(), "no third row rendered");
+        assert!(rt.find("calculator").is_some(), "first match rendered");
+        assert!(rt.find("calendar").is_some(), "second match rendered");
+        assert!(rt.find("camera").is_none(), "non-match not rendered");
     }
 
     #[test]
@@ -2048,7 +2124,13 @@ mod tests {
 
         assert_eq!(rt.state.launcher.mode(), Mode::Files);
         assert_eq!(rt.state.launcher.rows().len(), 4, "all demo files listed");
-        assert!(rt.find("row-0").is_some(), "first file rendered");
+        let report_key = rt.state.launcher.file_search().entries()[0]
+            .path_key()
+            .to_owned();
+        let photos_key = rt.state.launcher.file_search().entries()[1]
+            .path_key()
+            .to_owned();
+        assert!(rt.find(&report_key).is_some(), "first file rendered");
 
         rt.state.apply(Message::Ui(AppAction::FileFilterChanged(
             FileFilter::Folders,
@@ -2059,7 +2141,7 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         assert_eq!(rt.state.launcher.rows().len(), 1, "only the photos folder");
-        assert!(rt.find("row-0").is_some());
+        assert!(rt.find(&photos_key).is_some());
     }
 
     #[test]
@@ -2099,7 +2181,7 @@ mod tests {
         assert_eq!(rt.state.launcher.mode(), Mode::Clipboard);
         assert_eq!(rt.state.launcher.clipboard().entries().len(), 2);
         assert_eq!(rt.state.launcher.rows().len(), 2);
-        assert!(rt.find("row-0").is_some(), "newest entry rendered first");
+        assert!(rt.find("clip-0").is_some(), "newest entry rendered first");
     }
 
     fn settings_runtime(state: State) -> Runtime<State> {
@@ -2189,6 +2271,47 @@ mod tests {
         });
         rt.frame(0.0);
         assert_eq!(rt.font_families().0, "Georgia");
+    }
+
+    #[test]
+    fn settings_escape_closes_the_settings_window() {
+        let mut s = scanned_state();
+        let id = WindowId::next();
+        s.apply(Message::SettingsOpened(id));
+        s.settings_window_id = Some(id);
+        let mut rt = settings_runtime(s);
+        rt.on_key = Some(settings::settings_on_key);
+        rt.frame(0.0);
+
+        rt.key(key(Key::Escape));
+        rt.frame(0.0);
+
+        assert_eq!(rt.state.launcher.settings_ui().window(), None);
+        assert!(
+            rt.state.pending_close_settings,
+            "Escape asks the host to close the tracked settings window"
+        );
+    }
+
+    #[test]
+    fn changing_corner_radius_updates_palette_tiers() {
+        let m = Palette::new(ThemeChoice::Dark, CornerRadius::Medium);
+        let square = Palette::new(ThemeChoice::Dark, CornerRadius::Square);
+        let large = Palette::new(ThemeChoice::Dark, CornerRadius::Large);
+        assert_eq!((m.radius_sm, m.radius_md, m.radius_lg), (3.0, 6.0, 8.0));
+        assert_eq!(
+            (
+                square.radius_sm,
+                square.radius_md,
+                square.radius_lg,
+                square.radius_full
+            ),
+            (0.0, 0.0, 0.0, 0.0)
+        );
+        assert_eq!(
+            (large.radius_sm, large.radius_md, large.radius_lg),
+            (4.5, 9.0, 12.0)
+        );
     }
 
     #[test]

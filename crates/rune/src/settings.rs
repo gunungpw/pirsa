@@ -39,13 +39,14 @@ pub(super) fn spec(handle_slot: Arc<Mutex<Option<WindowHandle>>>) -> SharedWindo
             if let Ok(mut slot) = s.settings_handle.lock() {
                 *slot = None;
             }
+            s.settings_window_id = None;
             s.pending_close_settings = false;
         })
 }
 
 /// Escape closes settings (or cancels a binding recording); while
 /// recording, every key belongs to the recorder (GPUI parity).
-fn settings_on_key(s: &mut State, e: &KeyEvent, _tx: &mut Tx) -> bool {
+pub(super) fn settings_on_key(s: &mut State, e: &KeyEvent, _tx: &mut Tx) -> bool {
     if let Some(action) = s.launcher.settings_ui().recording() {
         record_key(s, action, e)
     } else if e.key == Key::Escape && !modified(e) {
@@ -128,7 +129,7 @@ fn settings_button(
         .label(label.to_owned())
         .h(32.0)
         .px(10.0)
-        .radius(8.0)
+        .radius(palette.radius_md)
         .fill(bg)
         .border(1.0, border)
         .items_center()
@@ -164,7 +165,7 @@ fn setting_row(palette: Palette, title: &str, description: &str, control: El) ->
 
 fn card(palette: Palette) -> El {
     el().w_full()
-        .radius(12.0)
+        .radius(palette.radius_lg)
         .fill(palette.background)
         .border(1.0, palette.border)
 }
@@ -187,7 +188,7 @@ fn nav(s: &State, palette: Palette) -> El {
                 .gap(12.0)
                 .px(12.0)
                 .py(8.0)
-                .radius(8.0)
+                .radius(palette.radius_md)
                 .fill(if selected {
                     palette.border
                 } else {
@@ -237,7 +238,7 @@ fn header(s: &State, palette: Palette) -> El {
             el().key("settings-close")
                 .label("Close settings")
                 .padding(8.0)
-                .radius(8.0)
+                .radius(palette.radius_md)
                 .on_press(|s: &mut State| s.apply_settings(SettingsAction::Close))
                 .child(super::icons::icon(
                     &super::icons::set().close,
@@ -247,8 +248,8 @@ fn header(s: &State, palette: Palette) -> El {
         )
 }
 
-fn theme_card(choice: ThemeChoice, selected: ThemeChoice) -> El {
-    let colors = Palette::new(choice);
+fn theme_card(choice: ThemeChoice, selected: ThemeChoice, corner_radius: CornerRadius) -> El {
+    let colors = Palette::new(choice, corner_radius);
     let is_selected = choice == selected;
     let mut swatches = row().gap(4.0);
     for color in [
@@ -262,7 +263,7 @@ fn theme_card(choice: ThemeChoice, selected: ThemeChoice) -> El {
         swatches = swatches.child(
             el().w(14.0)
                 .h(14.0)
-                .radius(4.0)
+                .radius(colors.radius_sm)
                 .fill(color)
                 .border(1.0, colors.border),
         );
@@ -274,7 +275,7 @@ fn theme_card(choice: ThemeChoice, selected: ThemeChoice) -> El {
         .grow(1.0)
         .gap(8.0)
         .padding(8.0)
-        .radius(8.0)
+        .radius(colors.radius_md)
         .fill(colors.background)
         .border(
             1.0,
@@ -299,22 +300,32 @@ fn theme_card(choice: ThemeChoice, selected: ThemeChoice) -> El {
                         .grow(1.0)
                         .truncate(),
                 )
-                .child(el().w(8.0).h(8.0).radius(4.0).fill(if is_selected {
-                    colors.accent
-                } else {
-                    colors.background
-                })),
+                .child(
+                    el().w(8.0)
+                        .h(8.0)
+                        .radius(colors.radius_full)
+                        .fill(if is_selected {
+                            colors.accent
+                        } else {
+                            colors.background
+                        }),
+                ),
         )
         .child(swatches)
         .child(
             col()
                 .w_full()
                 .gap(4.0)
-                .child(el().w_full().h(5.0).radius(4.0).fill(colors.secondary))
+                .child(
+                    el().w_full()
+                        .h(5.0)
+                        .radius(colors.radius_sm)
+                        .fill(colors.secondary),
+                )
                 .child(
                     el().w(56.0)
                         .h(5.0)
-                        .radius(4.0)
+                        .radius(colors.radius_sm)
                         .fill(colors.accent.alpha(0.35)),
                 ),
         )
@@ -334,7 +345,7 @@ fn font_button(
         .w(320.0)
         .h(32.0)
         .px(12.0)
-        .radius(6.0)
+        .radius(palette.radius_md)
         .fill(palette.secondary)
         .border(1.0, palette.border)
         .items_center()
@@ -381,7 +392,7 @@ fn appearance_pane(s: &State, palette: Palette) -> El {
     for chunk in ThemeChoice::ALL.chunks(3) {
         let mut row_el = row().w_full().gap(8.0);
         for choice in chunk {
-            row_el = row_el.child(theme_card(*choice, settings.theme));
+            row_el = row_el.child(theme_card(*choice, settings.theme, settings.corner_radius));
         }
         for _ in chunk.len()..3 {
             row_el = row_el.child(el().grow(1.0));
@@ -401,7 +412,7 @@ fn appearance_pane(s: &State, palette: Palette) -> El {
                 .items_center()
                 .gap(8.0)
                 .padding(8.0)
-                .radius(8.0)
+                .radius(palette.radius_md)
                 .fill(if is_selected {
                     palette.secondary
                 } else {
@@ -446,7 +457,7 @@ fn appearance_pane(s: &State, palette: Palette) -> El {
                 el().key("theme-preview-scroll")
                     .w_full()
                     .h(256.0)
-                    .radius(12.0)
+                    .radius(palette.radius_lg)
                     .child(
                         col()
                             .key("theme-scroll")
@@ -572,7 +583,7 @@ fn keybindings_pane(s: &State, palette: Palette) -> El {
                     })
                     .px(8.0)
                     .py(3.0)
-                    .radius(4.0)
+                    .radius(palette.radius_sm)
                     .fill(palette.background)
                     .border(1.0, palette.border)
                     .on_press_tx(move |s: &mut State, tx: &mut Tx| {
@@ -594,7 +605,7 @@ fn keybindings_pane(s: &State, palette: Palette) -> El {
                     .label(format!("Reset {} binding to default", action.label()))
                     .px(8.0)
                     .py(3.0)
-                    .radius(4.0)
+                    .radius(palette.radius_sm)
                     .fill(palette.background)
                     .border(1.0, palette.border)
                     .on_press(move |s: &mut State| {
@@ -646,7 +657,7 @@ fn removable_row(
                 .label(format!("Remove {label_text}"))
                 .padding(4.0)
                 .items_center()
-                .radius(6.0)
+                .radius(palette.radius_md)
                 .on_press(on_remove)
                 .child(super::icons::icon(
                     &super::icons::set().delete,
@@ -672,7 +683,7 @@ fn scope_table(palette: Palette, id: &str, empty: &str, mut rows: Vec<El>) -> El
     };
     el().key(id.to_owned())
         .w_full()
-        .radius(8.0)
+        .radius(palette.radius_md)
         .border(1.0, palette.border)
         .fill(palette.secondary)
         .child(body)
@@ -805,7 +816,7 @@ fn file_search_pane(s: &State, palette: Palette) -> El {
                         .role("switch")
                         .w(30.0)
                         .h(16.0)
-                        .radius(8.0)
+                        .radius(palette.radius_full)
                         .border(1.0, palette.border)
                         .fill(if enabled {
                             palette.accent
@@ -817,7 +828,12 @@ fn file_search_pane(s: &State, palette: Palette) -> El {
                         .on_press(move |s: &mut State| {
                             s.apply_settings(SettingsAction::DotFilesToggled(!enabled));
                         })
-                        .child(el().w(12.0).h(12.0).radius(6.0).fill(palette.background)),
+                        .child(
+                            el().w(12.0)
+                                .h(12.0)
+                                .radius(palette.radius_full)
+                                .fill(palette.background),
+                        ),
                 ),
             row()
                 .w_full()
@@ -923,7 +939,7 @@ fn maintenance_pane(s: &State, palette: Palette) -> El {
                     .items_center()
                     .px(8.0)
                     .py(4.0)
-                    .radius(4.0)
+                    .radius(palette.radius_sm)
                     .fill(palette.secondary)
                     .child(
                         text(row_data.label.clone())
@@ -1012,7 +1028,7 @@ fn maintenance_pane(s: &State, palette: Palette) -> El {
 }
 
 pub(super) fn view(s: &State, _: &mut Cx<State>) -> El {
-    let palette = Palette::new(s.launcher.theme());
+    let palette = Palette::new(s.launcher.theme(), s.launcher.settings().corner_radius);
     let ui = s.launcher.settings_ui();
     let category = ui.category();
 
@@ -1044,7 +1060,7 @@ pub(super) fn view(s: &State, _: &mut Cx<State>) -> El {
                 el().w_full()
                     .px(12.0)
                     .py(8.0)
-                    .radius(8.0)
+                    .radius(palette.radius_md)
                     .fill(palette.danger.alpha(0.15))
                     .child(
                         text(notice.to_owned())
