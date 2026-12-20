@@ -1,55 +1,65 @@
-//! Pirsa launcher (app-search mode) on the Rune UI framework.
+//! Pirsa launcher on the Rune UI framework.
 //!
-//! Port-in-progress on the `rune-ui` branch, mode by mode. This
-//! increment wires the real framework-free `pirsa` state machine
-//! (`Launcher`, `Message`/`Task`/`Effect`) into a Rune shell:
+//! The `rune-ui` branch port, mode by mode, following the GPUI
+//! shell's layout and behavior (`crates/gpui/src/{lib,rows,footer,
+//! calc_rows}.rs`): search row, divider, error/warning banners,
+//! per-mode body (section label / filter bar / calculator band +
+//! history), results viewport, and footer hints. All four modes
+//! (app search, files, calculator, clipboard) are wired to the
+//! real framework-free `pirsa` state machine.
 //!
-//! - boot via `Launcher::boot_with_scope` (real app scan, file index
-//!   worker, history loads as `Effect::Perform` futures)
-//! - a tokio-backed effect host mirroring the GPUI shell's
-//!   (`crates/gpui/src/lib.rs::execute_task`): `Perform` futures run
-//!   on a shared multi-thread runtime, completions return through a
-//!   channel that `poll` drains into `Launcher::update`
-//! - the search box drives `AppAction::QueryChanged`; results are
-//!   the launcher's own `rows()` over the scanned apps; Up/Down,
-//!   PageUp/PageDown, Home/End, Enter, and Esc dispatch through
-//!   `on_key_preview`; row clicks activate by stable search key;
-//!   launches run through the launcher's own `Effect::Perform`
+//! Host architecture mirrors the GPUI shell: `Launcher::update`
+//! returns a `Task` of `Effect`s; `Perform` futures run on a
+//! shared tokio runtime and their `Message` completions return
+//! through a channel that Rune's `poll` drains. Keyboard input
+//! dispatches the same `AppAction`s the GPUI keybindings produce,
+//! including the settings-configured chords. Clipboard capture
+//! polls the Win32 sequence number in `poll` and reads through
+//! Rune's clipboard API, skipping excluded/paused captures like
+//! the GPUI shell (`crates/gpui/src/clipboard_capture.rs`).
 //!
-//! Not ported yet: files/calculator/clipboard modes, settings
-//! window, global hotkey/tray/single-instance (the window is
-//! always-on-top-less and closes on Escape for now), fonts, and
-//! window show/hide placement. Effects with no single-window
-//! meaning yet (settings window, font loading) are acknowledged
-//! and dropped; see README.md in this crate.
+//! Still not ported: settings window, global hotkey/tray/
+//! single-instance shell (window opens at launch; Escape quits
+//! instead of hiding), GPUI's SVG icons (mode glyphs and footer
+//! icons are text), font choices, and scroll fades. Clipboard
+//! writes go through the pending-write queue in `poll`.
 //!
 //! `cargo run -p pirsa-rune` opens the window;
 //! `cargo run -p pirsa-rune -- --snap pirsa-rune.png --scene demo`
-//! renders the `demo` scene headlessly to PNG.
+//! (also `files`, `calculator`, `clipboard`) renders headlessly.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
-use std::sync::OnceLock;
+use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, OnceLock};
 
-use pirsa::app::{AppAction, Effect, Launcher, Message, Task};
+use pirsa::app::{AppAction, Effect, FileFilter, Launcher, Message, Mode, Task};
+use pirsa_config::keybind::{BindingAction, KeyChord};
+use pirsa_config::settings::{Settings, ThemeChoice};
 use pirsa_core::model::{AppEntry, LaunchTarget, ScanResult};
 use pirsa_core::results::ResultRow;
-use rune::tok::{self, type_};
+use pirsa_rank::ids::file_item_id_from_display;
+use pirsa_store::EntryMeta;
 use rune::{
-    AppSpec, Cx, El, Key, KeyEvent, ScrollSpec, Spring, TextEdit, TextStyle, Tx, Waker, col, el,
-    text, text_input,
+    AppSpec, Color, Cx, El, Key, KeyEvent, ScrollSpec, Spring, TextEdit, TextStyle, Tx, Waker, col,
+    el, row, text, text_input,
 };
 
-/// Fixed row geometry: the scroll-keeping math in `scroll_selected`
-/// needs a stride without reading layout back.
-const ROW_H: f32 = 40.0;
-const ROW_GAP: f32 = 4.0;
-/// Approximate results-viewport height at the default window size,
-/// for scroll-keeping before rune exposes viewport reads here.
-const VIEW_H: f32 = 340.0;
+/// Result-row geometry, matching the GPUI shell (`RESULT_ROW_HEIGHT`
+/// 32 + gap 1). Calculator history rows are taller (40).
+const ROW_H: f32 = 32.0;
+const ROW_GAP: f32 = 1.0;
+const CALC_ROW_H: f32 = 40.0;
+/// Approximate viewport heights for scroll-keeping (the GPUI shell
+/// reads real bounds; Rune layout reads are not plumbed here yet).
+const VIEW_H: f32 = 300.0;
 const PAGE_ROWS: i32 = 10;
+
+const SEARCH_WINDOW: (f32, f32) = (780.0, 480.0);
+const FILES_WINDOW: (f32, f32) = (1280.0, 600.0);
+const CALC_WINDOW: (f32, f32) = (780.0, 560.0);
 
 /// Shared tokio runtime for `Effect::Perform` futures, mirroring
 /// the GPUI shell's host (`crates/gpui/src/lib.rs::runtime`).
@@ -67,26 +77,67 @@ fn runtime() -> &'static tokio::runtime::Handle {
         .handle()
 }
 
+/// The GPUI shell's palette (`crates/gpui/src/lib.rs::Palette`),
+/// sourced from the same per-theme data (`ThemeChoice::palette_hex`:
+/// background, foreground, muted, border, accent, secondary,
+/// danger, warning, success) so every bundled theme matches.
+#[derive(Clone, Copy)]
+struct Palette {
+    background: Color,
+    foreground: Color,
+    muted: Color,
+    border: Color,
+    accent: Color,
+    secondary: Color,
+    danger: Color,
+}
+
+impl Palette {
+    fn new(theme: ThemeChoice) -> Self {
+        let p = theme.palette_hex();
+        let color = |hex: u32| rune::color::hex(&format!("#{hex:06x}")).unwrap_or(Color::WHITE);
+        Self {
+            background: color(p[0]),
+            foreground: color(p[1]),
+            muted: color(p[2]),
+            border: color(p[3]),
+            accent: color(p[4]),
+            secondary: color(p[5]),
+            danger: color(p[6]),
+        }
+    }
+}
+
 struct State {
     launcher: Launcher,
     /// The search field's text; mirrored into the launcher on edit
     /// (see `pending_query`).
     query: TextEdit,
-    /// Completions from `Effect::Perform` futures running on `runtime()`.
+    /// Query text edited in the field, not yet dispatched.
+    pending_query: Option<String>,
+    /// Last query text known to agree with the launcher, so `poll`
+    /// can tell external changes (clear, mode switch) from typing.
+    synced_query: String,
+    /// Completions from `Effect::Perform` futures on `runtime()`.
     completions: Receiver<Message>,
     sender: Sender<Message>,
     /// Set by `setup`; invoked from worker threads so `poll` drains.
     waker: Option<Waker>,
     /// Boot task held until `setup` so spawns can wake the loop.
     boot_task: Option<Task>,
-    /// Query text edited in the Rune field, not yet dispatched.
-    pending_query: Option<String>,
+    /// Text an `Effect::Clipboard` asked us to write; `poll` owns
+    /// the `Tx` needed to perform and record the own-write.
+    pending_clipboard: Option<String>,
+    /// Last Win32 clipboard sequence handed to the state machine.
+    clipboard_sequence: u32,
     /// An `Effect::FocusInput` arrived outside a frame handler.
     want_focus: bool,
     /// `Effect::Exit` or window-close arrived; `poll` quits.
     exited: bool,
     /// Last scroll offset requested for the results viewport.
     scroll_top: f32,
+    /// Mode the window was last sized for.
+    sized_mode: Option<Mode>,
 }
 
 impl State {
@@ -101,14 +152,18 @@ impl State {
         Self {
             launcher,
             query: TextEdit::default(),
+            pending_query: None,
+            synced_query: String::new(),
             completions,
             sender,
             waker: None,
             boot_task: Some(task),
-            pending_query: None,
+            pending_clipboard: None,
+            clipboard_sequence: pirsa_platform::clipboard::sequence(),
             want_focus: false,
             exited: false,
             scroll_top: 0.0,
+            sized_mode: None,
         }
     }
 
@@ -117,16 +172,20 @@ impl State {
     fn for_test() -> Self {
         let (sender, completions) = channel();
         Self {
-            launcher: Launcher::empty(pirsa_config::settings::Settings::default()),
+            launcher: Launcher::empty(Settings::default()),
             query: TextEdit::default(),
+            pending_query: None,
+            synced_query: String::new(),
             completions,
             sender,
             waker: None,
             boot_task: None,
-            pending_query: None,
+            pending_clipboard: None,
+            clipboard_sequence: pirsa_platform::clipboard::sequence(),
             want_focus: false,
             exited: false,
             scroll_top: 0.0,
+            sized_mode: None,
         }
     }
 
@@ -161,16 +220,11 @@ impl State {
                         }
                     });
                 }
+                Effect::Clipboard(text) => self.pending_clipboard = Some(text),
                 Effect::FocusInput => self.want_focus = true,
                 // Single-window prototype: hide (CloseWindow) == quit
                 // until the tray/hotkey shell exists.
                 Effect::Exit | Effect::CloseWindow(_) => self.exited = true,
-                Effect::Clipboard(text) => {
-                    pirsa_config::util::log(format!(
-                        "rune shell: clipboard write not wired yet ({} chars)",
-                        text.chars().count()
-                    ));
-                }
                 // No second window, no GPUI fonts on this branch yet.
                 Effect::OpenLauncherWindow { .. }
                 | Effect::OpenSettingsWindow { .. }
@@ -182,7 +236,6 @@ impl State {
     }
 
     /// Drain finished `Perform` futures into the state machine.
-    /// Returns true when anything was applied.
     fn drain_completions(&mut self) -> bool {
         let mut pending = Vec::new();
         while let Ok(message) = self.completions.try_recv() {
@@ -202,13 +255,15 @@ fn setup(s: &mut State, waker: Waker) {
 }
 
 /// Runs at frame start: async completions, query edits queued by
-/// the text field, deferred focus, and quit requests.
+/// the text field, external query sync, clipboard capture/write,
+/// deferred focus, per-mode window sizing, and quit requests.
 fn poll(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
     let mut changed = s.drain_completions();
 
     if let Some(query) = s.pending_query.take()
         && query != s.launcher.query()
     {
+        s.synced_query.clone_from(&query);
         let task = s
             .launcher
             .update(Message::Ui(AppAction::QueryChanged(query)));
@@ -216,9 +271,56 @@ fn poll(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
 
+    // External query changes (clear button, mode switches) rewrite
+    // the launcher's query behind the field's back; mirror them in,
+    // unless an edit is mid-flight (`pending_query`).
+    if s.pending_query.is_none() && s.launcher.query() != s.synced_query {
+        s.synced_query = s.launcher.query().to_owned();
+        s.query = TextEdit::new(s.synced_query.clone());
+        changed = true;
+    }
+
+    // Clipboard capture: watch the Win32 sequence like the GPUI
+    // shell's `WM_CLIPBOARDUPDATE` listener, then read off-thread
+    // of the edit queue via Rune's clipboard callback. Excluded
+    // formats are skipped without reading; paused skips recording
+    // but still advances past the copy (mirrors `ClipboardCapture`).
+    let sequence = pirsa_platform::clipboard::sequence();
+    if sequence != s.clipboard_sequence {
+        s.clipboard_sequence = sequence;
+        let paused = s.launcher.settings().clipboard_paused;
+        if !paused && !pirsa_platform::clipboard::excluded_from_monitoring() {
+            tx.read_clipboard(move |s: &mut State, content, _tx| {
+                let text = content.text().to_owned();
+                s.apply(Message::ClipboardCaptured { text, sequence });
+            });
+        }
+    }
+
+    if let Some(text) = s.pending_clipboard.take() {
+        tx.copy(text);
+        // Record the sequence our own write produced so the capture
+        // above ignores the echo (GPUI shell parity).
+        let sequence = pirsa_platform::clipboard::sequence();
+        s.clipboard_sequence = sequence;
+        s.launcher.record_clipboard_own_write(sequence);
+        changed = true;
+    }
+
     if s.want_focus {
         s.want_focus = false;
         tx.focus("query", false);
+        changed = true;
+    }
+
+    let mode = s.launcher.mode();
+    if s.sized_mode != Some(mode) {
+        s.sized_mode = Some(mode);
+        tx.resize_window(match mode {
+            Mode::Files => FILES_WINDOW,
+            Mode::Calculator => CALC_WINDOW,
+            Mode::Search | Mode::Clipboard => SEARCH_WINDOW,
+        });
         changed = true;
     }
 
@@ -229,10 +331,17 @@ fn poll(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
     changed
 }
 
-/// Keep the selected row inside the results viewport.
+/// Keep the selected row (or calculator history entry) in view.
 fn scroll_selected(s: &mut State, tx: &mut Tx) {
-    let top = s.launcher.selected() as f32 * (ROW_H + ROW_GAP);
-    let bottom = top + ROW_H;
+    let (index, row_h) = match s.launcher.mode() {
+        Mode::Calculator => (
+            s.launcher.calculator().history_selected().unwrap_or(0),
+            CALC_ROW_H,
+        ),
+        _ => (s.launcher.selected(), ROW_H),
+    };
+    let top = index as f32 * (row_h + ROW_GAP);
+    let bottom = top + row_h;
     let to = if top < s.scroll_top {
         top
     } else if bottom > s.scroll_top + VIEW_H {
@@ -244,10 +353,109 @@ fn scroll_selected(s: &mut State, tx: &mut Tx) {
     tx.scroll_to_with("results", 0.0, to, Spring::new(0.18, 0.0));
 }
 
+/// The settings-configured bindings, GPUI `bind_configured_keys`
+/// parity (Calculator toggles in-app; FileSearch opens Files).
+fn configured_action(s: &State, e: &KeyEvent) -> Option<AppAction> {
+    let settings = s.launcher.settings();
+    let bindings = [
+        (BindingAction::Calculator, AppAction::ToggleCalculator),
+        (BindingAction::FileSearch, AppAction::OpenFiles),
+        (BindingAction::Clipboard, AppAction::ToggleClipboard),
+        (BindingAction::Settings, AppAction::OpenSettings),
+        (BindingAction::Quit, AppAction::Quit),
+        (BindingAction::Refresh, AppAction::Refresh),
+        (BindingAction::NextFileFilter, AppAction::NextFileFilter),
+        (BindingAction::PrevFileFilter, AppAction::PrevFileFilter),
+    ];
+    bindings.iter().find_map(|(binding, action)| {
+        let chord = settings
+            .binding(*binding)
+            .cloned()
+            .or_else(|| binding.default_chord())?;
+        matches_chord(e, &chord).then(|| action.clone())
+    })
+}
+
+/// Canonical lowercase key name for chord comparison.
+fn event_key_name(e: &KeyEvent) -> Option<String> {
+    let name = match &e.key {
+        Key::Text(text) => text.to_lowercase(),
+        Key::Command(ch) => ch.to_string(),
+        Key::Enter => "enter".to_owned(),
+        Key::Escape => "escape".to_owned(),
+        Key::Delete => "delete".to_owned(),
+        Key::Backspace => "backspace".to_owned(),
+        Key::Tab => "tab".to_owned(),
+        Key::PageUp => "pageup".to_owned(),
+        Key::PageDown => "pagedown".to_owned(),
+        Key::Home => "home".to_owned(),
+        Key::End => "end".to_owned(),
+        Key::Function(n) => format!("f{n}"),
+        _ => return None,
+    };
+    Some(if name == " " {
+        "space".to_owned()
+    } else {
+        name
+    })
+}
+
+fn matches_chord(e: &KeyEvent, chord: &KeyChord) -> bool {
+    let Some(name) = event_key_name(e) else {
+        return false;
+    };
+    // On Windows Rune reports Ctrl both as `mods.ctrl`/`mods.cmd`
+    // and as `Key::Command(ch)` for shortcut letters.
+    let ctrl = e.mods.ctrl || e.mods.cmd || matches!(e.key, Key::Command(_));
+    chord.key.to_lowercase() == name
+        && chord.ctrl == ctrl
+        && chord.alt == e.mods.alt
+        && (!chord.shift || e.mods.shift)
+        && chord.logo == e.mods.logo
+}
+
 /// Capture-phase keys on the root element: runs even while the
-/// search field has focus (and is skipped during IME composition,
+/// search field is focused (and is skipped during IME composition,
 /// so Enter still commits a preedit), then consumes the key.
 fn on_key_preview(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
+    let ctrl = e.mods.ctrl || e.mods.cmd || matches!(e.key, Key::Command(_));
+
+    // Ctrl+Enter reveals the selected file (GPUI hard bind).
+    if ctrl && !e.mods.alt && e.key == Key::Enter {
+        s.apply(Message::Ui(AppAction::RevealSelected));
+        scroll_selected(s, tx);
+        return true;
+    }
+
+    if let Some(action) = configured_action(s, e) {
+        s.apply(Message::Ui(action));
+        scroll_selected(s, tx);
+        return true;
+    }
+
+    // Ctrl+1..9, Ctrl+0, Ctrl+-, Ctrl+= activate rows 1..12 (GPUI parity).
+    if ctrl && !e.mods.alt {
+        let number = match event_key_name(e).as_deref() {
+            Some("1") => Some(1),
+            Some("2") => Some(2),
+            Some("3") => Some(3),
+            Some("4") => Some(4),
+            Some("5") => Some(5),
+            Some("6") => Some(6),
+            Some("7") => Some(7),
+            Some("8") => Some(8),
+            Some("9") => Some(9),
+            Some("0") => Some(10),
+            Some("-") => Some(11),
+            Some("=") => Some(12),
+            _ => None,
+        };
+        if let Some(number) = number {
+            s.apply(Message::Ui(AppAction::ActivateNumber(number)));
+            return true;
+        }
+    }
+
     let action = match e.key {
         Key::Down => AppAction::Navigate(1),
         Key::Up => AppAction::Navigate(-1),
@@ -257,22 +465,405 @@ fn on_key_preview(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::End => AppAction::Navigate(1_000_000),
         Key::Enter => AppAction::ActivateSelected,
         Key::Escape => AppAction::Hide,
+        Key::Delete => AppAction::DeleteClipboardSelected,
         _ => return false,
     };
-    let task = s.launcher.update(Message::Ui(action));
-    s.execute(task);
+    s.apply(Message::Ui(action));
     scroll_selected(s, tx);
     true
 }
 
-fn view(s: &State, _: &mut Cx<State>) -> El {
-    let t = tok::theme(true);
-    let launcher = &s.launcher;
+fn small(dim: f32) -> TextStyle {
+    TextStyle::new(dim, 400.0)
+}
 
-    let input = text_input(&s.query, TextStyle::new(15.0, 400.0).lh(22.0))
+/// One keycap, GPUI `kbd_chip` parity: small raised surface,
+/// bordered, muted edge.
+fn kbd_chip(label: &str, palette: Palette) -> El {
+    el().h(22.0)
+        .px(6.0)
+        .radius(6.0)
+        .fill(palette.secondary)
+        .border(1.0, palette.muted.alpha(0.45))
+        .items_center()
+        .justify_center()
+        .child(
+            text(label.to_owned())
+                .font(small(11.0))
+                .color(palette.foreground),
+        )
+}
+
+/// A key combination as adjacent keycaps with no "+" separators.
+fn kbd_combo(label: &str, palette: Palette) -> El {
+    let mut combo = row().items_center().gap(4.0);
+    for part in label.split('+').filter(|part| !part.is_empty()) {
+        combo = combo.child(kbd_chip(part, palette));
+    }
+    combo
+}
+
+/// One clickable footer hint: shortcut keycaps plus label.
+fn footer_hint(
+    palette: Palette,
+    label: &str,
+    color: Color,
+    shortcut: Option<String>,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let mut hint = row()
+        .items_center()
+        .gap(4.0)
+        .px(4.0)
+        .py(4.0)
+        .on_press(on_press);
+    if let Some(shortcut) = shortcut {
+        hint = hint.child(kbd_combo(&shortcut, palette));
+    }
+    hint.child(text(label.to_owned()).font(small(12.0)).color(color))
+}
+
+/// Row shell shared by every result list: GPUI's 32px row with
+/// striped odd rows and the selected accent-bar highlight.
+fn result_row(
+    palette: Palette,
+    position: usize,
+    selected: bool,
+    key: String,
+    label: String,
+    on_press: impl Fn(&mut State) + 'static,
+    build: impl FnOnce(El) -> El,
+) -> El {
+    let mut base = el()
+        .key(key)
+        .label(label)
+        .w_full()
+        .h(ROW_H)
+        .px(16.0)
+        .items_center()
+        .on_press(on_press);
+    if selected {
+        base = base
+            .fill(palette.border)
+            .border_sides([0.0, 0.0, 0.0, 3.0], palette.accent);
+    } else if position % 2 == 1 {
+        base = base.fill(palette.secondary.alpha(0.35));
+    }
+    build(base)
+}
+
+fn app_row(s: &State, palette: Palette, position: usize, app: &AppEntry) -> El {
+    let selected = position == s.launcher.selected();
+    result_row(
+        palette,
+        position,
+        selected,
+        format!("row-{position}"),
+        app.name().to_owned(),
+        move |s: &mut State| {
+            if let Some(ResultRow::App(index)) = s.launcher.rows().get(position).copied()
+                && let Some(app) = s.launcher.apps().get(index)
+            {
+                let key = app.search_key().to_owned();
+                s.apply(Message::Ui(AppAction::Activate(key)));
+            }
+        },
+        |row| {
+            row.child(
+                text(app.name().to_owned())
+                    .font(small(14.0))
+                    .color(palette.foreground)
+                    .grow(1.0)
+                    .truncate(),
+            )
+            .child(
+                text(entry_kind(app.target()))
+                    .font(small(12.0))
+                    .color(palette.muted),
+            )
+        },
+    )
+}
+
+fn entry_kind(target: &LaunchTarget) -> &'static str {
+    match target {
+        LaunchTarget::Shortcut(_) => "Application",
+        LaunchTarget::Executable(_) => "Desktop app",
+        LaunchTarget::Shell(_) => "Windows app",
+    }
+}
+
+fn file_row(palette: Palette, position: usize, selected: bool, file: &EntryMeta) -> El {
+    let parent = file_parent_label(file.path());
+    let kind = file.kind_label();
+    result_row(
+        palette,
+        position,
+        selected,
+        format!("row-{position}"),
+        file.name.clone(),
+        move |s: &mut State| {
+            if let Some(ResultRow::File(index)) = s.launcher.rows().get(position).copied()
+                && let Some(file) = s.launcher.file_search().entries().get(index)
+            {
+                let path = file.path().to_path_buf();
+                s.apply(Message::Ui(AppAction::ActivateFile(path)));
+            }
+        },
+        |row| {
+            row.gap(12.0)
+                .child(
+                    text(file.name.clone())
+                        .font(small(14.0))
+                        .color(palette.foreground)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(
+                    text(parent)
+                        .font(small(12.0))
+                        .color(palette.muted)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(
+                    text(kind)
+                        .font(small(12.0))
+                        .color(palette.muted)
+                        .w(110.0)
+                        .truncate(),
+                )
+        },
+    )
+}
+
+/// Short relative age for a clipboard entry, like "just now" or "5m ago".
+fn clipboard_time_label(copied_at: i64) -> String {
+    let elapsed = (pirsa_config::util::now_secs() - copied_at).max(0);
+    match elapsed {
+        0..60 => "just now".to_owned(),
+        60..3600 => format!("{}m ago", elapsed / 60),
+        3600..86_400 => format!("{}h ago", elapsed / 3600),
+        _ => format!("{}d ago", elapsed / 86_400),
+    }
+}
+
+fn clipboard_row(
+    palette: Palette,
+    position: usize,
+    selected: bool,
+    preview: &str,
+    copied_at: i64,
+) -> El {
+    result_row(
+        palette,
+        position,
+        selected,
+        format!("row-{position}"),
+        preview.to_owned(),
+        move |s: &mut State| {
+            if let Some(ResultRow::Clipboard(index)) = s.launcher.rows().get(position).copied() {
+                s.apply(Message::Ui(AppAction::CopyClipboardEntry(index)));
+            }
+        },
+        |row| {
+            row.gap(12.0)
+                .child(
+                    text(preview.to_owned())
+                        .font(small(14.0))
+                        .color(palette.foreground)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(
+                    text(clipboard_time_label(copied_at))
+                        .font(small(12.0))
+                        .color(palette.muted),
+                )
+        },
+    )
+}
+
+/// Shows the parent folder with the home directory shortened to `~`
+/// (GPUI `file_parent_label` parity).
+fn file_parent_label(path: &Path) -> String {
+    let Some(parent) = path.parent() else {
+        return String::new();
+    };
+    let parent = parent.display().to_string();
+
+    if let Some(home) = pirsa_config::util::home_dir() {
+        let home = home.to_string_lossy();
+        if let Some(rest) = parent.get(home.len()..).filter(|_| {
+            parent
+                .get(..home.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(&home))
+        }) {
+            let rest = rest.trim_start_matches(['\\', '/']);
+            return if rest.is_empty() {
+                "~".to_owned()
+            } else {
+                format!("~\\{rest}")
+            };
+        }
+    }
+
+    parent
+}
+
+/// How an expression is shown: the division operator as ÷ instead
+/// of /, except inside a compound unit (`km/h`) where the slash is
+/// part of the unit name (GPUI `display_expression` parity).
+fn display_expression(expression: &str) -> String {
+    let chars: Vec<char> = expression.chars().collect();
+    let mut displayed = String::with_capacity(expression.len());
+    for (index, ch) in chars.iter().enumerate() {
+        if *ch == '/' && !is_unit_slash(&chars, index) {
+            displayed.push('÷');
+        } else {
+            displayed.push(*ch);
+        }
+    }
+    displayed
+}
+
+fn is_unit_slash(chars: &[char], index: usize) -> bool {
+    if !chars.get(index + 1).is_some_and(|ch| ch.is_alphabetic()) {
+        return false;
+    }
+    let mut end = index;
+    while end > 0 && (chars[end - 1].is_ascii_digit() || chars[end - 1] == '^') {
+        end -= 1;
+    }
+    end > 0 && chars[end - 1].is_alphanumeric()
+}
+
+/// Calculator result band: Expression/Result labels on one line,
+/// values below (expression left, result right, arrow between).
+/// Selecting a history entry previews it here instead of the live
+/// result, exactly like the GPUI band.
+fn calculator_band(s: &State, palette: Palette) -> El {
+    let calculator = s.launcher.calculator();
+    let displayed = calculator
+        .history_selected()
+        .and_then(|index| calculator.history().get(index))
+        .or_else(|| calculator.result());
+
+    let (expression, result, expression_color, result_color) = match displayed {
+        Some(calc) => (
+            display_expression(&calc.expression),
+            calc.primary.clone(),
+            palette.foreground.alpha(0.75),
+            palette.foreground,
+        ),
+        None => (
+            "...".to_owned(),
+            "...".to_owned(),
+            palette.muted,
+            palette.muted,
+        ),
+    };
+
+    let label = |word: &str, color: Color| {
+        text(word.to_owned())
+            .font(TextStyle::new(11.0, 600.0))
+            .color(color)
+    };
+
+    row()
+        .key("calc-band")
+        .w_full()
+        .fill(palette.secondary.alpha(0.35))
+        .border_sides([0.0, 0.0, 1.0, 0.0], palette.border)
+        .on_press(|s: &mut State| s.apply(Message::Ui(AppAction::CopyCalc)))
+        .child(
+            col()
+                .grow(1.0)
+                .px(20.0)
+                .py(20.0)
+                .gap(8.0)
+                .child(
+                    row()
+                        .w_full()
+                        .child(label("EXPRESSION", palette.muted))
+                        .child(el().grow(1.0))
+                        .child(label("RESULT", palette.accent)),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .items_center()
+                        .gap(16.0)
+                        .child(
+                            text(expression)
+                                .font(TextStyle::new(24.0, 600.0))
+                                .color(expression_color)
+                                .grow(1.0)
+                                .truncate(),
+                        )
+                        .child(text("→").font(small(18.0)).color(palette.muted))
+                        .child(
+                            text(result)
+                                .font(TextStyle::new(24.0, 600.0))
+                                .color(result_color)
+                                .grow(1.0)
+                                .truncate(),
+                        ),
+                ),
+        )
+}
+
+fn calculator_history_row(
+    palette: Palette,
+    index: usize,
+    selected: bool,
+    expression: &str,
+    primary: &str,
+) -> El {
+    let mut base = el()
+        .key(format!("history-{index}"))
+        .label(display_expression(expression))
+        .w_full()
+        .h(CALC_ROW_H)
+        .px(16.0)
+        .items_center()
+        .gap(12.0)
+        .on_press(move |s: &mut State| {
+            s.apply(Message::Ui(AppAction::CopyCalcHistory(index)));
+        });
+    if selected {
+        base = base
+            .fill(palette.border)
+            .border_sides([0.0, 0.0, 0.0, 3.0], palette.accent);
+    } else if index % 2 == 1 {
+        base = base.fill(palette.secondary.alpha(0.35));
+    }
+    base.child(
+        text(display_expression(expression))
+            .font(small(18.0))
+            .color(palette.foreground)
+            .grow(1.0)
+            .truncate(),
+    )
+    .child(
+        el().px(12.0)
+            .py(2.0)
+            .radius(6.0)
+            .fill(palette.accent.alpha(0.10))
+            .border(1.0, palette.accent.alpha(0.18))
+            .child(
+                text(primary.to_owned())
+                    .font(TextStyle::new(14.0, 600.0))
+                    .color(palette.accent),
+            ),
+    )
+}
+
+fn search_row(s: &State, palette: Palette) -> El {
+    let input = text_input(&s.query, TextStyle::new(20.0, 600.0).lh(28.0))
         .key("query")
         .label("Search")
-        .w_full()
+        .grow(1.0)
         .single_line()
         .autofocus()
         .on_edit(|s: &mut State| {
@@ -280,73 +871,400 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
             &mut s.query
         });
 
+    let mut bar = row()
+        .key("search-row")
+        .w_full()
+        .items_center()
+        .gap(12.0)
+        .px(20.0)
+        .py(16.0)
+        .child(input);
+
+    if !s.launcher.query().is_empty() {
+        bar = bar.child(
+            el().key("clear")
+                .label("Clear query")
+                .px(4.0)
+                .on_press(|s: &mut State| {
+                    s.query = TextEdit::default();
+                    s.synced_query.clear();
+                    s.apply(Message::Ui(AppAction::ClearQuery));
+                })
+                .child(text("×").font(small(16.0)).color(palette.muted)),
+        );
+    }
+
+    bar.child(
+        el().key("search-esc")
+            .label("Hide launcher (Esc)")
+            .on_press(|s: &mut State| s.apply(Message::Ui(AppAction::Hide)))
+            .child(kbd_chip("Esc", palette)),
+    )
+}
+
+fn section_label(s: &State, palette: Palette) -> El {
+    let launcher = &s.launcher;
+    let title = if launcher.indexing() && launcher.apps().is_empty() {
+        "Indexing…".to_owned()
+    } else if launcher.query().trim().is_empty() {
+        format!("Applications ({})", launcher.apps().len())
+    } else {
+        format!("Results ({})", launcher.rows().len())
+    };
+    el().key("section-label")
+        .w_full()
+        .px(16.0)
+        .py(4.0)
+        .child(text(title).font(small(12.0)).color(palette.muted))
+}
+
+fn file_filter_bar(s: &State, palette: Palette) -> El {
+    let mut bar = row()
+        .key("file-filters")
+        .w_full()
+        .items_center()
+        .gap(4.0)
+        .px(16.0)
+        .pb(8.0);
+    for filter in FileFilter::ALL {
+        let filter = *filter;
+        let selected = s.launcher.file_search().filter() == filter;
+        bar = bar.child(
+            el().key(format!("file-filter-{}", filter.label()))
+                .label(filter.label())
+                .px(8.0)
+                .py(4.0)
+                .radius(4.0)
+                .fill(if selected {
+                    palette.foreground
+                } else {
+                    palette.background
+                })
+                .on_press(move |s: &mut State| {
+                    s.apply(Message::Ui(AppAction::FileFilterChanged(filter)));
+                })
+                .child(text(filter.label()).font(small(12.0)).color(if selected {
+                    palette.background
+                } else {
+                    palette.muted
+                })),
+        );
+    }
+    bar
+}
+
+/// Centered title + muted subtitle, GPUI `empty_state` parity.
+fn empty_state(title: String, subtitle: &str, palette: Palette, key: &'static str) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .h(320.0)
+        .center()
+        .gap(8.0)
+        .child(text(title).font(small(18.0)).color(palette.foreground))
+        .child(
+            text(subtitle.to_owned())
+                .font(small(14.0))
+                .color(palette.muted),
+        )
+}
+
+// One per-mode body assembly (calculator history, empty states,
+// result lists), mirroring the GPUI shell's split.
+#[allow(clippy::too_many_lines)]
+fn body(s: &State, palette: Palette) -> El {
+    let launcher = &s.launcher;
+    let mode = launcher.mode();
+
+    if mode == Mode::Calculator {
+        let history = launcher.calculator().history();
+        let mut rows = col().key("rows").w_full();
+        for (index, entry) in history.iter().enumerate() {
+            let selected = launcher.calculator().history_selected() == Some(index);
+            rows = rows.child(calculator_history_row(
+                palette,
+                index,
+                selected,
+                &entry.expression,
+                &entry.primary,
+            ));
+        }
+        return col()
+            .key("results")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(rows);
+    }
+
+    if launcher.rows().is_empty() {
+        let query = launcher.query().trim();
+        let (title, subtitle, key) = match mode {
+            Mode::Files => {
+                if launcher.indexing() && launcher.file_search().entries().is_empty() {
+                    (
+                        "Indexing files…".to_owned(),
+                        "Results will appear in a moment.",
+                        "empty-files-idle",
+                    )
+                } else if query.is_empty() {
+                    (
+                        "Search files and folders".to_owned(),
+                        "Type a name to search your indexed files.",
+                        "empty-files-idle",
+                    )
+                } else {
+                    (
+                        format!("No files match “{query}”"),
+                        "Try a different name or filter.",
+                        "empty-files-no-match",
+                    )
+                }
+            }
+            Mode::Clipboard => {
+                if launcher.clipboard().entries().is_empty() {
+                    (
+                        "No clipboard history yet".to_owned(),
+                        "Copy some text and it will appear here.",
+                        "empty-clipboard-idle",
+                    )
+                } else {
+                    (
+                        format!("No entries match “{query}”"),
+                        "Try a different search.",
+                        "empty-clipboard-no-match",
+                    )
+                }
+            }
+            _ => {
+                if launcher.indexing() {
+                    (
+                        "Indexing Start Menu…".to_owned(),
+                        "Apps will appear in a moment.",
+                        "empty-apps",
+                    )
+                } else if launcher.apps().is_empty() {
+                    (
+                        "No apps indexed".to_owned(),
+                        "Press F5 to scan the Start Menu again.",
+                        "empty-apps",
+                    )
+                } else {
+                    (
+                        format!("No matches for “{query}”"),
+                        "Try a different name, or press Esc to close.",
+                        "empty-apps",
+                    )
+                }
+            }
+        };
+        return empty_state(title, subtitle, palette, key);
+    }
+
     let mut rows = col().key("rows").w_full().gap(ROW_GAP);
     for (position, row) in launcher.rows().iter().enumerate() {
-        let label = match row {
+        let selected = position == launcher.selected();
+        let row_el = match row {
             ResultRow::App(index) => launcher
                 .apps()
                 .get(*index)
-                .map_or_else(|| "?".to_owned(), |app| app.name().to_owned()),
-            ResultRow::File(_) => "(file result — files mode is not ported yet)".to_owned(),
-            ResultRow::Clipboard(_) => {
-                "(clipboard entry — clipboard mode is not ported yet)".to_owned()
+                .map(|app| app_row(s, palette, position, app)),
+            ResultRow::File(index) => launcher
+                .file_search()
+                .entries()
+                .get(*index)
+                .map(|file| file_row(palette, position, selected, file)),
+            ResultRow::Clipboard(index) => {
+                launcher.clipboard().entries().get(*index).map(|entry| {
+                    clipboard_row(
+                        palette,
+                        position,
+                        selected,
+                        entry.preview(),
+                        entry.copied_at,
+                    )
+                })
             }
         };
-        let selected = position == launcher.selected();
-        let row_el = el()
-            .key(format!("row-{position}"))
-            .w_full()
-            .h(ROW_H)
-            .px(12.0)
-            .items_center()
-            .radius(6.0)
-            .fill(if selected { tok::accent(0, true) } else { t.bg })
-            .on_press(move |s: &mut State| {
-                if let Some(ResultRow::App(index)) = s.launcher.rows().get(position).copied()
-                    && let Some(app) = s.launcher.apps().get(index)
-                {
-                    let key = app.search_key().to_owned();
-                    s.apply(Message::Ui(AppAction::Activate(key)));
-                }
-            })
-            .child(text(label).color(if selected { t.bg } else { t.text }));
-        rows = rows.child(row_el);
+        if let Some(row_el) = row_el {
+            rows = rows.child(row_el);
+        }
     }
 
-    let status = if launcher.indexing() {
-        "Indexing apps…".to_owned()
-    } else if let Some(error) = launcher.error() {
-        error.to_owned()
-    } else if let Some(warning) = launcher.warning() {
-        warning.to_owned()
-    } else {
-        format!(
-            "{} app(s) · {} result(s)",
-            launcher.apps().len(),
-            launcher.rows().len()
-        )
+    col()
+        .key("results")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(rows)
+}
+
+fn footer(s: &State, palette: Palette) -> El {
+    let launcher = &s.launcher;
+    let mut hints = row().items_center().gap(12.0);
+
+    let enter = |label: &str, color: Color, action: AppAction, hints: El| {
+        hints.child(footer_hint(
+            palette,
+            label,
+            color,
+            Some("Enter".to_owned()),
+            move |s: &mut State| {
+                s.apply(Message::Ui(action.clone()));
+            },
+        ))
     };
 
-    col()
+    hints = match launcher.mode() {
+        Mode::Files => {
+            let next_key = launcher
+                .settings()
+                .binding(BindingAction::NextFileFilter)
+                .map(KeyChord::label);
+            let prev_key = launcher
+                .settings()
+                .binding(BindingAction::PrevFileFilter)
+                .map(KeyChord::label);
+            enter(
+                "Open",
+                palette.foreground,
+                AppAction::ActivateSelected,
+                hints,
+            )
+            .child(footer_hint(
+                palette,
+                "Reveal",
+                palette.muted,
+                Some("Ctrl+Enter".to_owned()),
+                |s: &mut State| s.apply(Message::Ui(AppAction::RevealSelected)),
+            ))
+            .child(footer_hint(
+                palette,
+                "Next filter",
+                palette.muted,
+                next_key,
+                |s: &mut State| s.apply(Message::Ui(AppAction::NextFileFilter)),
+            ))
+            .child(footer_hint(
+                palette,
+                "Prev filter",
+                palette.muted,
+                prev_key,
+                |s: &mut State| s.apply(Message::Ui(AppAction::PrevFileFilter)),
+            ))
+        }
+        Mode::Calculator => enter(
+            "Copy Answer",
+            palette.foreground,
+            AppAction::CopyCalc,
+            hints,
+        ),
+        Mode::Clipboard => enter(
+            "Copy",
+            palette.foreground,
+            AppAction::ActivateSelected,
+            hints,
+        )
+        .child(footer_hint(
+            palette,
+            "Delete",
+            palette.muted,
+            Some("Del".to_owned()),
+            |s: &mut State| s.apply(Message::Ui(AppAction::DeleteClipboardSelected)),
+        )),
+        Mode::Search => enter(
+            "Open",
+            palette.foreground,
+            AppAction::ActivateSelected,
+            hints,
+        ),
+    };
+
+    row()
+        .key("footer")
+        .w_full()
+        .items_center()
+        .gap(12.0)
+        .px(20.0)
+        .py(8.0)
+        .child(hints)
+        .child(el().grow(1.0))
+        .child(
+            el().key("footer-settings")
+                .label("Open settings")
+                .on_press(|s: &mut State| s.apply(Message::Ui(AppAction::OpenSettings)))
+                .child(text("Settings").font(small(12.0)).color(palette.muted)),
+        )
+        .child(
+            el().key("footer-quit")
+                .label("Quit Pirsa")
+                .on_press(|s: &mut State| s.apply(Message::Ui(AppAction::Quit)))
+                .child(text("Quit").font(small(12.0)).color(palette.muted)),
+        )
+}
+
+fn view(s: &State, _: &mut Cx<State>) -> El {
+    let palette = Palette::new(s.launcher.theme());
+    let launcher = &s.launcher;
+    let mode = launcher.mode();
+    let calculator = mode == Mode::Calculator;
+
+    let mut root = col()
+        .key("launcher-root")
         .w_full()
         .h_full()
-        .fill(t.bg)
-        .px(20.0)
-        .py(16.0)
-        .gap(12.0)
+        .fill(palette.background)
         .on_key_preview(on_key_preview)
-        .child(text("Pirsa").font(type_::TITLE).color(t.text))
-        .child(input)
-        .child(
-            col()
-                .key("results")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .child(rows),
-        )
-        .child(text(status).color(t.text))
+        .child(search_row(s, palette))
+        .child(el().w_full().h(1.0).fill(palette.border));
+
+    if let Some(error) = launcher.error() {
+        root = root.child(
+            el().w_full().px(12.0).py(4.0).child(
+                text(error.to_owned())
+                    .font(small(12.0))
+                    .color(palette.danger),
+            ),
+        );
+    }
+    if let Some(warning) = launcher.warning() {
+        root = root.child(
+            el().w_full().px(12.0).py(4.0).child(
+                text(warning.to_owned())
+                    .font(small(12.0))
+                    .color(palette.muted),
+            ),
+        );
+    }
+
+    let mut body_col = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .py(if calculator { 0.0 } else { 12.0 })
+        .gap(if calculator { 0.0 } else { 8.0 });
+
+    match mode {
+        Mode::Search => body_col = body_col.child(section_label(s, palette)),
+        Mode::Files => body_col = body_col.child(file_filter_bar(s, palette)),
+        Mode::Calculator => {
+            body_col = body_col.child(calculator_band(s, palette)).child(
+                el().w_full().px(20.0).child(
+                    text("HISTORY")
+                        .font(TextStyle::new(11.0, 600.0))
+                        .color(palette.muted),
+                ),
+            );
+        }
+        Mode::Clipboard => {}
+    }
+    body_col = body_col.child(body(s, palette));
+
+    root.child(body_col)
+        .child(el().w_full().h(1.0).fill(palette.border))
+        .child(footer(s, palette))
 }
 
 /// Deterministic stand-in scan for the `demo` snapshot scene and
@@ -376,10 +1294,33 @@ fn demo_scan() -> ScanResult {
     }
 }
 
-/// Snapshot-only: swap in the detached test launcher so the PNG
-/// is deterministic regardless of the host's real app scan.
+fn demo_file(display: &str, is_dir: bool) -> Arc<EntryMeta> {
+    Arc::new(EntryMeta {
+        item_id: file_item_id_from_display(display),
+        name: Path::new(display).file_name().map_or_else(
+            || display.to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        ),
+        display: display.to_owned(),
+        is_dir,
+        mtime: 0,
+        indexed_at: 0,
+    })
+}
+
+fn demo_files() -> Vec<Arc<EntryMeta>> {
+    vec![
+        demo_file(r"C:\Users\me\Documents\report.pdf", false),
+        demo_file(r"C:\Users\me\Documents\photos", true),
+        demo_file(r"C:\Users\me\code\main.rs", false),
+        demo_file(r"C:\Users\me\Pictures\cat.png", false),
+    ]
+}
+
+/// Snapshot scenes swap in the detached test launcher so PNGs are
+/// deterministic regardless of the host's real scans/index.
 fn demo_scene(s: &mut State) {
-    s.launcher = Launcher::empty(pirsa_config::settings::Settings::default());
+    s.launcher = Launcher::empty(Settings::default());
     s.apply(Message::ScanComplete {
         generation: 0,
         scan: demo_scan(),
@@ -387,6 +1328,53 @@ fn demo_scene(s: &mut State) {
     s.apply(Message::Ui(AppAction::QueryChanged("cal".to_owned())));
     s.query = TextEdit::new("cal");
     s.pending_query = None;
+    s.synced_query.replace_range(.., "cal");
+}
+
+fn files_scene(s: &mut State) {
+    demo_scene(s);
+    s.apply(Message::Ui(AppAction::OpenFiles));
+    s.apply(Message::Ui(AppAction::QueryChanged(String::new())));
+    s.query = TextEdit::default();
+    s.pending_query = None;
+    s.synced_query.clear();
+    // Let the detached index's empty searches land (40 ms
+    // debounce) so they cannot clobber the injected entries,
+    // then inject and refilter last.
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    s.drain_completions();
+    s.launcher.set_file_entries(demo_files());
+    s.apply(Message::Ui(AppAction::FileFilterChanged(FileFilter::All)));
+}
+
+fn calculator_scene(s: &mut State) {
+    demo_scene(s);
+    s.apply(Message::Ui(AppAction::OpenCalculator));
+    s.apply(Message::Ui(AppAction::QueryChanged(
+        "2 inch to cm".to_owned(),
+    )));
+    s.query = TextEdit::new("2 inch to cm");
+    s.pending_query = None;
+    s.synced_query.replace_range(.., "2 inch to cm");
+}
+
+fn clipboard_scene(s: &mut State) {
+    demo_scene(s);
+    s.apply(Message::Ui(AppAction::OpenClipboard));
+    s.apply(Message::Ui(AppAction::QueryChanged(String::new())));
+    s.query = TextEdit::default();
+    s.pending_query = None;
+    s.synced_query.clear();
+    for (sequence, text) in [
+        (1, "release notes draft"),
+        (2, "https://example.com/rune"),
+        (3, "fn main() { rune::run(spec) }"),
+    ] {
+        s.apply(Message::ClipboardCaptured {
+            text: text.to_owned(),
+            sequence,
+        });
+    }
 }
 
 fn main() {
@@ -402,8 +1390,13 @@ fn main() {
         // covers the unfocused case. A consumed preview never
         // reaches the fallback, so navigation cannot double-fire.
         on_key: Some(on_key_preview),
-        scenes: &[("demo", demo_scene)],
-        ..AppSpec::new("Pirsa", (720.0, 520.0), State::boot, view)
+        scenes: &[
+            ("demo", demo_scene),
+            ("files", files_scene),
+            ("calculator", calculator_scene),
+            ("clipboard", clipboard_scene),
+        ],
+        ..AppSpec::new("Pirsa", SEARCH_WINDOW, State::boot, view)
     });
 }
 
@@ -428,9 +1421,26 @@ mod tests {
         s
     }
 
+    /// A bare `Runtime` does not apply the `AppSpec` hooks
+    /// `rune::run` installs, and focus starts unset (the real app
+    /// autofocuses); mirror both here.
+    fn runtime(state: State) -> Runtime<State> {
+        let mut rt = Runtime::new(state, view, SEARCH_WINDOW, env());
+        rt.on_key = Some(on_key_preview);
+        rt.state.query.focused = true;
+        rt
+    }
+
+    fn key(key: Key) -> KeyEvent {
+        KeyEvent {
+            key,
+            mods: Mods::default(),
+        }
+    }
+
     #[test]
     fn typing_filters_the_real_scan() {
-        let mut rt = Runtime::new(scanned_state(), view, (720.0, 520.0), env());
+        let mut rt = runtime(scanned_state());
         rt.state
             .apply(Message::Ui(AppAction::QueryChanged("cal".to_owned())));
         rt.state.query = TextEdit::new("cal");
@@ -444,34 +1454,104 @@ mod tests {
 
     #[test]
     fn arrow_keys_move_the_launcher_selection() {
-        let mut rt = Runtime::new(scanned_state(), view, (720.0, 520.0), env());
-        // A bare `Runtime` does not apply the `AppSpec` hooks
-        // `rune::run` installs, and focus starts unset (the real
-        // app autofocuses); mirror both here.
-        rt.on_key = Some(on_key_preview);
-        rt.state.query.focused = true;
+        let mut rt = runtime(scanned_state());
         rt.frame(0.0);
         assert_eq!(rt.state.launcher.selected(), 0);
 
-        rt.key(KeyEvent {
-            key: Key::Down,
-            mods: Mods::default(),
-        });
+        rt.key(key(Key::Down));
         rt.frame(0.0);
         assert_eq!(rt.state.launcher.selected(), 1);
 
-        rt.key(KeyEvent {
-            key: Key::Down,
-            mods: Mods::default(),
-        });
+        rt.key(key(Key::Down));
         rt.frame(0.0);
         assert_eq!(rt.state.launcher.selected(), 2);
 
-        rt.key(KeyEvent {
-            key: Key::Up,
-            mods: Mods::default(),
-        });
+        rt.key(key(Key::Up));
         rt.frame(0.0);
         assert_eq!(rt.state.launcher.selected(), 1);
+    }
+
+    #[test]
+    fn files_mode_lists_entries_and_filters_folders() {
+        let mut rt = runtime(scanned_state());
+        rt.state.apply(Message::Ui(AppAction::OpenFiles));
+        // Let the detached index's empty search land (40 ms
+        // debounce) so it cannot clobber the injected entries.
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        rt.state.drain_completions();
+        rt.state.launcher.set_file_entries(demo_files());
+        rt.state
+            .apply(Message::Ui(AppAction::FileFilterChanged(FileFilter::All)));
+        rt.frame(0.0);
+
+        assert_eq!(rt.state.launcher.mode(), Mode::Files);
+        assert_eq!(rt.state.launcher.rows().len(), 4, "all demo files listed");
+        assert!(rt.find("row-0").is_some(), "first file rendered");
+
+        rt.state.apply(Message::Ui(AppAction::FileFilterChanged(
+            FileFilter::Folders,
+        )));
+        // Let the removed rows' exit transition settle before
+        // probing the presented tree.
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.launcher.rows().len(), 1, "only the photos folder");
+        assert!(rt.find("row-0").is_some());
+    }
+
+    #[test]
+    fn calculator_mode_evaluates_the_query() {
+        let mut rt = runtime(scanned_state());
+        rt.state.apply(Message::Ui(AppAction::OpenCalculator));
+        rt.state
+            .apply(Message::Ui(AppAction::QueryChanged("2+2".to_owned())));
+        rt.state.query = TextEdit::new("2+2");
+        rt.frame(0.0);
+
+        assert_eq!(rt.state.launcher.mode(), Mode::Calculator);
+        let primary = rt
+            .state
+            .launcher
+            .calculator()
+            .result()
+            .map_or_else(String::new, |result| result.primary.clone());
+        assert!(primary.contains('4'), "2+2 evaluates, got {primary:?}");
+        assert!(rt.find("calc-band").is_some(), "result band rendered");
+    }
+
+    #[test]
+    fn clipboard_mode_records_captures() {
+        let mut rt = runtime(scanned_state());
+        rt.state.apply(Message::Ui(AppAction::OpenClipboard));
+        rt.state.apply(Message::ClipboardCaptured {
+            text: "hello rune".to_owned(),
+            sequence: 7,
+        });
+        rt.state.apply(Message::ClipboardCaptured {
+            text: "second copy".to_owned(),
+            sequence: 8,
+        });
+        rt.frame(0.0);
+
+        assert_eq!(rt.state.launcher.mode(), Mode::Clipboard);
+        assert_eq!(rt.state.launcher.clipboard().entries().len(), 2);
+        assert_eq!(rt.state.launcher.rows().len(), 2);
+        assert!(rt.find("row-0").is_some(), "newest entry rendered first");
+    }
+
+    #[test]
+    fn alt_l_opens_files_mode() {
+        let mut rt = runtime(scanned_state());
+        rt.frame(0.0);
+        rt.key(KeyEvent {
+            key: Key::Text("l".to_owned()),
+            mods: Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(0.0);
+        assert_eq!(rt.state.launcher.mode(), Mode::Files);
     }
 }

@@ -16,9 +16,19 @@ port proceeds mode by mode on top of the same framework-free
   activate by stable search key, launches run through the
   launcher's own `Effect::Perform` on a tokio host mirroring the
   GPUI shell's. Async completions re-enter through `AppSpec::poll`.
-- [ ] Files mode (index search, filters, open/reveal)
-- [ ] Calculator mode
-- [ ] Clipboard mode (capture protocol, history)
+- [x] **Files mode** — debounced index search through the launcher,
+  filter chips (All/Folders/Documents/Images/Code) with
+  Ctrl+W/Ctrl+E cycling (settings-configured), open on Enter/click,
+  reveal in Explorer on Ctrl+Enter, GPUI-style rows (name, parent
+  path with `~` shortening, kind label)
+- [x] **Calculator mode** — expression/result band (÷ display
+  conversion, history-selection preview), Up/Down history
+  navigation, accent result chips, Enter/click copies the answer
+  (then the copied sequence is recorded so capture ignores the echo)
+- [x] **Clipboard mode** — capture by Win32 sequence polling in
+  `poll` (excluded-format and paused skips mirror the GPUI shell),
+  preview rows with relative times, Enter/click copies back,
+  Delete removes the selected entry
 - [ ] Settings window
 - [ ] Global hotkey / tray / single-instance shell (window
   show-hide placement, focus rules)

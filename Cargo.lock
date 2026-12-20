@@ -4963,6 +4963,8 @@ dependencies = [
  "pirsa-config",
  "pirsa-core",
  "pirsa-platform",
+ "pirsa-rank",
+ "pirsa-store",
  "rune",
  "tokio",
 ]
