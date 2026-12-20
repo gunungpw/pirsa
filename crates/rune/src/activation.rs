@@ -192,6 +192,7 @@ mod tests {
         let cases = [
             (KeyChord::new("Space").with_alt(), "alt+space"),
             (KeyChord::new("K").with_alt(), "alt+k"),
+            (KeyChord::new("U").with_alt(), "alt+u"),
             (KeyChord::new("W").with_ctrl(), "ctrl+w"),
             (KeyChord::new(",").with_alt(), "alt+,"),
             (KeyChord::new("F5"), "f5"),

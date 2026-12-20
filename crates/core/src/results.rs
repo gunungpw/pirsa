@@ -13,4 +13,6 @@ pub enum ResultRow {
     File(usize),
     /// Index into the clipboard history.
     Clipboard(usize),
+    /// Index into the filtered Unicode symbol matches.
+    Unicode(usize),
 }

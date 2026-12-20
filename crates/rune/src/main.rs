@@ -4,9 +4,9 @@
 //! shell's layout and behavior (`crates/gpui/src/{lib,rows,footer,
 //! calc_rows}.rs`): search row, divider, error/warning banners,
 //! per-mode body (section label / filter bar / calculator band +
-//! history), results viewport, and footer hints. All four modes
-//! (app search, files, calculator, clipboard) are wired to the
-//! real framework-free `pirsa` state machine.
+//! history), results viewport, and footer hints. All five modes
+//! (app search, files, calculator, clipboard, Unicode symbols) are
+//! wired to the real framework-free `pirsa` state machine.
 //!
 //! Host architecture mirrors the GPUI shell: `Launcher::update`
 //! returns a `Task` of `Effect`s; `Perform` futures run on a
@@ -57,7 +57,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use pirsa::app::{
-    AppAction, Effect, FileFilter, Launcher, Message, Mode, SettingsAction, Task, WindowId,
+    AppAction, Effect, FileFilter, Launcher, Message, Mode, SettingsAction, Task, UnicodeSymbol,
+    WindowId,
 };
 use pirsa_config::keybind::{BindingAction, KeyChord};
 use pirsa_config::settings::{CornerRadius, FontChoice, Settings, ThemeChoice};
@@ -481,6 +482,7 @@ impl State {
             BindingAction::Calculator => AppAction::OpenCalculator,
             BindingAction::FileSearch => AppAction::OpenFiles,
             BindingAction::Clipboard => AppAction::OpenClipboard,
+            BindingAction::Unicode => AppAction::OpenUnicode,
             _ => return,
         };
         self.apply(Message::Ui(action));
@@ -547,6 +549,7 @@ impl State {
             BindingAction::Calculator,
             BindingAction::FileSearch,
             BindingAction::Clipboard,
+            BindingAction::Unicode,
         ] {
             let chord = settings.binding(action).cloned().or_else(|| {
                 (action == BindingAction::ToggleLauncher)
@@ -754,7 +757,7 @@ fn poll(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
         tx.resize_window(match mode {
             Mode::Files => FILES_WINDOW,
             Mode::Calculator => CALC_WINDOW,
-            Mode::Search | Mode::Clipboard => SEARCH_WINDOW,
+            Mode::Search | Mode::Clipboard | Mode::Unicode => SEARCH_WINDOW,
         });
         changed = true;
     }
@@ -844,6 +847,7 @@ fn configured_action(s: &State, e: &KeyEvent) -> Option<AppAction> {
     let bindings = [
         (BindingAction::FileSearch, AppAction::OpenFiles),
         (BindingAction::Clipboard, AppAction::ToggleClipboard),
+        (BindingAction::Unicode, AppAction::OpenUnicode),
         (BindingAction::Settings, AppAction::OpenSettings),
         (BindingAction::Quit, AppAction::Quit),
         (BindingAction::Refresh, AppAction::Refresh),
@@ -1126,6 +1130,58 @@ fn clipboard_time_label(copied_at: i64) -> String {
     }
 }
 
+/// Display name for a Unicode symbol: sentence-case the official
+/// uppercase Unicode name.
+fn sentence_case_name(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    let mut chars = lower.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+fn unicode_row(
+    palette: Palette,
+    position: usize,
+    selected: bool,
+    entry_index: usize,
+    symbol: UnicodeSymbol,
+) -> El {
+    result_row(
+        palette,
+        position,
+        selected,
+        format!("unicode-{:04X}", symbol.codepoint),
+        symbol.name.to_owned(),
+        move |s: &mut State| {
+            s.apply(Message::Ui(AppAction::CopyUnicode(entry_index)));
+        },
+        |row| {
+            row.gap(12.0)
+                .child(
+                    el().w(32.0).justify_center().child(
+                        text(symbol.symbol.to_string())
+                            .font(TextStyle::new(18.0, 600.0))
+                            .color(palette.foreground),
+                    ),
+                )
+                .child(
+                    text(sentence_case_name(symbol.name))
+                        .font(small(14.0))
+                        .color(palette.foreground)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(
+                    text(symbol.code_label())
+                        .font(small(12.0))
+                        .color(palette.muted),
+                )
+        },
+    )
+}
+
 fn clipboard_row(
     palette: Palette,
     position: usize,
@@ -1404,7 +1460,9 @@ fn search_row(s: &State, palette: Palette) -> El {
 
 fn section_label(s: &State, palette: Palette) -> El {
     let launcher = &s.launcher;
-    let title = if launcher.indexing() && launcher.apps().is_empty() {
+    let title = if launcher.mode() == Mode::Unicode {
+        format!("Unicode symbols ({})", launcher.rows().len())
+    } else if launcher.indexing() && launcher.apps().is_empty() {
         "Indexing…".to_owned()
     } else if launcher.query().trim().is_empty() {
         format!("Applications ({})", launcher.apps().len())
@@ -1557,6 +1615,11 @@ fn body(s: &State, palette: Palette) -> El {
                     )
                 }
             }
+            Mode::Unicode => (
+                format!("No symbols match “{query}”"),
+                "Try a different name or U+XXXX code point.",
+                "empty-unicode",
+            ),
             _ => {
                 if launcher.indexing() {
                     (
@@ -1624,6 +1687,15 @@ fn body(s: &State, palette: Palette) -> El {
                             },
                         )
                     }
+                    ResultRow::Unicode(index) => launcher
+                        .unicode()
+                        .matches()
+                        .get(index)
+                        .copied()
+                        .map_or_else(
+                            || el().h(ROW_H),
+                            |symbol| unicode_row(palette, position, selected, index, symbol),
+                        ),
                 }
             },
         )
@@ -1659,6 +1731,14 @@ fn result_row_key(s: &State, position: usize) -> Cow<'_, str> {
                 Cow::Borrowed(file.path_key())
             }),
         Some(ResultRow::Clipboard(index)) => Cow::Owned(format!("clip-{index}")),
+        Some(ResultRow::Unicode(index)) => s
+            .launcher
+            .unicode()
+            .matches()
+            .get(*index)
+            .map_or(Cow::Borrowed("missing-unicode"), |symbol| {
+                Cow::Owned(format!("unicode-{:04X}", symbol.codepoint))
+            }),
         None => Cow::Borrowed("missing-row"),
     }
 }
@@ -1739,6 +1819,12 @@ fn footer(s: &State, palette: Palette) -> El {
             Some("Del".to_owned()),
             |s: &mut State| s.apply(Message::Ui(AppAction::DeleteClipboardSelected)),
         )),
+        Mode::Unicode => enter(
+            "Copy",
+            palette.foreground,
+            AppAction::ActivateSelected,
+            hints,
+        ),
         Mode::Search => enter(
             "Open",
             palette.foreground,
@@ -1818,7 +1904,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .gap(if calculator { 0.0 } else { 8.0 });
 
     match mode {
-        Mode::Search => body_col = body_col.child(section_label(s, palette)),
+        Mode::Search | Mode::Unicode => body_col = body_col.child(section_label(s, palette)),
         Mode::Files => body_col = body_col.child(file_filter_bar(s, palette)),
         Mode::Calculator => {
             body_col = body_col.child(calculator_band(s, palette)).child(
@@ -1948,6 +2034,17 @@ fn clipboard_scene(s: &mut State) {
     }
 }
 
+fn unicode_scene(s: &mut State) {
+    demo_scene(s);
+    s.apply(Message::Ui(AppAction::OpenUnicode));
+    s.apply(Message::Ui(AppAction::QueryChanged(
+        "rightwards arrow".to_owned(),
+    )));
+    s.query = TextEdit::new("rightwards arrow");
+    s.pending_query = None;
+    s.synced_query.replace_range(.., "rightwards arrow");
+}
+
 /// Snapshot scene: request Settings through the real action path
 /// so `poll` opens the shared settings window.
 fn settings_scene(s: &mut State) {
@@ -2013,6 +2110,7 @@ fn main() {
             ("files", files_scene),
             ("calculator", calculator_scene),
             ("clipboard", clipboard_scene),
+            ("unicode", unicode_scene),
             ("settings", settings_scene),
         ],
         ..AppSpec::new("Pirsa", SEARCH_WINDOW, State::boot_placeholder, view)
@@ -2307,6 +2405,32 @@ mod tests {
         });
         rt.frame(0.0);
         assert_eq!(rt.font_families().0, "Georgia");
+    }
+
+    #[test]
+    fn unicode_mode_searches_and_copies_symbols() {
+        let mut rt = runtime(scanned_state());
+        rt.state.apply(Message::Ui(AppAction::OpenUnicode));
+        rt.state
+            .apply(Message::Ui(AppAction::QueryChanged("U+2192".to_owned())));
+        rt.state.query = TextEdit::new("U+2192");
+        rt.frame(0.0);
+
+        assert_eq!(rt.state.launcher.mode(), Mode::Unicode);
+        assert_eq!(rt.state.launcher.rows().len(), 1);
+        assert!(rt.find("unicode-2192").is_some(), "arrow row rendered");
+
+        let effects = rt
+            .state
+            .launcher
+            .update(Message::Ui(AppAction::CopyUnicode(0)))
+            .into_effects();
+        assert!(
+            effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::Clipboard(text) if text == "→")),
+            "copy effect carries the symbol"
+        );
     }
 
     #[test]

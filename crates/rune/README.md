@@ -29,6 +29,11 @@ port proceeds mode by mode on top of the same framework-free
   `poll` (excluded-format and paused skips mirror the GPUI shell),
   preview rows with relative times, Enter/click copies back,
   Delete removes the selected entry
+- [x] **Unicode symbol search mode** — Alt+U global hotkey; search the
+  embedded Unicode 17 symbol table (8,852 symbols: symbol categories +
+  Greek, letterlike, number forms) by official name words or
+  `U+XXXX` code point; Enter/click copies the symbol and hides;
+  virtualized rows with symbol glyph, name, and code point
 - [x] **Settings window** — shared secondary window over the same
   state (`Tx::open_shared_window`): category nav, appearance
   (per-theme preview cards in each theme's own palette, corner
@@ -76,7 +81,8 @@ cargo check -p pirsa-rune
 ```
 
 Default global chords (from `settings.toml` bindings): Alt+Space
-toggle, Alt+K calculator, Alt+L find files, Alt+J clipboard. Local
+toggle, Alt+K calculator, Alt+L find files, Alt+J clipboard,
+Alt+U Unicode symbols. Local
 chords include Ctrl+Q quit, Ctrl+W/Ctrl+E file filters, F5 rescan,
 Alt+, settings.
 

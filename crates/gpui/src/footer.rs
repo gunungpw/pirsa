@@ -138,6 +138,17 @@ impl LauncherView {
                         cx,
                     ));
             }
+            LauncherMode::Unicode => {
+                actions = actions.child(footer_hint(
+                    "footer-primary",
+                    "Copy",
+                    palette.foreground,
+                    Some("↩".to_owned()),
+                    palette,
+                    AppAction::ActivateSelected,
+                    cx,
+                ));
+            }
         }
 
         div()

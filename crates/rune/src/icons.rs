@@ -20,6 +20,7 @@ const KEYBOARD_SVG: &[u8] = include_bytes!("../../../assets/material/keyboard.sv
 const BUILD_SVG: &[u8] = include_bytes!("../../../assets/material/build.svg");
 const RESTART_SVG: &[u8] = include_bytes!("../../../assets/material/restart_alt.svg");
 const ARROW_SVG: &[u8] = include_bytes!("../../../assets/material/arrow_forward.svg");
+const UNICODE_SVG: &[u8] = include_bytes!("../../../assets/material/unicode.svg");
 
 /// Every launcher/settings icon, rasterized at 64×64 so drawing at
 /// 14–24 pt stays crisp on scaled displays.
@@ -37,6 +38,7 @@ pub(crate) struct Icons {
     pub(crate) build: Pixels,
     pub(crate) restart: Pixels,
     pub(crate) arrow: Pixels,
+    pub(crate) unicode: Pixels,
 }
 
 fn rasterize(cache: &ImageCache, bytes: &[u8]) -> Pixels {
@@ -64,6 +66,7 @@ pub(crate) fn set() -> &'static Icons {
             build: rasterize(&cache, BUILD_SVG),
             restart: rasterize(&cache, RESTART_SVG),
             arrow: rasterize(&cache, ARROW_SVG),
+            unicode: rasterize(&cache, UNICODE_SVG),
         }
     })
 }
@@ -75,6 +78,7 @@ pub(crate) fn mode_icon(mode: Mode) -> &'static Pixels {
         Mode::Files => &icons.folder,
         Mode::Calculator => &icons.calculator,
         Mode::Clipboard => &icons.clipboard,
+        Mode::Unicode => &icons.unicode,
     }
 }
 
