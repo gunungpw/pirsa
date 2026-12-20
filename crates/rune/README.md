@@ -51,12 +51,16 @@ port proceeds mode by mode on top of the same framework-free
   Clipboard capture keeps running while hidden through a watcher
   thread that wakes the app on Win32 clipboard sequence changes.
 
-Remaining prototype limits: GPUI's SVG icons are text glyphs,
-chosen fonts are not applied to Rune's text system, scroll fades
-are absent, clipboard-write/font effects are logged/dropped, and
-screenshots use a deterministic demo scan. `crates/gpui` stays in
-the workspace; default-members build this crate instead of the GPUI
-binary, which remains named `pirsa`.
+UI parity: bundled Material SVG icons are rasterized through Rune's
+`ImageCache` and drawn as tinted alpha masks, result lists use
+content-aware scroll edge fades (`scroll_edge_fade`), font settings
+apply live (app font via `Tx::set_font_families`, local custom
+families via `Tx::add_font` loaded off-thread, app-name/category
+fonts via `Family::Named`), clipboard writes go through `Tx::copy`,
+and launcher/settings windows are centered on the active monitor.
+Screenshots (`--snap`) use a deterministic demo scan. `crates/gpui`
+stays in the workspace; default-members build this crate instead of
+the GPUI binary, which remains named `pirsa`.
 
 ## Run / verify
 

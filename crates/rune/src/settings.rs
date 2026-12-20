@@ -174,10 +174,17 @@ fn nav(s: &State, palette: Palette) -> El {
     for category in SettingsCategory::ALL {
         let category = *category;
         let selected = s.launcher.settings_ui().category() == category;
+        let color = if selected {
+            palette.foreground
+        } else {
+            palette.muted
+        };
         rows = rows.child(
             el().key(format!("category-{}", category.label()))
                 .label(category.label())
                 .w_full()
+                .items_center()
+                .gap(12.0)
                 .px(12.0)
                 .py(8.0)
                 .radius(8.0)
@@ -189,11 +196,12 @@ fn nav(s: &State, palette: Palette) -> El {
                 .on_press(move |s: &mut State| {
                     s.apply_settings(SettingsAction::CategorySelected(category));
                 })
-                .child(text(category.label()).font(small(14.0)).color(if selected {
-                    palette.foreground
-                } else {
-                    palette.muted
-                })),
+                .child(super::icons::icon(
+                    super::icons::category_icon(category),
+                    color,
+                    16.0,
+                ))
+                .child(text(category.label()).font(small(14.0)).color(color)),
         );
     }
 
@@ -228,11 +236,14 @@ fn header(s: &State, palette: Palette) -> El {
         .child(
             el().key("settings-close")
                 .label("Close settings")
-                .px(8.0)
-                .py(8.0)
+                .padding(8.0)
                 .radius(8.0)
                 .on_press(|s: &mut State| s.apply_settings(SettingsAction::Close))
-                .child(text("×").font(small(16.0)).color(palette.muted)),
+                .child(super::icons::icon(
+                    &super::icons::set().close,
+                    palette.muted,
+                    16.0,
+                )),
         )
 }
 
@@ -334,13 +345,14 @@ fn font_button(
                 .map(|choice| (choice.name().to_owned(), choice.name().to_owned()))
                 .collect();
             let menu = PopupMenu::picker(items, current.name());
-            tx.popup_menu(menu, key, move |s: &mut State, picked, _tx| {
+            tx.popup_menu(menu, key, move |s: &mut State, picked, tx| {
                 if let Some(name) = picked
                     && let Some(choice) = pirsa::app::available_fonts()
                         .iter()
                         .find(|c| c.name() == name)
                 {
                     s.apply_settings(pick(*choice));
+                    s.apply_font_change(tx);
                 }
             });
         })
@@ -588,11 +600,17 @@ fn keybindings_pane(s: &State, palette: Palette) -> El {
                     .on_press(move |s: &mut State| {
                         s.apply_settings(SettingsAction::BindingReset(action));
                     })
-                    .child(text("↺").font(small(12.0)).color(if is_default {
-                        palette.muted
-                    } else {
-                        palette.foreground
-                    })),
+                    .items_center()
+                    .justify_center()
+                    .child(super::icons::icon(
+                        &super::icons::set().restart,
+                        if is_default {
+                            palette.muted
+                        } else {
+                            palette.foreground
+                        },
+                        14.0,
+                    )),
             );
         rows = rows.child(row_el);
     }
@@ -602,15 +620,20 @@ fn keybindings_pane(s: &State, palette: Palette) -> El {
 fn removable_row(
     palette: Palette,
     label_text: String,
+    leading: Option<&'static rune::Pixels>,
     on_remove: impl Fn(&mut State) + 'static,
 ) -> El {
-    row()
+    let mut row_el = row()
         .w_full()
         .items_center()
         .gap(8.0)
         .px(12.0)
         .py(6.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], palette.border)
+        .border_sides([0.0, 0.0, 1.0, 0.0], palette.border);
+    if let Some(pixels) = leading {
+        row_el = row_el.child(super::icons::icon(pixels, palette.muted, 14.0));
+    }
+    row_el
         .child(
             text(label_text.clone())
                 .font(small(14.0))
@@ -621,10 +644,15 @@ fn removable_row(
         .child(
             el().key(format!("remove-{label_text}"))
                 .label(format!("Remove {label_text}"))
-                .px(4.0)
+                .padding(4.0)
+                .items_center()
                 .radius(6.0)
                 .on_press(on_remove)
-                .child(text("×").font(small(14.0)).color(palette.muted)),
+                .child(super::icons::icon(
+                    &super::icons::set().delete,
+                    palette.muted,
+                    14.0,
+                )),
         )
 }
 
@@ -686,9 +714,14 @@ fn file_search_pane(s: &State, palette: Palette) -> El {
         .iter()
         .map(|path| {
             let path = path.clone();
-            removable_row(palette, path.display().to_string(), move |s: &mut State| {
-                s.apply_settings(SettingsAction::IncludeRemoved(path.clone()));
-            })
+            removable_row(
+                palette,
+                path.display().to_string(),
+                Some(&super::icons::set().folder),
+                move |s: &mut State| {
+                    s.apply_settings(SettingsAction::IncludeRemoved(path.clone()));
+                },
+            )
         })
         .collect();
     let exclude_rows: Vec<El> = scope
@@ -696,7 +729,7 @@ fn file_search_pane(s: &State, palette: Palette) -> El {
         .iter()
         .map(|rule| {
             let rule = rule.clone();
-            removable_row(palette, rule.clone(), move |s: &mut State| {
+            removable_row(palette, rule.clone(), None, move |s: &mut State| {
                 s.apply_settings(SettingsAction::ExcludeRemoved(rule.clone()));
             })
         })
@@ -706,7 +739,7 @@ fn file_search_pane(s: &State, palette: Palette) -> El {
         .iter()
         .map(|name| {
             let name = name.clone();
-            removable_row(palette, name.clone(), move |s: &mut State| {
+            removable_row(palette, name.clone(), None, move |s: &mut State| {
                 s.apply_settings(SettingsAction::DotNameRemoved(name.clone()));
             })
         })

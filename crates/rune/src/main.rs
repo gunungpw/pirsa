@@ -33,9 +33,15 @@
 //! hotkey/tray shows it, losing focus or Escape hides it, and Quit
 //! drains and exits.
 //!
-//! Still not ported: GPUI's SVG icons (text glyphs instead), applied
-//! font choices, and scroll fades. Clipboard writes go through the
-//! pending-write queue in `poll`.
+//! Font settings are applied live: the app font through Rune's
+//! `Tx::set_font_families`, custom local families through off-thread
+//! loading + `Tx::add_font`, and the app-name/category fonts through
+//! `Family::Named` on their text elements.
+//!
+//! Icons are the bundled Material SVGs rasterized via Rune's
+//! `ImageCache` and tinted per theme, result lists use Rune's
+//! content-aware scroll edge fades, and clipboard writes go through
+//! the pending-write queue in `poll`.
 //!
 //! `cargo run -p pirsa-rune` starts in the tray (`-- --show` opens
 //! immediately); `-- --snap pirsa-rune.png --scene demo` (also
@@ -44,7 +50,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -53,15 +59,15 @@ use pirsa::app::{
     AppAction, Effect, FileFilter, Launcher, Message, Mode, SettingsAction, Task, WindowId,
 };
 use pirsa_config::keybind::{BindingAction, KeyChord};
-use pirsa_config::settings::{Settings, ThemeChoice};
+use pirsa_config::settings::{FontChoice, Settings, ThemeChoice};
 use pirsa_core::model::{AppEntry, HotkeyStatus, LaunchTarget, ScanResult};
 use pirsa_core::results::ResultRow;
 use pirsa_rank::ids::file_item_id_from_display;
 use pirsa_store::EntryMeta;
 use rune::{
-    App, AppHandle, AppSpec, Color, Cx, El, Key, KeyEvent, ResizeAnchor, ScrollSpec, Shortcut,
-    Spring, TextEdit, TextStyle, Tray, Tx, Waker, WindowHandle, WindowOptions, col, el, row, text,
-    text_input,
+    App, AppHandle, AppSpec, Color, Cx, El, Family, Key, KeyEvent, ResizeAnchor, ScrollSpec,
+    Shortcut, Spring, TextEdit, TextStyle, Tray, Tx, Waker, WindowHandle, WindowOptions, col, el,
+    row, text, text_input,
 };
 
 /// Native HWND behind a Rune window handle (Windows only; other platforms
@@ -87,6 +93,7 @@ fn center_window(window: &WindowHandle) {
 }
 
 mod activation;
+mod icons;
 mod settings;
 
 /// Result-row geometry, matching the GPUI shell (`RESULT_ROW_HEIGHT`
@@ -217,6 +224,12 @@ struct State {
     /// headless tooling); otherwise it starts hidden and shows if
     /// the toggle hotkey could not be registered.
     show_on_start: bool,
+    /// App font family currently applied to Rune's sans slot, so a
+    /// settings change is pushed only when it actually changes.
+    applied_sans_font: Option<String>,
+    /// Custom local font families already requested (loading or
+    /// loaded), so each family's files are read at most once.
+    font_attempts: HashSet<String>,
 }
 
 impl State {
@@ -276,6 +289,8 @@ impl State {
             shortcut_ids: HashMap::new(),
             activation_ready: false,
             show_on_start,
+            applied_sans_font: None,
+            font_attempts: HashSet::new(),
         }
     }
 
@@ -313,7 +328,61 @@ impl State {
             shortcut_ids: HashMap::new(),
             activation_ready: true,
             show_on_start: true,
+            applied_sans_font: None,
+            font_attempts: HashSet::new(),
         }
+    }
+
+    /// Loads a custom local font family off the UI thread and
+    /// registers its bytes with Rune when they arrive.
+    fn ensure_custom_font(&mut self, family: &'static str) {
+        if self.font_attempts.contains(family) {
+            return;
+        }
+        let Some(handle) = self.app_handle.clone() else {
+            return;
+        };
+        self.font_attempts.insert(family.to_owned());
+        let family_name = family.to_owned();
+        let spawn = std::thread::Builder::new()
+            .name("pirsa-fonts".to_owned())
+            .spawn(move || {
+                let files = pirsa_platform::local_fonts().files_for_family(&family_name);
+                handle.update(move |state, tx| {
+                    for bytes in files {
+                        let _ = tx.add_font(bytes);
+                    }
+                    // The custom face may have been requested before its
+                    // bytes landed; re-apply so Rune resolves the family.
+                    state.applied_sans_font = None;
+                    let _ = state.apply_font_change(tx);
+                });
+            });
+        if let Err(error) = spawn {
+            pirsa_config::util::log(format!("could not start the font loader: {error}"));
+        }
+    }
+
+    /// Applies the configured app font and loads any custom local
+    /// families; returns true when the app font changed.
+    fn apply_font_change(&mut self, tx: &mut Tx) -> bool {
+        let settings = self.launcher.settings().clone();
+        for choice in [
+            settings.font,
+            settings.app_name_font,
+            settings.category_font,
+        ] {
+            if let FontChoice::Custom { family, .. } = choice {
+                self.ensure_custom_font(family);
+            }
+        }
+        let sans = settings.font.name();
+        if self.applied_sans_font.as_deref() == Some(sans) {
+            return false;
+        }
+        tx.set_font_families(sans, "ui-monospace");
+        self.applied_sans_font = Some(sans.to_owned());
+        true
     }
 
     fn attach(&mut self, waker: Waker) {
@@ -546,6 +615,7 @@ fn setup(s: &mut State, waker: Waker) {
 /// deferred focus, per-mode window sizing, and quit requests.
 fn poll(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
     let mut changed = s.drain_completions();
+    changed = s.apply_font_change(tx) || changed;
 
     if !s.activation_ready {
         s.ensure_activation();
@@ -915,6 +985,8 @@ fn result_row(
 
 fn app_row(s: &State, palette: Palette, position: usize, app: &AppEntry) -> El {
     let selected = position == s.launcher.selected();
+    let name_style = TextStyle::new(14.0, 400.0)
+        .family(Family::Named(s.launcher.settings().app_name_font.name()));
     result_row(
         palette,
         position,
@@ -932,7 +1004,7 @@ fn app_row(s: &State, palette: Palette, position: usize, app: &AppEntry) -> El {
         |row| {
             row.child(
                 text(app.name().to_owned())
-                    .font(small(14.0))
+                    .font(name_style)
                     .color(palette.foreground)
                     .grow(1.0)
                     .truncate(),
@@ -1162,7 +1234,16 @@ fn calculator_band(s: &State, palette: Palette) -> El {
                                 .grow(1.0)
                                 .truncate(),
                         )
-                        .child(text("→").font(small(18.0)).color(palette.muted))
+                        .child(
+                            el().w(34.0)
+                                .h(34.0)
+                                .radius(17.0)
+                                .fill(palette.background)
+                                .border(1.0, palette.border)
+                                .items_center()
+                                .justify_center()
+                                .child(icons::icon(&icons::set().arrow, palette.accent, 18.0)),
+                        )
                         .child(
                             text(result)
                                 .font(TextStyle::new(24.0, 600.0))
@@ -1239,19 +1320,25 @@ fn search_row(s: &State, palette: Palette) -> El {
         .gap(12.0)
         .px(20.0)
         .py(16.0)
+        .child(icons::icon(
+            icons::mode_icon(s.launcher.mode()),
+            palette.muted,
+            20.0,
+        ))
         .child(input);
 
     if !s.launcher.query().is_empty() {
         bar = bar.child(
             el().key("clear")
                 .label("Clear query")
-                .px(4.0)
+                .padding(4.0)
+                .items_center()
                 .on_press(|s: &mut State| {
                     s.query = TextEdit::default();
                     s.synced_query.clear();
                     s.apply(Message::Ui(AppAction::ClearQuery));
                 })
-                .child(text("×").font(small(16.0)).color(palette.muted)),
+                .child(icons::icon(&icons::set().close, palette.muted, 16.0)),
         );
     }
 
@@ -1272,11 +1359,13 @@ fn section_label(s: &State, palette: Palette) -> El {
     } else {
         format!("Results ({})", launcher.rows().len())
     };
+    let category_style =
+        TextStyle::new(12.0, 400.0).family(Family::Named(launcher.settings().category_font.name()));
     el().key("section-label")
         .w_full()
         .px(16.0)
         .py(4.0)
-        .child(text(title).font(small(12.0)).color(palette.muted))
+        .child(text(title).font(category_style).color(palette.muted))
 }
 
 fn file_filter_bar(s: &State, palette: Palette) -> El {
@@ -1356,6 +1445,7 @@ fn body(s: &State, palette: Palette) -> El {
             .grow(1.0)
             .min_h(0.0)
             .scroll(ScrollSpec::default())
+            .scroll_edge_fade(16.0)
             .child(rows);
     }
 
@@ -1459,9 +1549,13 @@ fn body(s: &State, palette: Palette) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default())
+        .scroll_edge_fade(16.0)
         .child(rows)
 }
 
+// Per-mode footer hint assembly in one match (GPUI's footer
+// carries the same allow).
+#[allow(clippy::too_many_lines)]
 fn footer(s: &State, palette: Palette) -> El {
     let launcher = &s.launcher;
     let mut hints = row().items_center().gap(12.0);
@@ -1555,14 +1649,18 @@ fn footer(s: &State, palette: Palette) -> El {
         .child(
             el().key("footer-settings")
                 .label("Open settings")
+                .padding(4.0)
+                .items_center()
                 .on_press(|s: &mut State| s.apply(Message::Ui(AppAction::OpenSettings)))
-                .child(text("Settings").font(small(12.0)).color(palette.muted)),
+                .child(icons::icon(&icons::set().settings, palette.muted, 14.0)),
         )
         .child(
             el().key("footer-quit")
                 .label("Quit Pirsa")
+                .padding(4.0)
+                .items_center()
                 .on_press(|s: &mut State| s.apply(Message::Ui(AppAction::Quit)))
-                .child(text("Quit").font(small(12.0)).color(palette.muted)),
+                .child(icons::icon(&icons::set().quit, palette.muted, 14.0)),
         )
 }
 
@@ -1848,7 +1946,10 @@ fn main() {
         // Runs once the loop starts, so shortcut registration is
         // ready even if the window starts hidden with no first frame.
         let boot_handle = handle.clone();
-        boot_handle.update(|state, _tx| state.ensure_activation());
+        boot_handle.update(|state, tx| {
+            state.apply_font_change(tx);
+            state.ensure_activation();
+        });
         activation::start_clipboard_watcher(handle.clone());
     }
 
@@ -2071,6 +2172,23 @@ mod tests {
             "recorded chord keeps modifiers: {chord:?}"
         );
         assert_eq!(rt.state.launcher.settings_ui().recording(), None);
+    }
+
+    #[test]
+    fn settings_font_change_updates_rune_families() {
+        let mut rt = runtime(scanned_state());
+        rt.update(|s, tx| {
+            s.apply_font_change(tx);
+        });
+        rt.frame(0.0);
+        assert_eq!(rt.font_families().0, "Cascadia Mono");
+
+        rt.update(|s, tx| {
+            s.apply_settings(SettingsAction::FontChanged(FontChoice::Georgia));
+            s.apply_font_change(tx);
+        });
+        rt.frame(0.0);
+        assert_eq!(rt.font_families().0, "Georgia");
     }
 
     #[test]
