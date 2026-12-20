@@ -10,10 +10,11 @@ members = [
     "crates/index",
     "crates/platform",
     "crates/rank",
+    "crates/rune",
     "crates/search",
     "crates/store",
 ]
-default-members = [".", "crates/gpui"]
+default-members = [".", "crates/rune"]
 resolver = "3"
 
 [workspace.package]
@@ -64,6 +65,7 @@ fontdb = { version = "0.24", default-features = false, features = ["std", "fs", 
 fs2 = "0.4"
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", default-features = false }
+rune = { git = "https://github.com/anomalyco/rune", rev = "888cd328d92e44de06ba3dcda369ac1e4743d973" }
 raw-window-handle = "0.6"
 ignore = "0.4"
 notify = "9"
@@ -92,6 +94,20 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# Rune (crates/rune prototype) forks several crates-io deps; every patch
+# must share the `rune` dependency's git URL and rev or Cargo builds two
+# copies / ignores the patch. See crates/rune/README.md for bump steps.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "888cd328d92e44de06ba3dcda369ac1e4743d973" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "888cd328d92e44de06ba3dcda369ac1e4743d973" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "888cd328d92e44de06ba3dcda369ac1e4743d973" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "888cd328d92e44de06ba3dcda369ac1e4743d973" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "888cd328d92e44de06ba3dcda369ac1e4743d973" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "888cd328d92e44de06ba3dcda369ac1e4743d973" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "888cd328d92e44de06ba3dcda369ac1e4743d973" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "888cd328d92e44de06ba3dcda369ac1e4743d973" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "888cd328d92e44de06ba3dcda369ac1e4743d973" }
 
 [package]
 name = "pirsa"
