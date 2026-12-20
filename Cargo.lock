@@ -4959,7 +4959,12 @@ dependencies = [
 name = "pirsa-rune"
 version = "0.21.0"
 dependencies = [
+ "pirsa",
+ "pirsa-config",
+ "pirsa-core",
+ "pirsa-platform",
  "rune",
+ "tokio",
 ]
 
 [[package]]

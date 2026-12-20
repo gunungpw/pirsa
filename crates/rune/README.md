@@ -1,24 +1,34 @@
 # Pirsa on Rune (prototype)
 
-Experimental `rune-ui` branch scaffold: a Pirsa window built with
+Experimental `rune-ui` branch: Pirsa's launcher rebuilt on
 [Rune](https://github.com/anomalyco/rune), the GPU-rendered Rust UI
-framework from the OpenCode team (Anomaly), instead of GPUI.
+framework from the OpenCode team (Anomaly), instead of GPUI. The
+port proceeds mode by mode on top of the same framework-free
+`pirsa` state machine the GPUI shell drives.
 
-## What this is / is not
+## Port status
 
-- **Is:** a minimal working Rune shell — window, text input,
-  live filtering, clickable result rows — using Rune's
-  `AppSpec` + plain `view` function model (see Rune's
-  `examples/hello`), with headless `Runtime` tests and a
-  `--snap` scene for agent-verifiable rendering.
-- **Is not:** the port. The framework-free `pirsa` state machine
-  (root crate: `Launcher`, `Message`/`Effect`/`Task`), hotkey/tray
-  activation (`pirsa-activation`), settings windows, modes
-  (files/calculator/clipboard), fonts, and window placement are
-  **not wired in yet**. `CANDIDATES` in `src/main.rs` is stand-in
-  data. `crates/gpui` stays in the workspace (still compiled by
-  `--workspace`), but the default-members now build this crate
-  instead of the GPUI binary, which remains named `pirsa`.
+- [x] **App search mode** — real `Launcher` boot (`boot_with_scope`:
+  Start Menu scan, usage/frecency, file-index worker started),
+  search field dispatching `AppAction::QueryChanged`, rows rendered
+  from `Launcher::rows()`, Up/Down + PageUp/PageDown + Home/End +
+  Enter + Esc via capture-phase `on_key_preview`, row clicks
+  activate by stable search key, launches run through the
+  launcher's own `Effect::Perform` on a tokio host mirroring the
+  GPUI shell's. Async completions re-enter through `AppSpec::poll`.
+- [ ] Files mode (index search, filters, open/reveal)
+- [ ] Calculator mode
+- [ ] Clipboard mode (capture protocol, history)
+- [ ] Settings window
+- [ ] Global hotkey / tray / single-instance shell (window
+  show-hide placement, focus rules)
+
+Known prototype shortcuts in the search shell: fixed window size,
+Escape quits (single-window stand-in for hide), clipboard-write
+and font effects are logged/dropped, screenshots use a
+deterministic demo scan. `crates/gpui` stays in the workspace;
+default-members build this crate instead of the GPUI binary, which
+remains named `pirsa`.
 
 ## Run / verify
 
