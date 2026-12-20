@@ -18,11 +18,17 @@
 //! Rune's clipboard API, skipping excluded/paused captures like
 //! the GPUI shell (`crates/gpui/src/clipboard_capture.rs`).
 //!
-//! Still not ported: settings window, global hotkey/tray/
-//! single-instance shell (window opens at launch; Escape quits
-//! instead of hiding), GPUI's SVG icons (mode glyphs and footer
-//! icons are text), font choices, and scroll fades. Clipboard
-//! writes go through the pending-write queue in `poll`.
+//! The settings window (`settings.rs`) is a shared secondary
+//! window over the same state: appearance (theme previews,
+//! corner radius, fonts), keybinding recording, file-search
+//! scope lists, and maintenance, dispatching the same
+//! `SettingsAction`s as the GPUI view.
+//!
+//! Still not ported: global hotkey/tray/single-instance shell
+//! (window opens at launch; Escape quits instead of hiding),
+//! GPUI's SVG icons (text glyphs instead), applied font choices,
+//! and scroll fades. Clipboard writes go through the
+//! pending-write queue in `poll`.
 //!
 //! `cargo run -p pirsa-rune` opens the window;
 //! `cargo run -p pirsa-rune -- --snap pirsa-rune.png --scene demo`
@@ -33,9 +39,11 @@
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use pirsa::app::{AppAction, Effect, FileFilter, Launcher, Message, Mode, Task};
+use pirsa::app::{
+    AppAction, Effect, FileFilter, Launcher, Message, Mode, SettingsAction, Task, WindowId,
+};
 use pirsa_config::keybind::{BindingAction, KeyChord};
 use pirsa_config::settings::{Settings, ThemeChoice};
 use pirsa_core::model::{AppEntry, LaunchTarget, ScanResult};
@@ -43,9 +51,11 @@ use pirsa_core::results::ResultRow;
 use pirsa_rank::ids::file_item_id_from_display;
 use pirsa_store::EntryMeta;
 use rune::{
-    AppSpec, Color, Cx, El, Key, KeyEvent, ScrollSpec, Spring, TextEdit, TextStyle, Tx, Waker, col,
-    el, row, text, text_input,
+    AppSpec, Color, Cx, El, Key, KeyEvent, ScrollSpec, Spring, TextEdit, TextStyle, Tx, Waker,
+    WindowHandle, col, el, row, text, text_input,
 };
+
+mod settings;
 
 /// Result-row geometry, matching the GPUI shell (`RESULT_ROW_HEIGHT`
 /// 32 + gap 1). Calculator history rows are taller (40).
@@ -90,6 +100,8 @@ struct Palette {
     accent: Color,
     secondary: Color,
     danger: Color,
+    warning: Color,
+    success: Color,
 }
 
 impl Palette {
@@ -104,10 +116,16 @@ impl Palette {
             accent: color(p[4]),
             secondary: color(p[5]),
             danger: color(p[6]),
+            warning: color(p[7]),
+            success: color(p[8]),
         }
     }
 }
 
+// Independent one-shot flags (focus/close pending, exited);
+// grouping them into an enum would obscure independent
+// transitions (the GPUI `LauncherView` carries the same allow).
+#[allow(clippy::struct_excessive_bools)]
 struct State {
     launcher: Launcher,
     /// The search field's text; mirrored into the launcher on edit
@@ -138,6 +156,22 @@ struct State {
     scroll_top: f32,
     /// Mode the window was last sized for.
     sized_mode: Option<Mode>,
+    /// Settings-window draft fields (file-search pane), mirrored
+    /// into the launcher's settings-ui drafts on edit.
+    exclude_input: TextEdit,
+    dot_input: TextEdit,
+    pending_exclude: Option<String>,
+    pending_dot: Option<String>,
+    synced_exclude: String,
+    synced_dot: String,
+    /// An `Effect::OpenSettingsWindow` arrived; `poll` opens/focuses.
+    pending_open_settings: Option<WindowId>,
+    /// Settings `CloseWindow` / close-batch arrived.
+    pending_close_settings: bool,
+    pending_focus_settings: bool,
+    /// Live settings-window handle, filled by the spec's `on_created`
+    /// and cleared by its `on_close`.
+    settings_handle: Arc<Mutex<Option<WindowHandle>>>,
 }
 
 impl State {
@@ -164,6 +198,16 @@ impl State {
             exited: false,
             scroll_top: 0.0,
             sized_mode: None,
+            exclude_input: TextEdit::default(),
+            dot_input: TextEdit::default(),
+            pending_exclude: None,
+            pending_dot: None,
+            synced_exclude: String::new(),
+            synced_dot: String::new(),
+            pending_open_settings: None,
+            pending_close_settings: false,
+            pending_focus_settings: false,
+            settings_handle: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -186,6 +230,16 @@ impl State {
             exited: false,
             scroll_top: 0.0,
             sized_mode: None,
+            exclude_input: TextEdit::default(),
+            dot_input: TextEdit::default(),
+            pending_exclude: None,
+            pending_dot: None,
+            synced_exclude: String::new(),
+            synced_dot: String::new(),
+            pending_open_settings: None,
+            pending_close_settings: false,
+            pending_focus_settings: false,
+            settings_handle: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -199,6 +253,12 @@ impl State {
     /// Feed one message to the state machine and host its effects.
     fn apply(&mut self, message: Message) {
         let task = self.launcher.update(message);
+        self.execute(task);
+    }
+
+    /// Feed one settings action (settings window controls).
+    fn apply_settings(&mut self, action: SettingsAction) {
+        let task = self.launcher.update(Message::Settings(action));
         self.execute(task);
     }
 
@@ -222,13 +282,26 @@ impl State {
                 }
                 Effect::Clipboard(text) => self.pending_clipboard = Some(text),
                 Effect::FocusInput => self.want_focus = true,
-                // Single-window prototype: hide (CloseWindow) == quit
-                // until the tray/hotkey shell exists.
-                Effect::Exit | Effect::CloseWindow(_) => self.exited = true,
-                // No second window, no GPUI fonts on this branch yet.
+                Effect::OpenSettingsWindow { id } => {
+                    self.pending_open_settings = Some(id);
+                }
+                Effect::CloseWindow(id) => {
+                    if self.launcher.settings_ui().window() == Some(id) {
+                        self.pending_close_settings = true;
+                    } else {
+                        // Single-window prototype: hide == quit until
+                        // the tray/hotkey shell exists.
+                        self.exited = true;
+                    }
+                }
+                Effect::FocusWindow(id) => {
+                    if self.launcher.settings_ui().window() == Some(id) {
+                        self.pending_focus_settings = true;
+                    }
+                }
+                Effect::Exit => self.exited = true,
+                // No GPUI fonts on this branch yet.
                 Effect::OpenLauncherWindow { .. }
-                | Effect::OpenSettingsWindow { .. }
-                | Effect::FocusWindow(_)
                 | Effect::SetWindowMode(..)
                 | Effect::LoadFont(_) => {}
             }
@@ -280,6 +353,37 @@ fn poll(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
 
+    // Settings-window draft fields, same pending/synced pattern
+    // as the search query above.
+    if let Some(text) = s.pending_exclude.take()
+        && text != s.launcher.settings_ui().exclude_draft()
+    {
+        s.synced_exclude.clone_from(&text);
+        s.apply_settings(SettingsAction::ExcludeDraftChanged(text));
+        changed = true;
+    }
+    if let Some(text) = s.pending_dot.take()
+        && text != s.launcher.settings_ui().dot_name_draft()
+    {
+        s.synced_dot.clone_from(&text);
+        s.apply_settings(SettingsAction::DotNameDraftChanged(text));
+        changed = true;
+    }
+    if s.pending_exclude.is_none() && s.launcher.settings_ui().exclude_draft() != s.synced_exclude {
+        s.synced_exclude
+            .replace_range(.., s.launcher.settings_ui().exclude_draft());
+        s.exclude_input = TextEdit::new(s.synced_exclude.clone());
+        changed = true;
+    }
+    if s.pending_dot.is_none() && s.launcher.settings_ui().dot_name_draft() != s.synced_dot {
+        s.synced_dot
+            .replace_range(.., s.launcher.settings_ui().dot_name_draft());
+        s.dot_input = TextEdit::new(s.synced_dot.clone());
+        changed = true;
+    }
+
+    changed = poll_settings_window(s, tx) || changed;
+
     // Clipboard capture: watch the Win32 sequence like the GPUI
     // shell's `WM_CLIPBOARDUPDATE` listener, then read off-thread
     // of the edit queue via Rune's clipboard callback. Excluded
@@ -326,6 +430,51 @@ fn poll(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
 
     if s.exited {
         tx.quit();
+    }
+
+    changed
+}
+
+/// Settings-window lifecycle (shared secondary window): open or
+/// focus on request, close on request. Returns true on any change.
+fn poll_settings_window(s: &mut State, tx: &mut Tx) -> bool {
+    let mut changed = false;
+
+    if let Some(id) = s.pending_open_settings.take() {
+        let already_open = s.settings_handle.lock().is_ok_and(|slot| slot.is_some());
+        if already_open {
+            if let Ok(slot) = s.settings_handle.lock()
+                && let Some(handle) = slot.as_ref()
+            {
+                handle.focus();
+            }
+        } else {
+            tx.open_shared_window(settings::spec(s.settings_handle.clone()));
+            s.exclude_input = TextEdit::new(s.launcher.settings_ui().exclude_draft().to_owned());
+            s.dot_input = TextEdit::new(s.launcher.settings_ui().dot_name_draft().to_owned());
+            s.synced_exclude
+                .replace_range(.., &s.exclude_input.text.clone());
+            s.synced_dot.replace_range(.., &s.dot_input.text.clone());
+            s.apply(Message::SettingsOpened(id));
+        }
+        changed = true;
+    }
+    if s.pending_close_settings {
+        s.pending_close_settings = false;
+        if let Ok(slot) = s.settings_handle.lock()
+            && let Some(handle) = slot.as_ref()
+        {
+            handle.close();
+        }
+        changed = true;
+    }
+    if s.pending_focus_settings {
+        s.pending_focus_settings = false;
+        if let Ok(slot) = s.settings_handle.lock()
+            && let Some(handle) = slot.as_ref()
+        {
+            handle.focus();
+        }
     }
 
     changed
@@ -1377,6 +1526,13 @@ fn clipboard_scene(s: &mut State) {
     }
 }
 
+/// Snapshot scene: request Settings through the real action path
+/// so `poll` opens the shared settings window.
+fn settings_scene(s: &mut State) {
+    demo_scene(s);
+    s.apply(Message::Ui(AppAction::OpenSettings));
+}
+
 fn main() {
     if let Some(code) = pirsa::cli::run_from_args() {
         std::process::exit(code);
@@ -1395,6 +1551,7 @@ fn main() {
             ("files", files_scene),
             ("calculator", calculator_scene),
             ("clipboard", clipboard_scene),
+            ("settings", settings_scene),
         ],
         ..AppSpec::new("Pirsa", SEARCH_WINDOW, State::boot, view)
     });
@@ -1402,6 +1559,8 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    use pirsa::app::SettingsCategory;
+
     use super::*;
     use rune::{Env, Mods, Runtime};
 
@@ -1538,6 +1697,73 @@ mod tests {
         assert_eq!(rt.state.launcher.clipboard().entries().len(), 2);
         assert_eq!(rt.state.launcher.rows().len(), 2);
         assert!(rt.find("row-0").is_some(), "newest entry rendered first");
+    }
+
+    fn settings_runtime(state: State) -> Runtime<State> {
+        Runtime::new(state, settings::view, settings::SETTINGS_WINDOW, env())
+    }
+
+    fn click(rt: &mut Runtime<State>, key: &str) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is presented"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+    }
+
+    #[test]
+    fn settings_nav_switches_panes() {
+        let mut rt = settings_runtime(scanned_state());
+        rt.frame(0.0);
+        assert!(rt.find("category-Appearance").is_some());
+
+        click(&mut rt, "category-Keybindings");
+        assert_eq!(
+            rt.state.launcher.settings_ui().category(),
+            SettingsCategory::Keybindings
+        );
+        assert!(
+            rt.find("binding-ToggleLauncher").is_some(),
+            "keybindings pane rendered"
+        );
+    }
+
+    #[test]
+    fn settings_theme_click_applies() {
+        let mut rt = settings_runtime(scanned_state());
+        rt.frame(0.0);
+        click(&mut rt, "theme-preview-light");
+        assert_eq!(rt.state.launcher.theme(), ThemeChoice::Light);
+    }
+
+    #[test]
+    fn settings_recording_captures_a_chord() {
+        let mut rt = settings_runtime(scanned_state());
+        rt.frame(0.0);
+        click(&mut rt, "category-Keybindings");
+        click(&mut rt, "record-Calculator");
+        assert_eq!(
+            rt.state.launcher.settings_ui().recording(),
+            Some(BindingAction::Calculator)
+        );
+
+        rt.key(KeyEvent {
+            key: Key::Text("k".to_owned()),
+            mods: Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(0.0);
+
+        let chord = rt
+            .state
+            .launcher
+            .settings()
+            .binding(BindingAction::Calculator)
+            .expect("calculator binding exists");
+        assert!(chord.key.eq_ignore_ascii_case("k"), "recorded k: {chord:?}");
+        assert!(chord.alt, "recorded chord keeps Alt: {chord:?}");
+        assert_eq!(rt.state.launcher.settings_ui().recording(), None);
     }
 
     #[test]

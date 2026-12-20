@@ -29,7 +29,15 @@ port proceeds mode by mode on top of the same framework-free
   `poll` (excluded-format and paused skips mirror the GPUI shell),
   preview rows with relative times, Enter/click copies back,
   Delete removes the selected entry
-- [ ] Settings window
+- [x] **Settings window** — shared secondary window over the same
+  state (`Tx::open_shared_window`): category nav, appearance
+  (per-theme preview cards in each theme's own palette, corner
+  radius picker, font dropdowns via popup menus), keybinding
+  list with click-to-record capture (Esc cancel, Backspace
+  clear), file-search scope lists (add/remove folders, excluded
+  names, dot artifacts + skip toggle, depth stepper), and
+  maintenance (index status, usage list with reset confirm,
+  history clears, clipboard-capture pause)
 - [ ] Global hotkey / tray / single-instance shell (window
   show-hide placement, focus rules)
 
