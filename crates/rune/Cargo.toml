@@ -13,6 +13,7 @@ pirsa-core.workspace = true
 pirsa-platform.workspace = true
 pirsa-rank.workspace = true
 pirsa-store.workspace = true
+png = "0.17"
 rune.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 

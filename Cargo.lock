@@ -4965,6 +4965,7 @@ dependencies = [
  "pirsa-platform",
  "pirsa-rank",
  "pirsa-store",
+ "png 0.17.16",
  "rune",
  "tokio",
 ]

@@ -24,19 +24,27 @@
 //! scope lists, and maintenance, dispatching the same
 //! `SettingsAction`s as the GPUI view.
 //!
-//! Still not ported: global hotkey/tray/single-instance shell
-//! (window opens at launch; Escape quits instead of hiding),
-//! GPUI's SVG icons (text glyphs instead), applied font choices,
-//! and scroll fades. Clipboard writes go through the
+//! Activation uses Rune's native APIs (`activation.rs`): system tray
+//! (`rune::Tray`, `assets/icon.png`), global shortcuts
+//! (`AppHandle::register_shortcut`, rebindable from Settings through
+//! the same `HotkeyChangeFinished` path), and single-instance
+//! (`rune::single_instance`). The launcher starts hidden unless
+//! `--show` is passed (or headless tooling is active); the toggle
+//! hotkey/tray shows it, losing focus or Escape hides it, and Quit
+//! drains and exits.
+//!
+//! Still not ported: GPUI's SVG icons (text glyphs instead), applied
+//! font choices, and scroll fades. Clipboard writes go through the
 //! pending-write queue in `poll`.
 //!
-//! `cargo run -p pirsa-rune` opens the window;
-//! `cargo run -p pirsa-rune -- --snap pirsa-rune.png --scene demo`
-//! (also `files`, `calculator`, `clipboard`) renders headlessly.
+//! `cargo run -p pirsa-rune` starts in the tray (`-- --show` opens
+//! immediately); `-- --snap pirsa-rune.png --scene demo` (also
+//! `files`, `calculator`, `clipboard`, `settings`) renders headlessly.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -46,15 +54,16 @@ use pirsa::app::{
 };
 use pirsa_config::keybind::{BindingAction, KeyChord};
 use pirsa_config::settings::{Settings, ThemeChoice};
-use pirsa_core::model::{AppEntry, LaunchTarget, ScanResult};
+use pirsa_core::model::{AppEntry, HotkeyStatus, LaunchTarget, ScanResult};
 use pirsa_core::results::ResultRow;
 use pirsa_rank::ids::file_item_id_from_display;
 use pirsa_store::EntryMeta;
 use rune::{
-    AppSpec, Color, Cx, El, Key, KeyEvent, ScrollSpec, Spring, TextEdit, TextStyle, Tx, Waker,
-    WindowHandle, col, el, row, text, text_input,
+    App, AppHandle, AppSpec, Color, Cx, El, Key, KeyEvent, ScrollSpec, Shortcut, Spring, TextEdit,
+    TextStyle, Tray, Tx, Waker, WindowHandle, WindowOptions, col, el, row, text, text_input,
 };
 
+mod activation;
 mod settings;
 
 /// Result-row geometry, matching the GPUI shell (`RESULT_ROW_HEIGHT`
@@ -172,17 +181,48 @@ struct State {
     /// Live settings-window handle, filled by the spec's `on_created`
     /// and cleared by its `on_close`.
     settings_handle: Arc<Mutex<Option<WindowHandle>>>,
+    /// Thread-safe handle to this app for tray callbacks and window
+    /// show/hide (absent in headless unit tests).
+    app_handle: Option<AppHandle<State>>,
+    /// System tray icon, kept alive for the process lifetime.
+    tray: Option<Tray>,
+    /// Rune global shortcut registrations keyed by action.
+    shortcut_ids: HashMap<BindingAction, activation::ShortcutRegistration>,
+    /// One-shot initial shortcut/tray wiring in `ensure_activation`.
+    activation_ready: bool,
+    /// Whether the launcher window started visible (`--show` or
+    /// headless tooling); otherwise it starts hidden and shows if
+    /// the toggle hotkey could not be registered.
+    show_on_start: bool,
 }
 
 impl State {
+    /// Placeholder init for `AppSpec`; `main` overrides it with
+    /// `App::init` so the state receives the app handle.
+    fn boot_placeholder() -> Self {
+        Self::boot_with(None)
+    }
+
     /// Production boot: real settings/scope, real index worker,
-    /// real app scan (all as launcher tasks once `setup` runs).
-    fn boot() -> Self {
+    /// real app scan (all as launcher tasks once `setup` runs),
+    /// plus the Rune tray icon when running interactively.
+    fn boot_with(app_handle: Option<AppHandle<State>>) -> Self {
         let (settings, scope) = pirsa_config::load_settings_and_scope();
-        // No hotkey/tray shell on this branch yet: start visible.
-        pirsa_platform::set_start_visible(true);
+        let toggle_tooltip = format!(
+            "Pirsa — {}",
+            settings
+                .binding(BindingAction::ToggleLauncher)
+                .cloned()
+                .or_else(|| BindingAction::ToggleLauncher.default_chord())
+                .map_or_else(String::new, |chord| chord.label())
+        );
         let (launcher, task) = Launcher::boot_with_scope(settings, scope);
         let (sender, completions) = channel();
+        let show_on_start = pirsa_platform::start_visible();
+        let tray = app_handle
+            .clone()
+            .filter(|_| !activation::headless_tooling())
+            .and_then(|handle| activation::start_tray(handle, toggle_tooltip));
         Self {
             launcher,
             query: TextEdit::default(),
@@ -208,6 +248,11 @@ impl State {
             pending_close_settings: false,
             pending_focus_settings: false,
             settings_handle: Arc::new(Mutex::new(None)),
+            app_handle,
+            tray,
+            shortcut_ids: HashMap::new(),
+            activation_ready: false,
+            show_on_start,
         }
     }
 
@@ -240,6 +285,11 @@ impl State {
             pending_close_settings: false,
             pending_focus_settings: false,
             settings_handle: Arc::new(Mutex::new(None)),
+            app_handle: None,
+            tray: None,
+            shortcut_ids: HashMap::new(),
+            activation_ready: true,
+            show_on_start: true,
         }
     }
 
@@ -256,10 +306,145 @@ impl State {
         self.execute(task);
     }
 
+    /// Handles one Win32 clipboard sequence change: skips excluded
+    /// formats without reading and paused captures without recording
+    /// (mirrors the GPUI shell's `ClipboardCapture`). Returns true
+    /// when the sequence advanced.
+    fn poll_clipboard_sequence(&mut self, sequence: u32, tx: &mut Tx) -> bool {
+        if sequence == self.clipboard_sequence {
+            return false;
+        }
+        self.clipboard_sequence = sequence;
+        let paused = self.launcher.settings().clipboard_paused;
+        if !paused && !pirsa_platform::clipboard::excluded_from_monitoring() {
+            tx.read_clipboard(move |s: &mut State, content, _tx| {
+                let text = content.text().to_owned();
+                s.apply(Message::ClipboardCaptured { text, sequence });
+            });
+        }
+        true
+    }
+
     /// Feed one settings action (settings window controls).
     fn apply_settings(&mut self, action: SettingsAction) {
         let task = self.launcher.update(Message::Settings(action));
         self.execute(task);
+    }
+
+    /// Global shortcut handler: maps a bound action to the same
+    /// action the GPUI activation requests dispatch.
+    fn dispatch_global(&mut self, action: BindingAction) {
+        let action = match action {
+            BindingAction::ToggleLauncher => AppAction::ToggleLauncher,
+            BindingAction::Calculator => AppAction::OpenCalculator,
+            BindingAction::FileSearch => AppAction::OpenFiles,
+            BindingAction::Clipboard => AppAction::OpenClipboard,
+            _ => return,
+        };
+        self.apply(Message::Ui(action));
+    }
+
+    /// Registers (or rebinds) one global action through Rune's
+    /// shortcut service. On conflict the previous chord is restored.
+    fn rebind_shortcut(&mut self, action: BindingAction, chord: KeyChord) -> bool {
+        let Some(handle) = self.app_handle.clone() else {
+            return false;
+        };
+        let accelerator = activation::chord_to_accelerator(&chord);
+        let Ok(shortcut) = accelerator.parse::<Shortcut>() else {
+            pirsa_config::util::log(format!(
+                "could not parse global shortcut {accelerator} for {action:?}"
+            ));
+            return false;
+        };
+        let previous = self.shortcut_ids.remove(&action);
+        if let Some((_, id)) = &previous {
+            let _ = handle.unregister_shortcut(*id);
+        }
+        match handle.register_shortcut(shortcut, activation::shortcut_handler(action)) {
+            Ok(id) => {
+                self.shortcut_ids.insert(action, (accelerator, id));
+                if action == BindingAction::ToggleLauncher
+                    && let Some(tray) = &self.tray
+                {
+                    tray.set_tooltip(format!("Pirsa — {}", chord.label()));
+                }
+                true
+            }
+            Err(error) => {
+                pirsa_config::util::log(format!(
+                    "could not register global shortcut {} for {action:?}: {error}",
+                    chord.label()
+                ));
+                if let Some((old_accelerator, _)) = previous
+                    && let Ok(old_shortcut) = old_accelerator.parse::<Shortcut>()
+                    && let Ok(id) =
+                        handle.register_shortcut(old_shortcut, activation::shortcut_handler(action))
+                {
+                    self.shortcut_ids.insert(action, (old_accelerator, id));
+                }
+                false
+            }
+        }
+    }
+
+    /// Initial global-shortcut registration (once), and the
+    /// fallback show when the launcher started hidden but the
+    /// toggle hotkey could not be registered.
+    fn ensure_activation(&mut self) {
+        if self.activation_ready {
+            return;
+        }
+        self.activation_ready = true;
+        if self.app_handle.is_none() || activation::headless_tooling() {
+            return;
+        }
+        let settings = self.launcher.settings().clone();
+        for action in [
+            BindingAction::ToggleLauncher,
+            BindingAction::Calculator,
+            BindingAction::FileSearch,
+            BindingAction::Clipboard,
+        ] {
+            let chord = settings.binding(action).cloned().or_else(|| {
+                (action == BindingAction::ToggleLauncher)
+                    .then(|| action.default_chord())
+                    .flatten()
+            });
+            if let Some(chord) = chord {
+                self.rebind_shortcut(action, chord);
+            }
+        }
+        if !self.show_on_start
+            && !self
+                .shortcut_ids
+                .contains_key(&BindingAction::ToggleLauncher)
+        {
+            self.apply(Message::Ui(AppAction::ShowLauncher));
+        }
+    }
+
+    /// Feeds one completion message; global-hotkey changes are
+    /// serviced by Rune's shortcut service (the state machine's
+    /// `pirsa_activation` future reports Unavailable because our
+    /// host has no pirsa-activation hotkey thread).
+    fn handle_message(&mut self, message: Message) {
+        let message = match message {
+            Message::HotkeyChangeFinished { action, chord, .. } if action.is_global() => {
+                let status = if self.rebind_shortcut(action, chord.clone()) {
+                    HotkeyStatus::Ready
+                } else {
+                    HotkeyStatus::Unavailable
+                };
+                Message::HotkeyChangeFinished {
+                    action,
+                    chord,
+                    status,
+                }
+            }
+            other => other,
+        };
+        self.apply(message);
     }
 
     /// The Rune counterpart of the GPUI `EffectHost`: run `Perform`
@@ -288,22 +473,29 @@ impl State {
                 Effect::CloseWindow(id) => {
                     if self.launcher.settings_ui().window() == Some(id) {
                         self.pending_close_settings = true;
-                    } else {
-                        // Single-window prototype: hide == quit until
-                        // the tray/hotkey shell exists.
-                        self.exited = true;
+                    } else if let Some(handle) = &self.app_handle {
+                        handle.hide();
                     }
                 }
                 Effect::FocusWindow(id) => {
                     if self.launcher.settings_ui().window() == Some(id) {
                         self.pending_focus_settings = true;
+                    } else if let Some(handle) = &self.app_handle {
+                        handle.open();
+                    }
+                }
+                Effect::OpenLauncherWindow { visible, .. } | Effect::SetWindowMode(_, visible) => {
+                    if let Some(handle) = &self.app_handle {
+                        if visible {
+                            handle.open();
+                        } else {
+                            handle.hide();
+                        }
                     }
                 }
                 Effect::Exit => self.exited = true,
                 // No GPUI fonts on this branch yet.
-                Effect::OpenLauncherWindow { .. }
-                | Effect::SetWindowMode(..)
-                | Effect::LoadFont(_) => {}
+                Effect::LoadFont(_) => {}
             }
         }
     }
@@ -316,8 +508,7 @@ impl State {
         }
         let changed = !pending.is_empty();
         for message in pending {
-            let task = self.launcher.update(message);
-            self.execute(task);
+            self.handle_message(message);
         }
         changed
     }
@@ -332,6 +523,11 @@ fn setup(s: &mut State, waker: Waker) {
 /// deferred focus, per-mode window sizing, and quit requests.
 fn poll(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
     let mut changed = s.drain_completions();
+
+    if !s.activation_ready {
+        s.ensure_activation();
+        changed = true;
+    }
 
     if let Some(query) = s.pending_query.take()
         && query != s.launcher.query()
@@ -385,21 +581,12 @@ fn poll(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
     changed = poll_settings_window(s, tx) || changed;
 
     // Clipboard capture: watch the Win32 sequence like the GPUI
-    // shell's `WM_CLIPBOARDUPDATE` listener, then read off-thread
-    // of the edit queue via Rune's clipboard callback. Excluded
-    // formats are skipped without reading; paused skips recording
-    // but still advances past the copy (mirrors `ClipboardCapture`).
+    // shell's `WM_CLIPBOARDUPDATE` listener (the watcher thread
+    // wakes `poll` while hidden too), then read via Rune's clipboard
+    // callback. Excluded formats are skipped without reading; paused
+    // skips recording but still advances past the copy.
     let sequence = pirsa_platform::clipboard::sequence();
-    if sequence != s.clipboard_sequence {
-        s.clipboard_sequence = sequence;
-        let paused = s.launcher.settings().clipboard_paused;
-        if !paused && !pirsa_platform::clipboard::excluded_from_monitoring() {
-            tx.read_clipboard(move |s: &mut State, content, _tx| {
-                let text = content.text().to_owned();
-                s.apply(Message::ClipboardCaptured { text, sequence });
-            });
-        }
-    }
+    changed = s.poll_clipboard_sequence(sequence, tx) || changed;
 
     if let Some(text) = s.pending_clipboard.take() {
         tx.copy(text);
@@ -502,12 +689,12 @@ fn scroll_selected(s: &mut State, tx: &mut Tx) {
     tx.scroll_to_with("results", 0.0, to, Spring::new(0.18, 0.0));
 }
 
-/// The settings-configured bindings, GPUI `bind_configured_keys`
-/// parity (Calculator toggles in-app; FileSearch opens Files).
+/// The settings-configured launcher-local bindings, GPUI
+/// `bind_configured_keys` parity (global chords — Calculator,
+/// clipboard global, toggle — go through Rune's shortcut service).
 fn configured_action(s: &State, e: &KeyEvent) -> Option<AppAction> {
     let settings = s.launcher.settings();
     let bindings = [
-        (BindingAction::Calculator, AppAction::ToggleCalculator),
         (BindingAction::FileSearch, AppAction::OpenFiles),
         (BindingAction::Clipboard, AppAction::ToggleClipboard),
         (BindingAction::Settings, AppAction::OpenSettings),
@@ -1533,12 +1720,52 @@ fn settings_scene(s: &mut State) {
     s.apply(Message::Ui(AppAction::OpenSettings));
 }
 
+/// Losing focus hides the launcher (like the GPUI shell), unless
+/// the settings window is opening or open and must keep it alive.
+fn on_focus(s: &mut State, focused: bool, _tx: &mut Tx) {
+    if focused || !s.launcher.visible() {
+        return;
+    }
+    if s.pending_open_settings.is_some()
+        || s.launcher.settings_ui().opening()
+        || s.launcher.settings_ui().window().is_some()
+    {
+        return;
+    }
+    s.apply(Message::Ui(AppAction::Hide));
+}
+
+/// A second launch (via `rune::single_instance`) reopens the
+/// launcher through the state machine so it shows in Search mode.
+fn on_reopen(s: &mut State, _visible: bool, _tx: &mut Tx) -> bool {
+    s.apply(Message::Ui(AppAction::ShowLauncher));
+    true
+}
+
+/// The native window closing hides the launcher and resets state
+/// (the app keeps running in the tray until Quit).
+fn on_close(s: &mut State, _tx: &mut Tx) {
+    if s.launcher.visible() {
+        s.apply(Message::Ui(AppAction::Hide));
+    }
+}
+
 fn main() {
     if let Some(code) = pirsa::cli::run_from_args() {
         std::process::exit(code);
     }
 
-    rune::run(AppSpec::<State> {
+    let headless = activation::headless_tooling();
+    if !headless && !rune::single_instance(activation::INSTANCE_ID) {
+        // Another instance owns the app; `rune::single_instance`
+        // already brought it forward.
+        return;
+    }
+
+    let show_on_start = headless || std::env::args().any(|argument| argument == "--show");
+    pirsa_platform::set_start_visible(show_on_start);
+
+    let spec = AppSpec::<State> {
         setup: Some(setup),
         poll: Some(poll),
         // Same handler as the root's `on_key_preview`: preview covers
@@ -1553,8 +1780,38 @@ fn main() {
             ("clipboard", clipboard_scene),
             ("settings", settings_scene),
         ],
-        ..AppSpec::new("Pirsa", SEARCH_WINDOW, State::boot, view)
-    });
+        ..AppSpec::new("Pirsa", SEARCH_WINDOW, State::boot_placeholder, view)
+    };
+
+    let app = App::new(spec);
+    let handle = app.handle();
+    let init_handle = handle.clone();
+    let app = app
+        .init(move || State::boot_with(Some(init_handle.clone())))
+        .window_options(WindowOptions {
+            borderless: true,
+            resizable: false,
+            visible: show_on_start,
+            ..WindowOptions::default()
+        })
+        .keep_running()
+        .on_focus(on_focus)
+        .on_reopen(on_reopen)
+        .on_close(on_close);
+
+    if !headless {
+        // Runs once the loop starts, so shortcut registration is
+        // ready even if the window starts hidden with no first frame.
+        let boot_handle = handle.clone();
+        boot_handle.update(|state, _tx| state.ensure_activation());
+        activation::start_clipboard_watcher(handle.clone());
+    }
+
+    app.run();
+
+    if !headless {
+        rune::release_instance();
+    }
 }
 
 #[cfg(test)]
@@ -1740,29 +1997,34 @@ mod tests {
         let mut rt = settings_runtime(scanned_state());
         rt.frame(0.0);
         click(&mut rt, "category-Keybindings");
-        click(&mut rt, "record-Calculator");
+        click(&mut rt, "record-Refresh");
         assert_eq!(
             rt.state.launcher.settings_ui().recording(),
-            Some(BindingAction::Calculator)
+            Some(BindingAction::Refresh)
         );
 
         rt.key(KeyEvent {
-            key: Key::Text("k".to_owned()),
+            key: Key::Text("r".to_owned()),
             mods: Mods {
-                alt: true,
+                ctrl: true,
+                shift: true,
                 ..Mods::default()
             },
         });
         rt.frame(0.0);
 
+        // Refresh is launcher-local, so the binding updates immediately.
         let chord = rt
             .state
             .launcher
             .settings()
-            .binding(BindingAction::Calculator)
-            .expect("calculator binding exists");
-        assert!(chord.key.eq_ignore_ascii_case("k"), "recorded k: {chord:?}");
-        assert!(chord.alt, "recorded chord keeps Alt: {chord:?}");
+            .binding(BindingAction::Refresh)
+            .expect("refresh binding exists");
+        assert!(chord.key.eq_ignore_ascii_case("r"), "recorded r: {chord:?}");
+        assert!(
+            chord.ctrl && chord.shift,
+            "recorded chord keeps modifiers: {chord:?}"
+        );
         assert_eq!(rt.state.launcher.settings_ui().recording(), None);
     }
 

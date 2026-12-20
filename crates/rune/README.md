@@ -38,24 +38,41 @@ port proceeds mode by mode on top of the same framework-free
   names, dot artifacts + skip toggle, depth stepper), and
   maintenance (index status, usage list with reset confirm,
   history clears, clipboard-capture pause)
-- [ ] Global hotkey / tray / single-instance shell (window
-  show-hide placement, focus rules)
+- [x] **Activation shell** — built on Rune's native APIs instead of
+  `pirsa-activation`: system tray via `rune::Tray` (icon from
+  `assets/icon.png`; left click shows, menu Open Pirsa / Settings… /
+  Quit Pirsa), global shortcuts via `AppHandle::register_shortcut`
+  for ToggleLauncher / Calculator / FileSearch / Clipboard
+  (rebindable from Settings through Rune's unregister/register with
+  conflict rollback), single-instance via `rune::single_instance`
+  (second launch reopens the launcher). Starts hidden unless
+  `--show` (or the toggle hotkey fails to register), hides on focus
+  loss or Escape, quits via tray/Quit/Ctrl+Q with graceful drain.
+  Clipboard capture keeps running while hidden through a watcher
+  thread that wakes the app on Win32 clipboard sequence changes.
 
-Known prototype shortcuts in the search shell: fixed window size,
-Escape quits (single-window stand-in for hide), clipboard-write
-and font effects are logged/dropped, screenshots use a
-deterministic demo scan. `crates/gpui` stays in the workspace;
-default-members build this crate instead of the GPUI binary, which
-remains named `pirsa`.
+Remaining prototype limits: GPUI's SVG icons are text glyphs,
+chosen fonts are not applied to Rune's text system, scroll fades
+are absent, clipboard-write/font effects are logged/dropped, and
+screenshots use a deterministic demo scan. `crates/gpui` stays in
+the workspace; default-members build this crate instead of the GPUI
+binary, which remains named `pirsa`.
 
 ## Run / verify
 
 ```sh
-cargo run -p pirsa-rune                                   # opens the window
+cargo run -p pirsa-rune                  # starts in the tray; hotkey/tray shows it
+cargo run -p pirsa-rune -- --show        # opens immediately
 cargo run -p pirsa-rune -- --snap pirsa-rune.png --scene demo
-cargo test -p pirsa-rune                                  # headless Runtime tests
+cargo run -p pirsa-rune -- --snap settings.png --scene settings --window settings
+cargo test -p pirsa-rune                 # headless Runtime tests
 cargo check -p pirsa-rune
 ```
+
+Default global chords (from `settings.toml` bindings): Alt+Space
+toggle, Alt+K calculator, Alt+L find files, Alt+J clipboard. Local
+chords include Ctrl+Q quit, Ctrl+W/Ctrl+E file filters, F5 rescan,
+Alt+, settings.
 
 ## Rune pin
 
