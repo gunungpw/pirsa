@@ -1786,6 +1786,8 @@ fn main() {
     let app = App::new(spec);
     let handle = app.handle();
     let init_handle = handle.clone();
+    let window_handle = handle.clone();
+    let release_handle = handle.clone();
     let app = app
         .init(move || State::boot_with(Some(init_handle.clone())))
         .window_options(WindowOptions {
@@ -1795,6 +1797,27 @@ fn main() {
             ..WindowOptions::default()
         })
         .keep_running()
+        .on_window(move |window| {
+            let hwnd = window
+                .with_raw_handle(|raw| match raw.as_raw() {
+                    rune::raw_window_handle::RawWindowHandle::Win32(win32) => {
+                        Some(win32.hwnd.get())
+                    }
+                    _ => None,
+                })
+                .ok()
+                .flatten();
+            if let Some(hwnd) = hwnd {
+                window_handle.update(move |state, _tx| {
+                    state.launcher.set_hwnd(Some(hwnd));
+                });
+            }
+        })
+        .on_window_released(move |_window| {
+            release_handle.update(|state, _tx| {
+                state.launcher.set_hwnd(None);
+            });
+        })
         .on_focus(on_focus)
         .on_reopen(on_reopen)
         .on_close(on_close);
