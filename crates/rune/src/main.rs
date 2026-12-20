@@ -59,9 +59,32 @@ use pirsa_core::results::ResultRow;
 use pirsa_rank::ids::file_item_id_from_display;
 use pirsa_store::EntryMeta;
 use rune::{
-    App, AppHandle, AppSpec, Color, Cx, El, Key, KeyEvent, ScrollSpec, Shortcut, Spring, TextEdit,
-    TextStyle, Tray, Tx, Waker, WindowHandle, WindowOptions, col, el, row, text, text_input,
+    App, AppHandle, AppSpec, Color, Cx, El, Key, KeyEvent, ResizeAnchor, ScrollSpec, Shortcut,
+    Spring, TextEdit, TextStyle, Tray, Tx, Waker, WindowHandle, WindowOptions, col, el, row, text,
+    text_input,
 };
+
+/// Native HWND behind a Rune window handle (Windows only; other platforms
+/// fall back to Rune's own centring).
+fn hwnd_of(window: &WindowHandle) -> Option<isize> {
+    window
+        .with_raw_handle(|raw| match raw.as_raw() {
+            rune::raw_window_handle::RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
+            _ => None,
+        })
+        .ok()
+        .flatten()
+}
+
+/// Centers a Rune window on the monitor under the foreground window
+/// (Pirsa's GPUI rule), falling back to Rune's `center` elsewhere.
+fn center_window(window: &WindowHandle) {
+    if let Some(hwnd) = hwnd_of(window) {
+        let _ = pirsa_platform::window::center(hwnd);
+    } else {
+        window.center();
+    }
+}
 
 mod activation;
 mod settings;
@@ -633,6 +656,7 @@ fn poll_settings_window(s: &mut State, tx: &mut Tx) -> bool {
             if let Ok(slot) = s.settings_handle.lock()
                 && let Some(handle) = slot.as_ref()
             {
+                center_window(handle);
                 handle.focus();
             }
         } else {
@@ -660,6 +684,7 @@ fn poll_settings_window(s: &mut State, tx: &mut Tx) -> bool {
         if let Ok(slot) = s.settings_handle.lock()
             && let Some(handle) = slot.as_ref()
         {
+            center_window(handle);
             handle.focus();
         }
     }
@@ -1796,20 +1821,17 @@ fn main() {
             visible: show_on_start,
             ..WindowOptions::default()
         })
+        .centered()
+        .resize_anchor(ResizeAnchor::Center)
         .keep_running()
         .on_window(move |window| {
-            let hwnd = window
-                .with_raw_handle(|raw| match raw.as_raw() {
-                    rune::raw_window_handle::RawWindowHandle::Win32(win32) => {
-                        Some(win32.hwnd.get())
-                    }
-                    _ => None,
-                })
-                .ok()
-                .flatten();
+            let hwnd = hwnd_of(window);
             if let Some(hwnd) = hwnd {
                 window_handle.update(move |state, _tx| {
                     state.launcher.set_hwnd(Some(hwnd));
+                    if state.launcher.visible() {
+                        let _ = pirsa_platform::window::center(hwnd);
+                    }
                 });
             }
         })

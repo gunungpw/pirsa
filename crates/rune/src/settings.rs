@@ -13,8 +13,8 @@ use pirsa_config::keybind::{BindingAction, KeyChord};
 use pirsa_config::search_scope::IndexPhase;
 use pirsa_config::settings::{CornerRadius, FontChoice, ThemeChoice};
 use rune::{
-    Cx, El, Key, KeyEvent, PopupMenu, ScrollSpec, SharedWindowSpec, TextEdit, TextStyle, Tx,
-    WindowHandle, col, el, row, text, text_input,
+    Cx, El, Key, KeyEvent, PopupMenu, ResizeAnchor, ScrollSpec, SharedWindowSpec, TextEdit,
+    TextStyle, Tx, WindowHandle, col, el, row, text, text_input,
 };
 
 use super::{Palette, State, event_key_name, kbd_combo, small};
@@ -27,8 +27,10 @@ pub(super) const SETTINGS_WINDOW: (f32, f32) = (980.0, 680.0);
 pub(super) fn spec(handle_slot: Arc<Mutex<Option<WindowHandle>>>) -> SharedWindowSpec<State> {
     let on_created_slot = handle_slot.clone();
     SharedWindowSpec::new("settings", "Pirsa Settings", SETTINGS_WINDOW, view)
+        .resize_anchor(ResizeAnchor::Center)
         .on_key(settings_on_key)
         .on_created(move |handle| {
+            super::center_window(&handle);
             if let Ok(mut slot) = on_created_slot.lock() {
                 *slot = Some(handle);
             }
