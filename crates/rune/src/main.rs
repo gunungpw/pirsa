@@ -153,7 +153,22 @@ struct Palette {
 impl Palette {
     fn new(theme: ThemeChoice, corner_radius: CornerRadius) -> Self {
         let p = theme.palette_hex();
-        let color = |hex: u32| rune::color::hex(&format!("#{hex:06x}")).unwrap_or(Color::WHITE);
+        // Decode the sRGB hex triples straight to Rune's linear Color
+        // (no per-color format!/parse allocation in the theme grid).
+        let srgb_to_linear = |channel: u32| {
+            let value = channel as f32 / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let color = |hex: u32| Color {
+            r: srgb_to_linear((hex >> 16) & 0xff),
+            g: srgb_to_linear((hex >> 8) & 0xff),
+            b: srgb_to_linear(hex & 0xff),
+            a: 1.0,
+        };
         Self {
             background: color(p[0]),
             foreground: color(p[1]),
@@ -249,6 +264,11 @@ struct State {
     /// machine clears its own copy before emitting `CloseWindow`, so
     /// this id is what routes that effect to the settings window.
     settings_window_id: Option<WindowId>,
+    /// Bumped whenever a message/settings action may change the row
+    /// list (not on pure selection navigation); feeds
+    /// `virtual_rows_version` so huge file lists skip per-row key
+    /// checks when nothing about the rows changed.
+    row_list_version: u64,
 }
 
 impl State {
@@ -311,6 +331,7 @@ impl State {
             applied_sans_font: None,
             font_attempts: HashSet::new(),
             settings_window_id: None,
+            row_list_version: 0,
         }
     }
 
@@ -351,6 +372,7 @@ impl State {
             applied_sans_font: None,
             font_attempts: HashSet::new(),
             settings_window_id: None,
+            row_list_version: 0,
         }
     }
 
@@ -387,17 +409,20 @@ impl State {
     /// Applies the configured app font and loads any custom local
     /// families; returns true when the app font changed.
     fn apply_font_change(&mut self, tx: &mut Tx) -> bool {
-        let settings = self.launcher.settings().clone();
-        for choice in [
-            settings.font,
-            settings.app_name_font,
-            settings.category_font,
-        ] {
+        let (font, app_name_font, category_font) = {
+            let settings = self.launcher.settings();
+            (
+                settings.font,
+                settings.app_name_font,
+                settings.category_font,
+            )
+        };
+        for choice in [font, app_name_font, category_font] {
             if let FontChoice::Custom { family, .. } = choice {
                 self.ensure_custom_font(family);
             }
         }
-        let sans = settings.font.name();
+        let sans = font.name();
         if self.applied_sans_font.as_deref() == Some(sans) {
             return false;
         }
@@ -415,6 +440,9 @@ impl State {
 
     /// Feed one message to the state machine and host its effects.
     fn apply(&mut self, message: Message) {
+        if !matches!(&message, Message::Ui(AppAction::Navigate(_))) {
+            self.row_list_version = self.row_list_version.wrapping_add(1);
+        }
         let task = self.launcher.update(message);
         self.execute(task);
     }
@@ -440,6 +468,7 @@ impl State {
 
     /// Feed one settings action (settings window controls).
     fn apply_settings(&mut self, action: SettingsAction) {
+        self.row_list_version = self.row_list_version.wrapping_add(1);
         let task = self.launcher.update(Message::Settings(action));
         self.execute(task);
     }
@@ -651,10 +680,7 @@ fn poll(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
         && query != s.launcher.query()
     {
         s.synced_query.clone_from(&query);
-        let task = s
-            .launcher
-            .update(Message::Ui(AppAction::QueryChanged(query)));
-        s.execute(task);
+        s.apply(Message::Ui(AppAction::QueryChanged(query)));
         changed = true;
     }
 
@@ -825,11 +851,11 @@ fn configured_action(s: &State, e: &KeyEvent) -> Option<AppAction> {
         (BindingAction::PrevFileFilter, AppAction::PrevFileFilter),
     ];
     bindings.iter().find_map(|(binding, action)| {
-        let chord = settings
-            .binding(*binding)
-            .cloned()
-            .or_else(|| binding.default_chord())?;
-        matches_chord(e, &chord).then(|| action.clone())
+        if let Some(chord) = settings.binding(*binding) {
+            return matches_chord(e, chord).then(|| action.clone());
+        }
+        let default = binding.default_chord()?;
+        matches_chord(e, &default).then(|| action.clone())
     })
 }
 
@@ -1143,23 +1169,30 @@ fn file_parent_label(path: &Path) -> String {
     };
     let parent = parent.display().to_string();
 
-    if let Some(home) = pirsa_config::util::home_dir() {
-        let home = home.to_string_lossy();
-        if let Some(rest) = parent.get(home.len()..).filter(|_| {
+    if let Some(home) = cached_home_dir()
+        && let Some(rest) = parent.get(home.len()..).filter(|_| {
             parent
                 .get(..home.len())
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(&home))
-        }) {
-            let rest = rest.trim_start_matches(['\\', '/']);
-            return if rest.is_empty() {
-                "~".to_owned()
-            } else {
-                format!("~\\{rest}")
-            };
-        }
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(home))
+        })
+    {
+        let rest = rest.trim_start_matches(['\\', '/']);
+        return if rest.is_empty() {
+            "~".to_owned()
+        } else {
+            format!("~\\{rest}")
+        };
     }
 
     parent
+}
+
+fn cached_home_dir() -> Option<&'static str> {
+    static HOME: OnceLock<Option<String>> = OnceLock::new();
+    HOME.get_or_init(|| {
+        pirsa_config::util::home_dir().map(|path| path.to_string_lossy().into_owned())
+    })
+    .as_deref()
 }
 
 /// How an expression is shown: the division operator as ÷ instead
@@ -1444,6 +1477,7 @@ fn empty_state(title: String, subtitle: &str, palette: Palette, key: &'static st
 fn body(s: &State, palette: Palette) -> El {
     let launcher = &s.launcher;
     let mode = launcher.mode();
+    let row_version = s.row_list_version;
 
     if mode == Mode::Calculator {
         let history_count = launcher.calculator().history().len();
@@ -1472,7 +1506,8 @@ fn body(s: &State, palette: Palette) -> El {
                         },
                     )
                 },
-            );
+            )
+            .virtual_rows_version(row_version);
         return col()
             .key("results")
             .w_full()
@@ -1591,7 +1626,8 @@ fn body(s: &State, palette: Palette) -> El {
                     }
                 }
             },
-        );
+        )
+        .virtual_rows_version(row_version);
 
     col()
         .key("results")
