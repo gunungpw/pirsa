@@ -56,8 +56,8 @@ worker machinery in RFC 0003).
   `combined_score(tier, text_score, boost)` (`matching.rs:25-27`):
   `tier * 1_000_000 + min(text_score * 10_000, 999_999) + boost`.
   `top_k(items, limit, order)` (`:11`): `select_nth_unstable_by` +
-  truncate + sort survivors; `limit == 0` means unlimited (historical
-  call-site guard, kept deliberately).
+  truncate + sort survivors; `limit == 0` means unlimited (call-site
+  guard, kept deliberately).
 - **Frecency** (`crates/rank/src/frecency.rs`): `UsageStats`
   (launch_count, first/last seen), `FrecencyConfig::from_scope`
   (half-life days + boost scale from `[file-search]` settings),
@@ -177,7 +177,7 @@ snapshot, debounced 40 ms and cancellable end-to-end (RFC 0001 §4.1).
   `crates/core/benches/rank_apps.rs` (300 apps, cold generation per
   iteration). A SymSpell-style deletion index and mid-scan truncation
   were explicitly deferred (revisit only with bench evidence
-  beating the recorded no-match figure; see `PLAN.md`).
+  beating the recorded no-match figure below).
 - **`rank_apps` budget:** the synchronous UI-thread ranking stays
   on-thread until the bench exceeds a recorded budget of **≤ 2 ms per
   keystroke at 300 apps** (cold generation, so the index rebuild is
@@ -195,8 +195,8 @@ harmless), unknown ids simply miss the usage map (boost 0).
 
 ## 8. Known limitations / open questions
 
-- Resolved during spec writing (previously unclear): there is no
-  camelCase splitting anywhere in app tokenization (`words` splits on
+- There is no camelCase splitting anywhere in app tokenization
+  (`words` splits on
   non-alphanumeric only, `crates/search/src/lib.rs:18-22`); the
   letters-in-order fallback runs only when the index returns zero
   candidates and is then scored by the normal combined-score path

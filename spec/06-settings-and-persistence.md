@@ -158,8 +158,7 @@ the recover helpers.
 There is **no persisted window placement** in current code: windows are
 centered on the foreground monitor's work area at show/resize time
 (`pirsa-platform::window`, RFC 0004 §3.3); per-mode sizes are constants
-clamped to the display (RFC 0005 §4.2). (Docs previously claimed a
-`[window]` section in `settings.toml`; corrected.)
+clamped to the display (RFC 0005 §4.2).
 
 ## 7. Invariants, edge cases, limitations
 

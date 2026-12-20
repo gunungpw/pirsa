@@ -301,7 +301,6 @@ until settle, as in `arrow_keys_scroll_the_selected_row_into_view`.
 
 ## 11. Known limitations / open questions
 
-- No PageUp/PageDown/Home/End navigation (see `PLAN.md`).
 - Per-mode window sizes are constants; resizing is center-preserving,
   not placement-memory based (RFC 0004 §7).
 - `SettingsView` is 819 lines with two `too_many_lines` allows; panes

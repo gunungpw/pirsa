@@ -73,11 +73,6 @@ Dependency direction is one-way, bottom-up. The authoritative edges are the
 | `pirsa` (root lib) | activation, calc, config, core, index, platform, rank, store | `Launcher` state machine + CLI maintenance (§1) |
 | `pirsa-gpui` | root `pirsa`, activation, calc, config, core, platform, **store** | GPUI shell/views + the `pirsa.exe` binary (§5) |
 
-Two edges older crate-graph prose got wrong (verified against the
-`Cargo.toml` files): `pirsa-store` also depends on `pirsa-core`, and
-`pirsa-gpui` also depends on `pirsa-store` directly (for `EntryMeta` in
-file rows).
-
 ## 3. Entry points
 
 | Entry | Location | Notes |
@@ -147,27 +142,7 @@ file rows).
 
 ## 8. Known undocumented/unclear/contradictory areas
 
-Items 1–7 below were found while writing this series and have since been
-**resolved** (docs corrected, module renamed, or behavior fixed —
-see the owning RFC):
-
-1. ~~Icon extraction worker + icon cache~~ — docs corrected;
-   no such code exists (RFC 0004 §7).
-2. ~~Window placement claimed persisted in `[window]`~~ — docs corrected:
-   placement is computed (centered on foreground monitor), not persisted
-   (RFC 0006 §6).
-3. ~~`crates/config/src/drives.rs` legacy name~~ — module renamed to
-   `index_status.rs`; there is no drive enumeration anywhere
-   (RFC 0006 §3.4).
-4. ~~Store FORMAT_VERSION vs SCHEMA_VERSION conflated in prose~~ —
-   disambiguated in RFC 0003 §4.
-5. ~~`CalcSpan` runs in the model~~ — stale sentences removed (RFC 0007 §6).
-6. ~~Empty-query `AppHit.score` carried scan position~~ — fixed in code:
-   empty-query score is now the frecency boost alone (RFC 0002 §2.3).
-7. ~~Hotkey change timeout/cancellation races undocumented~~ — now
-   specified end-to-end in RFC 0004 §4.3.
-
-Remaining open questions (unclear in code, flagged rather than guessed):
+Open questions (unclear in code, flagged rather than guessed):
 
 - Whether the `settings.toml` top-level `version` key gates any migration
   (currently write-only in code; RFC 0006 §7).

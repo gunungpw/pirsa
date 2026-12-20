@@ -161,7 +161,6 @@ for boot (`HotkeyStatus::{Ready, Unavailable, Pending}` in
   invokes a plain `fn()` callback (the request-flag setters). Any
   process in the session can signal these `Local\` events; that is the
   accepted trust boundary for a per-user tray app.
-- No tests exist for this module (`PLAN.md`).
 
 ### 4.3 Hotkey thread and chord changes (`crates/activation/src/hotkey.rs`)
 
@@ -241,19 +240,17 @@ no payload — the shell reads the text itself (RFC 0007 §4).
 
 ## 7. Known limitations / undocumented / contradictory
 
-- **Icon extraction does not exist** (resolved doc drift): the former
-  design doc claimed an icon-extraction worker and a
-  `%LOCALAPPDATA%\Pirsa\icons` cache; no such code exists (the only
-  `Icon` usage is Settings' local `material_icon()` helper rendering
-  bundled SVGs via `gpui::svg().data(...)`; the worker in `shell.rs` is
-  scan-only). Docs corrected; app rows are text-only by current design.
-- **Window placement is computed, not persisted** (resolved doc drift):
-  center on the foreground monitor at show/resize time (§3.3, RFC 0006
-  §6). There is no `[window]` settings section.
+- **No icon extraction**: there is no icon-extraction worker and no
+  `%LOCALAPPDATA%\Pirsa\icons` cache (the only `Icon` usage is
+  Settings' local `material_icon()` helper rendering bundled SVGs via
+  `gpui::svg().data(...)`; the worker in `shell.rs` is scan-only).
+  App rows are text-only by design.
+- **Window placement is computed, not persisted**: center on the
+  foreground monitor at show/resize time (§3.3, RFC 0006 §6). There
+  is no `[window]` settings section.
 - **No drive enumeration exists**; search roots come solely from
   configured scope (RFC 0006 §3). `IndexPhase`/`IndexStatus` live in
-  `crates/config/src/index_status.rs` (renamed from the legacy
-  `drives.rs`).
+  `crates/config/src/index_status.rs`.
 - Tray left-click *shows* (does not toggle-hide); hiding is via Esc,
   hotkey toggle, or window deactivation (RFC 0005 §4).
 - `activation::start` calling `process::exit(0)` for second instances

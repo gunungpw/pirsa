@@ -199,13 +199,6 @@ fire-and-forget through GPUI's clipboard.
 
 ## 6. Undocumented / contradictory
 
-- The former design doc claimed `CalcSpan` runs remain in the model for
-  syntax coloring; in current code `CalcResult` is only
-  `{expression, primary}` and there is no span type (deleted in the
-  dead-code pass; docs corrected).
 - The entry/toggle asymmetries in §1 are implemented in the `open_*` /
   `toggle_*` pairs but only partially documented elsewhere (this RFC
   is the reference).
-- Exclusion-format handling is implemented in
-  `pirsa_platform::clipboard::excluded_from_monitoring` and documented
-  in `clipboard_capture.rs` (§3.1); no gap remains.

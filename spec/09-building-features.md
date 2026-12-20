@@ -238,8 +238,7 @@ CHANGELOG (RFC 0003 §4).
    GPUI: `crates/gpui/tests/`; store: fault-injection tests).
 3. Full gate: `scripts/check.ps1` (fmt + clippy `-D warnings` +
    nextest). Headless GPUI tests only — never launch/screenshot.
-4. Docs touched in the same change: owning RFC here, README (user
-   surface), the owning RFC (rationale/rules), CHANGELOG
-   Unreleased. If behavior was unclear, say so in the RFC instead of
-   guessing.
+4. Docs touched in the same change: owning RFC (rationale/rules),
+   README (user surface), CHANGELOG Unreleased. If behavior was
+   unclear, say so in the RFC instead of guessing.
 5. `git diff --check` clean; working tree contains only intended files.
