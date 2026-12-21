@@ -100,7 +100,7 @@ fn tray_icon() -> Option<TrayIcon> {
     Some(TrayIcon::rgba(info.width, info.height, rgba))
 }
 
-/// Starts the tray icon with the GPUI tray's menu (Open Pirsa,
+/// Starts the tray icon with the tray menu (Open Pirsa,
 /// Settings…, separator, Quit Pirsa). Left click shows the launcher.
 pub(super) fn start_tray(handle: AppHandle<State>, tooltip: String) -> Option<Tray> {
     let icon = tray_icon()?;

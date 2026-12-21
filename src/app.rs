@@ -236,7 +236,7 @@ impl WindowId {
     }
 }
 
-/// Actions produced by the GPUI launcher views.
+/// Actions produced by the launcher views.
 #[derive(Debug, Clone)]
 pub enum AppAction {
     QueryChanged(String),
@@ -307,7 +307,7 @@ pub enum SettingsAction {
 
 /// A side effect the UI layer performs.
 ///
-/// The state machine only describes what should happen; the GPUI shell
+/// The state machine only describes what should happen; the Rune shell
 /// executes the effects.
 #[allow(missing_debug_implementations)]
 pub enum Effect {

@@ -1,28 +1,23 @@
 //! Pirsa launcher on the Rune UI framework.
 //!
-//! The `rune-ui` branch port, mode by mode, following the GPUI
-//! shell's layout and behavior (`crates/gpui/src/{lib,rows,footer,
-//! calc_rows}.rs`): search row, divider, error/warning banners,
-//! per-mode body (section label / filter bar / calculator band +
-//! history), results viewport, and footer hints. All five modes
-//! (app search, files, calculator, clipboard, Unicode symbols) are
-//! wired to the real framework-free `pirsa` state machine.
+//! Layout: search row, divider, error/warning banners, per-mode
+//! body (section label / filter bar / calculator band + history),
+//! results viewport, and footer hints. All five modes (app search,
+//! files, calculator, clipboard, Unicode symbols) are wired to the
+//! real framework-free `pirsa` state machine.
 //!
-//! Host architecture mirrors the GPUI shell: `Launcher::update`
-//! returns a `Task` of `Effect`s; `Perform` futures run on a
-//! shared tokio runtime and their `Message` completions return
-//! through a channel that Rune's `poll` drains. Keyboard input
-//! dispatches the same `AppAction`s the GPUI keybindings produce,
-//! including the settings-configured chords. Clipboard capture
-//! polls the Win32 sequence number in `poll` and reads through
-//! Rune's clipboard API, skipping excluded/paused captures like
-//! the GPUI shell (`crates/gpui/src/clipboard_capture.rs`).
+//! Host architecture: `Launcher::update` returns a `Task` of
+//! `Effect`s; `Perform` futures run on a shared tokio runtime and
+//! their `Message` completions return through a channel that Rune's
+//! `poll` drains. Keyboard input dispatches `AppAction`s, including
+//! the settings-configured chords. Clipboard capture polls the
+//! Win32 sequence number in `poll` and reads through Rune's
+//! clipboard API, skipping excluded/paused captures.
 //!
 //! The settings window (`settings.rs`) is a shared secondary
 //! window over the same state: appearance (theme previews,
 //! corner radius, fonts), keybinding recording, file-search
-//! scope lists, and maintenance, dispatching the same
-//! `SettingsAction`s as the GPUI view.
+//! scope lists, and maintenance, dispatching `SettingsAction`s.
 //!
 //! Activation uses Rune's native APIs (`activation.rs`): system tray
 //! (`rune::Tray`, `assets/icon.png`), global shortcuts

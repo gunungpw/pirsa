@@ -1,10 +1,8 @@
 //! Settings window (shared secondary window over the launcher
-//! state), mirroring the GPUI shell's
-//! `crates/gpui/src/settings/**` layout: 230px category nav, 56px
-//! header, scrolling detail pane, and a bottom notice banner.
-//! Every control dispatches the same `SettingsAction`s the GPUI
-//! view sends; persistence and scope side effects stay in the
-//! state machine.
+//! state): 230px category nav, 56px header, scrolling detail
+//! pane, and a bottom notice banner. Every control dispatches
+//! `SettingsAction`s; persistence and scope side effects stay in
+//! the state machine.
 
 use std::sync::{Arc, Mutex};
 
