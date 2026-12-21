@@ -40,7 +40,7 @@ if ($Dev -and $ReleaseOpt) {
 
 $profileDirectory = if ($Dev) { 'debug' } elseif ($ReleaseOpt) { 'release-opt' } else { 'release' }
 $profileLabel = if ($Dev) { 'dev' } elseif ($ReleaseOpt) { 'release-opt' } else { 'release' }
-$source = Join-Path $root "target\$profileDirectory\pirsa.exe"
+$source = Join-Path $root "target\$profileDirectory\pirsa-rune.exe"
 $destination = Join-Path $localAppData 'Programs\Pirsa'
 $target = Join-Path $destination 'pirsa.exe'
 $processName = 'pirsa'

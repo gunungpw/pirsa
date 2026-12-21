@@ -180,6 +180,18 @@ pub fn show(raw: isize) -> bool {
     }
 }
 
+/// Centers the window on the monitor the user is currently working on,
+/// without changing its visibility or focus.
+#[must_use]
+pub fn center(raw: isize) -> bool {
+    let Some(hwnd) = ValidatedHwnd::new(raw).map(ValidatedHwnd::get) else {
+        return false;
+    };
+
+    place(hwnd);
+    true
+}
+
 /// Reasserts foreground focus for an already visible launcher.
 #[must_use]
 pub fn focus(raw: isize) -> bool {

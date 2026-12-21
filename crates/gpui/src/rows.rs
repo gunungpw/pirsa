@@ -423,6 +423,66 @@ pub(super) fn clipboard_row(
         .into_any_element()
 }
 
+/// One Unicode symbol search result row.
+pub(super) fn unicode_row(
+    symbol: pirsa::app::UnicodeSymbol,
+    position: usize,
+    selected: bool,
+    palette: Palette,
+    cx: &mut Context<'_, LauncherView>,
+) -> AnyElement {
+    div()
+        .id(format!("unicode-{position}"))
+        .test_support()
+        .aria_label(symbol.name.to_owned())
+        .flex()
+        .items_center()
+        .gap_3()
+        .h(px(RESULT_ROW_HEIGHT))
+        .px_4()
+        .text_color(palette.foreground)
+        .when(position % 2 == 1, |row| striped_row(row, palette))
+        .when(selected, |row| selected_row(row, palette, 16.))
+        .hover(|style| style.bg(palette.secondary))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            let entry_index = {
+                let launcher = this.launcher();
+                match launcher.rows().get(position) {
+                    Some(ResultRow::Unicode(index)) => Some(*index),
+                    _ => None,
+                }
+            };
+            if let Some(index) = entry_index {
+                this.apply_action(AppAction::CopyUnicode(index), window, cx);
+            }
+        }))
+        .child(
+            div()
+                .w(px(28.))
+                .flex_shrink_0()
+                .flex()
+                .justify_center()
+                .text_lg()
+                .child(symbol.symbol.to_string()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .child(symbol.name.to_owned()),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_xs()
+                .text_color(palette.muted)
+                .child(symbol.code_label()),
+        )
+        .into_any_element()
+}
+
 /// Short relative age for a clipboard entry, like "just now" or "5m ago".
 fn clipboard_time_label(copied_at: i64) -> String {
     let elapsed = (pirsa_config::util::now_secs() - copied_at).max(0);
@@ -475,6 +535,7 @@ fn mode_icon(mode: LauncherMode) -> &'static [u8] {
         LauncherMode::Files => ICON_FOLDER,
         LauncherMode::Calculator => ICON_CALCULATOR,
         LauncherMode::Clipboard => ICON_CLIPBOARD,
+        LauncherMode::Unicode => ICON_UNICODE,
     }
 }
 
@@ -771,6 +832,12 @@ impl LauncherView {
                     .entries()
                     .get(index)
                     .map(|entry| clipboard_row(entry, position, selected, palette, cx)),
+                ResultRow::Unicode(index) => launcher
+                    .unicode()
+                    .matches()
+                    .get(index)
+                    .copied()
+                    .map(|symbol| unicode_row(symbol, position, selected, palette, cx)),
             };
 
             if let Some(row) = row {

@@ -216,6 +216,7 @@ pub enum BindingAction {
     Calculator,
     FileSearch,
     Clipboard,
+    Unicode,
     NextFileFilter,
     PrevFileFilter,
     Settings,
@@ -229,6 +230,7 @@ impl BindingAction {
         Self::Calculator,
         Self::FileSearch,
         Self::Clipboard,
+        Self::Unicode,
         Self::NextFileFilter,
         Self::PrevFileFilter,
         Self::Settings,
@@ -245,6 +247,7 @@ impl BindingAction {
             Self::Calculator => Some(KeyChord::new("K").with_alt()),
             Self::FileSearch => Some(KeyChord::new("L").with_alt()),
             Self::Clipboard => Some(KeyChord::new("J").with_alt()),
+            Self::Unicode => Some(KeyChord::new("U").with_alt()),
             Self::NextFileFilter => Some(KeyChord::new("W").with_ctrl()),
             Self::PrevFileFilter => Some(KeyChord::new("E").with_ctrl()),
             Self::Settings => Some(KeyChord::new(",").with_alt()),
@@ -260,6 +263,7 @@ impl BindingAction {
             Self::Calculator => "Calculator",
             Self::FileSearch => "File search",
             Self::Clipboard => "Clipboard",
+            Self::Unicode => "Unicode symbols",
             Self::NextFileFilter => "Next file filter",
             Self::PrevFileFilter => "Previous file filter",
             Self::Settings => "Settings",
@@ -275,6 +279,7 @@ impl BindingAction {
             Self::Calculator => "calculator",
             Self::FileSearch => "file-search",
             Self::Clipboard => "clipboard",
+            Self::Unicode => "unicode",
             Self::NextFileFilter => "next-file-filter",
             Self::PrevFileFilter => "prev-file-filter",
             Self::Settings => "settings",
@@ -287,7 +292,11 @@ impl BindingAction {
     pub const fn is_global(self) -> bool {
         matches!(
             self,
-            Self::ToggleLauncher | Self::Calculator | Self::FileSearch | Self::Clipboard
+            Self::ToggleLauncher
+                | Self::Calculator
+                | Self::FileSearch
+                | Self::Clipboard
+                | Self::Unicode
         )
     }
 }
@@ -322,6 +331,11 @@ mod tests {
         assert!(BindingAction::Calculator.is_global());
         assert!(BindingAction::FileSearch.is_global());
         assert!(BindingAction::Clipboard.is_global());
+        assert!(BindingAction::Unicode.is_global());
+        assert_eq!(
+            BindingAction::Unicode.default_chord(),
+            Some(KeyChord::new("U").with_alt())
+        );
         assert!(!BindingAction::Settings.is_global());
         assert!(!BindingAction::Quit.is_global());
         assert!(!BindingAction::Refresh.is_global());

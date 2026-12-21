@@ -59,6 +59,13 @@ impl Launcher {
             return Task::none();
         }
 
+        if self.mode == Mode::Unicode {
+            self.cancel_file_search();
+            self.selected = 0;
+            self.refilter_unicode();
+            return Task::none();
+        }
+
         if self.mode == Mode::Files {
             self.cancel_file_search();
             self.selected = 0;
@@ -94,6 +101,10 @@ impl Launcher {
             }
             Mode::Clipboard => {
                 self.refilter_clipboard();
+                Task::none()
+            }
+            Mode::Unicode => {
+                self.refilter_unicode();
                 Task::none()
             }
             Mode::Files => {
@@ -168,6 +179,7 @@ impl Launcher {
                 Self::open_path(&path)
             }
             Some(ResultRow::Clipboard(index)) => self.copy_clipboard_entry(*index),
+            Some(ResultRow::Unicode(index)) => self.copy_unicode(*index),
             None => Task::none(),
         }
     }
@@ -252,7 +264,7 @@ impl Launcher {
 
     pub(super) fn recompute(&mut self) {
         if self.mode != Mode::Search {
-            // Calculator and file modes have their own rows.
+            // Other modes have their own row builders.
             return;
         }
 

@@ -30,6 +30,7 @@ pub enum Mode {
     Files,
     Calculator,
     Clipboard,
+    Unicode,
 }
 
 pub use Mode as LauncherMode;
@@ -257,6 +258,8 @@ pub enum AppAction {
     OpenFiles,
     OpenClipboard,
     ToggleClipboard,
+    OpenUnicode,
+    CopyUnicode(usize),
     CopyClipboardEntry(usize),
     DeleteClipboardSelected,
     RevealSelected,
@@ -600,6 +603,8 @@ pub struct Launcher {
     calculator: CalculatorState,
     /// Clipboard-history state (captured entries and own-write marker).
     clipboard: ClipboardState,
+    /// Unicode symbol search state (filtered matches).
+    unicode: UnicodeState,
     /// Shared launch history for apps and files. The index persists it.
     usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
     /// Frecency tunables for app and file ranking.
@@ -756,6 +761,11 @@ impl Launcher {
     #[must_use]
     pub const fn clipboard(&self) -> &ClipboardState {
         &self.clipboard
+    }
+
+    #[must_use]
+    pub const fn unicode(&self) -> &UnicodeState {
+        &self.unicode
     }
 
     #[must_use]
@@ -1064,6 +1074,7 @@ impl Launcher {
                 deleted_before_load: Vec::new(),
                 discard_loaded: false,
             },
+            unicode: UnicodeState::default(),
             usage,
             frecency,
             file_search: FileSearchState {
@@ -1250,6 +1261,8 @@ impl Launcher {
             AppAction::OpenFiles => self.open_files(),
             AppAction::OpenClipboard => self.open_clipboard(),
             AppAction::ToggleClipboard => self.toggle_clipboard(),
+            AppAction::OpenUnicode => self.open_unicode(),
+            AppAction::CopyUnicode(index) => self.copy_unicode(index),
             AppAction::CopyClipboardEntry(index) => self.copy_clipboard_entry(index),
             AppAction::DeleteClipboardSelected => self.delete_selected_clipboard(),
             AppAction::RevealSelected => self.reveal_selected(),
@@ -1266,6 +1279,7 @@ impl Launcher {
 }
 
 pub use settings::available_fonts;
+pub use unicode::{UnicodeState, UnicodeSymbol};
 
 mod calculator;
 mod clipboard;
@@ -1275,4 +1289,5 @@ mod results;
 mod settings;
 #[cfg(test)]
 mod tests;
+mod unicode;
 mod window;

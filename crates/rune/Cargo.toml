@@ -1,0 +1,21 @@
+[package]
+name = "pirsa-rune"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Pirsa launcher built on the Rune UI framework (rune-ui branch prototype)"
+
+[dependencies]
+pirsa = { path = "../.." }
+pirsa-config.workspace = true
+pirsa-core.workspace = true
+pirsa-platform.workspace = true
+pirsa-rank.workspace = true
+pirsa-store.workspace = true
+png = "0.17"
+rune.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[lints]
+workspace = true

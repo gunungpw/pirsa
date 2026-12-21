@@ -27,6 +27,7 @@ const ICON_FOLDER: &[u8] = include_bytes!("../../../assets/material/folder.svg")
 const ICON_CALCULATOR: &[u8] = include_bytes!("../../../assets/material/calculator.svg");
 const ICON_ARROW_FORWARD: &[u8] = include_bytes!("../../../assets/material/arrow_forward.svg");
 const ICON_CLIPBOARD: &[u8] = include_bytes!("../../../assets/material/clipboard.svg");
+const ICON_UNICODE: &[u8] = include_bytes!("../../../assets/material/unicode.svg");
 
 const RESULT_ROW_HEIGHT: f32 = 32.0;
 const RESULT_ROW_GAP: f32 = 1.0;
@@ -476,7 +477,9 @@ impl LauncherView {
         let (width, height) = match self.launcher.borrow().mode() {
             LauncherMode::Files => FILES_WINDOW_SIZE,
             LauncherMode::Calculator => CALCULATOR_WINDOW_SIZE,
-            LauncherMode::Search | LauncherMode::Clipboard => LAUNCHER_WINDOW_SIZE,
+            LauncherMode::Search | LauncherMode::Clipboard | LauncherMode::Unicode => {
+                LAUNCHER_WINDOW_SIZE
+            }
         };
         let (width, height) = clamped_window_size(width, height, cx);
 
