@@ -1,6 +1,6 @@
 //! Native Win32 window positioning, focus, and visibility helpers.
 //!
-//! GPUI tracks its own visibility state, while these
+//! The UI shell tracks its own visibility state, while these
 //! helpers handle the native side: centering the window on the active monitor,
 //! reliable foreground activation, and returning focus to the previous
 //! window.
@@ -38,7 +38,7 @@ static PREVIOUS_FOREGROUND: AtomicIsize = AtomicIsize::new(0);
 /// A window handle validated with `IsWindow` at construction.
 ///
 /// Public entry points in this module take a raw `isize` because that is
-/// what the GPUI shell hands over; each one immediately converts through
+/// what the shell hands over; each one immediately converts through
 /// this type, so the null/`IsWindow` check lives in exactly one place and
 /// every internal helper below can assume a live handle.
 #[derive(Debug, Clone, Copy)]

@@ -1,12 +1,11 @@
-# Pirsa on Rune (prototype)
+# Pirsa on Rune
 
-Experimental `rune-ui` branch: Pirsa's launcher rebuilt on
+Pirsa's launcher and settings windows built on
 [Rune](https://github.com/anomalyco/rune), the GPU-rendered Rust UI
-framework from the OpenCode team (Anomaly), instead of GPUI. The
-port proceeds mode by mode on top of the same framework-free
-`pirsa` state machine the GPUI shell drives.
+framework from the OpenCode team (Anomaly). This is Pirsa's only
+UI shell, driving the framework-free `pirsa` state machine.
 
-## Port status
+## Features
 
 - [x] **App search mode** — real `Launcher` boot (`boot_with_scope`:
   Start Menu scan, usage/frecency, file-index worker started),
@@ -14,19 +13,19 @@ port proceeds mode by mode on top of the same framework-free
   from `Launcher::rows()`, Up/Down + PageUp/PageDown + Home/End +
   Enter + Esc via capture-phase `on_key_preview`, row clicks
   activate by stable search key, launches run through the
-  launcher's own `Effect::Perform` on a tokio host mirroring the
-  GPUI shell's. Async completions re-enter through `AppSpec::poll`.
+  launcher's own `Effect::Perform` on the shell's tokio host.
+  Async completions re-enter through `AppSpec::poll`.
 - [x] **Files mode** — debounced index search through the launcher,
   filter chips (All/Folders/Documents/Images/Code) with
   Ctrl+W/Ctrl+E cycling (settings-configured), open on Enter/click,
-  reveal in Explorer on Ctrl+Enter, GPUI-style rows (name, parent
-  path with `~` shortening, kind label)
+  reveal in Explorer on Ctrl+Enter, rows with name, parent
+  path with `~` shortening, and kind label
 - [x] **Calculator mode** — expression/result band (÷ display
   conversion, history-selection preview), Up/Down history
   navigation, accent result chips, Enter/click copies the answer
   (then the copied sequence is recorded so capture ignores the echo)
 - [x] **Clipboard mode** — capture by Win32 sequence polling in
-  `poll` (excluded-format and paused skips mirror the GPUI shell),
+  `poll` (excluded-format and paused copies are skipped),
   preview rows with relative times, Enter/click copies back,
   Delete removes the selected entry
 - [x] **Unicode symbol search mode** — Alt+U global hotkey; search the
@@ -65,9 +64,10 @@ apply live (app font via `Tx::set_font_families`, local custom
 families via `Tx::add_font` loaded off-thread, app-name/category
 fonts via `Family::Named`), clipboard writes go through `Tx::copy`,
 and launcher/settings windows are centered on the active monitor.
-Screenshots (`--snap`) use a deterministic demo scan. `crates/gpui`
-stays in the workspace; default-members build this crate instead of
-the GPUI binary, which remains named `pirsa`.
+Screenshots (`--snap`) use a deterministic demo scan. This crate
+is the workspace default build: `cargo build --release` produces
+`pirsa-rune.exe`, which `scripts/install.ps1` installs as
+`pirsa.exe`.
 
 ## Run / verify
 

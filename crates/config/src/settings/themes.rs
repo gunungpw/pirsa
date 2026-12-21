@@ -115,7 +115,7 @@ impl ThemeChoice {
 
     /// Single metadata table behind `key()`/`label()`/`dark()`: adding a
     /// theme is one row here plus one `ALL` entry (a completeness test
-    /// pins the two lists together). `dark` drives the GPUI light/dark
+    /// pins the two lists together). `dark` drives the shell's light/dark
     /// mode selection, which previously kept its own variant list.
     pub(super) const THEMES: &'static [ThemeMeta] = &[
         ThemeMeta {
@@ -893,7 +893,7 @@ impl ThemeChoice {
     }
 
     /// The theme's raw palette (`0x00RRGGBB` values, see
-    /// [`ThemeMeta::palette`] for the field order). The GPUI layer
+    /// [`ThemeMeta::palette`] for the field order). The shell layer
     /// converts these to colors; keeping them here means one row per
     /// theme and no second table to drift.
     #[must_use]

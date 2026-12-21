@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Removed the GPUI shell (`pirsa-gpui` and `pirsa-gpui-components`):
+  Pirsa now ships only on Rune (`crates/rune`, binary `pirsa-rune.exe`,
+  installed as `pirsa.exe`). The GPUI binary, components, and headless
+  GPUI test harness are gone; the framework-free `pirsa` state machine
+  and the Rune shell are unchanged.
 - Scrollbar thumbs now use the theme's accent color (the selected-row
   highlight color) in the launcher and Settings windows, instead of the
   muted border/muted-foreground grays.

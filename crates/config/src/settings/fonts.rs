@@ -44,7 +44,7 @@ impl FontChoice {
     ];
 
     /// The Windows font family name. Always static so it can feed
-    /// GPUI text styles directly.
+    /// text styles directly.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -87,7 +87,7 @@ impl FontChoice {
 
     /// Creates a choice for a font family discovered in the user's local font
     /// directory. The family name is kept for the lifetime of the process so
-    /// it can feed GPUI text styles, which require `'static` names.
+    /// it can feed text styles, which require `'static` names.
     #[must_use]
     pub fn custom(family: &str) -> Self {
         let family = Box::leak(family.trim().to_owned().into_boxed_str());

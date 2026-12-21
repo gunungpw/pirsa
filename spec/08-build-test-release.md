@@ -8,10 +8,11 @@ release process visible in the repo. There is no CI (recorded decision,
 
 ## 1. Workspace and toolchain
 
-- Workspace (`Cargo.toml`): 12 member crates under `crates/` plus the
-  root `pirsa` library crate (`src/`). `default-members = [".", "crates/gpui"]`
-  so bare `cargo build` builds the library + shipped binary. Layout:
-  `crates/{activation,calc,config,core,fs,gpui,gpui-components,index,platform,rank,search,store}`,
+- Workspace (`Cargo.toml`): 11 member crates under `crates/` plus the
+  root `pirsa` library crate (`src/`). `default-members = ["crates/rune"]`
+  so bare `cargo build` builds the shipped binary (`pirsa-rune.exe`;
+  the root lib builds as its dependency). Layout:
+  `crates/{activation,calc,config,core,fs,index,platform,rank,rune,search,store}`,
   `src/{lib.rs,cli.rs,app.rs,app/*.rs}` (state machine, RFC 0001),
   `scripts/{check,install,make-icon}.ps1`, `assets/` (icons/SVGs),
   `spec/` (this series), `PLAN.md` (backlog).
@@ -30,7 +31,7 @@ release process visible in the repo. There is no CI (recorded decision,
 
 - `dev`: `debug = "line-tables-only"`, incremental; dependencies build
   with `debug = false` (backtrace function names still kept) — this is
-  what makes GPUI-graph rebuilds tolerable.
+  what makes dependency-graph rebuilds tolerable.
 - `release` (shipped): thin LTO, 16 codegen units, stripped.
   `panic` is **not** set, i.e. unwind (the `catch_unwind` guards in the
   scan/hotkey workers are real; measured cost ~31 MB binary vs ~21 MB
@@ -39,30 +40,15 @@ release process visible in the repo. There is no CI (recorded decision,
 - `.cargo/config.toml` adds `-C target-feature=+crt-static` for
   `x86_64-pc-windows-msvc`: the release binary statically links the
   MSVC CRT (no `VCRUNTIME140.dll`/UCRT dependency).
-- `crates/gpui/build.rs` embeds icon + version resources via
+- `crates/rune/build.rs` embeds icon + version resources via
   `winresource` (Windows-only build dependency; icon path derives from
   `CARGO_MANIFEST_DIR`).
-- `pirsa-gpui` depends directly on the official Zed GPUI 0.3.0 crates:
-  `gpui = "=0.3.0"` and `gpui_platform = "=0.3.0"` with
-  `default-features = false` and `font-kit`, `wayland`,
-  `runtime_shaders`; dev builds enable `gpui`/`gpui_platform`'s
-  `test-support` feature. There is no vendored gpui-kit tree: the
-  former kit components (`Icon`, `Button`, `Theme`, `Scrollbar`,
-  `Root`/`open_window`, `Select`, `Input`) and the headless test
-  observation layer (`TestSupportExt`/`TestWindowExt`) live in the
-  `pirsa-gpui-components` crate (`crates/gpui-components/src/`: `theme.rs`
-  runtime theme global, `scrollbar.rs`, `root.rs`, `select.rs`,
-  `input.rs`, `smooth_scroll.rs`, `test_support.rs`), which depends only
-  on `gpui`; `pirsa-gpui` keeps the per-app palette conversion
-  (`theme.rs`/`theme_data.rs`) and re-exports the component surface.
-  Macros come from
-  official `gpui` (`actions!`, `#[gpui::test]`, derives), so the lock
-  file carries no gpui-kit/gpui-base/gpui-component crates.
-  Duplicate major versions in the tree are forced by upstream pins, not
-  Pirsa's manifests (e.g. `bitflags` 1 via `lsp-types`' `fluent-uri` +
-  2 via `gpui`; `syn` 2+3, `getrandom` 0.3+0.4, `rand`
-  0.8/0.9/0.10, `thiserror` 1+2, `jiff` 0.2+1 and friends from the
-  GPUI proc-macro and test-support ecosystems).
+- `pirsa-rune` depends on Rune pinned by git rev in
+  `[workspace.dependencies]`, with `[patch.crates-io]` forks (`winit`,
+  `wgpu-hal`, `naga`, `parley_engine`, `accesskit_*`, …) sharing that
+  one URL+rev — every patch entry must move together on a bump (see
+  `crates/rune/README.md` "Rune pin"). Duplicate major versions in the
+  tree are forced by upstream pins/forks, not Pirsa's manifests.
 
 ## 3. The quality gate (`scripts/check.ps1`)
 
@@ -79,11 +65,7 @@ run reported 0 vulnerabilities and 9 non-fatal warnings (6 unmaintained
 crates — `bincode` 2.0.1, `paste`, `ttf-parser`, `zbus_names`,
 `zvariant`, `zvariant_derive` — and yanked `serde`/`serde_core`/
 `serde_derive` 1.0.229). `-Msrv` additionally runs
-`cargo +1.100.1 check` if that toolchain is present. Run
-`cargo check --workspace --all-targets` (not `-p pirsa-gpui --lib`)
-before nextest: nextest enables gpui's `test-support` feature, and
-checking without it flips feature unification and rebuilds the whole
-GPUI stack.
+`cargo +1.100.1 check` if that toolchain is present.
 
 Nextest config (`.config/nextest.toml`): `fail-fast = false` (show all
 failures), `slow-timeout = 120s` terminating after 2 periods.
@@ -91,19 +73,16 @@ Install nextest itself via `cargo install cargo-nextest --locked`.
 
 ## 4. Test layout and rules
 
-- **Suite:** ~317 tests (`cargo nextest run --workspace`), unit tests
+- **Suite:** ~268 tests (`cargo nextest run --workspace`), unit tests
   per crate (heaviest: `src/app/tests.rs` state-machine tests,
-  `crates/store/src/tests.rs`, `crates/config/...`) plus headless GPUI
-  integration tests in `crates/gpui/tests/` (`gpui_launcher.rs`,
-  `gpui_settings.rs`, fixtures in `tests/common/mod.rs`).
+  `crates/store/src/tests.rs`, `crates/config/...`) plus headless Rune
+  Runtime tests in `crates/rune/src/{main,activation}.rs`.
 - **No doctests exist** — nextest is the whole suite; never run
   `--doc`.
-- **GUI tests are headless only:** use official `gpui`'s
-  `TestAppContext` plus Pirsa's local `TestWindowExt` helpers
-  (`crates/gpui/src/test_support.rs`: `open_window`,
-  `window.press/input/click/scroll/render_frame/try_find`,
-  `cx.run_until_parked()`). Never launch the app, drive real windows,
-  use UI automation, or screenshot-test.
+- **GUI tests are headless only:** Rune shell tests run on the
+  headless Runtime without opening windows. Never launch the app,
+  drive real windows, use UI automation, or screenshot-test
+  (`--snap` scenes are manual visual checks, not tests).
 - **Test data isolation:** tests must never touch the installed app's
   real data — explicit temp paths via `empty_with_scope`/
   `set_test_config_path` + `ConfigTestGuard` (RFC 0006 §4).
@@ -115,8 +94,7 @@ Install nextest itself via `cargo install cargo-nextest --locked`.
   denials in store tests are the sanctioned exception
   (`crates/store/src/tests.rs:158-195`).
 - Helpers worth knowing: `launcher_with_results`/`launcher_with_apps`
-  (`src/app/tests.rs`, `crates/gpui/tests/gpui_launcher.rs`),
-  `settle_scroll` (`crates/gpui/src/lib.rs` tests), `temp_db`
+  (`src/app/tests.rs`), `temp_db`
   (`crates/store/src/tests.rs`), `FakeRegistrar`
   (`crates/activation/src/hotkey.rs:429` — the pattern for testing
   platform protocols without a message loop). `crates/activation/src/instance.rs`
@@ -128,7 +106,7 @@ Install nextest itself via `cargo install cargo-nextest --locked`.
 
 No GitHub Actions workflow exists (`.github/` absent). Rationale
 recorded decision: solo project, Windows-only
-heavyweight GPUI suite unsuitable for hosted runners. Revisit only if
+heavyweight GUI suite unsuitable for hosted runners. Revisit only if
 contributors appear; the gate command above is what CI would run.
 
 ## 6. Benchmarks
@@ -187,7 +165,7 @@ launching. Properties that matter:
 
 ## 9. Build hygiene
 
-- `target/` grows to tens of GB with the GPUI graph — `cargo clean`
+- `target/` grows to tens of GB with the dependency graph — `cargo clean`
   when disk pressure matters, or set `RUSTC_WRAPPER=sccache` to share
   the dependency cache across checkouts.
 - Release binary is a Windows GUI-subsystem exe: maintenance CLI

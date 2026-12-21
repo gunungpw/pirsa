@@ -3,7 +3,7 @@
 **Status:** Living specification — matches code at 0.21.0.
 **Scope:** `crates/platform` (`pirsa-platform`) and `crates/activation`
 (`pirsa-activation`). These are the only crates permitted to call Win32
-directly; `pirsa-gpui` must go through them for native operations
+directly; shells must go through them for native operations
 (RFC 0005 §2), with one narrow exception noted in §3.4.
 
 ## 1. Responsibilities
@@ -13,22 +13,26 @@ directly; `pirsa-gpui` must go through them for native operations
   fonts, folder picker, file open/reveal, clipboard sequence numbers,
   console attachment for CLI commands.
 - **Activation:** process-singleton concerns — global hotkeys, tray icon,
-  single-instance mutex/events, and the process-wide request queue that
-  wakes the GPUI shell.
+  single-instance mutex/events, and the process-wide request queue.
+  (The Rune shell owns live transport — tray/shortcuts/single-instance
+  via Rune APIs, RFC 0005 §6; this crate remains for the state
+  machine's request/hotkey-status surface.)
 
 ## 2. Startup wiring
 
+Current shell startup lives in `crates/rune/src/main.rs` (RFC 0005 §2):
+CLI maintenance runs first, then the single-instance gate
+(`rune::single_instance`), then `Launcher::boot_with_scope` starts the
+scan/index workers the state machine needs. The launcher starts hidden
+unless `--show` forces start-visible.
+
 `pirsa_platform::init(toggle, calculator, files, clipboard)`
-(`crates/platform/src/lib.rs:53-63`) is the one call `main` makes:
-
-1. `pirsa_activation::start(..)` (§4.1) — claims the single instance,
-   starts tray + hotkey thread, returns `HotkeyStatus`.
-2. `shell::start()` — eagerly spawns the Start Menu scan worker (§3.2)
-   so its channel exists before the first scan is requested.
-
-`main` then calls `pirsa_gpui::run_app` (RFC 0005 §2). If the hotkey is
-unavailable at startup, `main` forces start-visible (`--show` semantics)
-so the user is never left with an unopenable tray app.
+(`crates/platform/src/lib.rs:53-63`) — which called
+`pirsa_activation::start(..)` (§4.1, claims the single instance, starts
+tray + hotkey thread) and eagerly spawned the Start Menu scan worker
+(§3.2) — is retained library surface from the former GPUI shell and is
+no longer called by any shell; whether it (and activation's transport)
+can be retired is tracked in RFC 0005 §6.
 
 ## 3. `pirsa-platform` components
 
@@ -76,7 +80,7 @@ nested-init tolerant) on shell-touching threads.
 - Every public entry point takes a raw `isize` hwnd and immediately
   validates it through the private `ValidatedHwnd::new` (null +
   `IsWindow` check, `window.rs:42-60`) — the single validation site;
-  callers (GPUI shell) pass `0` in tests, where show/hide count as
+  callers (the shell) pass `0` in tests, where show/hide count as
   succeeded (no native window exists to fail).
 - `show(hwnd) -> bool` (`:103`): records the current foreground window
   in `PREVIOUS_FOREGROUND` (only if it isn't Pirsa), places the window
@@ -90,13 +94,14 @@ nested-init tolerant) on shell-touching threads.
   `SwitchToThisWindow` → synthetic Alt keypress (`alt_focus`). Windows
   foreground rules make this ladder necessary; each step is logged.
 - `hide(hwnd) -> bool` (`:194-240`): hides via `SetWindowPos`
-  (`SWP_HIDEWINDOW`) — more reliable than `ShowWindow` while winit/GPUI
+  (`SWP_HIDEWINDOW`) — more reliable than `ShowWindow` while the shell
   processes window state — and returns focus to the recorded previous
   window **only if Pirsa still owned the foreground** (the usual
   auto-hide-on-click-elsewhere path must not steal focus back).
 - `resize_content_centered(hwnd, (w,h), scale)` (`:291`): native resize
-  keeping the window centered (used by the GPUI deferred-resize path,
-  RFC 0005 §4); dimensions clamp to the monitor work area.
+  keeping the window centered (used by the former GPUI deferred-resize
+  path; the Rune shell resizes via its own center anchor, RFC 0005 §2);
+  dimensions clamp to the monitor work area.
 - `hide_from_taskbar` (`:61`), `is_visible`, `is_foreground`,
   `show_fatal_error` (the release panic dialog, RFC 0005 §2).
 - **Placement is computed, not remembered**: there is no persisted
@@ -108,9 +113,10 @@ nested-init tolerant) on shell-touching threads.
   wide `fontdb` discovery returning a `LocalFonts` that keeps only
   family names + file paths; `files_for_family`/`files_for` (`:42,59`)
   read bytes on demand. Callers **must** run reads off the UI thread
-  (GPUI does, via `spawn_blocking`, RFC 0005 §5). The GPUI shell also
-  handles the raw native window handle (`window_hwnd_raw`,
-  `crates/gpui/src/lib.rs:70-79`) — the one sanctioned GPUI-side Win32
+  (the Rune shell does, via off-thread loading + `Tx::add_font`,
+  RFC 0005 §7). The shell obtains the raw native window handle via
+  Rune's `raw_window_handle` re-export (`hwnd_of` in
+  `crates/rune/src/main.rs`) — the one sanctioned shell-side Win32
   touchpoint, called only to obtain the handle for platform APIs.
 - `open_path` / `reveal_path` (`crates/platform/src/folders.rs:13,50`):
   `ShellExecuteW` open, and Explorer reveal via `/select,` with
@@ -184,9 +190,10 @@ for boot (`HotkeyStatus::{Ready, Unavailable, Pending}` in
 - Chord parsing: `virtual_key` mapping (`:380+`, incl. pageup/pagedown
   0x21/0x22) is shared with `KeyChord` canonicalization in
   `pirsa-config` (RFC 0006 §3). Keystroke *recording* for bindings
-  happens in GPUI; only registration lives here.
+  happens in the shell's settings window; only registration lives here.
 - Unavailable hotkey (registration refused, e.g. chord taken) is a
-  status, not an error path: `main` compensates by starting visible.
+  status, not an error path: startup visibility is decided in `main`
+  (RFC 0005 §2).
 
 ### 4.4 Tray (`crates/activation/src/tray.rs`)
 
@@ -210,8 +217,8 @@ Process-wide flags (`Requests`, `:27`: toggle, show, calculator, files,
 clipboard, settings, clipboard_changed, quit) plus producers
 `request_*` (`:38-79`), each setting its flag and notifying waiters.
 `subscribe()` (`:82`) returns the shared `tokio::sync::Notify`;
-`wake_waiters()` (`:88`) lets the GPUI shell wake its drain loop for
-locally queued `ShellCommand`s without a platform event.
+`wake_waiters()` (`:88`) lets a shell wake its drain loop for
+locally queued commands without a platform event.
 `take_requests()` (`:93`) atomically swaps the flags out (tested:
 exactly-once). **Coalescing semantics:** flags are booleans — two
 toggles before one drain collapse into one toggle. Drain precedence is
@@ -241,9 +248,9 @@ no payload — the shell reads the text itself (RFC 0007 §4).
 ## 7. Known limitations / undocumented / contradictory
 
 - **No icon extraction**: there is no icon-extraction worker and no
-  `%LOCALAPPDATA%\Pirsa\icons` cache (the only `Icon` usage is
-  Settings' local `material_icon()` helper rendering bundled SVGs via
-  `gpui::svg().data(...)`; the worker in `shell.rs` is scan-only).
+  `%LOCALAPPDATA%\Pirsa\icons` cache (the only icon rendering is the
+  shell's `icons.rs` rasterizing bundled Material SVGs via Rune's
+  `ImageCache`; the platform worker in `shell.rs` is scan-only).
   App rows are text-only by design.
 - **Window placement is computed, not persisted**: center on the
   foreground monitor at show/resize time (§3.3, RFC 0006 §6). There

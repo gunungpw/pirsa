@@ -12,7 +12,7 @@ impl Launcher {
 
     /// Handles every request collected since the last tick.
     ///
-    /// The GPUI shell drains requests itself; this state-machine path is kept
+    /// The Rune shell drains requests itself; this state-machine path is kept
     /// for request-handling tests.
     #[cfg(test)]
     pub(super) fn apply_requests(&mut self, requests: pirsa_activation::Requests) -> Task {

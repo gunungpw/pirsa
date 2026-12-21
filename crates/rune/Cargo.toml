@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Pirsa launcher built on the Rune UI framework (rune-ui branch prototype)"
+description = "Pirsa launcher built on the Rune UI framework"
 
 [dependencies]
 pirsa = { path = "../.." }
@@ -16,6 +16,9 @@ pirsa-store.workspace = true
 png = "0.17"
 rune.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true
 
 [lints]
 workspace = true

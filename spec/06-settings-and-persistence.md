@@ -74,8 +74,8 @@ installed one and reports whether anything changed.
   `PrevFileFilter`, `Settings`, `Quit`, `Refresh`. `ALL` (`:227`),
   `default_chord()` (`:242`, every action currently has one), `label()`,
   `key()` (TOML key), `is_global()` (the first four — registered with
-  Windows, RFC 0004 §4.3; the rest are launcher-local GPUI bindings,
-  RFC 0005 §8).
+  Windows, RFC 0004 §4.3; the rest are launcher-local shell bindings,
+  RFC 0005 §3).
 - `KeyChord { ctrl, alt, shift, logo, key }` (`:13-19`) — the four bools
   *are* the storage representation (deliberate allow at `:11`).
   Construction via `KeyChord::new(key).with_ctrl()…` builders;
@@ -140,9 +140,10 @@ the legacy `drives.rs`; there is no drive enumeration in the codebase.)
   and uses the shared file; `empty_with_scope` sets explicit temp paths
   (`PersistPaths`, RFC 0001 §2.1). Integration tests that must boot the
   real shell use the process-wide override
-  `config::set_test_config_path` (guarded by
-  `crates/gpui/tests/common::ConfigTestGuard`, serialized because it is
-  process-wide). Rule: **tests must never write the installed app's
+  `config::set_test_config_path` (serialized because it is
+  process-wide; the crate's own unit tests use the
+  `pirsa_config::test_support::ConfigTestGuard` wrapper).
+  Rule: **tests must never write the installed app's
   real `settings.toml`** (§4 rule).
 
 ## 5. Locking and poison policy

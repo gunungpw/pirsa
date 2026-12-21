@@ -10,7 +10,7 @@ and the principles in §1 below.
 1. **State machine first.** All behavior lives in the framework-free
    `Launcher::update(Message) -> Task` (`src/app.rs`). Views translate
    events → actions and execute effects; they contain no application
-   logic. If a change needs logic in a GPUI view, it belongs in
+   logic. If a change needs logic in a shell view, it belongs in
    `src/app/` instead.
 2. **Effects describe, hosts perform.** IO/platform/window work is
    requested via `Effect` and executed by the one `EffectHost` executor
@@ -74,17 +74,14 @@ encode:
   `fontdb`, `tokio`). Platform may use activation's requests; activation
   must never depend on platform.
 - Root `pirsa` (state machine) → everything below the UI. It must not
-  gain a GPUI/Win32 dependency: platform calls from `src/app/` go
+  gain a Rune/Win32 dependency: platform calls from `src/app/` go
   through `pirsa_platform` functions (the existing `window::show/hide`
   calls in `src/app/window.rs` are legacy — don't add more, §1.2).
-- `pirsa-gpui-components` → `gpui` only (the reusable component layer:
-  theme/input/select/scrollbar/root/test-support). It must not depend on
-  Pirsa app/config crates; app-specific palette conversion stays in
-  `pirsa-gpui`.
-- `pirsa-gpui` → all of the above + `gpui`/`gpui_platform` +
-  `pirsa-gpui-components`. **No direct Win32 FFI**
-  except obtaining the raw HWND (`window_hwnd_raw`); all native calls
-  go through `pirsa-platform`/`pirsa-activation` public functions.
+- `pirsa-rune` → root `pirsa` + config/core/platform/rank/store +
+  `rune`. **No direct Win32 FFI** except obtaining the raw HWND;
+  native calls go through `pirsa-platform` public functions (tray,
+  shortcuts, and single-instance transport are Rune APIs in the shell,
+  RFC 0005 §6).
 - New external dependency: justify it against this graph first
   (duplicate-version and binary-size costs are real here — see RFC 0008 §2);
   hoist shared deps into
@@ -94,13 +91,13 @@ encode:
 
 | Seam | Where | Notes |
 |---|---|---|
-| New launcher behavior | `AppAction` + `update_ui` (`src/app.rs:210,1169`) | GPUI action/listener/keybinding in `crates/gpui` (§4.1) |
+| New launcher behavior | `AppAction` + `update_ui` (`src/app.rs:210,1169`) | Rune key handling/rendering in `crates/rune` (§4.1) |
 | New settings behavior | `SettingsAction` + `update_settings` (`src/app.rs:241`, `src/app/settings.rs`) | Persist via `persist_settings()` (§4.2) |
 | New async work | `Task::perform(future, Message::…)` + new `Message` variant | Generation-stamp it (§4.3) |
-| New side effect | `Effect` variant + `execute_task` arm (`crates/gpui/src/lib.rs:286`) | Consider both `EffectHost` impls (§4.4) |
+| New side effect | `Effect` variant + executor arm (`crates/rune/src/main.rs`) | Check both application sites (§4.4) |
 | New platform capability | `pub fn` in `pirsa-platform`, re-exported in its `lib.rs` | `ValidatedHwnd`/`wide()`/`PlatformError` patterns (§4.5) |
 | New global chord | `GlobalBindings` + hotkey thread ids (`crates/activation/src/hotkey.rs`) | Registration only on the hotkey thread (RFC 0004 §4.3) |
-| New bindable command | `BindingAction` (`crates/config/src/keybind.rs:214`) | ALL/default_chord/label/key + GPUI binding site (§4.2) |
+| New bindable command | `BindingAction` (`crates/config/src/keybind.rs:214`) | ALL/default_chord/label/key + Rune binding site (§4.2) |
 | New search/ranking tweak | `pirsa-search` / `pirsa-rank` / `pirsa-core::rank_apps` / `Snapshot::search_with_cancel` | Shared formula once; bench it (RFC 0002) |
 | New durable data | `pirsa-store` (entries/usage) or a history file via `PersistState` | Format vs schema versions are distinct (RFC 0003 §4) |
 | New mode | `Mode` + `switch_mode` + rows/viewport/footer/resize geometry | Full checklist in §4.6 |
@@ -118,18 +115,16 @@ Worked shape (e.g. a new keyboard command):
 2. **Async?** If it does IO: return `Task::perform` with a
    generation-stamped `Message` completion (§4.3).
 3. **Platform:** if Win32 is needed, add/extend a `pirsa-platform`
-   function (§4.5) — never call Win32 from the state machine or GPUI.
-4. **UI:** add the GPUI action (`crates/gpui/src/lib.rs:93-110`
-   `actions!`), default/configured binding (`bind_default_keys` /
-   `bind_configured_keys`), and the `on_action` listener in
-   `crates/gpui/src/rows.rs` render root. Add a footer hint where the
-   mode's other keys are listed (`crates/gpui/src/footer.rs`).
+   function (§4.5) — never call Win32 from the state machine or shell.
+4. **UI:** add the key handling in `crates/rune/src/main.rs`
+   (`on_key_preview` plus configured-chord dispatch) and the render
+   branch in `view()`. Add a footer hint where the mode's other keys
+   are listed.
 5. **Tests:** state-machine test in `src/app/tests.rs` (drive
    `launcher.update`, assert state **and** emitted effects through the
    `assert_no_effects` / `assert_has_effects` helpers — never discard a
-   `Task` with `let _ =`); GPUI test in
-   `crates/gpui/tests/gpui_launcher.rs` via `window.press(...)` +
-   `render_frame` (+ `simulate_next_frame` for animations).
+   `Task` with `let _ =`); Rune headless test in
+   `crates/rune/src/main.rs` tests where the behavior is shell-side.
 6. **Docs:** README shortcut table if user-visible; CHANGELOG
    Unreleased; owning RFC section.
 
@@ -139,27 +134,27 @@ Setting: add the field to `Settings` (or `SearchScope` for file-search)
 with a default → parse in `from_table` with logged fallback → write in
 `write_table` → mutate via a `SettingsAction` → persist through the
 existing coalesced writer (`persist_settings()` — never save inline) →
-apply side effects in `SettingsView::apply_action` after the update
-(theme/font/corner/rebind pattern, `settings/mod.rs:371-392`) → round-trip
+apply side effects in the settings `apply_settings` after the update
+(theme/font/corner/rebind pattern, `crates/rune/src/settings.rs`) → round-trip
 test in `crates/config` (`settings_and_scope_round_trip_in_one_file`).
 
 Bindable command: add `BindingAction` variant + `ALL` +
 `default_chord()` (every action currently has one) + `label()` + `key()`
-→ if global, extend `GlobalBindings` and the hotkey thread's id mapping
-(RFC 0004 §4.3); if launcher-local, map it in
-`bind_configured_keys` (`crates/gpui/src/lib.rs:185+`) → the
-keybindings settings pane lists `BindingAction::ALL` (verify in
-`crates/gpui/src/settings/keybindings.rs`) → existing tests
-(`default_local_chords_render_as_valid_gpui_keystrokes`,
-`every_action_has_a_unique_key`) cover the seams; add behavior tests.
+→ if global, extend the shell's shortcut registration in
+`crates/rune/src/{main,activation}.rs` (RFC 0005 §6); if launcher-local,
+map it in the configured-chord dispatch in `crates/rune/src/main.rs` →
+the keybindings settings pane lists `BindingAction::ALL` (verify in
+`crates/rune/src/settings.rs`) → existing tests
+(`every_action_has_a_unique_key`, Rune settings-recording tests) cover
+the seams; add behavior tests.
 
 ### 4.3 Add async work correctly
 
 1. Bump-or-create the generation **synchronously at the call site that
    supersedes it** (the lesson of the file-search debounce fix).
 2. `Task::perform(async move { … }, Message::…)`; blocking/IO work
-   inside via `tokio::task::spawn_blocking` — from GPUI-spawned futures
-   use the explicit `runtime()` handle (`crates/gpui/src/lib.rs:81-91`),
+   inside via `tokio::task::spawn_blocking` — from shell-spawned futures
+   use the shell's shared runtime handle (`crates/rune/src/main.rs`),
    never `Handle::current()`.
 3. Completion handler ignores stale generations first, then applies.
 4. Test the stale-completion drop explicitly (supersede twice, complete
@@ -167,13 +162,13 @@ keybindings settings pane lists `BindingAction::ALL` (verify in
 
 ### 4.4 Add an `Effect`
 
-Add the variant, one arm in `execute_task` (`lib.rs:286-330`), and check
-both `EffectHost` impls (`LauncherView` and `SettingsView`): window-ish
-effects usually become a `WindowCommand` so each host maps them to its
+Add the variant, one arm in the shell executor (`State::execute` in
+`crates/rune/src/main.rs`), and check both application sites (launcher
+`apply` and settings `apply_settings`): window-ish effects map to their
 own window semantics (launcher hides vs settings closes). If the effect
-must report back (like clipboard sequence numbers), use the host hook
-(`clipboard_written`) rather than a new `Message` unless the state
-machine must react.
+must report back (like clipboard sequence numbers), record it in the
+executor (own-write suppression) rather than a new `Message` unless the
+state machine must react.
 
 ### 4.5 Add a platform capability
 
@@ -192,12 +187,12 @@ seam with a fake, following `HotkeyRegistrar` (`hotkey.rs:329`).
 
 `Mode` variant + `switch_mode` rules (RFC 0007 §1 table — decide
 enter/toggle/global-chord semantics explicitly) → rows builder
-(`recompute` branch) → window size constant + `resize_for_mode` arm →
-render branch in `results_viewport`/`body` (`rows.rs`) including
-windowing or its documented exemption → `scroll_selected_into_view`
-row geometry → footer hints → global chord if `BindingAction` is
-warranted (§4.2) → state tests (enter/leave/hide-reset) + GPUI tests
-(render, navigation, activation).
+(`recompute` branch) → window size constant + per-mode resize in the
+shell's `poll` → render branch in `view()` including virtualized rows
+or a documented exemption → selected-row scroll geometry → footer
+hints → global chord if `BindingAction` is warranted (§4.2) → state
+tests (enter/leave/hide-reset) + Rune tests (render, navigation,
+activation) where headless-testable.
 
 ### 4.7 Change ranking or the store format
 
@@ -232,12 +227,11 @@ CHANGELOG (RFC 0003 §4).
 
 ## 6. Verification checklist for any change
 
-1. `cargo check --workspace --all-targets --locked` (before nextest —
-   feature-unification gotcha, RFC 0008 §3).
+1. `cargo check --workspace --all-targets --locked`.
 2. Targeted tests for the touched layer (state: `src/app/tests.rs`;
-   GPUI: `crates/gpui/tests/`; store: fault-injection tests).
+   Rune shell: `crates/rune/src/main.rs` tests; store: fault-injection tests).
 3. Full gate: `scripts/check.ps1` (fmt + clippy `-D warnings` +
-   nextest). Headless GPUI tests only — never launch/screenshot.
+   nextest). Headless shell tests only — never launch/screenshot.
 4. Docs touched in the same change: owning RFC (rationale/rules),
    README (user surface), CHANGELOG Unreleased. If behavior was
    unclear, say so in the RFC instead of guessing.

@@ -129,8 +129,8 @@ impl Launcher {
         };
 
         // Launch off the UI thread. ShellExecuteW runs a nested Windows message
-        // loop; calling it inside a GPUI event handler lets GPUI's own tasks
-        // (such as the input cursor blink) re-borrow the App and panic.
+        // loop; calling it inside a UI event handler lets the shell's own
+        // tasks re-enter rendering and panic.
         let app = app.clone();
         let key = key.to_owned();
         let name = app.name().to_owned();

@@ -1,28 +1,23 @@
 //! Pirsa launcher on the Rune UI framework.
 //!
-//! The `rune-ui` branch port, mode by mode, following the GPUI
-//! shell's layout and behavior (`crates/gpui/src/{lib,rows,footer,
-//! calc_rows}.rs`): search row, divider, error/warning banners,
-//! per-mode body (section label / filter bar / calculator band +
-//! history), results viewport, and footer hints. All five modes
-//! (app search, files, calculator, clipboard, Unicode symbols) are
-//! wired to the real framework-free `pirsa` state machine.
+//! Layout: search row, divider, error/warning banners, per-mode
+//! body (section label / filter bar / calculator band + history),
+//! results viewport, and footer hints. All five modes (app search,
+//! files, calculator, clipboard, Unicode symbols) are wired to the
+//! real framework-free `pirsa` state machine.
 //!
-//! Host architecture mirrors the GPUI shell: `Launcher::update`
-//! returns a `Task` of `Effect`s; `Perform` futures run on a
-//! shared tokio runtime and their `Message` completions return
-//! through a channel that Rune's `poll` drains. Keyboard input
-//! dispatches the same `AppAction`s the GPUI keybindings produce,
-//! including the settings-configured chords. Clipboard capture
-//! polls the Win32 sequence number in `poll` and reads through
-//! Rune's clipboard API, skipping excluded/paused captures like
-//! the GPUI shell (`crates/gpui/src/clipboard_capture.rs`).
+//! Host architecture: `Launcher::update` returns a `Task` of
+//! `Effect`s; `Perform` futures run on a shared tokio runtime and
+//! their `Message` completions return through a channel that Rune's
+//! `poll` drains. Keyboard input dispatches `AppAction`s, including
+//! the settings-configured chords. Clipboard capture polls the
+//! Win32 sequence number in `poll` and reads through Rune's
+//! clipboard API, skipping excluded/paused captures.
 //!
 //! The settings window (`settings.rs`) is a shared secondary
 //! window over the same state: appearance (theme previews,
 //! corner radius, fonts), keybinding recording, file-search
-//! scope lists, and maintenance, dispatching the same
-//! `SettingsAction`s as the GPUI view.
+//! scope lists, and maintenance, dispatching `SettingsAction`s.
 //!
 //! Activation uses Rune's native APIs (`activation.rs`): system tray
 //! (`rune::Tray`, `assets/icon.png`), global shortcuts
@@ -85,7 +80,7 @@ fn hwnd_of(window: &WindowHandle) -> Option<isize> {
 }
 
 /// Centers a Rune window on the monitor under the foreground window
-/// (Pirsa's GPUI rule), falling back to Rune's `center` elsewhere.
+/// (Pirsa's rule), falling back to Rune's `center` elsewhere.
 fn center_window(window: &WindowHandle) {
     if let Some(hwnd) = hwnd_of(window) {
         let _ = pirsa_platform::window::center(hwnd);
@@ -98,12 +93,12 @@ mod activation;
 mod icons;
 mod settings;
 
-/// Result-row geometry, matching the GPUI shell (`RESULT_ROW_HEIGHT`
+/// Result-row geometry, matching the former shell (`RESULT_ROW_HEIGHT`
 /// 32 + gap 1). Calculator history rows are taller (40).
 const ROW_H: f32 = 32.0;
 const ROW_GAP: f32 = 1.0;
 const CALC_ROW_H: f32 = 40.0;
-/// Approximate viewport heights for scroll-keeping (the GPUI shell
+/// Approximate viewport heights for scroll-keeping (the former shell
 /// reads real bounds; Rune layout reads are not plumbed here yet).
 const VIEW_H: f32 = 300.0;
 const PAGE_ROWS: i32 = 10;
@@ -112,8 +107,7 @@ const SEARCH_WINDOW: (f32, f32) = (780.0, 480.0);
 const FILES_WINDOW: (f32, f32) = (1280.0, 600.0);
 const CALC_WINDOW: (f32, f32) = (780.0, 560.0);
 
-/// Shared tokio runtime for `Effect::Perform` futures, mirroring
-/// the GPUI shell's host (`crates/gpui/src/lib.rs::runtime`).
+/// Shared tokio runtime for `Effect::Perform` futures.
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
 fn runtime() -> &'static tokio::runtime::Handle {
@@ -128,8 +122,8 @@ fn runtime() -> &'static tokio::runtime::Handle {
         .handle()
 }
 
-/// The GPUI shell's palette (`crates/gpui/src/lib.rs::Palette`),
-/// sourced from the same per-theme data (`ThemeChoice::palette_hex`:
+/// The shell palette, sourced from the per-theme data
+/// (`ThemeChoice::palette_hex`:
 /// background, foreground, muted, border, accent, secondary,
 /// danger, warning, success) so every bundled theme matches.
 #[derive(Clone, Copy)]
@@ -144,7 +138,7 @@ struct Palette {
     warning: Color,
     success: Color,
     /// Component radius tiers derived from the CornerRadius preset
-    /// (GPUI `apply_corner_radius` parity).
+    /// (former `apply_corner_radius` parity).
     radius_sm: f32,
     radius_md: f32,
     radius_lg: f32,
@@ -194,7 +188,7 @@ impl Palette {
 
 // Independent one-shot flags (focus/close pending, exited);
 // grouping them into an enum would obscure independent
-// transitions (the GPUI `LauncherView` carries the same allow).
+// transitions (the former `LauncherView` carries the same allow).
 #[allow(clippy::struct_excessive_bools)]
 struct State {
     launcher: Launcher,
@@ -450,7 +444,7 @@ impl State {
 
     /// Handles one Win32 clipboard sequence change: skips excluded
     /// formats without reading and paused captures without recording
-    /// (mirrors the GPUI shell's `ClipboardCapture`). Returns true
+    /// (mirrors the former shell's `ClipboardCapture`). Returns true
     /// when the sequence advanced.
     fn poll_clipboard_sequence(&mut self, sequence: u32, tx: &mut Tx) -> bool {
         if sequence == self.clipboard_sequence {
@@ -474,8 +468,8 @@ impl State {
         self.execute(task);
     }
 
-    /// Global shortcut handler: maps a bound action to the same
-    /// action the GPUI activation requests dispatch.
+    /// Global shortcut handler: maps a bound action to the
+    /// `AppAction` the chord represents.
     fn dispatch_global(&mut self, action: BindingAction) {
         let action = match action {
             BindingAction::ToggleLauncher => AppAction::ToggleLauncher,
@@ -592,7 +586,7 @@ impl State {
         self.apply(message);
     }
 
-    /// The Rune counterpart of the GPUI `EffectHost`: run `Perform`
+    /// The Rune counterpart of the former `EffectHost`: run `Perform`
     /// futures off-thread and route completions back through the
     /// channel; fold the rest into flags `poll` acts on.
     fn execute(&mut self, task: Task) {
@@ -643,7 +637,7 @@ impl State {
                     }
                 }
                 Effect::Exit => self.exited = true,
-                // No GPUI fonts on this branch yet.
+                // Font loading happens in setup/settings apply.
                 Effect::LoadFont(_) => {}
             }
         }
@@ -727,8 +721,7 @@ fn poll(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
 
     changed = poll_settings_window(s, tx) || changed;
 
-    // Clipboard capture: watch the Win32 sequence like the GPUI
-    // shell's `WM_CLIPBOARDUPDATE` listener (the watcher thread
+    // Clipboard capture: watch the Win32 sequence (the watcher thread
     // wakes `poll` while hidden too), then read via Rune's clipboard
     // callback. Excluded formats are skipped without reading; paused
     // skips recording but still advances past the copy.
@@ -738,7 +731,7 @@ fn poll(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
     if let Some(text) = s.pending_clipboard.take() {
         tx.copy(text);
         // Record the sequence our own write produced so the capture
-        // above ignores the echo (GPUI shell parity).
+        // above ignores the echo (former shell parity).
         let sequence = pirsa_platform::clipboard::sequence();
         s.clipboard_sequence = sequence;
         s.launcher.record_clipboard_own_write(sequence);
@@ -839,8 +832,8 @@ fn scroll_selected(s: &mut State, tx: &mut Tx) {
     tx.scroll_to_with("results", 0.0, to, Spring::new(0.18, 0.0));
 }
 
-/// The settings-configured launcher-local bindings, GPUI
-/// `bind_configured_keys` parity (global chords — Calculator,
+/// The settings-configured launcher-local bindings (global chords —
+/// Calculator,
 /// clipboard global, toggle — go through Rune's shortcut service).
 fn configured_action(s: &State, e: &KeyEvent) -> Option<AppAction> {
     let settings = s.launcher.settings();
@@ -907,7 +900,7 @@ fn matches_chord(e: &KeyEvent, chord: &KeyChord) -> bool {
 fn on_key_preview(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     let ctrl = e.mods.ctrl || e.mods.cmd || matches!(e.key, Key::Command(_));
 
-    // Ctrl+Enter reveals the selected file (GPUI hard bind).
+    // Ctrl+Enter reveals the selected file (hard bind).
     if ctrl && !e.mods.alt && e.key == Key::Enter {
         s.apply(Message::Ui(AppAction::RevealSelected));
         scroll_selected(s, tx);
@@ -920,7 +913,7 @@ fn on_key_preview(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
 
-    // Ctrl+1..9, Ctrl+0, Ctrl+-, Ctrl+= activate rows 1..12 (GPUI parity).
+    // Ctrl+1..9, Ctrl+0, Ctrl+-, Ctrl+= activate rows 1..12 (former-shell parity).
     if ctrl && !e.mods.alt {
         let number = match event_key_name(e).as_deref() {
             Some("1") => Some(1),
@@ -964,7 +957,7 @@ fn small(dim: f32) -> TextStyle {
     TextStyle::new(dim, 400.0)
 }
 
-/// One keycap, GPUI `kbd_chip` parity: small raised surface,
+/// One keycap, former `kbd_chip` parity: small raised surface,
 /// bordered, muted edge.
 fn kbd_chip(label: &str, palette: Palette) -> El {
     el().h(22.0)
@@ -1011,7 +1004,7 @@ fn footer_hint(
     hint.child(text(label.to_owned()).font(small(12.0)).color(color))
 }
 
-/// Row shell shared by every result list: GPUI's 32px row with
+/// Row shell shared by every result list: former shell's 32px row with
 /// striped odd rows and the selected accent-bar highlight.
 fn result_row(
     palette: Palette,
@@ -1218,7 +1211,7 @@ fn clipboard_row(
 }
 
 /// Shows the parent folder with the home directory shortened to `~`
-/// (GPUI `file_parent_label` parity).
+/// (former `file_parent_label` parity).
 fn file_parent_label(path: &Path) -> String {
     let Some(parent) = path.parent() else {
         return String::new();
@@ -1253,7 +1246,7 @@ fn cached_home_dir() -> Option<&'static str> {
 
 /// How an expression is shown: the division operator as ÷ instead
 /// of /, except inside a compound unit (`km/h`) where the slash is
-/// part of the unit name (GPUI `display_expression` parity).
+/// part of the unit name (former `display_expression` parity).
 fn display_expression(expression: &str) -> String {
     let chars: Vec<char> = expression.chars().collect();
     let mut displayed = String::with_capacity(expression.len());
@@ -1281,7 +1274,7 @@ fn is_unit_slash(chars: &[char], index: usize) -> bool {
 /// Calculator result band: Expression/Result labels on one line,
 /// values below (expression left, result right, arrow between).
 /// Selecting a history entry previews it here instead of the live
-/// result, exactly like the GPUI band.
+/// result.
 fn calculator_band(s: &State, palette: Palette) -> El {
     let calculator = s.launcher.calculator();
     let displayed = calculator
@@ -1513,7 +1506,7 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
     bar
 }
 
-/// Centered title + muted subtitle, GPUI `empty_state` parity.
+/// Centered title + muted subtitle, former `empty_state` parity.
 fn empty_state(title: String, subtitle: &str, palette: Palette, key: &'static str) -> El {
     col()
         .key(key)
@@ -1530,7 +1523,7 @@ fn empty_state(title: String, subtitle: &str, palette: Palette, key: &'static st
 }
 
 // One per-mode body assembly (calculator history, empty states,
-// result lists), mirroring the GPUI shell's split.
+// result lists), mirroring the former shell's split.
 #[allow(clippy::too_many_lines)]
 fn body(s: &State, palette: Palette) -> El {
     let launcher = &s.launcher;
@@ -1743,7 +1736,7 @@ fn result_row_key(s: &State, position: usize) -> Cow<'_, str> {
     }
 }
 
-// Per-mode footer hint assembly in one match (GPUI's footer
+// Per-mode footer hint assembly in one match (former shell's footer
 // carries the same allow).
 #[allow(clippy::too_many_lines)]
 fn footer(s: &State, palette: Palette) -> El {
@@ -2052,7 +2045,7 @@ fn settings_scene(s: &mut State) {
     s.apply(Message::Ui(AppAction::OpenSettings));
 }
 
-/// Losing focus hides the launcher (like the GPUI shell), unless
+/// Losing focus hides the launcher (like the former shell), unless
 /// the settings window is opening or open and must keep it alive.
 fn on_focus(s: &mut State, focused: bool, _tx: &mut Tx) {
     if focused || !s.launcher.visible() {

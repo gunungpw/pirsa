@@ -1,6 +1,6 @@
 //! Pirsa's bundled Material SVG icons rasterized once through
 //! Rune's `ImageCache` and drawn as alpha masks tinted per theme
-//! color (the Rune equivalent of GPUI's `svg().data(...)`).
+//! color.
 
 use std::sync::{Arc, OnceLock};
 

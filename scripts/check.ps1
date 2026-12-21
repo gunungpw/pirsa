@@ -2,12 +2,7 @@
 #
 # Pirsa has no GitHub CI, so this is the canonical pre-commit check.
 # Decision (recorded in spec/08-build-test-release.md §5): no hosted CI for this solo,
-# Windows-only GPUI project; dependency auditing is opt-in via -Audit.
-#
-# Tip: run `cargo check --workspace --all-targets` rather than `cargo check -p
-# pirsa-gpui --lib` when you also run nextest. Nextest enables gpui's
-# `test-support` feature; checking without it flips feature unification and
-# rebuilds the whole GPUI stack.
+# Windows-only project; dependency auditing is opt-in via -Audit.
 [CmdletBinding()]
 param(
     # Verify against the declared MSRV toolchain (rust-version in Cargo.toml).
