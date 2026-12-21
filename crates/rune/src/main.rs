@@ -563,26 +563,8 @@ impl State {
         }
     }
 
-    /// Feeds one completion message; global-hotkey changes are
-    /// serviced by Rune's shortcut service (the state machine's
-    /// `pirsa_activation` future reports Unavailable because our
-    /// host has no pirsa-activation hotkey thread).
+    /// Feeds one completion message to the state machine.
     fn handle_message(&mut self, message: Message) {
-        let message = match message {
-            Message::HotkeyChangeFinished { action, chord, .. } if action.is_global() => {
-                let status = if self.rebind_shortcut(action, chord.clone()) {
-                    HotkeyStatus::Ready
-                } else {
-                    HotkeyStatus::Unavailable
-                };
-                Message::HotkeyChangeFinished {
-                    action,
-                    chord,
-                    status,
-                }
-            }
-            other => other,
-        };
         self.apply(message);
     }
 
@@ -639,6 +621,18 @@ impl State {
                 Effect::Exit => self.exited = true,
                 // Font loading happens in setup/settings apply.
                 Effect::LoadFont(_) => {}
+                Effect::RegisterHotkey { action, chord } => {
+                    let status = if self.rebind_shortcut(action, chord.clone()) {
+                        HotkeyStatus::Ready
+                    } else {
+                        HotkeyStatus::Unavailable
+                    };
+                    self.apply(Message::HotkeyChangeFinished {
+                        action,
+                        chord,
+                        status,
+                    });
+                }
             }
         }
     }

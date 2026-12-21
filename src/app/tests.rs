@@ -17,6 +17,7 @@ fn effect_kind(effect: &Effect) -> &'static str {
         Effect::SetWindowMode(..) => "SetWindowMode",
         Effect::FocusInput => "FocusInput",
         Effect::LoadFont(_) => "LoadFont",
+        Effect::RegisterHotkey { .. } => "RegisterHotkey",
         Effect::Perform(_) => "Perform",
     }
 }
@@ -1191,12 +1192,31 @@ fn global_calculator_request_does_not_toggle_out_of_the_mode() {
 }
 
 #[test]
-fn calculator_binding_change_keeps_the_launcher_hotkey_status() {
+fn calculator_binding_change_registers_then_persists() {
     let mut launcher = launcher_with_results(0);
     launcher.hotkey = HotkeyStatus::Unavailable;
+    launcher.settings_ui.recording = Some(BindingAction::Calculator);
 
-    launcher.settings_ui.hotkey_pending =
-        Some((BindingAction::Calculator, KeyChord::new("C").with_alt()));
+    // Recording a new global chord asks the shell to register it; the
+    // stored binding stays on the old chord until the shell confirms.
+    assert_has_effects(
+        launcher.update(Message::Settings(SettingsAction::BindingRecorded(
+            KeyChord::new("C").with_alt(),
+        ))),
+        &["RegisterHotkey"],
+    );
+    assert_eq!(
+        launcher.settings_ui.hotkey_pending,
+        Some((BindingAction::Calculator, KeyChord::new("C").with_alt()))
+    );
+    assert_eq!(
+        launcher
+            .settings
+            .binding(BindingAction::Calculator)
+            .map(KeyChord::label),
+        Some("Alt+K".to_owned())
+    );
+
     assert_has_effects(
         launcher.update(Message::HotkeyChangeFinished {
             action: BindingAction::Calculator,
@@ -1317,7 +1337,7 @@ fn rejected_global_binding_keeps_the_previous_choice() {
 
     assert_has_effects(
         launcher.apply_recorded_binding(BindingAction::ToggleLauncher, next.clone()),
-        &["Perform"],
+        &["RegisterHotkey"],
     );
     assert_no_effects(launcher.update(Message::HotkeyChangeFinished {
         action: BindingAction::ToggleLauncher,

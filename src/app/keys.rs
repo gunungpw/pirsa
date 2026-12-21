@@ -57,18 +57,12 @@ impl Launcher {
                 );
                 return Task::none();
             }
-            // Keep the old binding until Windows confirms the new one. If
-            // registration fails, the platform restores the previous chord
-            // and the stored setting must stay in sync with it.
+            // Keep the old binding until the shell confirms the new one
+            // registered. If registration fails, the shell restores the
+            // previous chord and the stored setting must stay in sync
+            // with it.
             self.settings_ui.hotkey_pending = Some((action, chord.clone()));
-            Task::perform(
-                pirsa_activation::set_hotkey(action, chord.clone()),
-                move |status| Message::HotkeyChangeFinished {
-                    action,
-                    chord: chord.clone(),
-                    status,
-                },
-            )
+            Task::from(Effect::RegisterHotkey { action, chord })
         } else {
             self.settings.set_binding(action, chord);
             self.persist_settings()

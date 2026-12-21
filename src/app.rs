@@ -313,13 +313,24 @@ pub enum SettingsAction {
 pub enum Effect {
     Exit,
     Clipboard(String),
-    OpenLauncherWindow { id: WindowId, visible: bool },
-    OpenSettingsWindow { id: WindowId },
+    OpenLauncherWindow {
+        id: WindowId,
+        visible: bool,
+    },
+    OpenSettingsWindow {
+        id: WindowId,
+    },
     CloseWindow(WindowId),
     FocusWindow(WindowId),
     SetWindowMode(WindowId, bool),
     FocusInput,
     LoadFont(FontChoice),
+    /// Register a global hotkey with the OS; the shell answers with
+    /// `Message::HotkeyChangeFinished { status }`.
+    RegisterHotkey {
+        action: BindingAction,
+        chord: KeyChord,
+    },
     Perform(Pin<Box<dyn Future<Output = Message> + Send + 'static>>),
 }
 
