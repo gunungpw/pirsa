@@ -43,8 +43,8 @@ flowchart LR
         Platform["pirsa-platform\napps / windows / fonts / shell workers"]
     end
     Activation --> Requests["Request flags + Notify"]
-    Requests --> Shell["GPUI shell (crates/gpui/src/shell.rs)"]
-    Shell --> Views["LauncherView / SettingsView"]
+    Requests --> Shell["Rune shell (crates/rune/src/main.rs)"]
+    Shell --> Views["Launcher / settings windows"]
     Views --> Launcher["Launcher state machine (src/app.rs)"]
     Launcher --> Calc["pirsa-calc (fend-core)"]
     Launcher --> Index["pirsa-index\ndurable store + in-memory snapshot"]
@@ -71,32 +71,31 @@ Dependency direction is one-way, bottom-up. The authoritative edges are the
 | `pirsa-activation` | config, core | Hotkeys, tray, single instance, request queue (§4) |
 | `pirsa-platform` | activation, config, core | Win32 integration: apps, windows, fonts, workers (§4) |
 | `pirsa` (root lib) | activation, calc, config, core, index, platform, rank, store | `Launcher` state machine + CLI maintenance (§1) |
-| `pirsa-gpui` | root `pirsa`, activation, calc, config, core, platform, **store** | GPUI shell/views + the `pirsa.exe` binary (§5) |
+| `pirsa-rune` | root `pirsa`, config, core, platform, rank, **store**, `rune` | Rune shell/views + the `pirsa-rune.exe` binary (§5) |
 
 ## 3. Entry points
 
 | Entry | Location | Notes |
 |---|---|---|
-| Process `main` | `crates/gpui/src/main.rs` | CLI maintenance first (`pirsa::cli::run_from_args`), then panic hook, settings load, `platform::init`, `pirsa_gpui::run_app`. `--show` forces start-visible; also start-visible when the hotkey is unavailable. |
-| GUI bootstrap | `pirsa_gpui::run_app` (`crates/gpui/src/shell.rs:328`) | Builds `Launcher::boot_with_scope`, opens the launcher window, attaches the shell request loop. |
+| Process `main` | `crates/rune/src/main.rs` | CLI maintenance first (`pirsa::cli::run_from_args`), then single-instance gate, settings load, and `rune::run`. `--show` forces start-visible. |
+| GUI bootstrap | Rune `AppSpec` (`crates/rune/src/main.rs`) | Builds `Launcher::boot_with_scope` in `setup`, opens the borderless launcher window, drains effects/messages in `poll`. |
 | CLI maintenance | `pirsa::cli::run_from_args` (`src/cli.rs:20`) | `--reindex`, `--top-usage [N]`, `--reset-usage [--yes]`, `--add-root`, `--remove-root`, `--list-roots`. Runs before any GUI/single-instance logic. |
 | Tests | `cargo nextest run --workspace` | Headless only; see [RFC 0008](08-build-test-release.md). There is no doctest step. |
 
 ## 4. Global data flow (the paths everything else hangs off)
 
-1. **User types in the search box** → GPUI `InputEvent::Change` →
-   `LauncherView::apply_action(AppAction::QueryChanged)` →
-   `Launcher::update(Message::Ui(..))` mutates state and returns a `Task`
-   of `Effect`s → the view keeps the selected row scrolled into view,
-   executes effects, syncs the input text, notifies. App search recomputes
-   synchronously on the UI thread; file search is debounced and runs on
-   the index worker; calculator evaluates synchronously (§1, §2, §7).
-2. **Hotkey/tray/second instance** → `pirsa-activation` request flags +
-   `Notify` → the shell's async loop wakes, drains queued shell commands
-   and request flags in a fixed precedence order, and dispatches
+1. **User types in the search box** → shell dispatches
+   `AppAction::QueryChanged` → `Launcher::update(Message::Ui(..))`
+   mutates state and returns a `Task` of `Effect`s → the shell keeps the
+   selected row scrolled into view, executes effects, syncs the input
+   text. App search recomputes synchronously on the UI thread; file
+   search is debounced and runs on the index worker; calculator evaluates
+   synchronously (§1, §2, §7).
+2. **Hotkey/tray/second instance** → Rune shortcut/tray callbacks and
+   `rune::single_instance` bring the launcher forward and dispatch
    `AppAction`s into the same state machine (§4, §5).
-3. **Clipboard change** → tray window's `WM_CLIPBOARDUPDATE` → request
-   flag → shell reads text + sequence on the UI thread →
+3. **Clipboard change** → watcher thread notices the Win32 clipboard
+   sequence change and wakes the app → `poll` reads text + sequence →
    `Message::ClipboardCaptured` → state machine dedupes/caps/persists (§7).
 4. **Async completions** (scan, file hits, launches, persists, folder
    picker, hotkey change) return as `Message` variants carrying a
@@ -110,7 +109,7 @@ Dependency direction is one-way, bottom-up. The authoritative edges are the
 | [RFC 0002 — Search and ranking](02-search-and-ranking.md) | `pirsa-search` text index, `pirsa-core` app ranking, `pirsa-rank` frecency/tiers/ids, file ranking tiers |
 | [RFC 0003 — File index and store](03-file-index-and-store.md) | `pirsa-fs` walker/watcher, `pirsa-index` snapshot/service/scan, `pirsa-store` snapshot+journal+generation format |
 | [RFC 0004 — Platform and activation](04-platform-and-activation.md) | `pirsa-platform` (app scan/launch, shell worker, window/focus, fonts, folder picker) and `pirsa-activation` (hotkey thread, tray, single instance, request queue) |
-| [RFC 0005 — UI shell](05-ui-shell.md) | `pirsa-gpui`: `main`, `Shell`, `LauncherView`, `SettingsView`, rendering/windowing, smooth scrolling, effect execution, keybinding wiring |
+| [RFC 0005 — UI shell](05-ui-shell.md) | `pirsa-rune`: `main`, launcher/settings windows, rendering/windowing, effect execution, activation (tray/shortcuts/single-instance), keybinding wiring |
 | [RFC 0006 — Settings and persistence](06-settings-and-persistence.md) | `pirsa-config`: `settings.toml` sections, `Settings`/`SearchScope`/`BindingAction` types, compiled scope, config lock/atomic write/corrupt repair, history files, window placement reality |
 | [RFC 0007 — Calculator and clipboard modes](07-modes-calculator-clipboard.md) | Mode machinery, fend wrapper bounds, calculator history persistence, clipboard capture protocol and history |
 | [RFC 0008 — Build, test, and release](08-build-test-release.md) | Workspace/toolchain/profiles, `scripts/check.ps1` gate, nextest, benches, `scripts/install.ps1`, versioning/changelog |

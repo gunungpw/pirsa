@@ -3,8 +3,8 @@
 **Status:** Living specification — matches code at 0.21.0.
 **Scope:** mode machinery in `src/app.rs` + `src/app/{window,calculator,clipboard,files}.rs`,
 the `pirsa-calc` wrapper, and the clipboard capture protocol spanning
-`pirsa-activation` (tray listener), `pirsa-gpui` (capture + copy-back),
-and `pirsa-platform` (sequence numbers). Search/Files mode internals are
+the Rune shell (capture watcher + copy-back, RFC 0005 §6) and
+`pirsa-platform` (sequence numbers). Search/Files mode internals are
 in RFC 0002/RFC 0003; the dispatch skeleton is RFC 0001 §2.5.
 
 ## 1. Mode machinery
@@ -99,30 +99,23 @@ empty with a log line (`load_calculator_from`, `:291+`).
 
 ### 3.1 Capture protocol (end-to-end)
 
-1. The tray window (`pirsa-activation`) registers
-   `AddClipboardFormatListener` at startup (RFC 0004 §4.4).
-2. `WM_CLIPBOARDUPDATE` posts the `clipboard_changed` request flag.
-3. The shell drains it on the UI thread (`handle_requests`,
-   `crates/gpui/src/shell.rs:152-158`) and calls
-   `ClipboardCapture::take_new_text` (`crates/gpui/src/clipboard_capture.rs:41-60`):
-   reads `pirsa_platform::clipboard::sequence()`, skips if unchanged,
-   skips (and advances past the sequence without reading the text) while
-   capture is paused (`settings.clipboard_paused`, §3.4) or if
-   `pirsa_platform::clipboard::excluded_from_monitoring()` is true -
+1. A watcher thread wakes the app's `poll` when the Win32 clipboard
+   sequence changes — including while the launcher is hidden
+   (RFC 0005 §6).
+2. `poll` reads `pirsa_platform::clipboard::sequence()` and handles a
+   changed sequence (`poll_clipboard_sequence`, `crates/rune/src/main.rs`):
+   the stored sequence advances first, then capture is skipped without
+   reading while paused (`settings.clipboard_paused`, §3.4) or when
+   `pirsa_platform::clipboard::excluded_from_monitoring()` is true —
    content carrying the `ExcludeClipboardContentFromMonitorProcessing`
-   format (e.g. password-manager copies) is never captured — otherwise
-   reads text via GPUI, then **re-checks the sequence** — a copy landing
-   mid-read fails the capture (retried on the next notification) rather
-   than recording text under the wrong sequence.
-4. The shell delivers `Message::ClipboardCaptured { text, sequence }`
-   via `LauncherView::apply_captured_clipboard` (no window borrow;
-   query unchanged).
-5. `record_clipboard` (`src/app/clipboard.rs:121-158`) applies the
+   format (e.g. password-manager copies) is never captured. Otherwise
+   the text is read through Rune's clipboard callback.
+3. The read callback delivers `Message::ClipboardCaptured { text, sequence }`.
+4. `record_clipboard` (`src/app/clipboard.rs:121-158`) applies the
    filters in §3.2 and persists asynchronously.
 
-Capture is reset when the shell attaches (`ClipboardCapture::reset`,
-`shell.rs:124`): contents already on the clipboard at startup are not
-recorded.
+Capture starts from the sequence current at boot: contents already on
+the clipboard at startup are not recorded.
 
 ### 3.2 Recording rules
 
@@ -157,7 +150,7 @@ Persistence (`clipboard-history.toml`) goes through the clipboard
 ### 3.4 Clearing history and limitations
 
 `ClearClipboardHistory` (Settings → Maintenance, button
-`clear-clipboard-history`, `crates/gpui/src/settings/maintenance.rs`)
+`clear-clipboard-history`, `crates/rune/src/settings.rs`)
 clears all entries, `deleted_before_load`, and persists the empty
 list. If the boot load had not landed yet, `ClipboardState::discard_loaded`
 makes the pending load discard its file entries instead of resurrecting
@@ -165,7 +158,7 @@ them (the same pattern as `CalculatorState::discard_loaded`, `src/app.rs`);
 entries captured after the clear are kept. Persistence goes through the
 same coalesced writer as every other clipboard change.
 
-- Text only: images/files on the clipboard are ignored (GPUI text API).
+- Text only: images/files on the clipboard are ignored (text read API).
 - Capture can be paused from Settings → Maintenance
   (`clipboard-capture-toggle` → `ClipboardCapturePausedChanged`, persisted
   as `[clipboard] paused` in `settings.toml`, RFC 0006 §2): while paused,
@@ -195,7 +188,7 @@ persistence failures surface as settings notices and are retried on the
 next change (RFC 0001 §4.3). Calculator errors are state, displayed
 only as the band placeholder while typing (§2.2). Copy-back failures
 (hide-after-copy) are not surfaced beyond the log — the text write is
-fire-and-forget through GPUI's clipboard.
+fire-and-forget through the shell's clipboard API.
 
 ## 6. Undocumented / contradictory
 

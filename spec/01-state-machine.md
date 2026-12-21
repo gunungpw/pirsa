@@ -3,7 +3,7 @@
 **Status:** Living specification — matches code at 0.21.0.
 **Scope:** `src/lib.rs`, `src/app.rs`, `src/app/*.rs`, `src/cli.rs`.
 This crate has no GUI dependency; it is the single source of truth for
-application behavior. Rendering and OS effects live in `pirsa-gpui`
+application behavior. Rendering and OS effects live in `pirsa-rune`
 (RFC 0005) and `pirsa-platform`/`pirsa-activation` (RFC 0004).
 
 ## 1. Responsibilities
@@ -11,7 +11,7 @@ application behavior. Rendering and OS effects live in `pirsa-gpui`
 - Own all launcher/settings state in one `Launcher` struct and mutate it
   only through `Launcher::update(Message) -> Task` (`src/app.rs:1123`).
 - Describe side effects declaratively (`Effect`) instead of performing
-  them; the GPUI shell executes them (`EffectHost`, RFC 0005 §5).
+  them; the Rune shell executes them (RFC 0005 §3).
 - Run asynchronous work (scans, file searches, launches, file writes,
   folder picker, hotkey changes) as `Task::perform` futures whose
   completions re-enter as `Message`s, each generation-stamped so stale
@@ -90,7 +90,7 @@ Cancelled`, `RefreshUsage`, `RebuildIndex`, `ClearCalculatorHistory`,
 `Task` is a `Vec<Effect>` builder (`none`, `batch`, `perform`, `future`).
 The state machine never performs IO; `Perform` futures are the only async
 vehicle, executed by the shell on the explicit Tokio runtime handle
-(RFC 0005 §5 — required because GPUI's executor has no Tokio reactor).
+(RFC 0005 §3 — futures run on the shell's explicit Tokio runtime).
 
 ### 2.5 Modes
 
@@ -219,7 +219,7 @@ invariants: Tokio runtime creation, built-in default binding).
 
 - Remaining core `Launcher` fields (query/mode/rows/window identity) are
   not yet a sub-state; recorded as deferred (see `PLAN.md`)
-  because every GPUI view reads them per frame.
+  because every shell view reads them per frame.
 - Scope changes apply live to the running index worker (§5; RFC 0003
   §7); the restart notice appears only when no worker is reachable.
 - The `update` dispatch and several `finish_*` handlers are long linear

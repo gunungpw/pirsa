@@ -16,7 +16,7 @@ pub mod util;
 
 /// Test-only helpers for the crate's own unit tests. Integration tests in
 /// other crates must use `pirsa_config::config::set_test_config_path`
-/// directly (see `crates/gpui/tests/common`).
+/// directly (serialized, since the override is process-wide).
 #[cfg(test)]
 pub mod test_support;
 

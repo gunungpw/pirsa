@@ -43,7 +43,7 @@ pub(super) fn spec(handle_slot: Arc<Mutex<Option<WindowHandle>>>) -> SharedWindo
 }
 
 /// Escape closes settings (or cancels a binding recording); while
-/// recording, every key belongs to the recorder (GPUI parity).
+/// recording, every key belongs to the recorder (former-shell parity).
 pub(super) fn settings_on_key(s: &mut State, e: &KeyEvent, _tx: &mut Tx) -> bool {
     if let Some(action) = s.launcher.settings_ui().recording() {
         record_key(s, action, e)
@@ -108,7 +108,7 @@ enum ButtonKind {
     Secondary,
 }
 
-/// GPUI `settings_button` parity: h_8, centered label; Primary is
+/// former `settings_button` parity: h_8, centered label; Primary is
 /// accent-on-background, the rest secondary surface with border.
 fn settings_button(
     palette: Palette,
@@ -330,7 +330,7 @@ fn theme_card(choice: ThemeChoice, selected: ThemeChoice, corner_radius: CornerR
 }
 
 /// One font dropdown: current font name, popup menu of every
-/// available font on press (GPUI's searchable select, minus the
+/// available font on press (former shell's searchable select, minus the
 /// type-to-filter).
 fn font_button(
     palette: Palette,
@@ -376,7 +376,7 @@ fn font_button(
 }
 
 // One cohesive pane (theme grid, corner radius, fonts), mirroring
-// GPUI's `appearance()` assembly.
+// former shell's `appearance()` assembly.
 #[allow(clippy::too_many_lines)]
 fn appearance_pane(s: &State, palette: Palette) -> El {
     let settings = s.launcher.settings().clone();
@@ -562,7 +562,7 @@ fn keybindings_pane(s: &State, palette: Palette) -> El {
         if index % 2 == 1 {
             row_el = row_el.fill(palette.foreground.alpha(0.08));
         }
-        // GPUI rows are flex rows; el() defaults to row layout.
+        // Rows are flex rows; el() defaults to row layout.
         row_el = row_el
             .child(
                 text(action.label())
@@ -713,7 +713,7 @@ fn draft_input(
 }
 
 // One cohesive pane builder (roots list, exclusions, depth,
-// toggles), mirroring GPUI's `file_search()` (same allow there).
+// toggles), mirroring former shell's `file_search()` (same allow there).
 #[allow(clippy::too_many_lines)]
 fn file_search_pane(s: &State, palette: Palette) -> El {
     let scope = s.launcher.scope().clone();
@@ -890,7 +890,7 @@ fn file_search_pane(s: &State, palette: Palette) -> El {
 }
 
 // One cohesive pane (index status, usage, history clears),
-// mirroring GPUI's `maintenance()` (same allow there).
+// mirroring former shell's `maintenance()` (same allow there).
 #[allow(clippy::too_many_lines)]
 fn maintenance_pane(s: &State, palette: Palette) -> El {
     let ui = s.launcher.settings_ui();
