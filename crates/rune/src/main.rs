@@ -1265,8 +1265,8 @@ fn is_unit_slash(chars: &[char], index: usize) -> bool {
     end > 0 && chars[end - 1].is_alphanumeric()
 }
 
-/// Circular badge carrying the thick SVG arrow, centered on the
-/// band's divider line.
+/// Circular badge carrying the SVG arrow, centered on the band's
+/// divider line.
 fn calculator_arrow_badge(palette: Palette) -> El {
     el().w(34.0)
         .h(34.0)
@@ -1275,7 +1275,7 @@ fn calculator_arrow_badge(palette: Palette) -> El {
         .border(1.0, palette.border)
         .items_center()
         .justify_center()
-        .child(icons::icon(&icons::set().arrow, palette.accent, 20.0))
+        .child(icons::icon(&icons::set().arrow, palette.accent, 18.0))
 }
 
 /// Calculator result band: Expression/Result labels on one line,

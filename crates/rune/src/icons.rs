@@ -19,7 +19,7 @@ const PALETTE_SVG: &[u8] = include_bytes!("../../../assets/material/palette.svg"
 const KEYBOARD_SVG: &[u8] = include_bytes!("../../../assets/material/keyboard.svg");
 const BUILD_SVG: &[u8] = include_bytes!("../../../assets/material/build.svg");
 const RESTART_SVG: &[u8] = include_bytes!("../../../assets/material/restart_alt.svg");
-const ARROW_SVG: &[u8] = include_bytes!("../../../assets/material/arrow_forward_thick.svg");
+const ARROW_SVG: &[u8] = include_bytes!("../../../assets/material/arrow_forward.svg");
 const UNICODE_SVG: &[u8] = include_bytes!("../../../assets/material/unicode.svg");
 
 /// Every launcher/settings icon, rasterized at 64×64 so drawing at

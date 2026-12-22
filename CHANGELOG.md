@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Calculator band restyled to match the windows mockup: vertical
-  gradient surface, inset center divider with a thick SVG arrow badge
+  gradient surface, inset center divider with the SVG arrow badge
   centered on it, tracked band/history labels, a selected-row gradient in
   calculator history, and plain accent history results (no pill).
   Footer layout unchanged.
