@@ -96,12 +96,8 @@ nested-init tolerant) on shell-touching threads.
   processes window state — and returns focus to the recorded previous
   window **only if Pirsa still owned the foreground** (the usual
   auto-hide-on-click-elsewhere path must not steal focus back).
-- `resize_content_centered(hwnd, (w,h), scale)` (`:291`): native resize
-  keeping the window centered (used by the former GPUI deferred-resize
-  path; the Rune shell resizes via its own center anchor, RFC 0005 §2);
-  dimensions clamp to the monitor work area.
-- `hide_from_taskbar` (`:61`), `is_visible`, `is_foreground`,
-  `show_fatal_error` (the release panic dialog, RFC 0005 §2).
+- `is_visible`, `is_foreground` queries. (Window resizing is the
+  shell's, via its own center anchor, RFC 0005 §2.)
 - **Placement is computed, not remembered**: there is no persisted
   window position in current code (see §7).
 
@@ -109,8 +105,8 @@ nested-init tolerant) on shell-touching threads.
 
 - `local_fonts()` (`crates/platform/src/local_fonts.rs:110`): process-
   wide `fontdb` discovery returning a `LocalFonts` that keeps only
-  family names + file paths; `files_for_family`/`files_for` (`:42,59`)
-  read bytes on demand. Callers **must** run reads off the UI thread
+  family names + file paths; `files_for_family` reads bytes on demand.
+  Callers **must** run reads off the UI thread
   (the Rune shell does, via off-thread loading + `Tx::add_font`,
   RFC 0005 §7). The shell obtains the raw native window handle via
   Rune's `raw_window_handle` re-export (`hwnd_of` in

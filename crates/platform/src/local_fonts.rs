@@ -34,26 +34,6 @@ pub struct LocalFonts {
 }
 
 impl LocalFonts {
-    /// Reads the font files that contain any of the requested families.
-    ///
-    /// System font families usually have no local files, so this returns an
-    /// empty vector for them.
-    #[must_use]
-    pub fn files_for(&self, choices: &[FontChoice]) -> Vec<Vec<u8>> {
-        self.files
-            .iter()
-            .filter(|file| {
-                choices.iter().any(|choice| {
-                    file.families
-                        .iter()
-                        .any(|family| family.eq_ignore_ascii_case(choice.name()))
-                })
-            })
-            .filter(|file| is_needed_weight(&file.path))
-            .filter_map(|file| read_font(&file.path))
-            .collect()
-    }
-
     /// Reads the font files for one family.
     #[must_use]
     pub fn files_for_family(&self, family: &str) -> Vec<Vec<u8>> {
@@ -283,8 +263,6 @@ mod tests {
                 .iter()
                 .any(|choice| choice.name() == "Segoe UI")
         );
-        assert_eq!(fonts.files_for(&[FontChoice::SegoeUi]).len(), 1);
-        assert!(fonts.files_for(&[FontChoice::Arial]).is_empty());
         assert_eq!(fonts.files_for_family("Segoe UI").len(), 1);
         assert!(fonts.files_for_family("Arial").is_empty());
 

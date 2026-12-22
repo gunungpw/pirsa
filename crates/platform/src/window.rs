@@ -8,7 +8,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-use windows::Win32::Foundation::{ERROR_SUCCESS, GetLastError, HWND, RECT, SetLastError};
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DwmSetWindowAttribute,
 };
@@ -20,14 +20,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_MENU, keybd_event,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GWL_EXSTYLE, GetClientRect, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowRect, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, IsWindow,
-    IsWindowVisible, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW, SW_HIDE, SW_SHOWNORMAL,
-    SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, SwitchToThisWindow,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    BringWindowToTop, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, HWND_NOTOPMOST,
+    HWND_TOPMOST, IsWindow, IsWindowVisible, SW_HIDE, SW_SHOWNORMAL, SWP_HIDEWINDOW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow,
+    SetWindowPos, ShowWindow, SwitchToThisWindow,
 };
-use windows::core::HSTRING;
 
 use pirsa_config::util::log;
 
@@ -60,28 +57,6 @@ impl ValidatedHwnd {
     }
 }
 
-/// Marks the window as a tool window so it never gets a taskbar button.
-pub fn hide_from_taskbar(raw: isize) {
-    let Some(hwnd) = ValidatedHwnd::new(raw).map(ValidatedHwnd::get) else {
-        return;
-    };
-
-    // SAFETY: `hwnd` was validated with IsWindow above; the style value
-    // is read and written back during this call only.
-    unsafe {
-        SetLastError(ERROR_SUCCESS);
-        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        // A zero return also signals failure; only overwrite the style
-        // when the read demonstrably succeeded.
-        if style == 0 && GetLastError() != ERROR_SUCCESS {
-            log("could not read window style; not hiding from taskbar");
-            return;
-        }
-        let style = (style | WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_APPWINDOW.0 as isize);
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
-    }
-}
-
 /// Makes the window corners follow the system setting instead of any
 /// radius the app paints.
 ///
@@ -109,26 +84,6 @@ pub fn follow_system_corners(raw: isize) {
     };
     if let Err(error) = result {
         log(format!("could not follow system window corners: {error}"));
-    }
-}
-
-/// Shows a blocking native error dialog.
-///
-/// The panic hook calls this to make a crash visible instead of letting the
-/// launcher disappear silently.
-pub fn show_fatal_error(message: &str) {
-    let text = HSTRING::from(message);
-    let caption = HSTRING::from("Pirsa");
-
-    // SAFETY: `MessageBoxW` only reads the two strings for the lifetime of the
-    // call, and both `HSTRING`s outlive it.
-    unsafe {
-        MessageBoxW(
-            None,
-            &text,
-            &caption,
-            MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
-        );
     }
 }
 
@@ -322,68 +277,6 @@ fn place(hwnd: HWND) {
     if let Some(area) = area {
         let (x, y) = window_placement::centered(&area, size);
         move_to(hwnd, x, y);
-    }
-}
-
-/// Resizes the window so its content area becomes `desired` logical pixels,
-/// keeping the window centered on its current position.
-///
-/// The current geometry is read from the native window instead of trusted
-/// caller state, so repeated mode switches cannot accumulate rounding drift.
-///
-/// Returns false when the window has no native handle.
-#[must_use]
-pub fn resize_content_centered(raw: isize, desired: (f32, f32), scale_factor: f32) -> bool {
-    let Some(hwnd) = ValidatedHwnd::new(raw).map(ValidatedHwnd::get) else {
-        return false;
-    };
-
-    let Some(rect) = window_rect(hwnd) else {
-        return false;
-    };
-    let mut client = RECT::default();
-
-    // SAFETY: `client` is a local RECT; `hwnd` was null-checked by caller
-    // contract (resize_content_centered returns false on null first).
-    if unsafe { GetClientRect(hwnd, &raw mut client) }.is_err() {
-        return false;
-    }
-
-    let outer_width = rect.right - rect.left;
-    let outer_height = rect.bottom - rect.top;
-    let client_width = client.right - client.left;
-    let client_height = client.bottom - client.top;
-    let desired_width = (desired.0 * scale_factor).round() as i32;
-    let desired_height = (desired.1 * scale_factor).round() as i32;
-
-    let width = (outer_width - client_width + desired_width).max(1);
-    let height = (outer_height - client_height + desired_height).max(1);
-    let x = rect.left - (width - outer_width) / 2;
-    let y = rect.top - (height - outer_height) / 2;
-
-    // On small displays or with large text scaling, the desired size can
-    // exceed the monitor's work area; clamp back inside it.
-    let (x, y, width, height) = match window_area(hwnd) {
-        Some(area) => {
-            let ((x, y), (width, height)) =
-                window_placement::clamp_inside(&area, (x, y), (width, height));
-            (x, y, width, height)
-        }
-        None => (x, y, width, height),
-    };
-
-    // SAFETY: plain handle/value arguments to SetWindowPos.
-    unsafe {
-        SetWindowPos(
-            hwnd,
-            None,
-            x,
-            y,
-            width,
-            height,
-            SWP_NOZORDER | SWP_NOACTIVATE,
-        )
-        .is_ok()
     }
 }
 

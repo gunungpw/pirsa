@@ -833,12 +833,6 @@ impl Launcher {
         self.indexing
     }
 
-    /// Marks the launcher window shown/hidden; focus follows visibility.
-    pub fn set_visible(&mut self, visible: bool) {
-        self.visible = visible;
-        self.focused = visible;
-    }
-
     pub fn set_hwnd(&mut self, hwnd: Option<isize>) {
         self.hwnd = hwnd;
     }
@@ -850,52 +844,6 @@ impl Launcher {
         if self.clipboard.own_write.is_some() {
             self.clipboard.own_write_sequence = Some(sequence);
         }
-    }
-
-    pub fn set_settings_ui_opening(&mut self, opening: bool) {
-        self.settings_ui.opening = opening;
-    }
-
-    pub fn set_settings_ui_notice(&mut self, notice: Option<String>) {
-        self.settings_ui.notice = notice;
-    }
-
-    /// Mutable settings for callers that edit bindings/values through
-    /// `Settings`' own mutators (e.g. seeding a binding in tests).
-    pub fn settings_mut(&mut self) -> &mut Settings {
-        &mut self.settings
-    }
-
-    pub fn set_apps(&mut self, apps: Vec<AppEntry>) {
-        self.apps = apps;
-    }
-
-    pub fn set_rows(&mut self, rows: Vec<ResultRow>) {
-        self.rows = rows;
-    }
-
-    pub fn set_mode(&mut self, mode: Mode) {
-        self.mode = mode;
-    }
-
-    pub fn set_query(&mut self, query: String) {
-        self.query = query;
-    }
-
-    pub fn set_calculator_result(&mut self, result: Option<CalcResult>) {
-        self.calculator.result = result;
-    }
-
-    pub fn set_calculator_history(&mut self, history: Vec<CalcResult>) {
-        self.calculator.history = history;
-    }
-
-    pub fn set_calculator_error(&mut self, error: Option<String>) {
-        self.calculator.error = error;
-    }
-
-    pub fn set_clipboard_entries(&mut self, entries: Vec<ClipboardEntry>) {
-        self.clipboard.entries = entries;
     }
 
     pub fn set_file_entries(&mut self, entries: Vec<Arc<EntryMeta>>) {

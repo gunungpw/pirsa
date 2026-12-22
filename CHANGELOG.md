@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Removed dead code left by the GPUI shell: unused `Launcher` setters,
+  `pirsa-platform` window helpers (`hide_from_taskbar`,
+  `resize_content_centered`, `show_fatal_error`, `clamp_inside`), and
+  the duplicate `LocalFonts::files_for` (superseded by
+  `files_for_family`).
 - Calculator band restyled to match the windows mockup: vertical
   gradient surface, inset center divider with the SVG arrow badge
   centered on it, tracked band/history labels, a selected-row gradient in

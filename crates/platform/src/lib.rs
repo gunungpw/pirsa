@@ -25,7 +25,6 @@ pub use folder_picker::pick_async as pick_folder;
 pub use folders::{open_path, reveal_path};
 pub use local_fonts::{LocalFonts, local_fonts};
 pub use shell::scan;
-pub use window::show_fatal_error;
 
 static START_VISIBLE: AtomicBool = AtomicBool::new(false);
 
