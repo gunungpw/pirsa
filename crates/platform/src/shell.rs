@@ -18,12 +18,7 @@ use super::apps;
 
 static SCAN_JOBS: OnceLock<Sender<oneshot::Sender<ScanResult>>> = OnceLock::new();
 
-/// Starts the scan worker eagerly. Safe to call more than once.
-pub fn start() {
-    let _ = scan_sender();
-}
-
-/// Scans the Start Menu on the scan worker.
+/// Scans the Start Menu on the scan worker (started lazily on first use).
 pub async fn scan() -> ScanResult {
     let (reply, receiver) = oneshot::channel();
 

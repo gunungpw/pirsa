@@ -407,7 +407,7 @@ pub struct SettingsUiState {
     usage_generation: u64,
     /// Command currently capturing a recorded key sequence.
     recording: Option<BindingAction>,
-    /// Hotkey change currently round-tripping through the platform thread.
+    /// Hotkey change currently round-tripping through shell registration.
     hotkey_pending: Option<(BindingAction, KeyChord)>,
     /// Feedback shown inside the settings window, such as a rejected hotkey.
     notice: Option<String>,
@@ -633,7 +633,6 @@ pub struct Launcher {
     /// Settings-window UI state (see [`SettingsUiState`]).
     settings_ui: SettingsUiState,
     hwnd: Option<isize>,
-    hotkey: HotkeyStatus,
     error: Option<String>,
     warning: Option<String>,
     indexing: bool,
@@ -913,7 +912,7 @@ pub enum Message {
         generation: u64,
         scan: ScanResult,
     },
-    /// Result of a hotkey change that ran off the UI thread.
+    /// Result of a shell hotkey registration (`Effect::RegisterHotkey`).
     HotkeyChangeFinished {
         action: BindingAction,
         chord: KeyChord,
@@ -1028,7 +1027,6 @@ impl Launcher {
             scope,
             BareIndex::detached(),
             true,
-            HotkeyStatus::Ready,
             false,
             PersistPaths {
                 config: Some(unique_temp_path("pirsa-test-settings")),
@@ -1045,7 +1043,6 @@ impl Launcher {
         scope: SearchScope,
         index: BareIndex,
         visible: bool,
-        hotkey: HotkeyStatus,
         indexing: bool,
         persist: PersistPaths,
     ) -> Self {
@@ -1103,7 +1100,6 @@ impl Launcher {
             window_id: None,
             settings_ui: SettingsUiState::default(),
             hwnd: None,
-            hotkey,
             error: None,
             warning: None,
             indexing,
@@ -1143,7 +1139,6 @@ impl Launcher {
                 index_status,
             },
             platform::start_visible(),
-            pirsa_activation::hotkey_status(),
             true,
             PersistPaths::default(),
         );

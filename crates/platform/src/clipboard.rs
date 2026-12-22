@@ -1,10 +1,9 @@
 //! Clipboard change detection.
 //!
-//! Change notifications come from the Win32 clipboard-format listener on the
-//! tray window (`pirsa_activation`), which posts a shell request on
-//! `WM_CLIPBOARDUPDATE`. The shell then reads this sequence number: it
-//! increases on every clipboard change and reading it does not touch the
-//! clipboard contents or ownership.
+//! Change detection: a watcher thread in the shell polls this sequence
+//! number off the UI thread and wakes capture handling when it changes.
+//! It increases on every clipboard change and reading it does not touch
+//! the clipboard contents or ownership.
 //!
 //! Sensitive content (e.g. password-manager copies) can opt out of
 //! monitoring by putting the `ExcludeClipboardContentFromMonitorProcessing`

@@ -1,15 +1,12 @@
 //! Windows integration: Start Menu apps, fonts, folders, and windows.
 //!
-//! Global activation (hotkeys, single instance, tray, and request flags) lives
-//! in pirsa-activation.
+//! Global activation (hotkeys, single instance, tray) lives in the
+//! shell (`pirsa-rune`, RFC 0005 §6).
 
 pub mod clipboard;
 pub mod window;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-
-use pirsa_config::keybind::KeyChord;
-use pirsa_core::HotkeyStatus;
 
 mod apps;
 mod com;
@@ -35,21 +32,6 @@ static START_VISIBLE: AtomicBool = AtomicBool::new(false);
 /// Encodes a string as a NUL-terminated UTF-16 buffer for Win32 calls.
 pub(crate) fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-/// Must be called once, before the GUI application is created.
-///
-/// If another launcher is already running, this notifies it and exits.
-#[must_use]
-pub fn init(
-    toggle: KeyChord,
-    calculator: Option<KeyChord>,
-    files: Option<KeyChord>,
-    clipboard: Option<KeyChord>,
-) -> HotkeyStatus {
-    let status = pirsa_activation::start(toggle, calculator, files, clipboard);
-    shell::start();
-    status
 }
 
 pub fn set_start_visible(visible: bool) {

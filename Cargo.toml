@@ -1,6 +1,5 @@
 [workspace]
 members = [
-    "crates/activation",
     "crates/calc",
     "crates/config",
     "crates/core",
@@ -45,7 +44,6 @@ format_push_string = "allow"
 assert_is_empty = "allow"
 
 [workspace.dependencies]
-pirsa-activation = { path = "crates/activation" }
 pirsa-calc = { path = "crates/calc" }
 pirsa-config = { path = "crates/config" }
 pirsa-core = { path = "crates/core" }
@@ -118,7 +116,6 @@ path = "src/lib.rs"
 
 [dependencies]
 anyhow.workspace = true
-pirsa-activation.workspace = true
 pirsa-calc.workspace = true
 pirsa-config.workspace = true
 pirsa-core.workspace = true

@@ -2740,7 +2740,6 @@ name = "pirsa"
 version = "0.21.0"
 dependencies = [
  "anyhow",
- "pirsa-activation",
  "pirsa-calc",
  "pirsa-config",
  "pirsa-core",
@@ -2750,16 +2749,6 @@ dependencies = [
  "pirsa-store",
  "tokio",
  "toml",
-]
-
-[[package]]
-name = "pirsa-activation"
-version = "0.21.0"
-dependencies = [
- "pirsa-config",
- "pirsa-core",
- "tokio",
- "windows",
 ]
 
 [[package]]
@@ -2822,7 +2811,6 @@ name = "pirsa-platform"
 version = "0.21.0"
 dependencies = [
  "fontdb",
- "pirsa-activation",
  "pirsa-config",
  "pirsa-core",
  "tempfile",

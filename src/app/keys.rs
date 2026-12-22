@@ -19,9 +19,6 @@ impl Launcher {
 
         if status.available() {
             self.settings.set_binding(action, chord);
-            if action == BindingAction::ToggleLauncher {
-                self.hotkey = status;
-            }
             self.settings_ui.notice = None;
             self.persist_settings()
         } else {
