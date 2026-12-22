@@ -62,7 +62,7 @@ use pirsa_core::results::ResultRow;
 use pirsa_rank::ids::file_item_id_from_display;
 use pirsa_store::EntryMeta;
 use rune::{
-    App, AppHandle, AppSpec, Color, Cx, El, Family, GrowthSpec, Key, KeyEvent, ResizeAnchor,
+    Align, App, AppHandle, AppSpec, Color, Cx, El, Family, GrowthSpec, Key, KeyEvent, ResizeAnchor,
     ScrollSpec, Shortcut, Spring, TextEdit, TextStyle, Tray, Tx, Waker, WindowHandle,
     WindowOptions, col, el, row, text, text_input,
 };
@@ -1293,16 +1293,29 @@ fn calculator_band(s: &State, palette: Palette) -> El {
 
     let label = |word: &str, color: Color| {
         text(word.to_owned())
-            .font(TextStyle::new(11.0, 600.0))
+            .font(TextStyle::new(11.0, 600.0).tracking(0.88))
             .color(color)
     };
 
     row()
         .key("calc-band")
         .w_full()
-        .fill(palette.secondary.alpha(0.35))
+        .gradient(palette.secondary.alpha(0.45), palette.secondary.alpha(0.25))
         .border_sides([0.0, 0.0, 1.0, 0.0], palette.border)
         .on_press(|s: &mut State| s.apply(Message::Ui(AppAction::CopyCalc)))
+        .child(
+            // Center hairline behind the arrow badge, inset 14px from
+            // the band edges (calculator window width is fixed).
+            el().key("calc-center-divider")
+                .pin(
+                    Some(SEARCH_WINDOW.0 / 2.0 - 0.5),
+                    Some(14.0),
+                    None,
+                    Some(14.0),
+                )
+                .w(1.0)
+                .fill(palette.border),
+        )
         .child(
             col()
                 .grow(1.0)
@@ -1342,6 +1355,7 @@ fn calculator_band(s: &State, palette: Palette) -> El {
                             text(result)
                                 .font(TextStyle::new(24.0, 600.0))
                                 .color(result_color)
+                                .align(Align::End)
                                 .grow(1.0)
                                 .truncate(),
                         ),
@@ -1370,6 +1384,13 @@ fn calculator_history_row(
     if selected {
         base = base
             .fill(palette.border)
+            .linear_gradient(
+                std::f32::consts::FRAC_PI_2,
+                [
+                    (0.0, palette.accent.alpha(0.16)),
+                    (0.08, palette.accent.alpha(0.0)),
+                ],
+            )
             .border_sides([0.0, 0.0, 0.0, 3.0], palette.accent);
     } else if index % 2 == 1 {
         base = base.fill(palette.secondary.alpha(0.35));
@@ -1382,9 +1403,9 @@ fn calculator_history_row(
             .truncate(),
     )
     .child(
-        el().px(12.0)
+        el().px(8.0)
             .py(2.0)
-            .radius(palette.radius_md)
+            .radius(5.0)
             .fill(palette.accent.alpha(0.10))
             .border(1.0, palette.accent.alpha(0.18))
             .child(
@@ -1895,9 +1916,9 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         Mode::Files => body_col = body_col.child(file_filter_bar(s, palette)),
         Mode::Calculator => {
             body_col = body_col.child(calculator_band(s, palette)).child(
-                el().w_full().px(20.0).child(
+                el().w_full().px(20.0).pt(14.0).pb(8.0).child(
                     text("HISTORY")
-                        .font(TextStyle::new(11.0, 600.0))
+                        .font(TextStyle::new(11.0, 600.0).tracking(0.88))
                         .color(palette.muted),
                 ),
             );
