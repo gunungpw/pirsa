@@ -94,9 +94,10 @@ through unregister/register with rollback), single instance via
 `rune::single_instance`. Clipboard capture keeps running while hidden:
 a watcher thread wakes the app on Win32 clipboard sequence changes and
 `poll` reads/suppresses captures exactly as the state machine directs.
-The `pirsa-activation` crate remains for the state machine's
-request/hotkey-status surface (§4); whether it can be retired now that
-the shell owns transport is tracked separately.
+The former `pirsa-activation` crate was removed once this transport
+landed: the state machine dispatches global actions directly, and
+hotkey changes round-trip through `Effect::RegisterHotkey` (§3) instead
+of the old Win32 hotkey thread.
 
 ## 7. Theming, fonts, and icons
 

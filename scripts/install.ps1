@@ -67,7 +67,8 @@ function New-PirsaShortcut {
 }
 
 # Named events belong to the running process, not to .NET, so use the Win32
-# APIs directly. This mirrors what the app does in crates/activation/src/instance.rs.
+# APIs directly. (The Rune shell does not listen for the quit event; when
+# signaling times out, Stop-PirsaInstances falls back to force-stop.)
 function Initialize-NativeMethods {
     if ('Pirsa.Install.NativeMethods' -as [type]) {
         return $true
