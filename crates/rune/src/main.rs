@@ -1265,6 +1265,19 @@ fn is_unit_slash(chars: &[char], index: usize) -> bool {
     end > 0 && chars[end - 1].is_alphanumeric()
 }
 
+/// Circular badge carrying the thick SVG arrow, centered on the
+/// band's divider line.
+fn calculator_arrow_badge(palette: Palette) -> El {
+    el().w(34.0)
+        .h(34.0)
+        .radius(palette.radius_full)
+        .fill(palette.background)
+        .border(1.0, palette.border)
+        .items_center()
+        .justify_center()
+        .child(icons::icon(&icons::set().arrow, palette.accent, 20.0))
+}
+
 /// Calculator result band: Expression/Result labels on one line,
 /// values below (expression left, result right, arrow between).
 /// Selecting a history entry previews it here instead of the live
@@ -1342,16 +1355,8 @@ fn calculator_band(s: &State, palette: Palette) -> El {
                                     .truncate(),
                             ),
                         )
-                        .child(
-                            el().w(34.0)
-                                .h(34.0)
-                                .radius(palette.radius_full)
-                                .fill(palette.background)
-                                .border(1.0, palette.border)
-                                .items_center()
-                                .justify_center()
-                                .child(icons::icon(&icons::set().arrow, palette.accent, 18.0)),
-                        )
+                        // Spacer under the overlay badge below.
+                        .child(el().w(34.0))
                         .child(
                             el().grow(1.0).justify_end().child(
                                 text(result)
@@ -1362,6 +1367,22 @@ fn calculator_band(s: &State, palette: Palette) -> El {
                             ),
                         ),
                 ),
+        )
+        .child(
+            // Arrow badge centered on the divider: the wrapper is pinned
+            // inset 14px top/bottom like the divider, so centering the
+            // badge inside it puts its center on the band's midpoint.
+            el().key("calc-arrow-badge")
+                .pin(
+                    Some(SEARCH_WINDOW.0 / 2.0 - 17.0),
+                    Some(14.0),
+                    None,
+                    Some(14.0),
+                )
+                .w(34.0)
+                .items_center()
+                .justify_center()
+                .child(calculator_arrow_badge(palette)),
         )
 }
 

@@ -31,8 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Calculator band restyled to match the windows mockup: vertical
-  gradient surface, inset center divider with the arrow badge centered
-  on it, tracked band/history labels, a selected-row gradient in
+  gradient surface, inset center divider with a thick SVG arrow badge
+  centered on it, tracked band/history labels, a selected-row gradient in
   calculator history, and plain accent history results (no pill).
   Footer layout unchanged.
 - Removed the `pirsa-activation` crate (Win32 hotkey thread, tray
