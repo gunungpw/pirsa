@@ -84,9 +84,10 @@ nested-init tolerant) on shell-touching threads.
   in `PREVIOUS_FOREGROUND` (only if it isn't Pirsa), places the window
   centered on the foreground monitor's work area (`place` →
   `foreground_area`, `:273-275`, pure math in `window_placement.rs`:
-  `WorkArea`, `centered`, `clamp_inside` — the only tested part),
-  raises it briefly topmost, shows, then activates. Returns the real
-  `IsWindowVisible` result; callers mirror it into state.
+  `WorkArea`, `centered`), raises it briefly topmost, shows, then
+  activates. Returns the real `IsWindowVisible` result. The shell's
+  `SetWindowMode` effect arm calls `show`/`hide` (RFC 0005 §3); the
+  state machine only tracks its own `visible` flag.
 - `activate` (`:160-191`): `SetForegroundWindow`, escalating through
   `force_foreground` (`AttachThreadInput` pairing, `:407-430`) →
   `SwitchToThisWindow` → synthetic Alt keypress (`alt_focus`). Windows

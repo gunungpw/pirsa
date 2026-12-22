@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Removed remaining GPUI-era assumptions: the unused `Effect::LoadFont`
+  (Rune applies fonts through `apply_font_change`), the write-only
+  `Launcher::focused` field, and direct platform window show/hide calls
+  inside the state machine (the shell's `SetWindowMode` arm now calls
+  them); palette colors decode through Rune's `srgb_decode`.
 - Footer Settings/Quit icon buttons now highlight on hover (secondary
   surface) and press (border surface), matching the former shell.
 - Opening Settings now hides the launcher window behind it (any mode);

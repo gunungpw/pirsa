@@ -72,8 +72,8 @@ encode:
 - `pirsa-platform → config + core` (+ `windows`, `fontdb`, `tokio`).
 - Root `pirsa` (state machine) → everything below the UI. It must not
   gain a Rune/Win32 dependency: platform calls from `src/app/` go
-  through `pirsa_platform` functions (the existing `window::show/hide`
-  calls in `src/app/window.rs` are legacy — don't add more, §1.2).
+  through `pirsa_platform` functions (the native `window::show/hide`
+  calls now live in the shell's effect executor, not the state machine).
 - `pirsa-rune` → root `pirsa` + config/core/platform/rank/store +
   `rune`. **No direct Win32 FFI** except obtaining the raw HWND;
   native calls go through `pirsa-platform` public functions (tray,
@@ -174,11 +174,9 @@ In `pirsa-platform`: take/return only `Send`-safe data (raw HWND as
 `ValidatedHwnd`; build wide strings with `wide()`; return
 `PlatformError` for shell failures; put `// SAFETY:` comments on every
 unsafe block (repo rule). Re-export from
-`crates/platform/src/lib.rs`. Call sites: from the state machine only
-for the legacy window show/hide pattern — new calls go through effects
-executed off the UI thread where the API blocks.
-For testable protocols (thread handshakes, registrars), extract a trait
-seam with a fake, following `HotkeyRegistrar` (`hotkey.rs:329`).
+`crates/platform/src/lib.rs`. Call sites: the state machine describes
+effects; the shell's effect executor performs window show/hide and
+other native calls, running blocking work off the UI thread.
 
 ### 4.6 Add a mode
 

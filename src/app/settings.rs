@@ -242,15 +242,15 @@ impl Launcher {
         match message {
             SettingsAction::FontChanged(font) => {
                 self.settings.font = font;
-                Task::batch([self.persist_settings(), Task::from(Effect::LoadFont(font))])
+                self.persist_settings()
             }
             SettingsAction::AppNameFontChanged(font) => {
                 self.settings.app_name_font = font;
-                Task::batch([self.persist_settings(), Task::from(Effect::LoadFont(font))])
+                self.persist_settings()
             }
             SettingsAction::CategoryFontChanged(font) => {
                 self.settings.category_font = font;
-                Task::batch([self.persist_settings(), Task::from(Effect::LoadFont(font))])
+                self.persist_settings()
             }
             SettingsAction::ThemeChanged(theme) => {
                 self.settings.theme = theme;

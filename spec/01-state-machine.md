@@ -86,7 +86,8 @@ Cancelled`, `RefreshUsage`, `RebuildIndex`, `ClearCalculatorHistory`,
 
 `Effect` variants: `Exit`, `Clipboard(String)`, `OpenLauncherWindow`,
 `OpenSettingsWindow`, `CloseWindow`, `FocusWindow`, `SetWindowMode`,
-`FocusInput`, `LoadFont`, `Perform(Pin<Box<dyn Future<Output = Message>>>)`.
+`FocusInput`, `RegisterHotkey`,
+`Perform(Pin<Box<dyn Future<Output = Message>>>)`.
 `Task` is a `Vec<Effect>` builder (`none`, `batch`, `perform`, `future`).
 The state machine never performs IO; `Perform` futures are the only async
 vehicle, executed by the shell on the explicit Tokio runtime handle

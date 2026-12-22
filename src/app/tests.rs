@@ -16,7 +16,6 @@ fn effect_kind(effect: &Effect) -> &'static str {
         Effect::FocusWindow(_) => "FocusWindow",
         Effect::SetWindowMode(..) => "SetWindowMode",
         Effect::FocusInput => "FocusInput",
-        Effect::LoadFont(_) => "LoadFont",
         Effect::RegisterHotkey { .. } => "RegisterHotkey",
         Effect::Perform(_) => "Perform",
     }
@@ -1136,7 +1135,6 @@ fn maintenance_usage_rows_resolve_apps_and_files_then_reset() {
 #[test]
 fn opening_settings_keeps_launcher_visible() {
     let mut launcher = launcher_with_results(0);
-    launcher.focused = true;
 
     assert_has_effects(
         launcher.update(Message::Ui(AppAction::OpenSettings)),
@@ -1837,7 +1835,7 @@ fn quit_waits_for_index_shutdown_before_exit() {
 }
 
 #[test]
-fn font_changed_emits_load_font_and_async_persist() {
+fn font_changed_persists_asynchronously() {
     use pirsa_config::settings::FontChoice;
 
     let mut launcher = launcher_with_results(0);
@@ -1848,12 +1846,6 @@ fn font_changed_emits_load_font_and_async_persist() {
         .into_effects();
 
     assert_eq!(launcher.settings.font, custom);
-    assert!(
-        effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::LoadFont(font) if *font == custom)),
-        "a custom font change must request the font load"
-    );
     assert!(
         effects
             .iter()

@@ -30,10 +30,6 @@ impl Launcher {
     }
 
     pub(super) fn show(&mut self) -> Task {
-        if let Some(hwnd) = self.hwnd {
-            platform::window::show(hwnd);
-        }
-
         // A show request while visible (for example a second instance) only
         // refocuses; it must not wipe the query the user is typing.
         if !self.visible {
@@ -41,7 +37,6 @@ impl Launcher {
         }
 
         self.visible = true;
-        self.focused = false;
 
         let mut tasks = Vec::with_capacity(3);
 
@@ -102,12 +97,7 @@ impl Launcher {
     }
 
     pub(super) fn hide(&mut self) -> Task {
-        if let Some(hwnd) = self.hwnd {
-            platform::window::hide(hwnd);
-        }
-
         self.visible = false;
-        self.focused = false;
         let persist = self.remember_calc();
         self.reset_search();
 

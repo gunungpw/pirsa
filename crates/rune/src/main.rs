@@ -93,13 +93,12 @@ mod activation;
 mod icons;
 mod settings;
 
-/// Result-row geometry, matching the former shell (`RESULT_ROW_HEIGHT`
-/// 32 + gap 1). Calculator history rows are taller (40).
+/// Result-row geometry (32 + 1 gap). Calculator history rows are taller.
 const ROW_H: f32 = 32.0;
 const ROW_GAP: f32 = 1.0;
 const CALC_ROW_H: f32 = 40.0;
-/// Approximate viewport heights for scroll-keeping (the former shell
-/// reads real bounds; Rune layout reads are not plumbed here yet).
+/// Approximate viewport height for scroll-keeping (Rune layout reads
+/// are not plumbed here yet).
 const VIEW_H: f32 = 300.0;
 const PAGE_ROWS: i32 = 10;
 
@@ -137,8 +136,7 @@ struct Palette {
     danger: Color,
     warning: Color,
     success: Color,
-    /// Component radius tiers derived from the CornerRadius preset
-    /// (former `apply_corner_radius` parity).
+    /// Component radius tiers derived from the CornerRadius preset.
     radius_sm: f32,
     radius_md: f32,
     radius_lg: f32,
@@ -150,18 +148,10 @@ impl Palette {
         let p = theme.palette_hex();
         // Decode the sRGB hex triples straight to Rune's linear Color
         // (no per-color format!/parse allocation in the theme grid).
-        let srgb_to_linear = |channel: u32| {
-            let value = channel as f32 / 255.0;
-            if value <= 0.04045 {
-                value / 12.92
-            } else {
-                ((value + 0.055) / 1.055).powf(2.4)
-            }
-        };
         let color = |hex: u32| Color {
-            r: srgb_to_linear((hex >> 16) & 0xff),
-            g: srgb_to_linear((hex >> 8) & 0xff),
-            b: srgb_to_linear(hex & 0xff),
+            r: rune::color::srgb_decode(((hex >> 16) & 0xff) as f32 / 255.0),
+            g: rune::color::srgb_decode(((hex >> 8) & 0xff) as f32 / 255.0),
+            b: rune::color::srgb_decode((hex & 0xff) as f32 / 255.0),
             a: 1.0,
         };
         Self {
@@ -187,8 +177,7 @@ impl Palette {
 }
 
 // Independent one-shot flags (focus/close pending, exited);
-// grouping them into an enum would obscure independent
-// transitions (the former `LauncherView` carries the same allow).
+// grouping them into an enum would obscure independent transitions.
 #[allow(clippy::struct_excessive_bools)]
 struct State {
     launcher: Launcher,
@@ -472,9 +461,8 @@ impl State {
     }
 
     /// Handles one Win32 clipboard sequence change: skips excluded
-    /// formats without reading and paused captures without recording
-    /// (mirrors the former shell's `ClipboardCapture`). Returns true
-    /// when the sequence advanced.
+    /// formats without reading and paused captures without recording.
+    /// Returns true when the sequence advanced.
     fn poll_clipboard_sequence(&mut self, sequence: u32, tx: &mut Tx) -> bool {
         if sequence == self.clipboard_sequence {
             return false;
@@ -592,14 +580,8 @@ impl State {
         }
     }
 
-    /// Feeds one completion message to the state machine.
-    fn handle_message(&mut self, message: Message) {
-        self.apply(message);
-    }
-
-    /// The Rune counterpart of the former `EffectHost`: run `Perform`
-    /// futures off-thread and route completions back through the
-    /// channel; fold the rest into flags `poll` acts on.
+    /// Runs `Perform` futures off-thread and routes completions back
+    /// through the channel; folds the rest into flags `poll` acts on.
     fn execute(&mut self, task: Task) {
         for effect in task.into_effects() {
             match effect {
@@ -644,6 +626,13 @@ impl State {
                         // behind Settings.
                         self.launcher_hidden_for_settings = false;
                     }
+                    if let Some(hwnd) = self.launcher.hwnd() {
+                        if visible {
+                            pirsa_platform::window::show(hwnd);
+                        } else {
+                            pirsa_platform::window::hide(hwnd);
+                        }
+                    }
                     if let Some(handle) = &self.app_handle {
                         if visible {
                             handle.open();
@@ -653,8 +642,6 @@ impl State {
                     }
                 }
                 Effect::Exit => self.exited = true,
-                // Font loading happens in setup/settings apply.
-                Effect::LoadFont(_) => {}
                 Effect::RegisterHotkey { action, chord } => {
                     let status = if self.rebind_shortcut(action, chord.clone()) {
                         HotkeyStatus::Ready
@@ -679,7 +666,7 @@ impl State {
         }
         let changed = !pending.is_empty();
         for message in pending {
-            self.handle_message(message);
+            self.apply(message);
         }
         changed
     }
@@ -759,7 +746,7 @@ fn poll(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
     if let Some(text) = s.pending_clipboard.take() {
         tx.copy(text);
         // Record the sequence our own write produced so the capture
-        // above ignores the echo (former shell parity).
+        // above ignores the echo.
         let sequence = pirsa_platform::clipboard::sequence();
         s.clipboard_sequence = sequence;
         s.launcher.record_clipboard_own_write(sequence);
@@ -943,7 +930,7 @@ fn on_key_preview(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
 
-    // Ctrl+1..9, Ctrl+0, Ctrl+-, Ctrl+= activate rows 1..12 (former-shell parity).
+    // Ctrl+1..9, Ctrl+0, Ctrl+-, Ctrl+= activate rows 1..12.
     if ctrl && !e.mods.alt {
         let number = match event_key_name(e).as_deref() {
             Some("1") => Some(1),
@@ -987,8 +974,7 @@ fn small(dim: f32) -> TextStyle {
     TextStyle::new(dim, 400.0)
 }
 
-/// One keycap, former `kbd_chip` parity: small raised surface,
-/// bordered, muted edge.
+/// One keycap: small raised surface, bordered, muted edge.
 fn kbd_chip(label: &str, palette: Palette) -> El {
     el().h(22.0)
         .px(6.0)
@@ -1034,8 +1020,8 @@ fn footer_hint(
     hint.child(text(label.to_owned()).font(small(12.0)).color(color))
 }
 
-/// Row shell shared by every result list: former shell's 32px row with
-/// striped odd rows and the selected accent-bar highlight.
+/// Row shell shared by every result list: 32px row with striped odd
+/// rows and the selected accent-bar highlight.
 fn result_row(
     palette: Palette,
     position: usize,
@@ -1240,8 +1226,7 @@ fn clipboard_row(
     )
 }
 
-/// Shows the parent folder with the home directory shortened to `~`
-/// (former `file_parent_label` parity).
+/// Shows the parent folder with the home directory shortened to `~`.
 fn file_parent_label(path: &Path) -> String {
     let Some(parent) = path.parent() else {
         return String::new();
@@ -1276,7 +1261,7 @@ fn cached_home_dir() -> Option<&'static str> {
 
 /// How an expression is shown: the division operator as ÷ instead
 /// of /, except inside a compound unit (`km/h`) where the slash is
-/// part of the unit name (former `display_expression` parity).
+/// part of the unit name.
 fn display_expression(expression: &str) -> String {
     let chars: Vec<char> = expression.chars().collect();
     let mut displayed = String::with_capacity(expression.len());
@@ -1573,7 +1558,7 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
     bar
 }
 
-/// Centered title + muted subtitle, former `empty_state` parity.
+/// Centered title + muted subtitle empty-state block.
 fn empty_state(title: String, subtitle: &str, palette: Palette, key: &'static str) -> El {
     col()
         .key(key)
@@ -1590,7 +1575,7 @@ fn empty_state(title: String, subtitle: &str, palette: Palette, key: &'static st
 }
 
 // One per-mode body assembly (calculator history, empty states,
-// result lists), mirroring the former shell's split.
+// result lists).
 #[allow(clippy::too_many_lines)]
 fn body(s: &State, palette: Palette) -> El {
     let launcher = &s.launcher;
@@ -1803,8 +1788,7 @@ fn result_row_key(s: &State, position: usize) -> Cow<'_, str> {
     }
 }
 
-// Per-mode footer hint assembly in one match (former shell's footer
-// carries the same allow).
+// Per-mode footer hint assembly in one match.
 #[allow(clippy::too_many_lines)]
 fn footer(s: &State, palette: Palette) -> El {
     let launcher = &s.launcher;
@@ -2116,8 +2100,8 @@ fn settings_scene(s: &mut State) {
     s.apply(Message::Ui(AppAction::OpenSettings));
 }
 
-/// Losing focus hides the launcher (like the former shell), unless
-/// the settings window is opening or open and must keep it alive.
+/// Losing focus hides the launcher, unless the settings window is
+/// opening or open and must keep it alive.
 fn on_focus(s: &mut State, focused: bool, _tx: &mut Tx) {
     if focused || !s.launcher.visible() {
         return;

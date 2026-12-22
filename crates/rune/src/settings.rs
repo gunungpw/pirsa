@@ -43,7 +43,7 @@ pub(super) fn spec(handle_slot: Arc<Mutex<Option<WindowHandle>>>) -> SharedWindo
 }
 
 /// Escape closes settings (or cancels a binding recording); while
-/// recording, every key belongs to the recorder (former-shell parity).
+/// recording, every key belongs to the recorder.
 pub(super) fn settings_on_key(s: &mut State, e: &KeyEvent, _tx: &mut Tx) -> bool {
     if let Some(action) = s.launcher.settings_ui().recording() {
         record_key(s, action, e)
@@ -108,8 +108,8 @@ enum ButtonKind {
     Secondary,
 }
 
-/// former `settings_button` parity: h_8, centered label; Primary is
-/// accent-on-background, the rest secondary surface with border.
+/// 32px-tall centered label; Primary is accent-on-background, the rest
+/// secondary surface with border.
 fn settings_button(
     palette: Palette,
     key: &str,
@@ -330,8 +330,7 @@ fn theme_card(choice: ThemeChoice, selected: ThemeChoice, corner_radius: CornerR
 }
 
 /// One font dropdown: current font name, popup menu of every
-/// available font on press (former shell's searchable select, minus the
-/// type-to-filter).
+/// available font on press.
 fn font_button(
     palette: Palette,
     key: &'static str,
@@ -375,8 +374,7 @@ fn font_button(
         .child(text("▾").font(small(12.0)).color(palette.muted))
 }
 
-// One cohesive pane (theme grid, corner radius, fonts), mirroring
-// former shell's `appearance()` assembly.
+// One cohesive pane (theme grid, corner radius, fonts).
 #[allow(clippy::too_many_lines)]
 fn appearance_pane(s: &State, palette: Palette) -> El {
     let settings = s.launcher.settings().clone();
@@ -712,8 +710,7 @@ fn draft_input(
         .on_edit(on_edit)
 }
 
-// One cohesive pane builder (roots list, exclusions, depth,
-// toggles), mirroring former shell's `file_search()` (same allow there).
+// One cohesive pane builder (roots list, exclusions, depth, toggles).
 #[allow(clippy::too_many_lines)]
 fn file_search_pane(s: &State, palette: Palette) -> El {
     let scope = s.launcher.scope().clone();
@@ -889,8 +886,7 @@ fn file_search_pane(s: &State, palette: Palette) -> El {
         )
 }
 
-// One cohesive pane (index status, usage, history clears),
-// mirroring former shell's `maintenance()` (same allow there).
+// One cohesive pane (index status, usage, history clears).
 #[allow(clippy::too_many_lines)]
 fn maintenance_pane(s: &State, palette: Palette) -> El {
     let ui = s.launcher.settings_ui();

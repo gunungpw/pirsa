@@ -324,7 +324,6 @@ pub enum Effect {
     FocusWindow(WindowId),
     SetWindowMode(WindowId, bool),
     FocusInput,
-    LoadFont(FontChoice),
     /// Register a global hotkey with the OS; the shell answers with
     /// `Message::HotkeyChangeFinished { status }`.
     RegisterHotkey {
@@ -628,7 +627,6 @@ pub struct Launcher {
     query: String,
     selected: usize,
     visible: bool,
-    focused: bool,
     window_id: Option<WindowId>,
     /// Settings-window UI state (see [`SettingsUiState`]).
     settings_ui: SettingsUiState,
@@ -835,6 +833,11 @@ impl Launcher {
 
     pub fn set_hwnd(&mut self, hwnd: Option<isize>) {
         self.hwnd = hwnd;
+    }
+
+    #[must_use]
+    pub fn hwnd(&self) -> Option<isize> {
+        self.hwnd
     }
 
     pub fn record_clipboard_own_write(&mut self, sequence: u32) {
@@ -1044,7 +1047,6 @@ impl Launcher {
             query: String::new(),
             selected: 0,
             visible,
-            focused: false,
             window_id: None,
             settings_ui: SettingsUiState::default(),
             hwnd: None,
