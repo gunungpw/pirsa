@@ -37,22 +37,19 @@ indexed. Rendering uses wgpu (Direct3D 12 or Vulkan).
 
 ```mermaid
 flowchart LR
-    Hotkey["Global hotkey / tray / 2nd launch"] --> Activation
+    Hotkey["Global hotkey / tray / 2nd launch"] --> Shell
     subgraph Windows["Windows integration"]
-        Activation["pirsa-activation\nhotkeys / tray / requests"]
         Platform["pirsa-platform\napps / windows / fonts / shell workers"]
     end
-    Activation --> Requests["Request flags + Notify"]
-    Requests --> Shell["Rune shell (crates/rune/src/main.rs)"]
-    Shell --> Views["Launcher / settings windows"]
+    Shell["Rune shell (crates/rune/src/main.rs)"] --> Views["Launcher / settings windows"]
     Views --> Launcher["Launcher state machine (src/app.rs)"]
     Launcher --> Calc["pirsa-calc (fend-core)"]
     Launcher --> Index["pirsa-index\ndurable store + in-memory snapshot"]
     Index --> Store["pirsa-store"]
     Index --> Fs["pirsa-fs walker + watcher"]
     Launcher --> Platform
+    Shell --> Platform
     Platform --> Win32["Win32 APIs"]
-    Activation --> Win32
 ```
 
 Dependency direction is one-way, bottom-up. The authoritative edges are the
@@ -68,9 +65,8 @@ Dependency direction is one-way, bottom-up. The authoritative edges are the
 | `pirsa-fs` | config, store | Scan policy, walker, watcher (§3) |
 | `pirsa-index` | config, core, fs, rank, search, store | Async index worker + snapshot search (§3) |
 | `pirsa-calc` | `fend-core` | Calculator engine wrapper (§7) |
-| `pirsa-activation` | config, core | Hotkeys, tray, single instance, request queue (§4) |
-| `pirsa-platform` | activation, config, core | Win32 integration: apps, windows, fonts, workers (§4) |
-| `pirsa` (root lib) | activation, calc, config, core, index, platform, rank, store | `Launcher` state machine + CLI maintenance (§1) |
+| `pirsa-platform` | config, core | Win32 integration: apps, windows, fonts, workers (§4) |
+| `pirsa` (root lib) | calc, config, core, index, platform, rank, store | `Launcher` state machine + CLI maintenance (§1) |
 | `pirsa-rune` | root `pirsa`, config, core, platform, rank, **store**, `rune` | Rune shell/views + the `pirsa-rune.exe` binary (§5) |
 
 ## 3. Entry points
@@ -108,7 +104,7 @@ Dependency direction is one-way, bottom-up. The authoritative edges are the
 | [RFC 0001 — State machine](01-state-machine.md) | `pirsa` library: `Launcher`, `Message`/`AppAction`/`SettingsAction`, `Effect`/`Task`, modes, generations, persist coalescing, quit drain |
 | [RFC 0002 — Search and ranking](02-search-and-ranking.md) | `pirsa-search` text index, `pirsa-core` app ranking, `pirsa-rank` frecency/tiers/ids, file ranking tiers |
 | [RFC 0003 — File index and store](03-file-index-and-store.md) | `pirsa-fs` walker/watcher, `pirsa-index` snapshot/service/scan, `pirsa-store` snapshot+journal+generation format |
-| [RFC 0004 — Platform and activation](04-platform-and-activation.md) | `pirsa-platform` (app scan/launch, shell worker, window/focus, fonts, folder picker) and `pirsa-activation` (hotkey thread, tray, single instance, request queue) |
+| [RFC 0004 — Platform and activation](04-platform-and-activation.md) | `pirsa-platform` (app scan/launch, shell worker, window/focus, fonts, folder picker); activation transport now lives in the Rune shell (§4) |
 | [RFC 0005 — UI shell](05-ui-shell.md) | `pirsa-rune`: `main`, launcher/settings windows, rendering/windowing, effect execution, activation (tray/shortcuts/single-instance), keybinding wiring |
 | [RFC 0006 — Settings and persistence](06-settings-and-persistence.md) | `pirsa-config`: `settings.toml` sections, `Settings`/`SearchScope`/`BindingAction` types, compiled scope, config lock/atomic write/corrupt repair, history files, window placement reality |
 | [RFC 0007 — Calculator and clipboard modes](07-modes-calculator-clipboard.md) | Mode machinery, fend wrapper bounds, calculator history persistence, clipboard capture protocol and history |

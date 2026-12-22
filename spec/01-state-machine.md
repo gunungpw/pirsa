@@ -4,7 +4,7 @@
 **Scope:** `src/lib.rs`, `src/app.rs`, `src/app/*.rs`, `src/cli.rs`.
 This crate has no GUI dependency; it is the single source of truth for
 application behavior. Rendering and OS effects live in `pirsa-rune`
-(RFC 0005) and `pirsa-platform`/`pirsa-activation` (RFC 0004).
+(RFC 0005) and `pirsa-platform` (RFC 0004).
 
 ## 1. Responsibilities
 

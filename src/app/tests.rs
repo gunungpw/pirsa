@@ -17,6 +17,7 @@ fn effect_kind(effect: &Effect) -> &'static str {
         Effect::SetWindowMode(..) => "SetWindowMode",
         Effect::FocusInput => "FocusInput",
         Effect::LoadFont(_) => "LoadFont",
+        Effect::RegisterHotkey { .. } => "RegisterHotkey",
         Effect::Perform(_) => "Perform",
     }
 }
@@ -59,7 +60,6 @@ fn launcher_with_results(count: usize) -> Launcher {
         SearchScope::default(),
         BareIndex::detached(),
         true,
-        HotkeyStatus::Pending,
         false,
         PersistPaths {
             config: Some(unique_temp_path("pirsa-test-settings")),
@@ -136,10 +136,7 @@ fn show_request_reveals_a_hidden_launcher() {
     launcher.visible = false;
 
     assert_has_effects(
-        launcher.apply_requests(pirsa_activation::Requests {
-            show: true,
-            ..pirsa_activation::Requests::default()
-        }),
+        launcher.update(Message::Ui(AppAction::ShowLauncher)),
         &["FocusInput"],
     );
 
@@ -668,7 +665,6 @@ fn calculator_history_loads_from_disk_on_construction() {
         SearchScope::default(),
         BareIndex::detached(),
         true,
-        HotkeyStatus::Pending,
         false,
         PersistPaths {
             config: Some(unique_temp_path("pirsa-test-settings")),
@@ -1163,10 +1159,7 @@ fn global_calculator_request_opens_calculator_mode() {
     launcher.visible = false;
 
     assert_has_effects(
-        launcher.apply_requests(pirsa_activation::Requests {
-            calculator: true,
-            ..pirsa_activation::Requests::default()
-        }),
+        launcher.update(Message::Ui(AppAction::OpenCalculator)),
         &["FocusInput"],
     );
 
@@ -1180,10 +1173,7 @@ fn global_calculator_request_does_not_toggle_out_of_the_mode() {
     launcher.mode = Mode::Calculator;
 
     assert_has_effects(
-        launcher.apply_requests(pirsa_activation::Requests {
-            calculator: true,
-            ..pirsa_activation::Requests::default()
-        }),
+        launcher.update(Message::Ui(AppAction::OpenCalculator)),
         &["FocusInput"],
     );
 
@@ -1191,12 +1181,30 @@ fn global_calculator_request_does_not_toggle_out_of_the_mode() {
 }
 
 #[test]
-fn calculator_binding_change_keeps_the_launcher_hotkey_status() {
+fn calculator_binding_change_registers_then_persists() {
     let mut launcher = launcher_with_results(0);
-    launcher.hotkey = HotkeyStatus::Unavailable;
+    launcher.settings_ui.recording = Some(BindingAction::Calculator);
 
-    launcher.settings_ui.hotkey_pending =
-        Some((BindingAction::Calculator, KeyChord::new("C").with_alt()));
+    // Recording a new global chord asks the shell to register it; the
+    // stored binding stays on the old chord until the shell confirms.
+    assert_has_effects(
+        launcher.update(Message::Settings(SettingsAction::BindingRecorded(
+            KeyChord::new("C").with_alt(),
+        ))),
+        &["RegisterHotkey"],
+    );
+    assert_eq!(
+        launcher.settings_ui.hotkey_pending,
+        Some((BindingAction::Calculator, KeyChord::new("C").with_alt()))
+    );
+    assert_eq!(
+        launcher
+            .settings
+            .binding(BindingAction::Calculator)
+            .map(KeyChord::label),
+        Some("Alt+K".to_owned())
+    );
+
     assert_has_effects(
         launcher.update(Message::HotkeyChangeFinished {
             action: BindingAction::Calculator,
@@ -1206,7 +1214,6 @@ fn calculator_binding_change_keeps_the_launcher_hotkey_status() {
         &["Perform"],
     );
 
-    assert_eq!(launcher.hotkey, HotkeyStatus::Unavailable);
     assert_eq!(
         launcher
             .settings
@@ -1317,7 +1324,7 @@ fn rejected_global_binding_keeps_the_previous_choice() {
 
     assert_has_effects(
         launcher.apply_recorded_binding(BindingAction::ToggleLauncher, next.clone()),
-        &["Perform"],
+        &["RegisterHotkey"],
     );
     assert_no_effects(launcher.update(Message::HotkeyChangeFinished {
         action: BindingAction::ToggleLauncher,
@@ -1408,10 +1415,7 @@ fn global_file_request_opens_files_mode() {
     launcher.visible = false;
 
     assert_has_effects(
-        launcher.apply_requests(pirsa_activation::Requests {
-            files: true,
-            ..pirsa_activation::Requests::default()
-        }),
+        launcher.update(Message::Ui(AppAction::OpenFiles)),
         &["FocusInput"],
     );
 
@@ -1421,10 +1425,7 @@ fn global_file_request_opens_files_mode() {
     // A second global file request while already in Files mode stays
     // there; the chord no longer toggles back to app search.
     assert_has_effects(
-        launcher.apply_requests(pirsa_activation::Requests {
-            files: true,
-            ..pirsa_activation::Requests::default()
-        }),
+        launcher.update(Message::Ui(AppAction::OpenFiles)),
         &["FocusInput"],
     );
 

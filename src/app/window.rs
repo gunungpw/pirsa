@@ -10,39 +10,6 @@ impl Launcher {
         self.finish_quit()
     }
 
-    /// Handles every request collected since the last tick.
-    ///
-    /// The Rune shell drains requests itself; this state-machine path is kept
-    /// for request-handling tests.
-    #[cfg(test)]
-    pub(super) fn apply_requests(&mut self, requests: pirsa_activation::Requests) -> Task {
-        if requests.quit {
-            return self.quit();
-        }
-
-        let mut tasks = Vec::new();
-
-        if requests.settings {
-            tasks.push(self.open_settings());
-        }
-
-        if requests.toggle {
-            tasks.push(self.toggle());
-        } else if requests.show {
-            tasks.push(self.show());
-        }
-
-        if requests.calculator {
-            tasks.push(self.open_calculator());
-        }
-
-        if requests.files {
-            tasks.push(self.open_files());
-        }
-
-        Task::batch(tasks)
-    }
-
     /// Shows the launcher, or hides it when it is already visible and has
     /// focus. Requests from the hotkey and second instances go through this
     /// so visibility is decided in one place.

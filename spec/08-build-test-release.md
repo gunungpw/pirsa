@@ -8,11 +8,11 @@ release process visible in the repo. There is no CI (recorded decision,
 
 ## 1. Workspace and toolchain
 
-- Workspace (`Cargo.toml`): 11 member crates under `crates/` plus the
+- Workspace (`Cargo.toml`): 10 member crates under `crates/` plus the
   root `pirsa` library crate (`src/`). `default-members = ["crates/rune"]`
   so bare `cargo build` builds the shipped binary (`pirsa-rune.exe`;
   the root lib builds as its dependency). Layout:
-  `crates/{activation,calc,config,core,fs,index,platform,rank,rune,search,store}`,
+  `crates/{calc,config,core,fs,index,platform,rank,rune,search,store}`,
   `src/{lib.rs,cli.rs,app.rs,app/*.rs}` (state machine, RFC 0001),
   `scripts/{check,install,make-icon}.ps1`, `assets/` (icons/SVGs),
   `spec/` (this series), `PLAN.md` (backlog).
@@ -94,13 +94,8 @@ Install nextest itself via `cargo install cargo-nextest --locked`.
   denials in store tests are the sanctioned exception
   (`crates/store/src/tests.rs:158-195`).
 - Helpers worth knowing: `launcher_with_results`/`launcher_with_apps`
-  (`src/app/tests.rs`), `temp_db`
-  (`crates/store/src/tests.rs`), `FakeRegistrar`
-  (`crates/activation/src/hotkey.rs:429` — the pattern for testing
-  platform protocols without a message loop). `crates/activation/src/instance.rs`
-  tests use pid-unique `Local\` mutex/event names via `claim_named`/
-  `create_event`/`signal_event`; `crates/fs/src/watcher.rs` tests
-  failed-root reporting with tempdirs.
+  (`src/app/tests.rs`), `temp_db` (`crates/store/src/tests.rs`);
+  `crates/fs/src/watcher.rs` tests failed-root reporting with tempdirs.
 
 ## 5. CI decision
 

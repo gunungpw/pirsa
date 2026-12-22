@@ -1,10 +1,11 @@
 # RFC 0004: Platform and Activation
 
 **Status:** Living specification — matches code at 0.21.0.
-**Scope:** `crates/platform` (`pirsa-platform`) and `crates/activation`
-(`pirsa-activation`). These are the only crates permitted to call Win32
-directly; shells must go through them for native operations
-(RFC 0005 §2), with one narrow exception noted in §3.4.
+**Scope:** `crates/platform` (`pirsa-platform`) — the only crate
+permitted to call Win32 directly; the shell must go through it for
+native operations (RFC 0005 §2), with one narrow exception noted in
+§3.4. Activation transport (tray, shortcuts, single instance) lives in
+the shell on Rune native APIs (§4).
 
 ## 1. Responsibilities
 
@@ -12,11 +13,10 @@ directly; shells must go through them for native operations
   must not do itself — app discovery/launch, window show/hide/focus,
   fonts, folder picker, file open/reveal, clipboard sequence numbers,
   console attachment for CLI commands.
-- **Activation:** process-singleton concerns — global hotkeys, tray icon,
-  single-instance mutex/events, and the process-wide request queue.
-  (The Rune shell owns live transport — tray/shortcuts/single-instance
-  via Rune APIs, RFC 0005 §6; this crate remains for the state
-  machine's request/hotkey-status surface.)
+- **Activation transport** (in the shell, §4): process-singleton
+  concerns — global shortcuts, tray icon, and single-instance gating
+  via Rune native APIs (RFC 0005 §6). The former `pirsa-activation`
+  crate implementing these on raw Win32 was removed.
 
 ## 2. Startup wiring
 
@@ -26,13 +26,11 @@ CLI maintenance runs first, then the single-instance gate
 scan/index workers the state machine needs. The launcher starts hidden
 unless `--show` forces start-visible.
 
-`pirsa_platform::init(toggle, calculator, files, clipboard)`
-(`crates/platform/src/lib.rs:53-63`) — which called
-`pirsa_activation::start(..)` (§4.1, claims the single instance, starts
-tray + hotkey thread) and eagerly spawned the Start Menu scan worker
-(§3.2) — is retained library surface from the former GPUI shell and is
-no longer called by any shell; whether it (and activation's transport)
-can be retired is tracked in RFC 0005 §6.
+The former `pirsa_platform::init(..)` /
+`pirsa_activation::start(..)` startup path (single-instance claim, tray
++ hotkey thread, eager scan-worker spawn) was removed with the
+activation crate; the scan worker now starts lazily on first `scan()`
+(§3.2).
 
 ## 3. `pirsa-platform` components
 
@@ -132,113 +130,42 @@ nested-init tolerant) on shell-touching threads.
 - `attach_console()` (`console.rs`): lets the GUI-subsystem binary run
   maintenance commands against the invoking terminal.
 
-## 4. `pirsa-activation` components
+## 4. Activation transport (moved to the shell)
 
-### 4.1 Process start (`crates/activation/src/lib.rs:26-54`)
+The former `pirsa-activation` crate (Win32 `RegisterHotKey` thread, tray
+window, named-event single instance, and the request-flag queue) was
+removed once the Rune shell superseded it. Live transport now lives in
+`crates/rune/src/activation.rs` on Rune native APIs (RFC 0005 §6):
+- **Tray:** `rune::Tray` — left click shows; menu Open Pirsa /
+  Settings… / Quit Pirsa; tooltip tracks the toggle chord.
+- **Global shortcuts:** `AppHandle::register_shortcut` for the toggle,
+  calculator, files, clipboard, and Unicode chords; settings-driven
+  rebinds go through `Effect::RegisterHotkey` with unregister/
+  register rollback to the previous chord on conflict.
+- **Single instance:** `rune::single_instance` (a second launch brings
+  the running instance forward instead of exiting).
+- **Clipboard watcher:** a thread polls `clipboard::sequence()` (§3.4)
+  off the UI thread and wakes capture handling while hidden
+  (RFC 0007 §3.1).
 
-`start(toggle, calculator, files, clipboard) -> HotkeyStatus`:
-
-1. `instance::claim()` — if another instance owns the mutex, signal it
-   (`signal_existing`) and `process::exit(0)`. **This library function
-   exits the process**; call it exactly once at startup.
-2. `tray::start()` — hidden message window + tray icon (§4.4).
-3. Named show/quit events created and watched on threads → request flags.
-4. `hotkey::start(GlobalBindings)` — spawns the hotkey thread, waits up
-   to `CHANGE_TIMEOUT` (1.5 s) for readiness, returns its status.
-5. Tray tooltip set to the toggle chord label.
-
-`set_hotkey(action, chord)` (`lib.rs:57-68`) is the async runtime-change
-path (§4.3); `status()`/`hotkey_status()` exposes the last known status
-for boot (`HotkeyStatus::{Ready, Unavailable, Pending}` in
-`pirsa_core::model`, atomic-backed).
-
-### 4.2 Single instance (`crates/activation/src/instance.rs`)
-
-- Mutex `Local\Pirsa.SingleInstance.v1` (`:25`): `claim()` clears last
-  error first so `ERROR_ALREADY_EXISTS` can only come from its own call.
-  The handle is **intentionally never closed** (documented at `:30-31`)
-  — Windows releases it at process exit. Creation failure fails closed
-  (returns `false` → caller signals + exits) rather than risking a
-  second concurrent instance.
-- Events `Local\Pirsa.Show.v1` / `Local\Pirsa.Quit.v1` are the installer
-  and second-instance signalling channel (`create_events` `:49`,
-  `signal_event` `:108` with balanced open/set/close). `watch` (`:62`)
-  blocks a thread on `WaitForSingleObject(INFINITE)` per event and
-  invokes a plain `fn()` callback (the request-flag setters). Any
-  process in the session can signal these `Local\` events; that is the
-  accepted trust boundary for a per-user tray app.
-
-### 4.3 Hotkey thread and chord changes (`crates/activation/src/hotkey.rs`)
-
-- One dedicated thread (`pirsa-hotkeys`, `hotkey_thread` `:160`) owns
-  all `RegisterHotKey`/`UnregisterHotKey` calls (`MOD_NOREPEAT`) for the
-  four global chords in `GlobalBindings` (toggle, calculator, files,
-  clipboard — `hotkey.rs:66-71`). The thread primes its message queue
-  (`PeekMessageW`, `:162-166`) so `PostThreadMessageW` can reach it.
-  **Rule: registration changes never happen on the calling thread.**
-- Runtime changes (`set()`, `:100-141`): queued FIFO in `PENDING`
-  (`VecDeque<(action, chord, oneshot)>`, `:61-62`), then a thread
-  message wakes the hotkey thread, which unregisters/re-registers
-  through the `HotkeyRegistrar` trait seam (`:329`, production
-  `WinHotkeyRegistrar` `:334`, fake in tests `:429`) and replies.
-  Rollback on registration failure restores the previous chord.
-  The async caller bounds the wait (`CHANGE_TIMEOUT`); on timeout or
-  post failure it **cancels the queued request** (`cancel_pending`,
-  `:146-153`) — leaving it queued would execute a change the caller
-  already rolled back. A request the thread already popped still runs;
-  its reply goes nowhere (documented at `:143-145`).
-- Chord parsing: `virtual_key` mapping (`:380+`, incl. pageup/pagedown
-  0x21/0x22) is shared with `KeyChord` canonicalization in
-  `pirsa-config` (RFC 0006 §3). Keystroke *recording* for bindings
-  happens in the shell's settings window; only registration lives here.
-- Unavailable hotkey (registration refused, e.g. chord taken) is a
-  status, not an error path: startup visibility is decided in `main`
-  (RFC 0005 §2).
-
-### 4.4 Tray (`crates/activation/src/tray.rs`)
-
-- `start()` (`:77`) creates a hidden window on its own thread
-  (`run`, class registration `:113`, icon add `:281` via
-  `Shell_NotifyIconW(NIM_ADD)` with `NIF_ICON|NIF_MESSAGE|NIF_TIP`),
-  and registers it as a clipboard-format listener
-  (`AddClipboardFormatListener`, `:148`).
-- `window_proc` (`:180-215`): `TaskbarCreated` broadcast → re-add icon
-  (Explorer restart); callback message: left-click/double-click →
-  `request_show()`, right-click → popup menu (`show_menu`, `:219`:
-  Open Pirsa / Settings… / Quit Pirsa, destroyed on every path,
-  `WM_NULL` post trick to dismiss); `WM_CLIPBOARDUPDATE` →
-  `request_clipboard_changed()` (§7/RFC 0007); `WM_DESTROY` →
-  `PostQuitMessage`.
-- `set_tooltip` (`:46`) updates the tip on toggle-chord changes.
-
-### 4.5 Request queue (`crates/activation/src/requests.rs`)
-
-Process-wide flags (`Requests`, `:27`: toggle, show, calculator, files,
-clipboard, settings, clipboard_changed, quit) plus producers
-`request_*` (`:38-79`), each setting its flag and notifying waiters.
-`subscribe()` (`:82`) returns the shared `tokio::sync::Notify`;
-`wake_waiters()` (`:88`) lets a shell wake its drain loop for
-locally queued commands without a platform event.
-`take_requests()` (`:93`) atomically swaps the flags out (tested:
-exactly-once). **Coalescing semantics:** flags are booleans — two
-toggles before one drain collapse into one toggle. Drain precedence is
-defined by the shell, not here (RFC 0005 §3).
+The state machine no longer references any activation crate: global
+requests arrive as `AppAction`s dispatched by the shell, and
+`Message::HotkeyChangeFinished` is produced by the shell executor's
+`RegisterHotkey` arm. The installer's legacy `Local\Pirsa.Quit.v1`
+quit event is no longer listened to by any shell (install falls back
+to stopping the process).
 
 ## 5. Control/data flow (activation → UI)
 
-hotkey/tray/second-instance → flag set + `Notify` → shell loop wakes →
-`take_requests()` → `AppAction` dispatch into `Launcher` (RFC 0005 §3).
-Clipboard changes take the same path with `clipboard_changed`, carrying
-no payload — the shell reads the text itself (RFC 0007 §4).
+hotkey/tray/second-instance → Rune shortcut/tray/single-instance
+callbacks → `AppAction` dispatch into `Launcher` (RFC 0005 §3, §6).
+Clipboard changes: watcher thread notices the sequence change →
+capture handling reads the text itself (RFC 0007 §3.1).
 
 ## 6. Invariants and edge cases
 
-- Registration, tray window, and clipboard listener are each owned by
-  exactly one long-lived thread for the process lifetime.
-- `claim()` failure = exit, never “run anyway” (§4.2).
-- Hotkey-thread messages carry no pointers; chord data travels via the
-  `PENDING` queue (SAFETY comments at `:111-113` are load-bearing —
-  keep them accurate when editing).
+- The clipboard watcher is the only long-lived polling thread the
+  shell adds; it carries no payload, only sequence numbers.
 - HWNDs cross into platform only as raw `isize` and are re-validated at
   every entry (`ValidatedHwnd`); a stale handle is a `false` return,
   never UB.
@@ -260,7 +187,3 @@ no payload — the shell reads the text itself (RFC 0007 §4).
   `crates/config/src/index_status.rs`.
 - Tray left-click *shows* (does not toggle-hide); hiding is via Esc,
   hotkey toggle, or window deactivation (RFC 0005 §4).
-- `activation::start` calling `process::exit(0)` for second instances
-  makes it unusable in contexts that need a recoverable error — by
-  design for a single-instance tray app, but worth knowing before
-  embedding.

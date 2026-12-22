@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Removed the `pirsa-activation` crate (Win32 hotkey thread, tray
+  window, named-event single instance, request queue): the Rune shell's
+  native tray/shortcuts/single-instance transport supersedes it.
+  Global hotkey changes in Settings now register immediately through
+  the new `Effect::RegisterHotkey` instead of waiting ~1.5 s on the
+  legacy hotkey thread (which the Rune shell never started).
 - Removed the GPUI shell (`pirsa-gpui` and `pirsa-gpui-components`):
   Pirsa now ships only on Rune (`crates/rune`, binary `pirsa-rune.exe`,
   installed as `pirsa.exe`). The GPUI binary, components, and headless

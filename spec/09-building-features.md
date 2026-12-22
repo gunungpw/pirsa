@@ -69,10 +69,7 @@ encode:
   Storage knows nothing about UI or activation.
 - `pirsa-calc → fend-core` only. Do not pull fend (or calc types) into
   `pirsa-core` — compile-time isolation is the point.
-- `pirsa-activation → config + core` (+ `windows`, `tokio`).
-  `pirsa-platform → activation + config + core` (+ `windows`,
-  `fontdb`, `tokio`). Platform may use activation's requests; activation
-  must never depend on platform.
+- `pirsa-platform → config + core` (+ `windows`, `fontdb`, `tokio`).
 - Root `pirsa` (state machine) → everything below the UI. It must not
   gain a Rune/Win32 dependency: platform calls from `src/app/` go
   through `pirsa_platform` functions (the existing `window::show/hide`
@@ -96,7 +93,7 @@ encode:
 | New async work | `Task::perform(future, Message::…)` + new `Message` variant | Generation-stamp it (§4.3) |
 | New side effect | `Effect` variant + executor arm (`crates/rune/src/main.rs`) | Check both application sites (§4.4) |
 | New platform capability | `pub fn` in `pirsa-platform`, re-exported in its `lib.rs` | `ValidatedHwnd`/`wide()`/`PlatformError` patterns (§4.5) |
-| New global chord | `GlobalBindings` + hotkey thread ids (`crates/activation/src/hotkey.rs`) | Registration only on the hotkey thread (RFC 0004 §4.3) |
+| New global chord | `BindingAction::is_global` + shell shortcut registration (`crates/rune/src/activation.rs`) | Registration only through the shell's `RegisterHotkey` executor (RFC 0005 §6) |
 | New bindable command | `BindingAction` (`crates/config/src/keybind.rs:214`) | ALL/default_chord/label/key + Rune binding site (§4.2) |
 | New search/ranking tweak | `pirsa-search` / `pirsa-rank` / `pirsa-core::rank_apps` / `Snapshot::search_with_cancel` | Shared formula once; bench it (RFC 0002) |
 | New durable data | `pirsa-store` (entries/usage) or a history file via `PersistState` | Format vs schema versions are distinct (RFC 0003 §4) |

@@ -11,7 +11,6 @@ name = "pirsa_platform"
 path = "src/lib.rs"
 
 [dependencies]
-pirsa-activation.workspace = true
 pirsa-config.workspace = true
 pirsa-core.workspace = true
 tokio.workspace = true

@@ -50,7 +50,7 @@ Checked during the review; recorded here so they are not
 re-investigated:
 
 - Crate graph is one-way with no cycles; `pirsa-rune` has no direct
-  Win32 FFI; all `unsafe` is confined to `pirsa-activation` /
+  Win32 FFI; all `unsafe` is confined to
   `pirsa-platform` (plus one commented `SetThreadPriority` in
   `crates/index/src/service.rs:815-823`), each block with a
   `// SAFETY:` comment. Single shared effect executor in the shell.
@@ -74,8 +74,8 @@ re-investigated:
   points only); no TODO/FIXME in code; environment-dependent scans
   are `#[ignore]`d; shell tests headless and deterministic.
 - Security basics: `ShellExecuteW` with null params and scan-derived
-  targets only, quoting tested; single-instance mutex fails closed
-  (`crates/activation/src/instance.rs:34-43`); store decode limit.
+  targets only, quoting tested; `rune::single_instance` fails closed;
+  store decode limit.
 - Workflow: no CI is a recorded decision (solo, Windows-only
   tree; `scripts/check.ps1` is the gate); duplicate dependency
   versions are forced by upstream Rune pins/forks and tracked in
