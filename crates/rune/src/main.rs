@@ -1335,11 +1335,12 @@ fn calculator_band(s: &State, palette: Palette) -> El {
                         .items_center()
                         .gap(16.0)
                         .child(
-                            text(expression)
-                                .font(TextStyle::new(24.0, 600.0))
-                                .color(expression_color)
-                                .grow(1.0)
-                                .truncate(),
+                            el().grow(1.0).child(
+                                text(expression)
+                                    .font(TextStyle::new(24.0, 600.0))
+                                    .color(expression_color)
+                                    .truncate(),
+                            ),
                         )
                         .child(
                             el().w(34.0)
@@ -1352,12 +1353,13 @@ fn calculator_band(s: &State, palette: Palette) -> El {
                                 .child(icons::icon(&icons::set().arrow, palette.accent, 18.0)),
                         )
                         .child(
-                            text(result)
-                                .font(TextStyle::new(24.0, 600.0))
-                                .color(result_color)
-                                .align(Align::End)
-                                .grow(1.0)
-                                .truncate(),
+                            el().grow(1.0).justify_end().child(
+                                text(result)
+                                    .font(TextStyle::new(24.0, 600.0))
+                                    .color(result_color)
+                                    .align(Align::End)
+                                    .truncate(),
+                            ),
                         ),
                 ),
         )
@@ -1403,16 +1405,9 @@ fn calculator_history_row(
             .truncate(),
     )
     .child(
-        el().px(8.0)
-            .py(2.0)
-            .radius(5.0)
-            .fill(palette.accent.alpha(0.10))
-            .border(1.0, palette.accent.alpha(0.18))
-            .child(
-                text(primary.to_owned())
-                    .font(TextStyle::new(14.0, 600.0))
-                    .color(palette.accent),
-            ),
+        text(primary.to_owned())
+            .font(TextStyle::new(14.0, 600.0))
+            .color(palette.accent),
     )
 }
 

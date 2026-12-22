@@ -31,9 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Calculator band restyled to match the windows mockup: vertical
-  gradient surface, inset center divider behind the arrow badge,
-  tracked band/history labels, and a selected-row gradient in
-  calculator history. Footer layout unchanged.
+  gradient surface, inset center divider with the arrow badge centered
+  on it, tracked band/history labels, a selected-row gradient in
+  calculator history, and plain accent history results (no pill).
+  Footer layout unchanged.
 - Removed the `pirsa-activation` crate (Win32 hotkey thread, tray
   window, named-event single instance, request queue): the Rune shell's
   native tray/shortcuts/single-instance transport supersedes it.
