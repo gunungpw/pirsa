@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Footer Settings/Quit icon buttons now highlight on hover (secondary
+  surface) and press (border surface), matching the former shell.
 - Opening Settings now hides the launcher window behind it (any mode);
   closing Settings re-shows the launcher with its mode and query
   preserved.

@@ -1907,6 +1907,8 @@ fn footer(s: &State, palette: Palette) -> El {
                 .label("Open settings")
                 .padding(4.0)
                 .radius(palette.radius_sm)
+                .hover_fill(palette.secondary)
+                .press_fill(palette.border)
                 .items_center()
                 .on_press(|s: &mut State| s.apply(Message::Ui(AppAction::OpenSettings)))
                 .child(icons::icon(&icons::set().settings, palette.muted, 14.0)),
@@ -1916,6 +1918,8 @@ fn footer(s: &State, palette: Palette) -> El {
                 .label("Quit Pirsa")
                 .padding(4.0)
                 .radius(palette.radius_sm)
+                .hover_fill(palette.secondary)
+                .press_fill(palette.border)
                 .items_center()
                 .on_press(|s: &mut State| s.apply(Message::Ui(AppAction::Quit)))
                 .child(icons::icon(&icons::set().quit, palette.muted, 14.0)),
