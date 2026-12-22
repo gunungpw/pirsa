@@ -259,6 +259,10 @@ struct State {
     /// machine clears its own copy before emitting `CloseWindow`, so
     /// this id is what routes that effect to the settings window.
     settings_window_id: Option<WindowId>,
+    /// Launcher window was hidden to sit behind Settings; re-show it
+    /// when Settings closes. State-machine visibility/mode are not
+    /// touched (the shell's focus-loss guard keeps them alive).
+    launcher_hidden_for_settings: bool,
     /// Bumped whenever a message/settings action may change the row
     /// list (not on pure selection navigation); feeds
     /// `virtual_rows_version` so huge file lists skip per-row key
@@ -326,6 +330,7 @@ impl State {
             applied_sans_font: None,
             font_attempts: HashSet::new(),
             settings_window_id: None,
+            launcher_hidden_for_settings: false,
             row_list_version: 0,
         }
     }
@@ -367,6 +372,7 @@ impl State {
             applied_sans_font: None,
             font_attempts: HashSet::new(),
             settings_window_id: None,
+            launcher_hidden_for_settings: false,
             row_list_version: 0,
         }
     }
@@ -440,6 +446,29 @@ impl State {
         }
         let task = self.launcher.update(message);
         self.execute(task);
+    }
+
+    /// Hides the launcher window behind Settings (any mode). Only the
+    /// native window is hidden; the state machine keeps its mode and
+    /// query, and its focus-loss guard suppresses the usual Hide.
+    fn hide_launcher_for_settings(&mut self) {
+        if self.launcher.visible() {
+            if let Some(handle) = &self.app_handle {
+                handle.hide();
+            }
+            self.launcher_hidden_for_settings = true;
+        }
+    }
+
+    /// Re-shows the launcher hidden by `hide_launcher_for_settings`
+    /// when Settings closes.
+    fn restore_launcher_after_settings(&mut self) {
+        if self.launcher_hidden_for_settings {
+            self.launcher_hidden_for_settings = false;
+            if let Some(handle) = &self.app_handle {
+                handle.open();
+            }
+        }
     }
 
     /// Handles one Win32 clipboard sequence change: skips excluded
@@ -610,6 +639,11 @@ impl State {
                     }
                 }
                 Effect::OpenLauncherWindow { visible, .. } | Effect::SetWindowMode(_, visible) => {
+                    if visible {
+                        // Shown by toggle/tray/show: no longer hidden
+                        // behind Settings.
+                        self.launcher_hidden_for_settings = false;
+                    }
                     if let Some(handle) = &self.app_handle {
                         if visible {
                             handle.open();
@@ -762,6 +796,7 @@ fn poll_settings_window(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
 
     if let Some(id) = s.pending_open_settings.take() {
+        s.hide_launcher_for_settings();
         let already_open = s.settings_handle.lock().is_ok_and(|slot| slot.is_some());
         if already_open {
             if let Ok(slot) = s.settings_handle.lock()
@@ -789,6 +824,7 @@ fn poll_settings_window(s: &mut State, tx: &mut Tx) -> bool {
         {
             handle.close();
         }
+        s.restore_launcher_after_settings();
         changed = true;
     }
     if s.pending_focus_settings {
@@ -2475,6 +2511,22 @@ mod tests {
             rt.state.pending_close_settings,
             "Escape asks the host to close the tracked settings window"
         );
+    }
+
+    #[test]
+    fn settings_hides_launcher_window_and_restores_it_on_close() {
+        let mut s = scanned_state();
+        s.apply(Message::Ui(AppAction::OpenCalculator));
+        assert_eq!(s.launcher.mode(), Mode::Calculator);
+
+        s.hide_launcher_for_settings();
+        assert!(s.launcher_hidden_for_settings);
+        assert!(s.launcher.visible(), "state visibility is untouched");
+        assert_eq!(s.launcher.mode(), Mode::Calculator);
+
+        s.restore_launcher_after_settings();
+        assert!(!s.launcher_hidden_for_settings);
+        assert_eq!(s.launcher.mode(), Mode::Calculator);
     }
 
     #[test]

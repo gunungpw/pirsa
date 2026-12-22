@@ -75,6 +75,10 @@ hide-in-flight guards mirror the state machine's `visible` flag).
 A shared secondary window over the same `Launcher` state
 (`Tx::open_shared_window`): 230px category nav, 56px header with close
 button, scrolling detail pane, and a bottom danger notice banner.
+Opening Settings hides the launcher window behind it (any mode);
+closing Settings re-shows it with mode/query preserved — only the
+native window is hidden, the state machine's visibility is untouched,
+and the focus-loss guard (§4) already suppresses the usual hide.
 Pages: appearance (per-theme preview cards in each theme's palette,
 corner-radius picker, font dropdowns), keybindings (click-to-record
 capture; Esc cancels, Backspace clears), file search (included-folder,

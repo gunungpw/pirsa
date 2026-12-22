@@ -406,8 +406,9 @@ impl Launcher {
             // show and focus the existing settings window.
             Task::from(Effect::OpenSettingsWindow { id })
         } else {
-            // The launcher stays visible, so remember the pending open before
-            // the new window takes focus and emits an Unfocused event.
+            // Remember the pending open before the new window takes focus
+            // and emits an Unfocused event (the shell hides the launcher
+            // window behind Settings meanwhile; see RFC 0005 §5).
             self.settings_ui.opening = true;
             // The adapter records the native id when the open lands, so a
             // failed open never leaves a dead id behind.
@@ -420,7 +421,7 @@ impl Launcher {
         let usage = self.refresh_usage();
 
         // The open task runs first, so the settings window appears right away;
-        // usage labels resolve in the background. The launcher is not hidden.
+        // usage labels resolve in the background.
         Task::batch([task, usage, persist])
     }
 }

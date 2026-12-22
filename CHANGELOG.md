@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Opening Settings now hides the launcher window behind it (any mode);
+  closing Settings re-shows the launcher with its mode and query
+  preserved.
 - Removed dead code left by the GPUI shell: unused `Launcher` setters,
   `pirsa-platform` window helpers (`hide_from_taskbar`,
   `resize_content_centered`, `show_fatal_error`, `clamp_inside`), and
