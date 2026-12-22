@@ -64,18 +64,18 @@ apply live (app font via `Tx::set_font_families`, local custom
 families via `Tx::add_font` loaded off-thread, app-name/category
 fonts via `Family::Named`), clipboard writes go through `Tx::copy`,
 and launcher/settings windows are centered on the active monitor.
-Screenshots (`--snap`) use a deterministic demo scan. This crate
-is the workspace default build: `cargo build --release` produces
-`pirsa-rune.exe`, which `scripts/install.ps1` installs as
-`pirsa.exe`.
+Screenshots (`--snap`) use a deterministic demo scan and build with
+the `devtools` feature. This crate is the workspace default build:
+`cargo build --release` produces `pirsa-rune.exe`, which
+`scripts/install.ps1` installs as `pirsa.exe`.
 
 ## Run / verify
 
 ```sh
 cargo run -p pirsa-rune                  # starts in the tray; hotkey/tray shows it
 cargo run -p pirsa-rune -- --show        # opens immediately
-cargo run -p pirsa-rune -- --snap pirsa-rune.png --scene demo
-cargo run -p pirsa-rune -- --snap settings.png --scene settings --window settings
+cargo run -p pirsa-rune --features devtools -- --snap pirsa-rune.png --scene demo
+cargo run -p pirsa-rune --features devtools -- --snap settings.png --scene settings --window settings
 cargo test -p pirsa-rune                 # headless Runtime tests
 cargo check -p pirsa-rune
 ```
@@ -91,7 +91,12 @@ Alt+, settings.
 Pinned to an Anomaly `dev` revision (pre-release; `dev` is never
 rewritten):
 
-- `rune` dependency: workspace `Cargo.toml` `[workspace.dependencies]`
+- `rune` dependency: workspace `Cargo.toml` `[workspace.dependencies]`,
+  with `default-features = false` and only the features Pirsa uses
+  (`autohint`, `desktop-shell`, `embedded-fonts`, `svg`, `text-edit`,
+  `text-full`, `tt-hinting`, `virtual-list`). `devtools` is an opt-in
+  feature of `crates/rune` for `--snap`/`--tree` tooling so release
+  builds omit the headless/devtools stack.
 - Upstream now ships zero vendored crates, so the workspace needs
   no `[patch.crates-io]` entries. (Older revs forked `winit`,
   `parley_engine`, `wgpu-hal`, `naga`, `accesskit_*`, etc. and

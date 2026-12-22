@@ -58,7 +58,16 @@ bincode = { version = "2", features = ["serde"] }
 criterion = "0.5"
 fontdb = { version = "0.24", default-features = false, features = ["std", "fs", "memmap"] }
 fs2 = "0.4"
-rune = { git = "https://github.com/anomalyco/rune", rev = "cc7c26925300bcec0a74e71950a27725ea97afc3" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "cc7c26925300bcec0a74e71950a27725ea97afc3", default-features = false, features = [
+    "autohint",
+    "desktop-shell",
+    "embedded-fonts",
+    "svg",
+    "text-edit",
+    "text-full",
+    "tt-hinting",
+    "virtual-list",
+] }
 ignore = "0.4"
 notify = "9"
 tempfile = "3"

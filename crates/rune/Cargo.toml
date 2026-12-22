@@ -6,6 +6,13 @@ rust-version.workspace = true
 license.workspace = true
 description = "Pirsa launcher built on the Rune UI framework"
 
+[features]
+# Headless snapshot/tree tooling (`--snap`, `--tree`, ...). Kept out of
+# default builds so the release exe omits Rune's devtools/headless stack;
+# `rune/png` backs the `--snap` PNG writer. Use with `cargo run -p
+# pirsa-rune --features devtools -- --snap ...`.
+devtools = ["rune/devtools", "rune/png"]
+
 [dependencies]
 pirsa = { path = "../.." }
 pirsa-config.workspace = true
