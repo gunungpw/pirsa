@@ -1,0 +1,948 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pirsa — Windows layout mockup</title>
+<style>
+  :root{
+    /* Default theme: Dark, Corner radius: Medium (window 10 / large 8 / control 6 / small 3) */
+    --bg:#18181b; --fg:#f4f4f5; --muted:#a1a1aa; --border:#3f3f46; --accent:#60a5fa;
+    --secondary:#27272a; --danger:#ef4444; --success:#10b981; --warning:#f59e0b;
+    --r-win:10px; --r-lg:8px; --r-md:6px; --r-sm:3px;
+    --page:#0c0e11; --page-panel:#12151a; --page-line:#232830; --page-text:#d7dae0; --page-muted:#8b93a1;
+    --font-mono:"Cascadia Mono",Consolas,"Courier New",monospace;
+    --font-ui:"Segoe UI",system-ui,-apple-system,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth;scroll-padding-top:96px}
+  body{
+    margin:0;
+    background:
+      radial-gradient(1200px 600px at 50% -100px,#1a2029,transparent 60%),
+      radial-gradient(900px 500px at 100% 0%,rgba(96,165,250,.06),transparent 60%),
+      var(--page);
+    color:var(--page-text);
+    font-family:var(--font-ui);
+    padding:36px 20px 100px;
+    -webkit-font-smoothing:antialiased;
+  }
+  ::selection{background:rgba(96,165,250,.28);color:#fff}
+  .wrap{max-width:1400px;margin:0 auto}
+
+  /* ---------- page header ---------- */
+  .page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;flex-wrap:wrap;margin-bottom:22px}
+  .eyebrow{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--page-muted);font-weight:600;margin-bottom:8px}
+  h1{font-size:28px;margin:0 0 8px;font-weight:650;letter-spacing:-.02em;color:#fff}
+  .sub{color:var(--page-muted);font-size:14px;max-width:900px;line-height:1.55;margin:0}
+  .sub code{font-family:var(--font-mono);font-size:12px;background:#1b1f26;border:1px solid var(--page-line);border-radius:5px;padding:1px 5px;color:var(--page-text)}
+  .meta-badges{display:flex;gap:8px;flex-wrap:wrap;padding-top:4px}
+  .badge{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--page-text);border:1px solid var(--page-line);
+         background:var(--page-panel);border-radius:999px;padding:5px 11px;white-space:nowrap}
+  .badge::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--accent);flex:none}
+
+  /* ---------- sticky toc ---------- */
+  .toc-wrap{position:sticky;top:8px;z-index:20;margin:0 0 22px;padding:8px;
+            background:rgba(18,21,26,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+            border:1px solid var(--page-line);border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+  .toc{display:flex;flex-wrap:wrap;gap:6px}
+  .toc a{color:var(--page-text);text-decoration:none;font-size:13px;border:1px solid var(--page-line);
+         background:var(--page-panel);border-radius:999px;padding:5px 12px;white-space:nowrap;
+         transition:border-color .15s,background .15s,color .15s}
+  .toc a:hover{border-color:#3a4250;background:#1a2029;color:#fff}
+
+  .notes{background:var(--page-panel);border:1px solid var(--page-line);border-radius:14px;padding:18px 22px;margin:18px 0 8px;
+         font-size:13.5px;line-height:1.65;box-shadow:0 1px 0 rgba(255,255,255,.03) inset}
+  .notes code{font-family:var(--font-mono);font-size:12.5px;background:#1b1f26;border:1px solid var(--page-line);border-radius:5px;padding:1px 5px}
+  .notes table{border-collapse:collapse;margin-top:10px}
+  .notes td,.notes th{border:1px solid var(--page-line);padding:6px 12px;text-align:left;font-weight:400}
+  .notes th{color:var(--page-muted);font-size:11px;text-transform:uppercase;letter-spacing:.06em;background:rgba(255,255,255,.02)}
+
+  /* ---------- sections ---------- */
+  section.mock{margin-top:60px;scroll-margin-top:96px}
+  .mock-head{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px}
+  .mock-head .num{width:26px;height:26px;border-radius:999px;background:var(--page-panel);border:1px solid var(--page-line);
+                  display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:650;
+                  color:var(--page-text);flex:none}
+  .mock-head h2{font-size:19px;margin:0;font-weight:650;letter-spacing:-.01em}
+  .spec{font-family:var(--font-mono);font-size:11px;color:var(--page-muted);border:1px solid var(--page-line);
+        background:var(--page-panel);border-radius:999px;padding:3px 10px;white-space:nowrap}
+  .spec.accent{color:var(--accent);border-color:rgba(96,165,250,.35);background:rgba(96,165,250,.08)}
+  .caption{color:var(--page-muted);font-size:13px;line-height:1.65;margin-top:12px;max-width:1000px}
+  .caption code{font-family:var(--font-mono);font-size:12px;background:#1b1f26;border:1px solid var(--page-line);border-radius:5px;padding:1px 5px;color:var(--page-text)}
+
+  .stage{
+    position:relative;
+    background:
+      radial-gradient(circle at 18% 0%,rgba(96,165,250,.10),transparent 48%),
+      radial-gradient(circle at 82% 100%,rgba(139,92,246,.07),transparent 50%),
+      repeating-linear-gradient(0deg,#101318 0 31px,#0d1015 31px 32px),
+      repeating-linear-gradient(90deg,#101318 0 31px,#0d1015 31px 32px);
+    border:1px solid var(--page-line);
+    border-radius:16px;
+    padding:26px;
+    overflow:hidden;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.04),inset 0 0 90px rgba(0,0,0,.45);
+  }
+  .stage::after{content:"";position:absolute;inset:0;border-radius:16px;pointer-events:none;
+                box-shadow:inset 0 0 0 1px rgba(255,255,255,.02)}
+  .fit{position:relative;margin:0 auto}
+  .fit>.win{position:absolute;top:0;left:0;transform-origin:0 0}
+
+  /* ---------- Pirsa windows (default font: Cascadia Mono) ---------- */
+  .win{
+    background:var(--bg);color:var(--fg);border-radius:var(--r-win);overflow:hidden;display:flex;flex-direction:column;
+    font-family:var(--font-mono);font-size:14px;line-height:1.35;
+    box-shadow:
+      0 0 0 1px rgba(255,255,255,.06),
+      0 1px 0 rgba(255,255,255,.05) inset,
+      0 6px 16px rgba(0,0,0,.35),
+      0 28px 70px rgba(0,0,0,.6);
+  }
+  .ic{flex:none;fill:currentColor;display:block}
+  .muted{color:var(--muted)} .fg{color:var(--fg)}
+  .xs{font-size:12px} .sm{font-size:14px} .lg{font-size:18px} .semibold{font-weight:600}
+  .divider{height:1px;background:var(--border);flex:none;opacity:.8}
+  .searchrow + .divider{background:linear-gradient(90deg,transparent,rgba(63,63,70,.95),transparent);opacity:1}
+
+  .kbd{display:inline-flex;align-items:center;justify-content:center;height:22px;min-width:22px;padding:0 6px;font-size:12px;
+       line-height:1;color:var(--fg);background:linear-gradient(180deg,#2f2f34,#242428);
+       border:1px solid rgba(161,161,170,.4);border-bottom-width:2px;border-radius:var(--r-md);
+       box-shadow:0 1px 2px rgba(0,0,0,.35),0 1px 0 rgba(255,255,255,.06) inset}
+  .kbdcombo{display:inline-flex;gap:4px;align-items:center}
+  .iconbtn{display:inline-flex;padding:4px;border-radius:var(--r-sm);color:var(--muted);cursor:pointer;transition:background .12s,color .12s}
+  .iconbtn:hover{background:var(--secondary);color:var(--fg)}
+
+  /* launcher */
+  .searchrow{display:flex;align-items:center;gap:12px;padding:17px 20px;flex:none}
+  .qinput{flex:1;min-width:0;font-size:20px;font-weight:600;display:flex;align-items:center;white-space:nowrap;overflow:hidden;letter-spacing:-.01em}
+  .qinput .ph{color:var(--muted)}
+  .caret{display:inline-block;width:2px;height:24px;background:var(--accent);margin-left:2px;flex:none;border-radius:1px;animation:blink 1.1s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+  .clearbtn{display:inline-flex;padding:5px;border:0;background:transparent;color:var(--muted);border-radius:var(--r-md);cursor:pointer;font:inherit;transition:background .12s,color .12s}
+  .clearbtn:hover{background:var(--secondary);color:var(--fg)}
+  .bodycol{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:12px 0;position:relative}
+  .bodycol.flush{padding-top:0;gap:0}
+  .sectlabel{padding:6px 16px 2px;font-size:11px;color:var(--muted);flex:none;text-transform:uppercase;letter-spacing:.09em;font-weight:600}
+  .results{flex:1;min-height:0;overflow:hidden;position:relative}
+  .rrow{height:32px;padding:0 16px;display:flex;align-items:center;gap:12px;font-size:14px;color:var(--fg);
+        white-space:nowrap;position:relative;transition:background .1s}
+  .rrow.striped{background:rgba(39,39,42,.45)}
+  .rrow:hover{background:rgba(255,255,255,.045)}
+  .rrow.selected{background:linear-gradient(90deg,rgba(96,165,250,.13),var(--border) 60px);box-shadow:inset 3px 0 0 var(--accent)}
+  .rrow.selected:hover{background:linear-gradient(90deg,rgba(96,165,250,.18),#46464e 60px)}
+  .rrow .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .rrow .kind{color:var(--muted);flex:none;font-size:12px;padding:2px 8px;border-radius:5px;
+              background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.05)}
+  .rrow .type{width:110px;flex:none;text-align:right;font-size:12px;color:var(--muted);
+              overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .rrow .path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--muted)}
+  .rrow .time{flex:none;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .calcres .kind{color:var(--accent);background:rgba(96,165,250,.1);border-color:rgba(96,165,250,.18);font-weight:600}
+  .fade-b{position:absolute;left:0;right:0;bottom:0;height:16px;background:linear-gradient(to top,var(--bg),transparent);pointer-events:none}
+  .vscroll{position:absolute;top:6px;right:0;width:8px;bottom:6px}
+  .vscroll .thumb{width:8px;border-radius:999px;background:var(--border)}
+  .filterbar{display:flex;align-items:center;gap:4px;padding:0 16px 8px;flex:none}
+  .fchip{padding:5px 10px;font-size:12px;border-radius:var(--r-sm);color:var(--muted);cursor:pointer;
+         border:1px solid transparent;transition:background .12s,color .12s}
+  .fchip.sel{background:var(--fg);color:var(--bg);font-weight:600}
+  .fchip:not(.sel):hover{background:var(--secondary);color:var(--fg)}
+  .empty{height:320px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;padding:0 24px}
+  .empty-ic{width:56px;height:56px;border-radius:999px;background:var(--secondary);border:1px solid var(--border);
+            display:flex;align-items:center;justify-content:center;color:var(--muted);margin-bottom:6px}
+  .empty-ic svg{width:24px;height:24px}
+  .empty .t{font-size:18px;font-weight:600}
+  .empty .s{font-size:14px;color:var(--muted);max-width:320px;line-height:1.5}
+  .lfoot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 20px;font-size:12px;
+         color:var(--muted);flex:none;background:rgba(39,39,42,.2)}
+  .hints{display:flex;align-items:center;gap:10px}
+  .hint{display:inline-flex;align-items:center;gap:5px;padding:4px 6px;border-radius:var(--r-sm);cursor:pointer;transition:background .12s}
+  .hint:hover{background:var(--secondary)}
+  .hint .lab-fg{color:var(--fg)}
+
+  /* calculator */
+  .calcband{position:relative;flex:none;padding:20px;
+            background:linear-gradient(180deg,rgba(39,39,42,.45),rgba(39,39,42,.25));
+            border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px}
+  .calcband .vdiv{position:absolute;top:14px;bottom:14px;left:50%;width:1px;background:var(--border)}
+  .calcband .arrow{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+                   width:34px;height:34px;border-radius:999px;display:flex;align-items:center;justify-content:center;
+                   font-size:18px;color:var(--accent);background:var(--bg);border:1px solid var(--border);
+                   box-shadow:0 2px 6px rgba(0,0,0,.3)}
+  .calclabels{display:flex;justify-content:space-between;font-size:11px;font-weight:600;letter-spacing:.08em}
+  .calcvals{display:flex;align-items:center;justify-content:space-between;gap:16px}
+  .calcvals .expr{flex:1;min-width:0;font-size:24px;font-weight:600;color:rgba(244,244,245,.75);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .calcvals .res{flex:1;min-width:0;font-size:24px;font-weight:600;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .calcvals .mid{width:44px;flex:none}
+  .histhead{padding:14px 20px 8px;font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.08em;text-transform:uppercase;flex:none}
+
+  /* settings shell */
+  .set-root{flex:1;display:flex;min-height:0}
+  .set-nav{width:230px;flex:none;display:flex;flex-direction:column;background:linear-gradient(180deg,var(--bg),#151518)}
+  .set-nav .rows{flex:1;padding:10px 8px;display:flex;flex-direction:column;gap:3px}
+  .navrow{display:flex;align-items:center;gap:12px;padding:9px 12px;border-radius:var(--r-md);font-size:14px;
+          color:var(--muted);cursor:pointer;position:relative;transition:background .12s,color .12s}
+  .navrow:hover{background:var(--secondary);color:var(--fg)}
+  .navrow.sel{background:var(--border);color:var(--fg)}
+  .navrow.sel::before{content:"";position:absolute;left:-8px;top:10px;bottom:10px;width:2px;border-radius:2px;background:var(--accent)}
+  .set-nav .ver{padding:12px;font-size:12px;color:var(--muted);border-top:1px solid var(--border)}
+  .set-vdiv{width:1px;flex:none;background:var(--border)}
+  .set-main{flex:1;min-width:0;display:flex;flex-direction:column}
+  .set-head{height:56px;padding:0 20px;display:flex;align-items:center;gap:12px;flex:none}
+  .set-head .t{font-size:18px;font-weight:650}
+  .set-head .sub-title{font-size:13px;color:var(--muted);padding-top:2px}
+  .set-detail{flex:1;min-height:0;overflow-y:auto;padding:20px;position:relative}
+  .set-detail.fill{overflow:hidden;display:flex}
+  .sect{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-weight:600}
+  .card{border:1px solid var(--border);border-radius:var(--r-lg);background:var(--bg);box-shadow:0 1px 0 rgba(255,255,255,.03) inset}
+  .btn{height:32px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:14px;
+       border-radius:var(--r-md);border:1px solid var(--border);background:var(--secondary);color:var(--fg);
+       white-space:nowrap;cursor:pointer;font-family:inherit;transition:background .12s,border-color .12s,filter .12s}
+  .btn:hover{background:#303035;border-color:#52525b}
+  .btn.primary{background:var(--accent);color:var(--bg);border-color:var(--accent);font-weight:600}
+  .btn.primary:hover{filter:brightness(1.08);background:var(--accent)}
+  .btn.compact{min-width:32px;padding:0 8px}
+  .btn.block{width:100%}
+  .field{height:32px;padding:0 10px;border-radius:var(--r-md);border:1px solid var(--border);background:var(--secondary);
+         display:flex;align-items:center;font-size:14px;font-weight:600;color:var(--fg);min-width:0}
+  .field .ph{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .select{width:320px;height:32px;padding:0 10px;border-radius:var(--r-md);border:1px solid var(--border);background:var(--secondary);
+          display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:14px;color:var(--fg);cursor:pointer;flex:none;
+          transition:border-color .12s}
+  .select:hover{border-color:#52525b}
+  .selwrap{position:relative;flex:none}
+  .selpopup{position:absolute;top:36px;left:0;width:320px;background:var(--bg);border:1px solid var(--border);border-radius:var(--r-md);
+            box-shadow:0 12px 32px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.04);z-index:6;overflow:hidden}
+  .selpopup .srch{height:32px;padding:0 10px;display:flex;align-items:center;border-bottom:1px solid var(--border);font-size:14px;color:var(--muted)}
+  .selopt{height:32px;display:flex;align-items:center;padding:0 10px;font-size:14px;color:var(--fg);cursor:pointer;transition:background .1s}
+  .selopt:hover{background:var(--secondary)}
+  .selopt.hl{background:var(--secondary)}
+  .selopt.sel{color:var(--accent)}
+  .srow{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:13px 16px}
+  .srow .txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+  .srow .desc{font-size:12px;color:var(--muted)}
+  .sdiv{height:1px;background:var(--border)}
+
+  /* appearance */
+  .themebox{height:256px;overflow:hidden;position:relative;border:1px solid var(--border);border-radius:var(--r-lg);background:var(--bg)}
+  .themegrid{height:100%;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+  .trow{display:flex;gap:8px}
+  .tcard{flex:1 1 0;min-width:0;padding:8px;border-radius:var(--r-md);border:1px solid;display:flex;flex-direction:column;gap:8px;
+         cursor:pointer;transition:transform .12s,box-shadow .12s,border-color .12s}
+  .tcard:hover{transform:translateY(-1px)}
+  .tcard .top{display:flex;align-items:center;gap:8px}
+  .tcard .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:500}
+  .tcard .dot{width:8px;height:8px;border-radius:999px;flex:none}
+  .swrow{display:flex;gap:4px}
+  .sw{width:14px;height:14px;border-radius:var(--r-sm);border:1px solid;flex:none}
+  .bars{display:flex;flex-direction:column;gap:4px}
+  .bar1{height:5px;border-radius:var(--r-sm)} .bar2{height:5px;width:56px;border-radius:var(--r-sm)}
+  .crrow{display:flex;gap:8px}
+  .cropt{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px;border-radius:var(--r-md);
+         border:1px solid var(--border);background:var(--bg);cursor:pointer;transition:border-color .12s,background .12s}
+  .cropt:hover{border-color:#52525b}
+  .cropt.sel{background:var(--secondary);border-color:var(--accent)}
+  .crsw{width:38px;height:24px;border:1px solid var(--border)}
+
+  /* keybindings */
+  .kbrow{display:flex;align-items:center;justify-content:space-between;padding:6px 10px;font-size:14px;border-radius:var(--r-sm);transition:background .1s}
+  .kbrow.alt{background:rgba(244,244,245,.06)}
+  .kbrow:hover{background:rgba(244,244,245,.04)}
+  .kbrow.alt:hover{background:rgba(244,244,245,.09)}
+  .kbrow .right{display:flex;align-items:center;gap:8px}
+  .mini{display:inline-flex;align-items:center;justify-content:center;padding:3px 8px;font-size:12px;border-radius:var(--r-sm);
+        background:var(--bg);border:1px solid var(--border);color:var(--fg);cursor:pointer;font-family:inherit;
+        transition:border-color .12s,background .12s}
+  .mini:hover{border-color:var(--accent);background:rgba(96,165,250,.06)}
+  .mini.icon{padding:3px 8px}
+
+  /* file search page */
+  .fs-col{flex:1;min-height:0;display:flex;flex-direction:column;gap:14px;width:100%}
+  .fs-sect{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}
+  .fs-ctrl{display:flex;align-items:center;gap:8px}
+  .fs-table{flex:1;min-height:0;overflow:hidden;border:1px solid var(--border);border-radius:var(--r-md);background:var(--secondary);position:relative}
+  .fs-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;border-bottom:1px solid var(--border);
+          font-size:14px;transition:background .1s}
+  .fs-row:last-child{border-bottom:0}
+  .fs-row:hover{background:rgba(63,63,70,.45)}
+  .fs-row .lab{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .switch{width:30px;height:16px;border-radius:999px;border:1px solid var(--border);background:var(--accent);
+          display:inline-flex;align-items:center;justify-content:flex-end;padding:2px;flex:none;cursor:pointer;transition:filter .12s}
+  .switch:hover{filter:brightness(1.1)}
+  .switch .knob{width:12px;height:12px;border-radius:50%;background:var(--bg);box-shadow:0 1px 2px rgba(0,0,0,.3)}
+  .depthrow{display:flex;align-items:center;gap:8px;flex:none;padding-top:2px}
+  .depthval{width:24px;text-align:center;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+
+  /* maintenance */
+  .maint{display:flex;flex-direction:column;gap:16px}
+  .usage{display:flex;flex-direction:column;gap:4px}
+  .urow{display:flex;align-items:center;justify-content:space-between;padding:6px 10px;border-radius:var(--r-sm);
+        background:var(--secondary);font-size:14px}
+  .btnrow{display:flex;gap:8px;align-items:center}
+
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-thumb{background:#3a3f47;border-radius:6px;border:2px solid transparent;background-clip:content-box}
+  ::-webkit-scrollbar-thumb:hover{background:#4a5058;background-clip:content-box}
+  ::-webkit-scrollbar-track{background:transparent}
+  @media print{body{background:#fff}.stage{break-inside:avoid}}
+</style>
+</head>
+<body>
+<!-- Material icon sprite (same paths as assets/material/*.svg), colored via currentColor -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-search" viewBox="0 -960 960 960"><path d="M784-120 532-372q-30 24-69 38t-83 14q-109 0-184.5-75.5T120-580q0-109 75.5-184.5T380-840q109 0 184.5 75.5T640-580q0 44-14 83t-38 69l252 252-56 56ZM380-400q75 0 127.5-52.5T560-580q0-75-52.5-127.5T380-760q-75 0-127.5-52.5T200-580q0-75-52.5-127.5T380-400Z"/></symbol>
+    <symbol id="i-folder" viewBox="0 -960 960 960"><path d="M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h240l80 80h320q33 0 56.5 23.5T880-640v400q0 33-23.5 56.5T800-160H160Zm0-80h640v-400H447l-80-80H160v480Zm0 0v-480 480Z"/></symbol>
+    <symbol id="i-calc" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 2h14a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm2 3h10v4H7V5Zm0 6.5h2v2H7v-2Zm4 0h2v2h-2v-2Zm4 0h2v2h-2v-2Zm-8 4h2v2H7v-2Zm4 0h2v2h-2v-2Zm4 0h2v2h-2v-2Z"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2.5 0h5v3h-5V3Zm-1.5 7h8v2H8v-2Zm0 4h8v2H8v-2Zm0 4h5v2H8v-2Z"/></symbol>
+    <symbol id="i-close" viewBox="0 -960 960 960"><path d="m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z"/></symbol>
+    <symbol id="i-gear" viewBox="0 -960 960 960"><path d="m370-80-16-128q-13-5-24.5-12T307-235l-119 50L78-375l103-78q-1-7-1-13.5v-27q0-6.5 1-13.5L78-585l110-190 119 50q11-8 23-15t24-12l16-128h220l16 128q13 5 24.5 12t22.5 15l119-50 110 190-103 78q1 7 1 13.5v27q0 6.5-2 13.5l103 78-110 190-118-50q-11 8-23 15t-24 12L590-80H370Zm70-80h79l14-106q31-8 57.5-23.5T639-327l99 41 39-68-86-65q5-14 7-29.5t2-31.5q0-16-2-31.5t-7-29.5l86-65-39-68-99 42q-22-23-48.5-38.5T533-694l-13-106h-79l-14 106q-31 8-57.5 23.5T321-633l-99-41-39 68 86 64q-5 15-7 30t-2 32q0 16 2 31t7 30l-86 65 39 68 99-42q22-23-48.5-38.5T427-266l13 106Zm42-180q58 0 99-41t41-99q0-58-41-99t-99-41q-59 0-99.5 41T342-480q0 58 40.5 99t99.5 41Zm-2-140Z"/></symbol>
+    <symbol id="i-power" viewBox="0 -960 960 960"><path d="M480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-84 31.5-156.5T197-763l56 56q-44 44-68.5 102T160-480q0 134 93 227t227 93q134 0 227-93t93-227q0-67-24.5-125T707-707l56-56q54 54 85.5 126.5T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm-40-360v-440h80v440h-80Z"/></symbol>
+    <symbol id="i-palette" viewBox="0 -960 960 960"><path d="M480-80q-82 0-155-31.5t-127.5-86Q143-252 111.5-325T80-480q0-83 32.5-156t88-127Q256-817 330-848.5T488-880q80 0 151 27.5t124.5 76q53.5 48.5 85 115T880-518q0 115-70 176.5T640-280h-74q-9 0-12.5 5t-3.5 11q0 12 15 34.5t15 51.5q0 50-27.5 74T480-80Zm0-400Zm-177 23q17-17 17-43t-17-43q-17-17-43-17t-43 17q-17 17-17 43t17 43q17 17 43 17t43-17Zm120-160q17-17 17-43t-17-43q-17-17-43-17t-43 17q-17 17-17 43t17 43q17 17 43 17t43-17Zm200 0q17-17 17-43t-17-43q-17-17-43-17t-43 17q-17 17-17 43t17 43q17 17 43 17t43-17Zm120 160q17-17 17-43t-17-43q-17-17-43-17t-43 17q-17 17-17 43t17 43q17 17 43 17t43-17ZM480-160q9 0 14.5-5t5.5-13q0-14-15-33t-15-57q0-42 29-67t71-25h70q66 0 113-38.5T800-518q0-121-92.5-201.5T488-800q-136 0-232 93t-96 227q0 133 93.5 226.5T480-160Z"/></symbol>
+    <symbol id="i-keys" viewBox="0 -960 960 960"><path d="M160-200q-33 0-56.5-23.5T80-280v-400q0-33 23.5-56.5T160-760h640q33 0 56.5 23.5T880-680v400q0 33-23.5 56.5T800-200H160Zm0-80h640v-400H160v400Zm160-40h320v-80H320v80ZM200-440h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80ZM200-560h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80ZM160-280v-400 400Z"/></symbol>
+    <symbol id="i-build" viewBox="0 -960 960 960"><path d="M686-132 444-376q-20 8-40.5 12t-43.5 4q-100 0-170-70t-70-170q0-36 10-68.5t28-61.5l146 146 72-72-146-146q29-18 61.5-28t68.5-10q100 0 170 70t70 170q0 23-4 43.5T584-516l244 242q12 12 12 29t-12 29l-84 84q-12 12-29 12t-29-12Zm29-85 27-27-256-256q18-20 26-46.5t8-53.5q0-60-38.5-104.5T386-758l74 74q12 12 12 28t-12 28L332-500q-12 12-28 12t-28-12l-74-74q9 57 53.5 95.5T360-440q26 0 52-8t47-25l256 256ZM472-488Z"/></symbol>
+    <symbol id="i-delete" viewBox="0 -960 960 960"><path d="M280-120q-33 0-56.5-23.5T200-200v-520h-40v-80h200v-40h240v40h200v80h-40v520q0 33-23.5 56.5T680-120H280Zm400-600H280v520h400v-520ZM360-280h80v-360h-80v360Zm160 0h80v-360h-80v360ZM280-720v520-520Z"/></symbol>
+    <symbol id="i-reset" viewBox="0 -960 960 960"><path d="M440-122q-121-15-200.5-105.5T160-440q0-66 26-126.5T260-672l57 57q-38 34-57.5 79T240-440q0 88 56 155.5T440-202v80Zm80 0v-80q87-16 143.5-83T720-440q0-100-70-170t-170-70h-3l44 44-56 56-140-140 140-140 56 56-44 44h3q134 0 227 93t93 227q0 121-79.5 211.5T520-122Z"/></symbol>
+  </defs>
+</svg>
+
+<div class="wrap">
+  <header class="page-head">
+    <div>
+      <div class="eyebrow">Layout mockup · static HTML</div>
+      <h1>Pirsa — all windows</h1>
+      <p class="sub">Static HTML recreation of every GPUI window layout from the current code
+         (<code>crates/gpui/src/{rows,calc_rows,footer}.rs</code> and
+         <code>crates/gpui/src/settings/*.rs</code>), at true logical pixel sizes.
+         Windows are borderless with a transparent titlebar and are not user-resizable; only the program resizes them per mode.</p>
+    </div>
+    <div class="meta-badges">
+      <span class="badge">Dark theme</span>
+      <span class="badge">Medium radius</span>
+      <span class="badge">Cascadia Mono</span>
+    </div>
+  </header>
+
+  <div class="toc-wrap">
+    <nav class="toc">
+      <a href="#launcher-apps">Launcher · Apps</a><a href="#launcher-empty">Launcher · Empty</a>
+      <a href="#launcher-files">Launcher · Files</a><a href="#launcher-calc">Launcher · Calculator</a>
+      <a href="#launcher-clip">Launcher · Clipboard</a><a href="#settings-appearance">Settings · Appearance</a>
+      <a href="#settings-keys">Settings · Keybindings</a><a href="#settings-files">Settings · File search</a>
+      <a href="#settings-maint">Settings · Maintenance</a>
+    </nav>
+  </div>
+
+  <div class="notes">
+    <div><strong>Defaults shown:</strong> Dark theme · Medium corner radius · Cascadia Mono · input text semibold (600) · placeholder muted.</div>
+    <table>
+      <tr><th>Window</th><th>Size (px)</th><th>Source</th></tr>
+      <tr><td>Launcher — Search / Clipboard</td><td>780 × 480</td><td><code>LAUNCHER_WINDOW_SIZE</code></td></tr>
+      <tr><td>Launcher — Files</td><td>1280 × 600</td><td><code>FILES_WINDOW_SIZE</code></td></tr>
+      <tr><td>Launcher — Calculator</td><td>780 × 560</td><td><code>CALCULATOR_WINDOW_SIZE</code></td></tr>
+      <tr><td>Settings (all 4 pages)</td><td>980 × 680</td><td><code>settings_options()</code></td></tr>
+    </table>
+    <div style="margin-top:8px">Sample rows/counts are illustrative; spacing, heights, colors and labels follow the render code.
+    Native surfaces with no GPUI layout (tray menu, fatal-error message box) are not windows and are excluded.</div>
+  </div>
+
+  <!-- ============ LAUNCHER · APPS ============ -->
+  <section class="mock" id="launcher-apps">
+    <div class="mock-head">
+      <span class="num">1</span><h2>Launcher — Apps (Search mode)</h2>
+      <span class="spec accent">780 × 480</span><span class="spec">Alt+Space</span>
+    </div>
+    <div class="stage"><div class="fit" data-w="780" data-h="480"><div class="win" style="width:780px;height:480px">
+      <div class="searchrow">
+        <svg class="ic muted" style="width:20px;height:20px"><use href="#i-search"/></svg>
+        <div class="qinput"><span class="ph">Type to search…</span></div>
+        <span class="kbdcombo"><span class="kbd">Esc</span></span>
+      </div>
+      <div class="divider"></div>
+      <div class="bodycol">
+        <div class="sectlabel">Applications (342)</div>
+        <div class="results">
+          <div class="rrow selected"><span class="grow">Visual Studio Code</span><span class="kind">Desktop app</span></div>
+          <div class="rrow striped"><span class="grow">Calculator</span><span class="kind">Windows app</span></div>
+          <div class="rrow"><span class="grow">Calendar</span><span class="kind">Windows app</span></div>
+          <div class="rrow striped"><span class="grow">Camera</span><span class="kind">Windows app</span></div>
+          <div class="rrow"><span class="grow">Clock</span><span class="kind">Windows app</span></div>
+          <div class="rrow striped"><span class="grow">Command Prompt</span><span class="kind">Application</span></div>
+          <div class="rrow"><span class="grow">Control Panel</span><span class="kind">Application</span></div>
+          <div class="rrow striped"><span class="grow">Excel</span><span class="kind">Desktop app</span></div>
+          <div class="rrow"><span class="grow">File Explorer</span><span class="kind">Windows app</span></div>
+          <div class="rrow striped"><span class="grow">Firefox</span><span class="kind">Desktop app</span></div>
+          <div class="rrow"><span class="grow">Git Bash</span><span class="kind">Application</span></div>
+          <div class="fade-b"></div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="lfoot">
+        <div class="hints"><span class="hint"><span class="kbdcombo"><span class="kbd">↩</span></span><span class="lab-fg">Open</span></span></div>
+        <div class="hints">
+          <span class="iconbtn" title="Open settings (Alt+,)"><svg class="ic" style="width:14px;height:14px"><use href="#i-gear"/></svg></span>
+          <span class="iconbtn" title="Quit Pirsa (Ctrl+Q)"><svg class="ic" style="width:14px;height:14px"><use href="#i-power"/></svg></span>
+        </div>
+      </div>
+    </div></div></div>
+    <p class="caption">Search row <code>py-4 px-5</code>, 20px mode icon, 20px semibold input (<code>text_xl</code>), Esc keycap at right;
+      clear × appears only with a non-empty query. Section label is <code>Applications (n)</code> when idle, <code>Results (n)</code> when filtering,
+      or <code>Indexing…</code> during the first scan. Rows are 32px; odd rows get the secondary stripe, the selected row gets the border
+      background with a 3px accent bar. Kinds: <code>Application</code> (shortcut), <code>Desktop app</code> (executable), <code>Windows app</code> (shell).</p>
+  </section>
+
+  <!-- ============ LAUNCHER · EMPTY ============ -->
+  <section class="mock" id="launcher-empty">
+    <div class="mock-head">
+      <span class="num">2</span><h2>Launcher — Empty / no-match state</h2>
+      <span class="spec accent">780 × 480</span><span class="spec">variant of §1</span>
+    </div>
+    <div class="stage"><div class="fit" data-w="780" data-h="480"><div class="win" style="width:780px;height:480px">
+      <div class="searchrow">
+        <svg class="ic muted" style="width:20px;height:20px"><use href="#i-search"/></svg>
+        <div class="qinput"><span>zzzz<span class="caret"></span></span></div>
+        <span class="clearbtn"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
+        <span class="kbdcombo"><span class="kbd">Esc</span></span>
+      </div>
+      <div class="divider"></div>
+      <div class="bodycol">
+        <div class="sectlabel">Results (0)</div>
+        <div class="results">
+          <div class="empty">
+            <div class="empty-ic"><svg class="ic" style="width:24px;height:24px"><use href="#i-search"/></svg></div>
+            <div class="t">No matches for “zzzz”</div>
+            <div class="s">Try a different name, or press Esc to close.</div>
+          </div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="lfoot">
+        <div class="hints"><span class="hint"><span class="kbdcombo"><span class="kbd">↩</span></span><span class="lab-fg">Open</span></span></div>
+        <div class="hints">
+          <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-gear"/></svg></span>
+          <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-power"/></svg></span>
+        </div>
+      </div>
+    </div></div></div>
+    <p class="caption">Section label still shows (<code>Results (0)</code>), then a centered 320px block, 18px title + 14px muted subtitle. Variants per mode —
+      Apps: “Indexing Start Menu…” / “No apps indexed” / “No matches for “q””;
+      Files: “Indexing files…” / “Search files and folders” / “No files match “q”” (blank for 250ms while typing);
+      Clipboard: “No clipboard history yet” / “No entries match “q””. Note the clear × next to Esc when the query is non-empty.</p>
+  </section>
+
+  <!-- ============ LAUNCHER · FILES ============ -->
+  <section class="mock" id="launcher-files">
+    <div class="mock-head">
+      <span class="num">3</span><h2>Launcher — Files mode</h2>
+      <span class="spec accent">1280 × 600</span><span class="spec">Alt+L</span>
+    </div>
+    <div class="stage"><div class="fit" data-w="1280" data-h="600"><div class="win" style="width:1280px;height:600px">
+      <div class="searchrow">
+        <svg class="ic muted" style="width:20px;height:20px"><use href="#i-folder"/></svg>
+        <div class="qinput"><span>budget<span class="caret"></span></span></div>
+        <span class="clearbtn"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
+        <span class="kbdcombo"><span class="kbd">Esc</span></span>
+      </div>
+      <div class="divider"></div>
+      <div class="bodycol">
+        <div class="filterbar">
+          <span class="fchip sel">All</span><span class="fchip">Folders</span><span class="fchip">Documents</span><span class="fchip">Images</span><span class="fchip">Code</span>
+        </div>
+        <div class="results">
+          <div class="rrow selected"><span class="grow">budget-2026.xlsx</span><span class="path">~\Documents\Finance</span><span class="type">Spreadsheet</span></div>
+          <div class="rrow striped"><span class="grow">Budget 2026</span><span class="path">~\Documents</span><span class="type">Folder</span></div>
+          <div class="rrow"><span class="grow">budget-report-q1.pdf</span><span class="path">~\Documents\Finance</span><span class="type">PDF Document</span></div>
+          <div class="rrow striped"><span class="grow">household-budget.csv</span><span class="path">~\Downloads</span><span class="type">Spreadsheet</span></div>
+          <div class="rrow"><span class="grow">budget-planner.pptx</span><span class="path">~\Documents\Presentations</span><span class="type">Presentation</span></div>
+          <div class="rrow striped"><span class="grow">meeting-budget-notes.txt</span><span class="path">~\Documents\Notes</span><span class="type">Text File</span></div>
+          <div class="rrow"><span class="grow">budget-chart.png</span><span class="path">~\Pictures</span><span class="type">Image</span></div>
+          <div class="rrow striped"><span class="grow">budget-backup.zip</span><span class="path">~\Documents\Archive</span><span class="type">Archive</span></div>
+          <div class="rrow"><span class="grow">budget.py</span><span class="path">~\projects\finance</span><span class="type">Python</span></div>
+          <div class="rrow striped"><span class="grow">quarterly-budget-review.docx</span><span class="path">~\Documents\Finance</span><span class="type">Word Document</span></div>
+          <div class="rrow"><span class="grow">budget-2025.xlsx</span><span class="path">~\Documents\Finance\2025</span><span class="type">Spreadsheet</span></div>
+          <div class="rrow striped"><span class="grow">family-budget</span><span class="path">~\Documents</span><span class="type">Folder</span></div>
+          <div class="fade-b"></div>
+          <div class="vscroll"><div class="thumb" style="height:150px"></div></div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="lfoot">
+        <div class="hints">
+          <span class="hint"><span class="kbdcombo"><span class="kbd">↩</span></span><span class="lab-fg">Open</span></span>
+          <span class="hint"><span class="kbdcombo"><span class="kbd">Ctrl</span><span class="kbd">↩</span></span><span>Reveal</span></span>
+          <span class="hint"><span class="kbdcombo"><span class="kbd">Ctrl</span><span class="kbd">W</span></span><span>Next filter</span></span>
+          <span class="hint"><span class="kbdcombo"><span class="kbd">Ctrl</span><span class="kbd">E</span></span><span>Prev filter</span></span>
+        </div>
+        <div class="hints">
+          <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-gear"/></svg></span>
+          <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-power"/></svg></span>
+        </div>
+      </div>
+    </div></div></div>
+    <p class="caption">Wider/taller window. No section label — the filter bar (<code>All / Folders / Documents / Images / Code</code>,
+      selected = foreground pill) replaces it. Rows: name (½) · parent path with <code>~\</code> home shortening (½, 12px muted) ·
+      type right-aligned in a fixed 110px column. Footer is the longest: Open / Reveal / Next filter / Prev filter,
+      with the configured chords shown (hidden when unassigned). <code>Ctrl+Enter</code> reveals the item in Explorer.</p>
+  </section>
+
+  <!-- ============ LAUNCHER · CALCULATOR ============ -->
+  <section class="mock" id="launcher-calc">
+    <div class="mock-head">
+      <span class="num">4</span><h2>Launcher — Calculator mode</h2>
+      <span class="spec accent">780 × 560</span><span class="spec">Alt+K</span>
+    </div>
+    <div class="stage"><div class="fit" data-w="780" data-h="560"><div class="win" style="width:780px;height:560px">
+      <div class="searchrow">
+        <svg class="ic muted" style="width:20px;height:20px"><use href="#i-calc"/></svg>
+        <div class="qinput"><span>100 km/h to mph<span class="caret"></span></span></div>
+        <span class="clearbtn"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
+        <span class="kbdcombo"><span class="kbd">Esc</span></span>
+      </div>
+      <div class="divider"></div>
+      <div class="bodycol flush">
+        <div class="calcband">
+          <div class="vdiv"></div>
+          <div class="calclabels"><span class="muted">EXPRESSION</span><span style="color:var(--accent)">RESULT</span></div>
+          <div class="calcvals">
+            <div class="expr">100 km/h to mph</div><div class="mid"></div><div class="res">62.137 mph</div>
+          </div>
+          <div class="arrow">→</div>
+        </div>
+        <div class="histhead">History</div>
+        <div class="results calcres">
+          <div class="rrow"><span class="grow">2 + 2</span><span class="kind">4</span></div>
+          <div class="rrow striped"><span class="grow">sqrt(16)</span><span class="kind">4</span></div>
+          <div class="rrow"><span class="grow">1 inch to cm</span><span class="kind">2.54 cm</span></div>
+          <div class="rrow striped"><span class="grow">10 ÷ 2 + 1</span><span class="kind">6</span></div>
+          <div class="rrow"><span class="grow">1 GiB to MB</span><span class="kind">1024 MB</span></div>
+          <div class="rrow striped"><span class="grow">1 kg to lb</span><span class="kind">2.20462 lb</span></div>
+          <div class="rrow"><span class="grow">45 * 3 + 7</span><span class="kind">142</span></div>
+          <div class="rrow striped"><span class="grow">2 inch + 3 cm</span><span class="kind">8.08 cm</span></div>
+          <div class="fade-b"></div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="lfoot">
+        <div class="hints"><span class="hint"><span class="kbdcombo"><span class="kbd">↩</span></span><span class="lab-fg">Copy Answer</span></span></div>
+        <div class="hints">
+          <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-gear"/></svg></span>
+          <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-power"/></svg></span>
+        </div>
+      </div>
+    </div></div></div>
+    <p class="caption">No section label and no top padding above the band. Band: secondary@35% surface with bottom border, labels on one line
+      (<code>EXPRESSION</code> muted / <code>RESULT</code> accent, 12px semibold), values below at 24px semibold split by a full-height center hairline
+      with a centered <code>→</code> (44px middle column). Before typing, both halves show muted <code>...</code>. Division renders as <code>÷</code>.
+      Selecting a history row with ↑/↓ previews that entry in the band. Footer primary action becomes <code>Copy Answer</code>.</p>
+  </section>
+
+  <!-- ============ LAUNCHER · CLIPBOARD ============ -->
+  <section class="mock" id="launcher-clip">
+    <div class="mock-head">
+      <span class="num">5</span><h2>Launcher — Clipboard mode</h2>
+      <span class="spec accent">780 × 480</span><span class="spec">Alt+J</span>
+    </div>
+    <div class="stage"><div class="fit" data-w="780" data-h="480"><div class="win" style="width:780px;height:480px">
+      <div class="searchrow">
+        <svg class="ic muted" style="width:20px;height:20px"><use href="#i-clip"/></svg>
+        <div class="qinput"><span class="ph">Type to search…</span></div>
+        <span class="kbdcombo"><span class="kbd">Esc</span></span>
+      </div>
+      <div class="divider"></div>
+      <div class="bodycol">
+        <div class="results">
+          <div class="rrow selected"><span class="grow">https://github.com/gunungpw/pirsa/releases</span><span class="time">just now</span></div>
+          <div class="rrow striped"><span class="grow">Meeting notes — Q4 planning, budget, roadmap</span><span class="time">5m ago</span></div>
+          <div class="rrow"><span class="grow">C:\Users\you\Documents\budget-2026.xlsx</span><span class="time">12m ago</span></div>
+          <div class="rrow striped"><span class="grow">SELECT * FROM entries WHERE kind = 'app' ORDER BY score DESC;</span><span class="time">1h ago</span></div>
+          <div class="rrow"><span class="grow">docker compose up -d --build</span><span class="time">3h ago</span></div>
+          <div class="rrow striped"><span class="grow">The quick brown fox jumps over the lazy dog 0123456789</span><span class="time">5h ago</span></div>
+          <div class="rrow"><span class="grow">192.168.1.1</span><span class="time">1d ago</span></div>
+          <div class="rrow striped"><span class="grow">npm run build &amp;&amp; npm run test</span><span class="time">2d ago</span></div>
+          <div class="rrow"><span class="grow">Meeting link: https://meet.example.com/abc-defg-hij</span><span class="time">4d ago</span></div>
+          <div class="fade-b"></div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="lfoot">
+        <div class="hints">
+          <span class="hint"><span class="kbdcombo"><span class="kbd">↩</span></span><span class="lab-fg">Copy</span></span>
+          <span class="hint"><span class="kbdcombo"><span class="kbd">Del</span></span><span>Delete</span></span>
+        </div>
+        <div class="hints">
+          <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-gear"/></svg></span>
+          <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-power"/></svg></span>
+        </div>
+      </div>
+    </div></div></div>
+    <p class="caption">Same 780×480 shell, but no section label. Rows: single-line preview (flex-1, truncated) + relative age at right
+      (<code>just now</code> · <code>Nm ago</code> · <code>Nh ago</code> · <code>Nd ago</code>). Type to filter; Enter/click copies the entry back;
+      <code>Delete</code> removes the selected entry (footer shows the hint). History holds the newest 50 text entries, captured while Pirsa runs.</p>
+  </section>
+
+  <!-- ============ SETTINGS · APPEARANCE ============ -->
+  <section class="mock" id="settings-appearance">
+    <div class="mock-head">
+      <span class="num">6</span><h2>Settings — Appearance</h2>
+      <span class="spec accent">980 × 680</span><span class="spec">Alt+,</span>
+    </div>
+    <div class="stage"><div class="fit" data-w="980" data-h="680"><div class="win" style="width:980px;height:680px">
+      <div class="set-root">
+        <div class="set-nav">
+          <div class="rows">
+            <div class="navrow sel"><svg class="ic" style="width:16px;height:16px"><use href="#i-palette"/></svg><span>Appearance</span></div>
+            <div class="navrow"><svg class="ic" style="width:16px;height:16px"><use href="#i-keys"/></svg><span>Keybindings</span></div>
+            <div class="navrow"><svg class="ic" style="width:16px;height:16px"><use href="#i-folder"/></svg><span>File search</span></div>
+            <div class="navrow"><svg class="ic" style="width:16px;height:16px"><use href="#i-build"/></svg><span>Maintenance</span></div>
+          </div>
+          <div class="ver">Pirsa 0.21.0</div>
+        </div>
+        <div class="set-vdiv"></div>
+        <div class="set-main">
+          <div class="set-head">
+            <span class="t">Appearance</span>
+            <span class="sub-title">Theme, corner radius, and fonts</span>
+            <span style="flex:1"></span>
+            <span class="iconbtn" style="padding:8px"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
+          </div>
+          <div class="divider"></div>
+          <div class="set-detail">
+            <div style="display:flex;flex-direction:column;gap:20px">
+              <div class="sect">Theme</div>
+              <div class="themebox"><div class="themegrid" id="themeGrid"></div></div>
+
+              <div class="sect">Corner radius</div>
+              <div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px">
+                <div class="crrow">
+                  <div class="cropt"><div class="crsw" style="border-radius:0px;background:var(--secondary)"></div><span class="xs">Square</span></div>
+                  <div class="cropt"><div class="crsw" style="border-radius:4px;background:var(--secondary)"></div><span class="xs">S</span></div>
+                  <div class="cropt sel"><div class="crsw" style="border-radius:8px;background:var(--accent)"></div><span class="xs">M</span></div>
+                  <div class="cropt"><div class="crsw" style="border-radius:12px;background:var(--secondary)"></div><span class="xs">L</span></div>
+                  <div class="cropt"><div class="crsw" style="border-radius:16px;background:var(--secondary)"></div><span class="xs">XL</span></div>
+                </div>
+                <div class="xs muted">Window, cards, and controls. Applies immediately.</div>
+              </div>
+
+              <div class="sect">Fonts</div>
+              <div class="card">
+                <div class="srow">
+                  <div class="txt"><span class="sm">App font</span><span class="desc">Base font used for launcher text.</span></div>
+                  <div class="selwrap">
+                    <div class="select"><span>Cascadia Mono</span><span class="muted">▾</span></div>
+                    <div class="selpopup">
+                      <div class="srch">Search…</div>
+                      <div class="selopt">Segoe UI</div>
+                      <div class="selopt">Segoe UI Variable</div>
+                      <div class="selopt">Arial</div>
+                      <div class="selopt">Calibri</div>
+                      <div class="selopt hl sel">Cascadia Mono</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="sdiv"></div>
+                <div class="srow">
+                  <div class="txt"><span class="sm">App name font</span><span class="desc">Font used for application names.</span></div>
+                  <div class="select"><span>Cascadia Mono</span><span class="muted">▾</span></div>
+                </div>
+                <div class="sdiv"></div>
+                <div class="srow">
+                  <div class="txt"><span class="sm">Category font</span><span class="desc">Font used for section labels and categories.</span></div>
+                  <div class="select"><span>Cascadia Mono</span><span class="muted">▾</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div></div>
+    <p class="caption">Shell (shared by all Settings pages): 230px nav (icon + label rows, selected = border background, version pinned bottom-left),
+      56px header with page title and × close, 1px dividers, 20px page padding, whole page scrolls. Theme picker: fixed 256px box, 3-column grid of
+      preview cards rendered in each theme's own palette (label + selected dot, six 14px swatches, two fake text bars) — all 44 themes are generated above;
+      scroll inside the box. Corner-radius picker: 5 options, each swatch rounded by its own large radius (0/4/8/12/16px), selected = accent border + swatch.
+      Fonts card: three 320px searchable dropdowns (one shown open: search row, 32px options, selected in accent, highlighted on secondary). A red notice bar
+      (<code>danger@15%</code>, <code>mx-5 mb-4</code>) appears under the page when a settings error needs attention.</p>
+  </section>
+
+  <!-- ============ SETTINGS · KEYBINDINGS ============ -->
+  <section class="mock" id="settings-keys">
+    <div class="mock-head">
+      <span class="num">7</span><h2>Settings — Keybindings</h2>
+      <span class="spec accent">980 × 680</span>
+    </div>
+    <div class="stage"><div class="fit" data-w="980" data-h="680"><div class="win" style="width:980px;height:680px">
+      <div class="set-root">
+        <div class="set-nav">
+          <div class="rows">
+            <div class="navrow"><svg class="ic" style="width:16px;height:16px"><use href="#i-palette"/></svg><span>Appearance</span></div>
+            <div class="navrow sel"><svg class="ic" style="width:16px;height:16px"><use href="#i-keys"/></svg><span>Keybindings</span></div>
+            <div class="navrow"><svg class="ic" style="width:16px;height:16px"><use href="#i-folder"/></svg><span>File search</span></div>
+            <div class="navrow"><svg class="ic" style="width:16px;height:16px"><use href="#i-build"/></svg><span>Maintenance</span></div>
+          </div>
+          <div class="ver">Pirsa 0.21.0</div>
+        </div>
+        <div class="set-vdiv"></div>
+        <div class="set-main">
+          <div class="set-head">
+            <span class="t">Keybindings</span>
+            <span class="sub-title">Global hotkeys and in-app shortcuts</span>
+            <span style="flex:1"></span>
+            <span class="iconbtn" style="padding:8px"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
+          </div>
+          <div class="divider"></div>
+          <div class="set-detail">
+            <div>
+              <div class="kbrow"><span>Toggle launcher</span><span class="right"><span class="kbdcombo"><span class="kbd">Alt</span><span class="kbd">Space</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+              <div class="kbrow alt"><span>Calculator</span><span class="right"><span class="muted sm">Press a combination…</span><span class="mini">Listening…</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+              <div class="kbrow"><span>File search</span><span class="right"><span class="kbdcombo"><span class="kbd">Alt</span><span class="kbd">L</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+              <div class="kbrow alt"><span>Clipboard</span><span class="right"><span class="kbdcombo"><span class="kbd">Alt</span><span class="kbd">J</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+              <div class="kbrow"><span>Next file filter</span><span class="right"><span class="kbdcombo"><span class="kbd">Ctrl</span><span class="kbd">W</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+              <div class="kbrow alt"><span>Previous file filter</span><span class="right"><span class="kbdcombo"><span class="kbd">Ctrl</span><span class="kbd">E</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+              <div class="kbrow"><span>Settings</span><span class="right"><span class="kbdcombo"><span class="kbd">Alt</span><span class="kbd">,</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+              <div class="kbrow alt"><span>Quit</span><span class="right"><span class="kbdcombo"><span class="kbd">Ctrl</span><span class="kbd">Q</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+              <div class="kbrow"><span>Refresh index</span><span class="right"><span class="kbdcombo"><span class="kbd">F5</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div></div>
+    <p class="caption">Borderless row list (no card), alternating row shading (<code>foreground@8%</code> on odd rows). Each row: action label left;
+      keycap combo (or <code>Unassigned</code> / <code>Press a combination…</code> while recording, shown on the Calculator row) + <code>Record</code> /
+      <code>Listening…</code> mini-button + reset-to-default icon button (muted while already at default, foreground when changed).
+      Defaults: Alt+Space, Alt+K, Alt+L, Alt+J, Ctrl+W, Ctrl+E, Alt+,, Ctrl+Q, F5. Esc cancels recording; Backspace clears a local binding;
+      the first four are global hotkeys, the rest apply while Pirsa is open.</p>
+  </section>
+
+  <!-- ============ SETTINGS · FILE SEARCH ============ -->
+  <section class="mock" id="settings-files">
+    <div class="mock-head">
+      <span class="num">8</span><h2>Settings — File search</h2>
+      <span class="spec accent">980 × 680</span><span class="spec">fills height, no page scroll</span>
+    </div>
+    <div class="stage"><div class="fit" data-w="980" data-h="680"><div class="win" style="width:980px;height:680px">
+      <div class="set-root">
+        <div class="set-nav">
+          <div class="rows">
+            <div class="navrow"><svg class="ic" style="width:16px;height:16px"><use href="#i-palette"/></svg><span>Appearance</span></div>
+            <div class="navrow"><svg class="ic" style="width:16px;height:16px"><use href="#i-keys"/></svg><span>Keybindings</span></div>
+            <div class="navrow sel"><svg class="ic" style="width:16px;height:16px"><use href="#i-folder"/></svg><span>File search</span></div>
+            <div class="navrow"><svg class="ic" style="width:16px;height:16px"><use href="#i-build"/></svg><span>Maintenance</span></div>
+          </div>
+          <div class="ver">Pirsa 0.21.0</div>
+        </div>
+        <div class="set-vdiv"></div>
+        <div class="set-main">
+          <div class="set-head">
+            <span class="t">File search</span>
+            <span class="sub-title">Folders, exclusions, and index depth</span>
+            <span style="flex:1"></span>
+            <span class="iconbtn" style="padding:8px"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
+          </div>
+          <div class="divider"></div>
+          <div class="set-detail fill">
+            <div class="fs-col">
+              <div class="fs-sect">
+                <div class="sect">Included folders</div>
+                <div class="fs-ctrl"><span class="btn primary">+ Add folder…</span></div>
+                <div class="fs-table">
+                  <div class="fs-row"><span class="lab"><svg class="ic muted" style="width:14px;height:14px"><use href="#i-folder"/></svg>C:\Users\you</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                </div>
+              </div>
+              <div class="fs-sect">
+                <div class="sect">Excluded names</div>
+                <div class="fs-ctrl">
+                  <div class="field" style="flex:1"><span class="ph">Enter a file or folder name…</span></div>
+                  <span class="btn">Add</span>
+                </div>
+                <div class="fs-table">
+                  <div class="fs-row"><span class="lab">$recycle.bin</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                  <div class="fs-row"><span class="lab">.cargo</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                  <div class="fs-row"><span class="lab">.git</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                  <div class="fs-row"><span class="lab">.gradle</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                  <div class="fs-row"><span class="lab">.nuget</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                  <div class="fs-row"><span class="lab">node_modules</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                </div>
+              </div>
+              <div class="fs-sect">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                  <span class="sect">Dot and tool artifacts</span>
+                  <span style="display:flex;align-items:center;gap:8px"><span class="xs muted">Skip listed names</span><span class="switch"><span class="knob"></span></span></span>
+                </div>
+                <div class="fs-ctrl">
+                  <div class="field" style="flex:1"><span class="ph">Enter an artifact name…</span></div>
+                  <span class="btn">Add</span>
+                </div>
+                <div class="fs-table">
+                  <div class="fs-row"><span class="lab">build</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                  <div class="fs-row"><span class="lab">bun</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                  <div class="fs-row"><span class="lab">cache</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                  <div class="fs-row"><span class="lab">cargo</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                  <div class="fs-row"><span class="lab">config</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                  <div class="fs-row"><span class="lab">coverage</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                </div>
+              </div>
+              <div class="depthrow">
+                <span class="sm">Depth</span><span class="btn compact">−</span><span class="depthval">6</span><span class="btn compact">+</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div></div>
+    <p class="caption">The only page that does not scroll as a whole: three equal flex sections (title · controls · bordered secondary table) fill the height,
+      each table scrolling internally. Defaults shown: <code>C:\Users\&lt;you&gt;</code> as the sole included root (your profile on first run);
+      excluded names and dot/tool artifacts are the shipped sorted defaults (6 of 13 / 6 of 28 rows visible here, rest scrolls);
+      <code>Skip listed names</code> toggle on (30×16 accent pill); depth stepper <code>− 6 +</code> (clamped 1–12).
+      Row delete buttons are 14px trash icons with 4px padding. Empty tables read “No folders added.” / “No excluded names.” / “No artifact names.”</p>
+  </section>
+
+  <!-- ============ SETTINGS · MAINTENANCE ============ -->
+  <section class="mock" id="settings-maint">
+    <div class="mock-head">
+      <span class="num">9</span><h2>Settings — Maintenance</h2>
+      <span class="spec accent">980 × 680</span>
+    </div>
+    <div class="stage"><div class="fit" data-w="980" data-h="680"><div class="win" style="width:980px;height:680px">
+      <div class="set-root">
+        <div class="set-nav">
+          <div class="rows">
+            <div class="navrow"><svg class="ic" style="width:16px;height:16px"><use href="#i-palette"/></svg><span>Appearance</span></div>
+            <div class="navrow"><svg class="ic" style="width:16px;height:16px"><use href="#i-keys"/></svg><span>Keybindings</span></div>
+            <div class="navrow"><svg class="ic" style="width:16px;height:16px"><use href="#i-folder"/></svg><span>File search</span></div>
+            <div class="navrow sel"><svg class="ic" style="width:16px;height:16px"><use href="#i-build"/></svg><span>Maintenance</span></div>
+          </div>
+          <div class="ver">Pirsa 0.21.0</div>
+        </div>
+        <div class="set-vdiv"></div>
+        <div class="set-main">
+          <div class="set-head">
+            <span class="t">Maintenance</span>
+            <span class="sub-title">Index status, usage, and history</span>
+            <span style="flex:1"></span>
+            <span class="iconbtn" style="padding:8px"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
+          </div>
+          <div class="divider"></div>
+          <div class="set-detail">
+            <div class="maint">
+              <div class="sect">File index</div>
+              <div>12,480 entries</div>
+              <div class="btnrow"><span class="btn">Refresh usage</span><span class="btn">Rebuild index</span></div>
+
+              <div class="sect">Most used</div>
+              <div class="usage">
+                <div class="urow"><span>Visual Studio Code</span><span>42 launches</span></div>
+                <div class="urow"><span>budget-2026.xlsx</span><span>17 launches</span></div>
+                <div class="urow"><span>Windows Terminal</span><span>9 launches</span></div>
+                <div class="urow"><span>Calculator</span><span>4 launches</span></div>
+              </div>
+              <span class="btn block">Reset history…</span>
+
+              <div class="sect">Calculator history</div>
+              <span class="btn block">Clear calculator history</span>
+
+              <div class="sect">Clipboard history</div>
+              <span class="btn block">Clear clipboard history</span>
+              <span class="btn block">Pause clipboard capture</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div></div>
+    <p class="caption">Card-less stacked sections with 16px gaps. File index status is plain text
+      (<code>Building…</code> / <code>N entries</code> / <code>Build failed</code> / <code>Not built</code>);
+      <code>Refresh usage</code> + <code>Rebuild index</code> sit side-by-side. Most-used rows are secondary tiles
+      (<code>label … N launches</code>, or muted “No usage yet.”). <code>Reset history…</code> swaps in-place for an inline
+      “Reset all launch history?” confirmation with Reset/Cancel buttons. The clipboard button toggles to
+      <code>Resume clipboard capture</code> while paused. Section buttons below the usage list stretch full width.</p>
+  </section>
+
+  <p class="caption" style="margin-top:36px">Generated from the Pirsa render code — window sizes from <code>shell.rs</code>/<code>lib.rs</code>,
+    layouts from <code>rows.rs</code>, <code>calc_rows.rs</code>, <code>footer.rs</code>, <code>settings/*.rs</code>;
+    palettes from <code>crates/config/src/settings/themes.rs</code> (Dark is the default); icons are the Material paths in <code>assets/material/</code>.</p>
+</div>
+
+<script>
+  // Scale each fixed-size window down to the stage width, keeping its true px layout.
+  function fitWindows(){
+    document.querySelectorAll(".fit").forEach(function(el){
+      var w=+el.dataset.w, h=+el.dataset.h, win=el.firstElementChild;
+      var avail=el.parentElement.clientWidth-52; // .stage padding
+      var s=Math.min(1, avail/w);
+      win.style.transform="scale("+s+")";
+      el.style.width=(w*s)+"px"; el.style.height=(h*s)+"px";
+    });
+  }
+  window.addEventListener("resize",fitWindows);
+
+  // Theme preview cards: [label, bg, fg, muted, border, accent, secondary, danger, warning, success]
+  var THEMES=[
+    ["Light","FFFFFF","1F2937","6B7280","E5E7EB","2563EB","F3F4F6","DC2626","D97706","059669"],
+    ["Dark","18181B","F4F4F5","A1A1AA","3F3F46","60A5FA","27272A","EF4444","F59E0B","10B981"],
+    ["Nord","2E3440","D8DEE9","88C0D0","4C566A","88C0D0","3B4252","C26871","EBCB8B","A3BE8C"],
+    ["Dracula","282A36","F8F8F2","7583AF","44475A","BD93F9","343746","FF5555","F1FA8C","50FA7B"],
+    ["Gruvbox Dark","282828","EBDBB2","928374","504945","FE8019","3C3836","FB4934","FABD2F","B8BB26"],
+    ["Catppuccin Mocha","1E1E2E","CDD6F4","7C7F95","313244","CBA6F7","313244","F38BA8","F9E2AF","A6E3A1"],
+    ["Tokyo Night","1A1B26","C0CAF5","6973A1","292E42","7AA2F7","24283B","F7768E","E0AF68","9ECE6A"],
+    ["Solarized Light","FDF6E3","5D7279","748585","D3D7CF","268BD2","EEE8D5","DC322F","B58900","859900"],
+    ["Gruvbox Light","FBF1C7","3C3836","857668","D5C4A1","AF3A03","EBDDB2","CC241D","D79921","79740F"],
+    ["Catppuccin Latte","EFF1F5","4C4F69","7E8196","CCD0DA","8839EF","E6E9EF","D20F39","DF8E1D","40A02B"],
+    ["Tokyo Night Light","EAEAF0","343B58","6F7692","C0C5D5","34548A","DCE0EE","C53B53","A4761C","408564"],
+    ["One Dark Pro","282C34","ABB2BF","7B8493","3E4453","61AFEF","33373F","E06C75","D19A66","98C379"],
+    ["Night Owl","011627","D6DEEB","657A7A","102A44","82AAFF","0E2C44","EF5350","FFCB8B","22DA6E"],
+    ["Material Theme","263238","EEEFFF","7E8E95","3A4750","89DDFF","1E272D","FF5370","FFCB6B","C3E88D"],
+    ["Material Palenight","292D3E","A6ACCD","7D83A5","3B4055","C792EA","32374D","FF5370","FFCB6B","C3E88D"],
+    ["Material Ocean","0F111A","B0BEC5","5A6F8C","2A3042","84FFFF","1A1E2E","FF5572","FFCB6B","C3E88D"],
+    ["Ayu Dark","0F1419","BFBDB6","666C79","1F242C","FFB454","191F26","F07178","FFEE99","AAD94C"],
+    ["Ayu Mirage","1F2430","CCCAC2","717B85","2E3542","FFCC66","272D3B","FFA759","FFD580","AAD94C"],
+    ["Cobalt2","193549","FFFFFF","61859E","2A4A63","FFC600","122A3F","FF628C","FFC88A","A4E07F"],
+    ["GitHub Dark","0D1117","E6EDF3","7D8590","30363D","58A6FF","161B22","F85149","D29922","3FB950"],
+    ["GitHub Dark Dimmed","272E37","ADBAC7","768390","444C56","539BF5","2D333B","E5534B","C69026","57AB5A"],
+    ["SynthWave '84","262335","FFFFFF","8A7CA8","495495","FF7EDB","2A2139","FE4450","FEDE5D","72F1B8"],
+    ["Shades of Purple","2D2B55","C9C5E8","8581AC","3D3A6B","FFD866","37335F","EF6B73","F5A97F","26A69A"],
+    ["Winter Is Coming","052026","D6DEEB","5D7B8B","0F3A44","82AAFF","0A2E38","FF5874","FFCB6B","C3E88D"],
+    ["Horizon","1A1C23","D5D8DA","707379","2E303E","E95678","232530","E95678","FAB795","29BEB0"],
+    ["Everforest Dark","2D353B","D3C6AA","859289","475258","A7C080","343F44","E67E80","DBBC7F","A7C080"],
+    ["Rosé Pine","191724","E0DEF4","6E6A86","403D52","C4A7E7","1F1D2E","EB6F92","F6C177","9CCFD8"],
+    ["Rosé Pine Moon","232136","E0DEF4","787491","44415A","C4A7E7","2A273F","EB6F92","F6C177","9CCFD8"],
+    ["Kanagawa","1F1F28","DCD7BA","79786F","2A2A37","7E9CD8","2A2A37","C34043","E6C384","76946A"],
+    ["Monokai","272822","F8F8F2","7F7B66","3E3D32","66D9EF","2D2E27","F92672","FD971F","A6E22E"],
+    ["Solarized Dark","002B36","839496","68838B","073642","268BD2","073642","DC322F","B58900","859900"],
+    ["Catppuccin Frappé","303446","C6D0F5","949CBB","414559","CA9EE6","292C3C","E78284","E5C890","A6D189"],
+    ["Catppuccin Macchiato","24273A","CAD3F5","939AB7","363A4F","C6A0F6","1E2030","ED8796","EED49F","A6DA95"],
+    ["Tokyo Night Storm","24283B","C0CAF5","7079A5","414868","7AA2F7","24283B","F7768E","E0AF68","9ECE6A"],
+    ["Dark Modern","1F1F1F","CCCCCC","9D9D9D","3C3C3C","3794FF","2B2B2B","F48771","CCA700","89D185"],
+    ["Abyss","000C18","D6DEEB","5A6B7A","12263F","7FDBCA","081626","EF5350","FFEB95","22DA6E"],
+    ["Tomorrow Night Blue","002451","FFFFFF","82A6C7","003A73","82AAFF","003B73","FF5874","FFCB6B","C3E88D"],
+    ["GitHub Light","FFFFFF","1F2328","59636E","D1D9E0","0969DA","F6F8FA","D1242F","9A6700","1A7F37"],
+    ["Ayu Light","FAFAFA","5C6166","808891","E6E6E6","D2711E","F0F0F0","D45D67","B07D10","5C8A1E"],
+    ["Light Modern","FFFFFF","3B3B3B","767676","E0E0E0","0078D4","F3F3F3","C50F1F","8A6D00","107C10"],
+    ["Quiet Light","F5F5F5","333333","828282","DDDDDD","7A68A6","EBE8F0","B85450","A6A700","4A7C59"],
+    ["One Light","FAFAFA","383A42","84858D","E3E4E6","4078F2","F0F0F1","E45649","C98A1B","50A14F"],
+    ["Light Owl","FFFFFF","011627","637777","D6DEEB","0077CC","F3F6FA","D32F2F","B07D2B","1E9E57"],
+    ["Rosé Pine Dawn","FAF4ED","575279","888297","E4DDD5","907AA9","F5EEE6","B4637A","EA9D34","286A7A"]
+  ];
+  (function(){
+    var grid=document.getElementById("themeGrid"); var html="";
+    for(var i=0;i<THEMES.length;i+=3){
+      html+='<div class="trow">';
+      var count=0;
+      for(var j=i;j<Math.min(i+3,THEMES.length);j++){
+        count++;
+        var t=THEMES[j], sel=(t[0]==="Dark");
+        var sw=[5,9,8,7,3,2].map(function(k){return '<span class="sw" style="background:#'+t[k]+';border-color:#'+t[4]+'"></span>';}).join("");
+        var cls='tcard'+(sel?' sel':'');
+        var shadow=sel?';box-shadow:0 0 0 2px #'+t[5]+'66,0 6px 16px rgba(0,0,0,.35)':'';
+        html+='<div class="'+cls+'" style="background:#'+t[1]+';border-color:#'+(sel?t[5]:t[4])+';color:#'+t[2]+shadow+'">'
+          +'<div class="top"><span class="nm">'+t[0]+'</span><span class="dot" style="background:#'+(sel?t[5]:t[1])+';border:1px solid #'+t[4]+'"></span></div>'
+          +'<div class="swrow">'+sw+'</div>'
+          +'<div class="bars"><div class="bar1" style="background:#'+t[6]+'"></div><div class="bar2" style="background:#'+t[5]+'59"></div></div>'
+          +'</div>';
+      }
+      for(var k=count;k<3;k++){ html+='<div style="flex:1 1 0"></div>'; }
+      html+='</div>';
+    }
+    grid.innerHTML=html;
+  })();
+  fitWindows();
+</script>
+</body>
+</html>
