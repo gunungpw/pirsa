@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The App font setting now applies immediately to launcher and Settings
   text (including the search box and dropdowns); app-name and category
   fonts continue to override it for their rows.
+- Launcher and Settings windows stay off the Windows taskbar and
+  Alt-Tab switcher (`WindowsWindowOptions::tool_window`).
 
 ### Changed
 
