@@ -92,18 +92,15 @@ Pinned to an Anomaly `dev` revision (pre-release; `dev` is never
 rewritten):
 
 - `rune` dependency: workspace `Cargo.toml` `[workspace.dependencies]`
-- `[patch.crates-io]` in the workspace root: Rune forks `winit`,
-  `sctk-adwaita`, `parley_engine`, `wgpu-hal`, `naga`, and
-  `accesskit_*`; every entry must share one git URL and `rev` with
-  the `rune` dependency or Cargo builds two copies / warns
-  `Patch ... was not used`.
+- Upstream now ships zero vendored crates, so the workspace needs
+  no `[patch.crates-io]` entries. (Older revs forked `winit`,
+  `parley_engine`, `wgpu-hal`, `naga`, `accesskit_*`, etc. and
+  required a matching patch block.)
 
-Current pin: `888cd328d92e44de06ba3dcda369ac1e4743d973`
-(2026-12-02). To bump: read the new rev's root `Cargo.toml`
-(`git show <rev>:Cargo.toml`) for the current patch list, update
-`rev` everywhere together, then `cargo check` and confirm zero
-"Patch not used" warnings. Upstream `dev` moves fast — expect API
-churn while pre-release.
+Current pin: `cc7c26925300bcec0a74e71950a27725ea97afc3`
+(2026-12-23). To bump: update the `rune` git `rev` in the workspace
+`Cargo.toml`, run `cargo check`, and fix any API changes. Upstream
+`dev` moves fast — expect API churn while pre-release.
 
 Windows note: build with the MSVC toolchain
 (`x86_64-pc-windows-msvc`, this repo's default). The GNU toolchain

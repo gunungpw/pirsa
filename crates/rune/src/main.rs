@@ -64,7 +64,7 @@ use pirsa_store::EntryMeta;
 use rune::{
     Align, App, AppHandle, AppSpec, Color, Cx, El, Family, GrowthSpec, Key, KeyEvent, ResizeAnchor,
     ScrollSpec, Shortcut, Spring, TextEdit, TextStyle, Tray, Tx, Waker, WindowHandle,
-    WindowOptions, WindowsWindowOptions, col, el, row, text, text_input,
+    WindowOptions, col, el, row, text, text_input,
 };
 
 /// Native HWND behind a Rune window handle (Windows only; other platforms
@@ -2171,14 +2171,12 @@ fn main() {
     let release_handle = handle.clone();
     let app = app
         .init(move || State::boot_with(Some(init_handle.clone())))
-        .configured_options(
-            WindowOptions {
-                borderless: true,
-                resizable: false,
-                visible: show_on_start,
-                ..WindowOptions::default()
-            }
-            .windows(WindowsWindowOptions::default().tool_window(true)),
+        .window_options(
+            WindowOptions::default()
+                .borderless(true)
+                .resizable(false)
+                .visible(show_on_start)
+                .windows(|win| win.tool_window(true)),
         )
         .centered()
         .resize_anchor(ResizeAnchor::Center)

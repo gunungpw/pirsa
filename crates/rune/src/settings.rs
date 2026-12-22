@@ -12,8 +12,7 @@ use pirsa_config::search_scope::IndexPhase;
 use pirsa_config::settings::{CornerRadius, FontChoice, ThemeChoice};
 use rune::{
     Cx, El, Key, KeyEvent, PopupMenu, ResizeAnchor, ScrollSpec, SharedWindowSpec, TextEdit,
-    TextStyle, Tx, WindowHandle, WindowOptions, WindowsWindowOptions, col, el, row, text,
-    text_input,
+    TextStyle, Tx, WindowHandle, WindowOptions, col, el, row, text, text_input,
 };
 
 use super::{Palette, State, event_key_name, kbd_combo, small};
@@ -26,9 +25,7 @@ pub(super) const SETTINGS_WINDOW: (f32, f32) = (980.0, 680.0);
 pub(super) fn spec(handle_slot: Arc<Mutex<Option<WindowHandle>>>) -> SharedWindowSpec<State> {
     let on_created_slot = handle_slot.clone();
     SharedWindowSpec::new("settings", "Pirsa Settings", SETTINGS_WINDOW, view)
-        .configured_options(
-            WindowOptions::default().windows(WindowsWindowOptions::default().tool_window(true)),
-        )
+        .options(WindowOptions::default().windows(|win| win.tool_window(true)))
         .resize_anchor(ResizeAnchor::Center)
         .on_key(settings_on_key)
         .on_created(move |handle| {
@@ -350,7 +347,7 @@ fn font_button(
         .fill(palette.secondary)
         .border(1.0, palette.border)
         .items_center()
-        .on_press_tx(move |_s: &mut State, tx: &mut Tx| {
+        .on_press(move |_s: &mut State, tx: &mut Tx| {
             let choices = pirsa::app::available_fonts();
             let items: Vec<(String, String)> = choices
                 .iter()
@@ -586,7 +583,7 @@ fn keybindings_pane(s: &State, palette: Palette) -> El {
                     .radius(palette.radius_sm)
                     .fill(palette.background)
                     .border(1.0, palette.border)
-                    .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
                         s.apply_settings(SettingsAction::BindingRecordRequested(action));
                         tx.focus("settings-root", false);
                     })
