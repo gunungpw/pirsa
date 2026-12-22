@@ -1,8 +1,8 @@
 //! Calculator mode: Fend evaluation, history, and mode switching.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::history_persist::{load_history_table, request_history_write, save_history_table};
 use super::*;
 
 /// File name of the persisted calculator history, beside the clipboard
@@ -11,9 +11,6 @@ const CALCULATOR_HISTORY_FILE: &str = "calculator-history.toml";
 /// Reject oversized entries from a hand-edited or corrupt history file.
 const CALC_EXPRESSION_MAX_BYTES: usize = 1024;
 const CALC_RESULT_MAX_BYTES: usize = 64 * 1024;
-
-/// Distinguishes concurrent save temp files, like the clipboard writer.
-static CALC_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl Launcher {
     /// Merges history loaded at boot behind anything completed meanwhile
@@ -55,15 +52,11 @@ impl Launcher {
         generation: u64,
         result: Result<(), String>,
     ) -> Task {
-        if let Err(error) = &result {
-            util::log(format!("could not save calculator history: {error}"));
-            self.settings_ui.notice = Some(format!("Could not save calculator history: {error}"));
-        }
         let next = match self.calculator_persist.complete(generation) {
             Some(next) => self.start_calculator_write(next),
             None => Task::none(),
         };
-        Task::batch([next, self.finish_quit()])
+        self.finish_history_persist(result, "calculator", next)
     }
 
     /// Creates the Fend engine on first use, so leaving calculator mode
@@ -196,46 +189,27 @@ impl Launcher {
     /// Persists the history off the UI thread through the serialized
     /// [`PersistState`] writer, matching the clipboard history path.
     pub(super) fn persist_calculator_history(&mut self) -> Task {
-        if self
-            .calculator_path
-            .clone()
-            .or_else(default_calculator_path)
-            .is_none()
-        {
-            util::log("could not save calculator history: no data directory");
-            self.settings_ui.notice =
-                Some("Could not save calculator history: no data directory".to_owned());
-            return Task::none();
-        }
-
-        match self.calculator_persist.request() {
-            Some(generation) => self.start_calculator_write(generation),
-            None => Task::none(),
-        }
-    }
-
-    pub(super) fn start_calculator_write(&mut self, generation: u64) -> Task {
-        let Some(path) = self
-            .calculator_path
-            .clone()
-            .or_else(default_calculator_path)
-        else {
-            // The data directory vanished between request and follow-up:
-            // clear the in-flight marker so later saves can still start.
-            self.calculator_persist.in_flight = None;
+        let override_path = self.calculator_path.clone();
+        let Some(path) = self.resolve_history_path(
+            override_path.as_ref(),
+            CALCULATOR_HISTORY_FILE,
+            "calculator",
+        ) else {
             return Task::none();
         };
         let entries = self.calculator.history.clone();
-        Task::perform(
-            async move {
-                tokio::task::spawn_blocking(move || {
-                    save_calculator_to(&path, &entries).map_err(|error| error.to_string())
-                })
-                .await
-                .unwrap_or_else(|_| Err("calculator history save task failed".to_owned()))
-            },
-            move |result| Message::CalculatorPersistComplete { generation, result },
+        request_history_write(
+            &mut self.calculator_persist,
+            path,
+            entries,
+            |path, entries| save_calculator_to(path, entries),
+            |generation, result| Message::CalculatorPersistComplete { generation, result },
+            "calculator history save task failed",
         )
+    }
+
+    pub(super) fn start_calculator_write(&mut self, _generation: u64) -> Task {
+        self.persist_calculator_history()
     }
 
     pub(super) fn enter_calculator(&mut self) {
@@ -289,37 +263,31 @@ fn default_calculator_path() -> Option<PathBuf> {
 }
 
 pub(super) fn load_calculator_from(path: &Path) -> Vec<CalcResult> {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    let Ok(table) = text.parse::<toml::Table>() else {
-        util::log("ignoring unreadable calculator history");
+    let Some(items) = load_history_table(path, "calculator") else {
         return Vec::new();
     };
 
     let mut entries = Vec::new();
-    if let Some(toml::Value::Array(items)) = table.get("entries") {
-        for item in items {
-            let toml::Value::Table(item) = item else {
-                continue;
-            };
-            let (Some(toml::Value::String(expression)), Some(toml::Value::String(result))) =
-                (item.get("expression"), item.get("result"))
-            else {
-                continue;
-            };
-            if expression.trim().is_empty()
-                || result.trim().is_empty()
-                || expression.len() > CALC_EXPRESSION_MAX_BYTES
-                || result.len() > CALC_RESULT_MAX_BYTES
-            {
-                continue;
-            }
-            entries.push(CalcResult {
-                expression: expression.clone(),
-                primary: result.clone(),
-            });
+    for item in &items {
+        let toml::Value::Table(item) = item else {
+            continue;
+        };
+        let (Some(toml::Value::String(expression)), Some(toml::Value::String(result))) =
+            (item.get("expression"), item.get("result"))
+        else {
+            continue;
+        };
+        if expression.trim().is_empty()
+            || result.trim().is_empty()
+            || expression.len() > CALC_EXPRESSION_MAX_BYTES
+            || result.len() > CALC_RESULT_MAX_BYTES
+        {
+            continue;
         }
+        entries.push(CalcResult {
+            expression: expression.clone(),
+            primary: result.clone(),
+        });
     }
 
     entries.truncate(CALC_HISTORY_LIMIT);
@@ -327,9 +295,6 @@ pub(super) fn load_calculator_from(path: &Path) -> Vec<CalcResult> {
 }
 
 pub(super) fn save_calculator_to(path: &Path, entries: &[CalcResult]) -> std::io::Result<()> {
-    let mut table = toml::Table::new();
-    let _ = table.insert("version".to_owned(), toml::Value::Integer(1));
-
     let items: Vec<toml::Value> = entries
         .iter()
         .take(CALC_HISTORY_LIMIT)
@@ -346,21 +311,7 @@ pub(super) fn save_calculator_to(path: &Path, entries: &[CalcResult]) -> std::io
             toml::Value::Table(item)
         })
         .collect();
-    let _ = table.insert("entries".to_owned(), toml::Value::Array(items));
-
-    let body = toml::to_string_pretty(&table)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-
-    let temporary = path.with_extension(format!(
-        "{}.{}.tmp",
-        std::process::id(),
-        CALC_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    util::write_atomic(&temporary, path, body.as_bytes())
+    save_history_table(path, items)
 }
 
 #[cfg(test)]

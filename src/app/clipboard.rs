@@ -1,16 +1,12 @@
 //! Clipboard mode: history capture, filtering, copying, and persistence.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::history_persist::{load_history_table, request_history_write, save_history_table};
 use super::*;
 
 /// File name of the persisted clipboard history, beside the file index.
 const CLIPBOARD_HISTORY_FILE: &str = "clipboard-history.toml";
-
-/// Distinguishes concurrent save temp files (async persistence can have
-/// more than one write in flight).
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl Launcher {
     /// Merges history loaded at boot behind anything captured meanwhile
@@ -64,15 +60,11 @@ impl Launcher {
         generation: u64,
         result: Result<(), String>,
     ) -> Task {
-        if let Err(error) = &result {
-            util::log(format!("could not save clipboard history: {error}"));
-            self.settings_ui.notice = Some(format!("Could not save clipboard history: {error}"));
-        }
         let next = match self.clipboard_persist.complete(generation) {
             Some(next) => self.start_clipboard_write(next),
             None => Task::none(),
         };
-        Task::batch([next, self.finish_quit()])
+        self.finish_history_persist(result, "clipboard", next)
     }
 
     pub(super) fn enter_clipboard(&mut self) -> Task {
@@ -220,42 +212,25 @@ impl Launcher {
     /// follow-up write instead of a synchronous multi-hundred-KiB TOML
     /// serialize on every clipboard poll hit.
     pub(super) fn persist_clipboard(&mut self) -> Task {
-        if self
-            .clipboard_path
-            .clone()
-            .or_else(default_clipboard_path)
-            .is_none()
-        {
-            util::log("could not save clipboard history: no data directory");
-            self.settings_ui.notice =
-                Some("Could not save clipboard history: no data directory".to_owned());
-            return Task::none();
-        }
-
-        match self.clipboard_persist.request() {
-            Some(generation) => self.start_clipboard_write(generation),
-            None => Task::none(),
-        }
-    }
-
-    pub(super) fn start_clipboard_write(&mut self, generation: u64) -> Task {
-        let Some(path) = self.clipboard_path.clone().or_else(default_clipboard_path) else {
-            // The data directory vanished between request and follow-up:
-            // clear the in-flight marker so later saves can still start.
-            self.clipboard_persist.in_flight = None;
+        let override_path = self.clipboard_path.clone();
+        let Some(path) =
+            self.resolve_history_path(override_path.as_ref(), CLIPBOARD_HISTORY_FILE, "clipboard")
+        else {
             return Task::none();
         };
         let entries = self.clipboard.entries.clone();
-        Task::perform(
-            async move {
-                tokio::task::spawn_blocking(move || {
-                    save_clipboard_to(&path, &entries).map_err(|error| error.to_string())
-                })
-                .await
-                .unwrap_or_else(|_| Err("clipboard save task failed".to_owned()))
-            },
-            move |result| Message::ClipboardPersistComplete { generation, result },
+        request_history_write(
+            &mut self.clipboard_persist,
+            path,
+            entries,
+            |path, entries| save_clipboard_to(path, entries),
+            |generation, result| Message::ClipboardPersistComplete { generation, result },
+            "clipboard save task failed",
         )
+    }
+
+    pub(super) fn start_clipboard_write(&mut self, _generation: u64) -> Task {
+        self.persist_clipboard()
     }
 }
 
@@ -273,32 +248,26 @@ fn default_clipboard_path() -> Option<PathBuf> {
 }
 
 pub(super) fn load_clipboard_from(path: &Path) -> Vec<ClipboardEntry> {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    let Ok(table) = text.parse::<toml::Table>() else {
-        util::log("ignoring unreadable clipboard history");
+    let Some(items) = load_history_table(path, "clipboard") else {
         return Vec::new();
     };
 
     let mut entries = Vec::new();
-    if let Some(toml::Value::Array(items)) = table.get("entries") {
-        for item in items {
-            let toml::Value::Table(item) = item else {
-                continue;
-            };
-            let Some(toml::Value::String(text)) = item.get("text") else {
-                continue;
-            };
-            if text.trim().is_empty() || text.len() > CLIPBOARD_MAX_TEXT_BYTES {
-                continue;
-            }
-            let copied_at = match item.get("copied_at") {
-                Some(toml::Value::Integer(value)) => *value,
-                _ => 0,
-            };
-            entries.push(ClipboardEntry::new(text.clone(), copied_at));
+    for item in &items {
+        let toml::Value::Table(item) = item else {
+            continue;
+        };
+        let Some(toml::Value::String(text)) = item.get("text") else {
+            continue;
+        };
+        if text.trim().is_empty() || text.len() > CLIPBOARD_MAX_TEXT_BYTES {
+            continue;
         }
+        let copied_at = match item.get("copied_at") {
+            Some(toml::Value::Integer(value)) => *value,
+            _ => 0,
+        };
+        entries.push(ClipboardEntry::new(text.clone(), copied_at));
     }
 
     entries.truncate(CLIPBOARD_LIMIT);
@@ -306,9 +275,6 @@ pub(super) fn load_clipboard_from(path: &Path) -> Vec<ClipboardEntry> {
 }
 
 pub(super) fn save_clipboard_to(path: &Path, entries: &[ClipboardEntry]) -> std::io::Result<()> {
-    let mut table = toml::Table::new();
-    let _ = table.insert("version".to_owned(), toml::Value::Integer(1));
-
     let items: Vec<toml::Value> = entries
         .iter()
         .take(CLIPBOARD_LIMIT)
@@ -322,21 +288,7 @@ pub(super) fn save_clipboard_to(path: &Path, entries: &[ClipboardEntry]) -> std:
             toml::Value::Table(item)
         })
         .collect();
-    let _ = table.insert("entries".to_owned(), toml::Value::Array(items));
-
-    let body = toml::to_string_pretty(&table)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-
-    let temporary = path.with_extension(format!(
-        "{}.{}.tmp",
-        std::process::id(),
-        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    util::write_atomic(&temporary, path, body.as_bytes())
+    save_history_table(path, items)
 }
 #[cfg(test)]
 mod tests {

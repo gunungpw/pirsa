@@ -782,11 +782,8 @@ fn file_search_pane(s: &State, palette: Palette) -> El {
                     palette,
                     "exclude-input",
                     "Excluded name",
-                    &s.exclude_input,
-                    |s: &mut State| {
-                        s.pending_exclude = Some(s.exclude_input.text.clone());
-                        &mut s.exclude_input
-                    },
+                    s.exclude_input.edit(),
+                    |s: &mut State| s.exclude_input.on_edit(),
                 ))
                 .child(settings_button(
                     palette,
@@ -842,11 +839,8 @@ fn file_search_pane(s: &State, palette: Palette) -> El {
                     palette,
                     "dot-input",
                     "Artifact name",
-                    &s.dot_input,
-                    |s: &mut State| {
-                        s.pending_dot = Some(s.dot_input.text.clone());
-                        &mut s.dot_input
-                    },
+                    s.dot_input.edit(),
+                    |s: &mut State| s.dot_input.on_edit(),
                 ))
                 .child(settings_button(
                     palette,

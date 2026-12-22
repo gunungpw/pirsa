@@ -1240,6 +1240,7 @@ pub use unicode::{UnicodeState, UnicodeSymbol};
 mod calculator;
 mod clipboard;
 mod files;
+mod history_persist;
 mod keys;
 mod results;
 mod settings;

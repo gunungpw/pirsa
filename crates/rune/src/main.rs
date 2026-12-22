@@ -176,19 +176,76 @@ impl Palette {
     }
 }
 
+/// A text field mirrored into the state machine (search query,
+/// settings drafts): edits queue as `pending`, `poll` dispatches
+/// them, and external changes rewrite the field when no edit is
+/// mid-flight (`synced` tracks the last text both sides agreed on).
+#[derive(Default)]
+struct SyncedField {
+    edit: TextEdit,
+    pending: Option<String>,
+    synced: String,
+}
+
+impl SyncedField {
+    fn edit(&self) -> &TextEdit {
+        &self.edit
+    }
+
+    #[cfg(test)]
+    fn edit_mut(&mut self) -> &mut TextEdit {
+        &mut self.edit
+    }
+
+    /// `on_edit` handler body: stash the pending text, hand back the edit.
+    fn on_edit(&mut self) -> &mut TextEdit {
+        self.pending = Some(self.edit.text.clone());
+        &mut self.edit
+    }
+
+    /// Replaces the field text outright (scene/test setup, clear).
+    fn set(&mut self, text: &str) {
+        self.edit = TextEdit::new(text.to_owned());
+        self.pending = None;
+        self.synced.replace_range(.., text);
+    }
+
+    fn clear(&mut self) {
+        self.edit = TextEdit::default();
+        self.pending = None;
+        self.synced.clear();
+    }
+
+    /// Takes a queued edit that differs from `current` (the state
+    /// machine's text), recording it as synced for the caller to apply.
+    fn take_pending(&mut self, current: &str) -> Option<String> {
+        let text = self.pending.take()?;
+        if text == current {
+            return None;
+        }
+        self.synced.clone_from(&text);
+        Some(text)
+    }
+
+    /// Mirrors an external change (`current`) into the field when no
+    /// edit is mid-flight. Returns true when the field was rewritten.
+    fn sync_from(&mut self, current: &str) -> bool {
+        if self.pending.is_some() || current == self.synced {
+            return false;
+        }
+        self.synced.replace_range(.., current);
+        self.edit = TextEdit::new(self.synced.clone());
+        true
+    }
+}
+
 // Independent one-shot flags (focus/close pending, exited);
 // grouping them into an enum would obscure independent transitions.
 #[allow(clippy::struct_excessive_bools)]
 struct State {
     launcher: Launcher,
-    /// The search field's text; mirrored into the launcher on edit
-    /// (see `pending_query`).
-    query: TextEdit,
-    /// Query text edited in the field, not yet dispatched.
-    pending_query: Option<String>,
-    /// Last query text known to agree with the launcher, so `poll`
-    /// can tell external changes (clear, mode switch) from typing.
-    synced_query: String,
+    /// The search field's text; mirrored into the launcher on edit.
+    query: SyncedField,
     /// Completions from `Effect::Perform` futures on `runtime()`.
     completions: Receiver<Message>,
     sender: Sender<Message>,
@@ -211,12 +268,8 @@ struct State {
     sized_mode: Option<Mode>,
     /// Settings-window draft fields (file-search pane), mirrored
     /// into the launcher's settings-ui drafts on edit.
-    exclude_input: TextEdit,
-    dot_input: TextEdit,
-    pending_exclude: Option<String>,
-    pending_dot: Option<String>,
-    synced_exclude: String,
-    synced_dot: String,
+    exclude_input: SyncedField,
+    dot_input: SyncedField,
     /// An `Effect::OpenSettingsWindow` arrived; `poll` opens/focuses.
     pending_open_settings: Option<WindowId>,
     /// Settings `CloseWindow` / close-batch arrived.
@@ -266,6 +319,49 @@ impl State {
         Self::boot_with(None)
     }
 
+    /// Shared constructor: production/test boots differ only in the
+    /// launcher, its boot task, app handle, tray, and start visibility.
+    fn bare(
+        launcher: Launcher,
+        boot_task: Option<Task>,
+        app_handle: Option<AppHandle<State>>,
+        tray: Option<Tray>,
+        activation_ready: bool,
+        show_on_start: bool,
+    ) -> Self {
+        let (sender, completions) = channel();
+        Self {
+            launcher,
+            query: SyncedField::default(),
+            completions,
+            sender,
+            waker: None,
+            boot_task,
+            pending_clipboard: None,
+            clipboard_sequence: pirsa_platform::clipboard::sequence(),
+            want_focus: false,
+            exited: false,
+            scroll_top: 0.0,
+            sized_mode: None,
+            exclude_input: SyncedField::default(),
+            dot_input: SyncedField::default(),
+            pending_open_settings: None,
+            pending_close_settings: false,
+            pending_focus_settings: false,
+            settings_handle: Arc::new(Mutex::new(None)),
+            app_handle,
+            tray,
+            shortcut_ids: HashMap::new(),
+            activation_ready,
+            show_on_start,
+            applied_sans_font: None,
+            font_attempts: HashSet::new(),
+            settings_window_id: None,
+            launcher_hidden_for_settings: false,
+            row_list_version: 0,
+        }
+    }
+
     /// Production boot: real settings/scope, real index worker,
     /// real app scan (all as launcher tasks once `setup` runs),
     /// plus the Rune tray icon when running interactively.
@@ -280,90 +376,25 @@ impl State {
                 .map_or_else(String::new, |chord| chord.label())
         );
         let (launcher, task) = Launcher::boot_with_scope(settings, scope);
-        let (sender, completions) = channel();
         let show_on_start = pirsa_platform::start_visible();
         let tray = app_handle
             .clone()
             .filter(|_| !activation::headless_tooling())
             .and_then(|handle| activation::start_tray(handle, toggle_tooltip));
-        Self {
-            launcher,
-            query: TextEdit::default(),
-            pending_query: None,
-            synced_query: String::new(),
-            completions,
-            sender,
-            waker: None,
-            boot_task: Some(task),
-            pending_clipboard: None,
-            clipboard_sequence: pirsa_platform::clipboard::sequence(),
-            want_focus: false,
-            exited: false,
-            scroll_top: 0.0,
-            sized_mode: None,
-            exclude_input: TextEdit::default(),
-            dot_input: TextEdit::default(),
-            pending_exclude: None,
-            pending_dot: None,
-            synced_exclude: String::new(),
-            synced_dot: String::new(),
-            pending_open_settings: None,
-            pending_close_settings: false,
-            pending_focus_settings: false,
-            settings_handle: Arc::new(Mutex::new(None)),
-            app_handle,
-            tray,
-            shortcut_ids: HashMap::new(),
-            activation_ready: false,
-            show_on_start,
-            applied_sans_font: None,
-            font_attempts: HashSet::new(),
-            settings_window_id: None,
-            launcher_hidden_for_settings: false,
-            row_list_version: 0,
-        }
+        Self::bare(launcher, Some(task), app_handle, tray, false, show_on_start)
     }
 
     /// Test boot: detached index, temp persistence, no tasks.
     #[cfg(test)]
     fn for_test() -> Self {
-        let (sender, completions) = channel();
-        Self {
-            launcher: Launcher::empty(Settings::default()),
-            query: TextEdit::default(),
-            pending_query: None,
-            synced_query: String::new(),
-            completions,
-            sender,
-            waker: None,
-            boot_task: None,
-            pending_clipboard: None,
-            clipboard_sequence: pirsa_platform::clipboard::sequence(),
-            want_focus: false,
-            exited: false,
-            scroll_top: 0.0,
-            sized_mode: None,
-            exclude_input: TextEdit::default(),
-            dot_input: TextEdit::default(),
-            pending_exclude: None,
-            pending_dot: None,
-            synced_exclude: String::new(),
-            synced_dot: String::new(),
-            pending_open_settings: None,
-            pending_close_settings: false,
-            pending_focus_settings: false,
-            settings_handle: Arc::new(Mutex::new(None)),
-            app_handle: None,
-            tray: None,
-            shortcut_ids: HashMap::new(),
-            activation_ready: true,
-            show_on_start: true,
-            applied_sans_font: None,
-            font_attempts: HashSet::new(),
-            settings_window_id: None,
-            launcher_hidden_for_settings: false,
-            row_list_version: 0,
-        }
+        Self::bare(
+            Launcher::empty(Settings::default()),
+            None,
+            None,
+            None,
+            true,
+            true,
+        )
     }
 
     /// Loads a custom local font family off the UI thread and
@@ -688,51 +719,36 @@ fn poll(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
 
-    if let Some(query) = s.pending_query.take()
-        && query != s.launcher.query()
-    {
-        s.synced_query.clone_from(&query);
+    // Search query + settings drafts: dispatch queued edits, then
+    // mirror external changes (clear, mode switch, draft reset) in.
+    if let Some(query) = s.query.take_pending(s.launcher.query()) {
         s.apply(Message::Ui(AppAction::QueryChanged(query)));
         changed = true;
     }
+    changed = s.query.sync_from(s.launcher.query()) || changed;
 
-    // External query changes (clear button, mode switches) rewrite
-    // the launcher's query behind the field's back; mirror them in,
-    // unless an edit is mid-flight (`pending_query`).
-    if s.pending_query.is_none() && s.launcher.query() != s.synced_query {
-        s.synced_query = s.launcher.query().to_owned();
-        s.query = TextEdit::new(s.synced_query.clone());
-        changed = true;
-    }
-
-    // Settings-window draft fields, same pending/synced pattern
-    // as the search query above.
-    if let Some(text) = s.pending_exclude.take()
-        && text != s.launcher.settings_ui().exclude_draft()
+    if let Some(text) = s
+        .exclude_input
+        .take_pending(s.launcher.settings_ui().exclude_draft())
     {
-        s.synced_exclude.clone_from(&text);
         s.apply_settings(SettingsAction::ExcludeDraftChanged(text));
         changed = true;
     }
-    if let Some(text) = s.pending_dot.take()
-        && text != s.launcher.settings_ui().dot_name_draft()
+    if let Some(text) = s
+        .dot_input
+        .take_pending(s.launcher.settings_ui().dot_name_draft())
     {
-        s.synced_dot.clone_from(&text);
         s.apply_settings(SettingsAction::DotNameDraftChanged(text));
         changed = true;
     }
-    if s.pending_exclude.is_none() && s.launcher.settings_ui().exclude_draft() != s.synced_exclude {
-        s.synced_exclude
-            .replace_range(.., s.launcher.settings_ui().exclude_draft());
-        s.exclude_input = TextEdit::new(s.synced_exclude.clone());
-        changed = true;
-    }
-    if s.pending_dot.is_none() && s.launcher.settings_ui().dot_name_draft() != s.synced_dot {
-        s.synced_dot
-            .replace_range(.., s.launcher.settings_ui().dot_name_draft());
-        s.dot_input = TextEdit::new(s.synced_dot.clone());
-        changed = true;
-    }
+    changed = s
+        .exclude_input
+        .sync_from(s.launcher.settings_ui().exclude_draft())
+        || changed;
+    changed = s
+        .dot_input
+        .sync_from(s.launcher.settings_ui().dot_name_draft())
+        || changed;
 
     changed = poll_settings_window(s, tx) || changed;
 
@@ -795,11 +811,9 @@ fn poll_settings_window(s: &mut State, tx: &mut Tx) -> bool {
         } else {
             tx.open_shared_window(settings::spec(s.settings_handle.clone()));
             s.settings_window_id = Some(id);
-            s.exclude_input = TextEdit::new(s.launcher.settings_ui().exclude_draft().to_owned());
-            s.dot_input = TextEdit::new(s.launcher.settings_ui().dot_name_draft().to_owned());
-            s.synced_exclude
-                .replace_range(.., &s.exclude_input.text.clone());
-            s.synced_dot.replace_range(.., &s.dot_input.text.clone());
+            s.exclude_input
+                .set(s.launcher.settings_ui().exclude_draft());
+            s.dot_input.set(s.launcher.settings_ui().dot_name_draft());
             s.apply(Message::SettingsOpened(id));
         }
         changed = true;
@@ -1454,16 +1468,13 @@ fn calculator_history_row(
 }
 
 fn search_row(s: &State, palette: Palette) -> El {
-    let input = text_input(&s.query, TextStyle::new(20.0, 600.0).lh(28.0))
+    let input = text_input(s.query.edit(), TextStyle::new(20.0, 600.0).lh(28.0))
         .key("query")
         .label("Search")
         .grow(1.0)
         .single_line()
         .autofocus()
-        .on_edit(|s: &mut State| {
-            s.pending_query = Some(s.query.text.clone());
-            &mut s.query
-        });
+        .on_edit(|s: &mut State| s.query.on_edit());
 
     let mut bar = row()
         .key("search-row")
@@ -1487,8 +1498,7 @@ fn search_row(s: &State, palette: Palette) -> El {
                 .radius(palette.radius_md)
                 .items_center()
                 .on_press(|s: &mut State| {
-                    s.query = TextEdit::default();
-                    s.synced_query.clear();
+                    s.query.clear();
                     s.apply(Message::Ui(AppAction::ClearQuery));
                 })
                 .child(icons::icon(&icons::set().close, palette.muted, 16.0)),
@@ -2031,18 +2041,14 @@ fn demo_scene(s: &mut State) {
         scan: demo_scan(),
     });
     s.apply(Message::Ui(AppAction::QueryChanged("cal".to_owned())));
-    s.query = TextEdit::new("cal");
-    s.pending_query = None;
-    s.synced_query.replace_range(.., "cal");
+    s.query.set("cal");
 }
 
 fn files_scene(s: &mut State) {
     demo_scene(s);
     s.apply(Message::Ui(AppAction::OpenFiles));
     s.apply(Message::Ui(AppAction::QueryChanged(String::new())));
-    s.query = TextEdit::default();
-    s.pending_query = None;
-    s.synced_query.clear();
+    s.query.clear();
     // Let the detached index's empty searches land (40 ms
     // debounce) so they cannot clobber the injected entries,
     // then inject and refilter last.
@@ -2058,18 +2064,14 @@ fn calculator_scene(s: &mut State) {
     s.apply(Message::Ui(AppAction::QueryChanged(
         "2 inch to cm".to_owned(),
     )));
-    s.query = TextEdit::new("2 inch to cm");
-    s.pending_query = None;
-    s.synced_query.replace_range(.., "2 inch to cm");
+    s.query.set("2 inch to cm");
 }
 
 fn clipboard_scene(s: &mut State) {
     demo_scene(s);
     s.apply(Message::Ui(AppAction::OpenClipboard));
     s.apply(Message::Ui(AppAction::QueryChanged(String::new())));
-    s.query = TextEdit::default();
-    s.pending_query = None;
-    s.synced_query.clear();
+    s.query.clear();
     for (sequence, text) in [
         (1, "release notes draft"),
         (2, "https://example.com/rune"),
@@ -2088,9 +2090,7 @@ fn unicode_scene(s: &mut State) {
     s.apply(Message::Ui(AppAction::QueryChanged(
         "rightwards arrow".to_owned(),
     )));
-    s.query = TextEdit::new("rightwards arrow");
-    s.pending_query = None;
-    s.synced_query.replace_range(.., "rightwards arrow");
+    s.query.set("rightwards arrow");
 }
 
 /// Snapshot scene: request Settings through the real action path
@@ -2250,7 +2250,7 @@ mod tests {
     fn runtime(state: State) -> Runtime<State> {
         let mut rt = Runtime::new(state, view, SEARCH_WINDOW, env());
         rt.on_key = Some(on_key_preview);
-        rt.state.query.focused = true;
+        rt.state.query.edit_mut().focused = true;
         rt
     }
 
@@ -2266,7 +2266,7 @@ mod tests {
         let mut rt = runtime(scanned_state());
         rt.state
             .apply(Message::Ui(AppAction::QueryChanged("cal".to_owned())));
-        rt.state.query = TextEdit::new("cal");
+        rt.state.query.set("cal");
         rt.frame(0.0);
 
         assert_eq!(rt.state.launcher.rows().len(), 2, "Calculator + Calendar");
@@ -2335,7 +2335,7 @@ mod tests {
         rt.state.apply(Message::Ui(AppAction::OpenCalculator));
         rt.state
             .apply(Message::Ui(AppAction::QueryChanged("2+2".to_owned())));
-        rt.state.query = TextEdit::new("2+2");
+        rt.state.query.set("2+2");
         rt.frame(0.0);
 
         assert_eq!(rt.state.launcher.mode(), Mode::Calculator);
@@ -2464,7 +2464,7 @@ mod tests {
         rt.state.apply(Message::Ui(AppAction::OpenUnicode));
         rt.state
             .apply(Message::Ui(AppAction::QueryChanged("U+2192".to_owned())));
-        rt.state.query = TextEdit::new("U+2192");
+        rt.state.query.set("U+2192");
         rt.frame(0.0);
 
         assert_eq!(rt.state.launcher.mode(), Mode::Unicode);
