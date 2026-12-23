@@ -1167,7 +1167,7 @@ fn file_row(
                     text(file.name.clone())
                         .font(small(font_size))
                         .color(palette.foreground)
-                        .w(280.0)
+                        .w(420.0)
                         .truncate(),
                 )
                 .child(
@@ -1224,7 +1224,7 @@ fn file_ext_badge(label: &str, is_dir: bool, selected: bool, palette: Palette) -
             palette.accent.alpha(0.36),
         )
     };
-    el().w(58.0).justify_end().child(
+    el().w(46.0).justify_end().child(
         el().px(6.0)
             .py(1.0)
             .radius(palette.radius_sm)
@@ -1717,7 +1717,7 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
         .items_center()
         .gap(14.0)
         .px(16.0)
-        .pt(0.0)
+        .pt(4.0)
         .pb(4.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], palette.border)
         .child(tabs)
@@ -2177,11 +2177,19 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         );
     }
 
+    // Files toolbar: 8px body padding + 4px toolbar padding = 12px top
+    // and bottom gaps, with the toolbar content centered in its band.
+    let (pad_top, pad_bottom) = match mode {
+        Mode::Calculator => (0.0, 0.0),
+        Mode::Files => (8.0, 12.0),
+        Mode::Search | Mode::Clipboard | Mode::Unicode => (12.0, 12.0),
+    };
     let mut body_col = col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .py(if calculator { 0.0 } else { 12.0 })
+        .pt(pad_top)
+        .pb(pad_bottom)
         .gap(if calculator { 0.0 } else { 8.0 });
 
     match mode {
