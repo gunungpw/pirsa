@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- File search result font size is now configurable in Settings →
+  Appearance → Fonts (10–24 px, default 14; persisted as
+  `[appearance] file-result-font-size` in `settings.toml`).
 - Clipboard capture can be paused from Settings → Maintenance
   (persisted as `[clipboard] paused`); while paused, copies are skipped
   without being read, and resuming never backfills paused content.

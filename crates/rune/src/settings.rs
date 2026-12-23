@@ -390,6 +390,46 @@ fn font_button(
         .child(text("▾").font(small(12.0)).color(palette.muted))
 }
 
+/// Numeric stepper for the file-search result font size.
+fn font_size_stepper(palette: Palette, size: u8) -> El {
+    row()
+        .items_center()
+        .gap(8.0)
+        .child(settings_button(
+            palette,
+            "file-font-size-minus",
+            "−",
+            ButtonKind::Default,
+            move |s: &mut State| {
+                s.apply_settings(SettingsAction::FileResultFontSizeChanged(
+                    size.saturating_sub(1),
+                ));
+            },
+        ))
+        .child(
+            el().key("file-font-size-value")
+                .w(30.0)
+                .items_center()
+                .justify_center()
+                .child(
+                    text(format!("{size}"))
+                        .font(small(14.0))
+                        .color(palette.foreground),
+                ),
+        )
+        .child(settings_button(
+            palette,
+            "file-font-size-plus",
+            "+",
+            ButtonKind::Default,
+            move |s: &mut State| {
+                s.apply_settings(SettingsAction::FileResultFontSizeChanged(
+                    size.saturating_add(1),
+                ));
+            },
+        ))
+}
+
 // One cohesive pane (theme grid, corner radius, fonts).
 #[allow(clippy::too_many_lines)]
 fn appearance_pane(s: &State, palette: Palette) -> El {
@@ -555,6 +595,13 @@ fn appearance_pane(s: &State, palette: Palette) -> El {
                             settings.category_font,
                             SettingsAction::CategoryFontChanged,
                         ),
+                    ))
+                    .child(divider(palette))
+                    .child(setting_row(
+                        palette,
+                        "File result font size",
+                        "Font size (10–24 px) used in file search results.",
+                        font_size_stepper(palette, settings.file_result_font_size),
                     )),
             ),
         )

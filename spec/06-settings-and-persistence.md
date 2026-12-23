@@ -39,7 +39,9 @@ implementations):
 - Top-level `version` integer (`VERSION` in `config.rs`, inserted on
   every write by `update_table`).
 - `[appearance]`: `font`, `app-name-font`, `category-font` (font keys),
-  `theme`, `corner-radius`.
+  `theme`, `corner-radius`, `file-result-font-size` (10–24 logical px,
+  default 14; drives file-search result row text; out-of-range or
+  non-integer values fall back to the default with a log line).
 - `[bindings]`: one key per `BindingAction::key()` (RFC 0006 §3), value
   is `KeyChord::storage()` (`ctrl+alt+shift+logo+key`, lowercase).
 - `[file-search]`: scope fields (§3) including frecency tunables

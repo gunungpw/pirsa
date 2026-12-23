@@ -275,6 +275,7 @@ pub enum SettingsAction {
     FontChanged(FontChoice),
     AppNameFontChanged(FontChoice),
     CategoryFontChanged(FontChoice),
+    FileResultFontSizeChanged(u8),
     ThemeChanged(ThemeChoice),
     CornerRadiusChanged(CornerRadius),
     BindingRecordRequested(BindingAction),

@@ -252,6 +252,10 @@ impl Launcher {
                 self.settings.category_font = font;
                 self.persist_settings()
             }
+            SettingsAction::FileResultFontSizeChanged(size) => {
+                self.settings.set_file_result_font_size(size);
+                self.persist_settings()
+            }
             SettingsAction::ThemeChanged(theme) => {
                 self.settings.theme = theme;
                 self.persist_settings()

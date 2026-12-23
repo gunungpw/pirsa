@@ -15,6 +15,13 @@ pub use corner::CornerRadius;
 pub use fonts::FontChoice;
 pub use themes::ThemeChoice;
 
+/// Smallest `file_result_font_size` accepted from settings.
+pub const FILE_RESULT_FONT_SIZE_MIN: u8 = 10;
+/// Largest `file_result_font_size` accepted from settings.
+pub const FILE_RESULT_FONT_SIZE_MAX: u8 = 24;
+/// Default file-search result font size (logical pixels).
+pub const FILE_RESULT_FONT_SIZE_DEFAULT: u8 = 14;
+
 pub type Bindings = HashMap<BindingAction, KeyChord>;
 
 fn default_bindings() -> Bindings {
@@ -37,6 +44,8 @@ pub struct Settings {
     /// Corner radius preset for cards and controls; the window corners
     /// themselves always follow the system setting.
     pub corner_radius: CornerRadius,
+    /// Font size (logical pixels) used for file-search result rows.
+    pub file_result_font_size: u8,
     /// Recordable key chords for launcher commands.
     pub bindings: Bindings,
     /// When true, clipboard changes are skipped (advanced past without
@@ -52,6 +61,7 @@ impl Default for Settings {
             category_font: FontChoice::CascadiaMono,
             theme: ThemeChoice::Dark,
             corner_radius: CornerRadius::Medium,
+            file_result_font_size: FILE_RESULT_FONT_SIZE_DEFAULT,
             bindings: default_bindings(),
             clipboard_paused: false,
         }
@@ -139,6 +149,26 @@ impl Settings {
                 Some(_) => crate::util::log("ignoring non-string corner-radius in settings"),
                 None => {}
             }
+
+            match appearance.get("file-result-font-size") {
+                Some(Value::Integer(value)) => {
+                    let size = u8::try_from(*value).ok().filter(|size| {
+                        (FILE_RESULT_FONT_SIZE_MIN..=FILE_RESULT_FONT_SIZE_MAX).contains(size)
+                    });
+                    match size {
+                        Some(size) => settings.file_result_font_size = size,
+                        None => {
+                            crate::util::log(format!(
+                                "ignoring out-of-range file-result-font-size {value} in settings"
+                            ));
+                        }
+                    }
+                }
+                Some(_) => {
+                    crate::util::log("ignoring non-integer file-result-font-size in settings");
+                }
+                None => {}
+            }
         }
 
         if let Some(Value::Table(bindings_table)) = table.get("bindings") {
@@ -192,6 +222,10 @@ impl Settings {
             "corner-radius".to_owned(),
             Value::String(self.corner_radius.key().to_owned()),
         );
+        let _ = appearance.insert(
+            "file-result-font-size".to_owned(),
+            Value::Integer(i64::from(self.file_result_font_size)),
+        );
 
         let mut bindings_table = Table::new();
         for action in BindingAction::ALL {
@@ -207,6 +241,13 @@ impl Settings {
         let _ = table.insert("clipboard".to_owned(), Value::Table(clipboard_table));
 
         let _ = table.insert("appearance".to_owned(), Value::Table(appearance));
+    }
+
+    /// Sets the file-search result font size, clamped to the accepted
+    /// range.
+    pub fn set_file_result_font_size(&mut self, size: u8) {
+        self.file_result_font_size =
+            size.clamp(FILE_RESULT_FONT_SIZE_MIN, FILE_RESULT_FONT_SIZE_MAX);
     }
 
     #[must_use]
@@ -287,6 +328,10 @@ mod tests {
         assert_eq!(settings.theme, ThemeChoice::Dark);
         assert_eq!(settings.corner_radius, CornerRadius::Medium);
         assert_eq!(
+            settings.file_result_font_size,
+            FILE_RESULT_FONT_SIZE_DEFAULT
+        );
+        assert_eq!(
             settings
                 .binding(BindingAction::ToggleLauncher)
                 .map(KeyChord::label),
@@ -309,6 +354,7 @@ mod tests {
             category_font: FontChoice::CascadiaMono,
             theme: ThemeChoice::CatppuccinMocha,
             corner_radius: CornerRadius::Large,
+            file_result_font_size: 18,
             bindings: default_bindings(),
             clipboard_paused: true,
         };
@@ -420,6 +466,36 @@ mod tests {
 
         assert_eq!(loaded.corner_radius, CornerRadius::Medium);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn invalid_file_result_font_size_falls_back_to_default() {
+        for raw in [
+            "[appearance]\nfile-result-font-size = 99\n",
+            "[appearance]\nfile-result-font-size = \"big\"\n",
+        ] {
+            let path = settings_path();
+            std::fs::write(&path, raw).unwrap();
+
+            let loaded = Settings::load_from(&path);
+
+            assert_eq!(
+                loaded.file_result_font_size, FILE_RESULT_FONT_SIZE_DEFAULT,
+                "{raw:?}"
+            );
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn file_result_font_size_is_clamped_to_its_range() {
+        let mut settings = Settings::default();
+
+        settings.set_file_result_font_size(1);
+        assert_eq!(settings.file_result_font_size, FILE_RESULT_FONT_SIZE_MIN);
+
+        settings.set_file_result_font_size(100);
+        assert_eq!(settings.file_result_font_size, FILE_RESULT_FONT_SIZE_MAX);
     }
 
     #[test]

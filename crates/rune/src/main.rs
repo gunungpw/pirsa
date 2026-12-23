@@ -1123,10 +1123,17 @@ fn entry_kind(target: &LaunchTarget) -> &'static str {
     }
 }
 
-fn file_row(palette: Palette, position: usize, selected: bool, file: &EntryMeta) -> El {
+fn file_row(
+    palette: Palette,
+    position: usize,
+    selected: bool,
+    file: &EntryMeta,
+    font_size: f32,
+) -> El {
     let parent = file_parent_label(file.path());
     let kind = file.kind_label();
     let action_path = file.path().to_path_buf();
+    let secondary_size = (font_size - 2.0).max(9.0);
     result_row(
         palette,
         position,
@@ -1140,21 +1147,21 @@ fn file_row(palette: Palette, position: usize, selected: bool, file: &EntryMeta)
             row.gap(12.0)
                 .child(
                     text(file.name.clone())
-                        .font(small(14.0))
+                        .font(small(font_size))
                         .color(palette.foreground)
                         .grow(1.0)
                         .truncate(),
                 )
                 .child(
                     text(parent)
-                        .font(small(12.0))
+                        .font(small(secondary_size))
                         .color(palette.muted)
                         .grow(1.0)
                         .truncate(),
                 )
                 .child(
                     text(kind)
-                        .font(small(12.0))
+                        .font(small(secondary_size))
                         .color(palette.muted)
                         .w(110.0)
                         .truncate(),
@@ -1763,9 +1770,10 @@ fn body(s: &State, palette: Palette) -> El {
                         .get(index)
                         .map_or_else(|| el().h(ROW_H), |app| app_row(s, palette, position, app)),
                     ResultRow::File(index) => {
+                        let font_size = f32::from(launcher.settings().file_result_font_size);
                         launcher.file_search().entries().get(index).map_or_else(
                             || el().h(ROW_H),
-                            |file| file_row(palette, position, selected, file),
+                            |file| file_row(palette, position, selected, file, font_size),
                         )
                     }
                     ResultRow::Clipboard(index) => {
@@ -2442,6 +2450,25 @@ mod tests {
         rt.frame(0.0);
         click(&mut rt, "theme-preview-light");
         assert_eq!(rt.state.launcher.theme(), ThemeChoice::Light);
+    }
+
+    #[test]
+    fn settings_file_result_font_size_row_updates_setting() {
+        let mut rt = settings_runtime(scanned_state());
+        rt.frame(0.0);
+        assert!(
+            rt.find("file-font-size-value").is_some(),
+            "file result font size control is rendered"
+        );
+        let before = rt.state.launcher.settings().file_result_font_size;
+
+        rt.state
+            .apply_settings(SettingsAction::FileResultFontSizeChanged(before + 1));
+        rt.frame(0.0);
+        assert_eq!(
+            rt.state.launcher.settings().file_result_font_size,
+            before + 1
+        );
     }
 
     #[test]
