@@ -13,8 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (All, Folders, Documents, Images, Code, Media, Archives, Exec),
   sort controls (Time, Size, Name with descending/ascending arrows;
   clicking the active column flips direction), a vertically centered
-  fused flat active tab with a square-bottom connector that joins the
-  results surface, a right-aligned
+  fused flat active tab whose side borders run down a square-bottom
+  connector to the results hairline, a right-aligned
   uppercase extension badge in a compact column (extensions over five
   letters fall back to `FILE`), a wide filename column, parent-folder
   path (home-shortened), file size, and modification date per row. The

@@ -1747,8 +1747,7 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
                 s.apply(Message::Ui(AppAction::FileFilterChanged(filter)));
             });
         let mut chip = if selected {
-            base.hover_border(active_border.mix(palette.foreground, 0.25))
-                .press_border(palette.accent)
+            base
         } else {
             hover_press(base, fill, palette)
         };
@@ -1762,12 +1761,14 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
                 }),
         );
         if selected {
-            // Square connector extending through the bar's bottom padding
-            // to cover the hairline beneath the fused tab.
+            // Square connector carrying the tab's side borders through the
+            // bar's bottom padding to meet the results hairline, so the
+            // active filter reads as a bookmark hung from the list.
             chip = chip.child(
                 el().pin(Some(0.0), Some(33.0), Some(0.0), None)
                     .h(8.0)
-                    .fill(palette.background),
+                    .fill(palette.background)
+                    .border_sides([0.0, 1.0, 0.0, 1.0], active_border),
             );
         }
         tabs = tabs.child(chip);
