@@ -37,8 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Launcher::focused` field, and direct platform window show/hide calls
   inside the state machine (the shell's `SetWindowMode` arm now calls
   them); palette colors decode through Rune's `srgb_decode`.
-- Footer Settings/Quit icon buttons now highlight on hover (secondary
-  surface) and press (border surface), matching the former shell.
+- Every clickable control now gives hover and press feedback: launcher
+  result/history rows, footer hints and icon buttons, filter chips,
+  calc band, clear/Esc buttons, and all Settings buttons, nav rows,
+  theme/radius cards, font dropdowns, record/reset/remove buttons, and
+  the dotfiles toggle.
 - Opening Settings now hides the launcher window behind it (any mode);
   closing Settings re-shows the launcher with its mode and query
   preserved.

@@ -988,6 +988,19 @@ fn small(dim: f32) -> TextStyle {
     TextStyle::new(dim, 400.0)
 }
 
+/// Hover and press fill feedback for a control with resting fill `rest`:
+/// a translucent foreground wash for unfilled controls, or a blend of
+/// `rest` toward the foreground (10% hover, 20% pressed) when filled.
+fn hover_press(el: El, rest: Color, palette: Palette) -> El {
+    if rest.a <= 0.0 {
+        el.hover_fill(palette.foreground.alpha(0.10))
+            .press_fill(palette.foreground.alpha(0.20))
+    } else {
+        el.hover_fill(rest.mix(palette.foreground, 0.10))
+            .press_fill(rest.mix(palette.foreground, 0.20))
+    }
+}
+
 /// One keycap: small raised surface, bordered, muted edge.
 fn kbd_chip(label: &str, palette: Palette) -> El {
     el().h(22.0)
@@ -1021,13 +1034,17 @@ fn footer_hint(
     shortcut: Option<String>,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    let mut hint = row()
-        .items_center()
-        .gap(4.0)
-        .px(4.0)
-        .py(4.0)
-        .radius(palette.radius_sm)
-        .on_press(on_press);
+    let mut hint = hover_press(
+        row()
+            .items_center()
+            .gap(4.0)
+            .px(4.0)
+            .py(4.0)
+            .radius(palette.radius_sm)
+            .on_press(on_press),
+        Color::TRANSPARENT,
+        palette,
+    );
     if let Some(shortcut) = shortcut {
         hint = hint.child(kbd_combo(&shortcut, palette));
     }
@@ -1057,8 +1074,12 @@ fn result_row(
         base = base
             .fill(palette.border)
             .border_sides([0.0, 0.0, 0.0, 3.0], palette.accent);
+        base = hover_press(base, palette.border, palette);
     } else if position % 2 == 1 {
-        base = base.fill(palette.secondary.alpha(0.35));
+        let rest = palette.secondary.alpha(0.35);
+        base = hover_press(base.fill(rest), rest, palette);
+    } else {
+        base = hover_press(base, Color::TRANSPARENT, palette);
     }
     build(base)
 }
@@ -1350,6 +1371,8 @@ fn calculator_band(s: &State, palette: Palette) -> El {
         .w_full()
         .gradient(palette.secondary.alpha(0.45), palette.secondary.alpha(0.25))
         .border_sides([0.0, 0.0, 1.0, 0.0], palette.border)
+        .hover_border(palette.accent.alpha(0.6))
+        .press_border(palette.accent)
         .on_press(|s: &mut State| s.apply(Message::Ui(AppAction::CopyCalc)))
         .child(
             // Center hairline behind the arrow badge, inset 14px from
@@ -1450,8 +1473,12 @@ fn calculator_history_row(
                 ],
             )
             .border_sides([0.0, 0.0, 0.0, 3.0], palette.accent);
+        base = hover_press(base, palette.border, palette);
     } else if index % 2 == 1 {
-        base = base.fill(palette.secondary.alpha(0.35));
+        let rest = palette.secondary.alpha(0.35);
+        base = hover_press(base.fill(rest), rest, palette);
+    } else {
+        base = hover_press(base, Color::TRANSPARENT, palette);
     }
     base.child(
         text(display_expression(expression))
@@ -1491,7 +1518,7 @@ fn search_row(s: &State, palette: Palette) -> El {
         .child(input);
 
     if !s.launcher.query().is_empty() {
-        bar = bar.child(
+        bar = bar.child(hover_press(
             el().key("clear")
                 .label("Clear query")
                 .padding(4.0)
@@ -1502,15 +1529,19 @@ fn search_row(s: &State, palette: Palette) -> El {
                     s.apply(Message::Ui(AppAction::ClearQuery));
                 })
                 .child(icons::icon(&icons::set().close, palette.muted, 16.0)),
-        );
+            Color::TRANSPARENT,
+            palette,
+        ));
     }
 
-    bar.child(
-        el().key("search-esc")
+    bar.child(hover_press(
+        kbd_chip("Esc", palette)
+            .key("search-esc")
             .label("Hide launcher (Esc)")
-            .on_press(|s: &mut State| s.apply(Message::Ui(AppAction::Hide)))
-            .child(kbd_chip("Esc", palette)),
-    )
+            .on_press(|s: &mut State| s.apply(Message::Ui(AppAction::Hide))),
+        palette.secondary,
+        palette,
+    ))
 }
 
 fn section_label(s: &State, palette: Palette) -> El {
@@ -1544,25 +1575,35 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
     for filter in FileFilter::ALL {
         let filter = *filter;
         let selected = s.launcher.file_search().filter() == filter;
+        let fill = if selected {
+            palette.foreground
+        } else {
+            palette.background
+        };
+        let base = el()
+            .key(format!("file-filter-{}", filter.label()))
+            .label(filter.label())
+            .px(8.0)
+            .py(4.0)
+            .radius(palette.radius_sm)
+            .fill(fill)
+            .on_press(move |s: &mut State| {
+                s.apply(Message::Ui(AppAction::FileFilterChanged(filter)));
+            });
+        let chip = if selected {
+            // Selected chip's fill is already the foreground; dim it
+            // toward the background instead of blending into itself.
+            base.hover_fill(palette.foreground.mix(palette.background, 0.12))
+                .press_fill(palette.foreground.mix(palette.background, 0.24))
+        } else {
+            hover_press(base, fill, palette)
+        };
         bar = bar.child(
-            el().key(format!("file-filter-{}", filter.label()))
-                .label(filter.label())
-                .px(8.0)
-                .py(4.0)
-                .radius(palette.radius_sm)
-                .fill(if selected {
-                    palette.foreground
-                } else {
-                    palette.background
-                })
-                .on_press(move |s: &mut State| {
-                    s.apply(Message::Ui(AppAction::FileFilterChanged(filter)));
-                })
-                .child(text(filter.label()).font(small(12.0)).color(if selected {
-                    palette.background
-                } else {
-                    palette.muted
-                })),
+            chip.child(text(filter.label()).font(small(12.0)).color(if selected {
+                palette.background
+            } else {
+                palette.muted
+            })),
         );
     }
     bar

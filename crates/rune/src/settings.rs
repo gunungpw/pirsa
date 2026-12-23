@@ -133,6 +133,8 @@ fn settings_button(
         .border(1.0, border)
         .items_center()
         .justify_center()
+        .hover_fill(bg.mix(fg, 0.12))
+        .press_fill(bg.mix(fg, 0.24))
         .on_press(on_press)
         .child(text(label.to_owned()).font(small(14.0)).color(fg))
 }
@@ -179,6 +181,11 @@ fn nav(s: &State, palette: Palette) -> El {
         } else {
             palette.muted
         };
+        let fill = if selected {
+            palette.border
+        } else {
+            palette.background
+        };
         rows = rows.child(
             el().key(format!("category-{}", category.label()))
                 .label(category.label())
@@ -188,11 +195,9 @@ fn nav(s: &State, palette: Palette) -> El {
                 .px(12.0)
                 .py(8.0)
                 .radius(palette.radius_md)
-                .fill(if selected {
-                    palette.border
-                } else {
-                    palette.background
-                })
+                .fill(fill)
+                .hover_fill(fill.mix(palette.foreground, 0.10))
+                .press_fill(fill.mix(palette.foreground, 0.20))
                 .on_press(move |s: &mut State| {
                     s.apply_settings(SettingsAction::CategorySelected(category));
                 })
@@ -238,6 +243,8 @@ fn header(s: &State, palette: Palette) -> El {
                 .label("Close settings")
                 .padding(8.0)
                 .radius(palette.radius_md)
+                .hover_fill(palette.foreground.alpha(0.10))
+                .press_fill(palette.foreground.alpha(0.20))
                 .on_press(|s: &mut State| s.apply_settings(SettingsAction::Close))
                 .child(super::icons::icon(
                     &super::icons::set().close,
@@ -284,6 +291,10 @@ fn theme_card(choice: ThemeChoice, selected: ThemeChoice, corner_radius: CornerR
                 colors.border
             },
         )
+        .hover_fill(colors.background.mix(colors.foreground, 0.10))
+        .press_fill(colors.background.mix(colors.foreground, 0.20))
+        .hover_border(colors.accent)
+        .press_border(colors.accent)
         .on_press(move |s: &mut State| {
             s.apply_settings(SettingsAction::ThemeChanged(choice));
         })
@@ -347,6 +358,10 @@ fn font_button(
         .fill(palette.secondary)
         .border(1.0, palette.border)
         .items_center()
+        .hover_fill(palette.secondary.mix(palette.foreground, 0.10))
+        .press_fill(palette.secondary.mix(palette.foreground, 0.20))
+        .hover_border(palette.accent)
+        .press_border(palette.accent)
         .on_press(move |_s: &mut State, tx: &mut Tx| {
             let choices = pirsa::app::available_fonts();
             let items: Vec<(String, String)> = choices
@@ -423,6 +438,24 @@ fn appearance_pane(s: &State, palette: Palette) -> El {
                         palette.border
                     },
                 )
+                .hover_fill(
+                    if is_selected {
+                        palette.secondary
+                    } else {
+                        palette.background
+                    }
+                    .mix(palette.foreground, 0.10),
+                )
+                .press_fill(
+                    if is_selected {
+                        palette.secondary
+                    } else {
+                        palette.background
+                    }
+                    .mix(palette.foreground, 0.20),
+                )
+                .hover_border(palette.accent)
+                .press_border(palette.accent)
                 .on_press(move |s: &mut State| {
                     s.apply_settings(SettingsAction::CornerRadiusChanged(choice));
                 })
@@ -583,6 +616,10 @@ fn keybindings_pane(s: &State, palette: Palette) -> El {
                     .radius(palette.radius_sm)
                     .fill(palette.background)
                     .border(1.0, palette.border)
+                    .hover_fill(palette.secondary)
+                    .press_fill(palette.border)
+                    .hover_border(palette.accent)
+                    .press_border(palette.accent)
                     .on_press(move |s: &mut State, tx: &mut Tx| {
                         s.apply_settings(SettingsAction::BindingRecordRequested(action));
                         tx.focus("settings-root", false);
@@ -605,6 +642,10 @@ fn keybindings_pane(s: &State, palette: Palette) -> El {
                     .radius(palette.radius_sm)
                     .fill(palette.background)
                     .border(1.0, palette.border)
+                    .hover_fill(palette.secondary)
+                    .press_fill(palette.border)
+                    .hover_border(palette.accent)
+                    .press_border(palette.accent)
                     .on_press(move |s: &mut State| {
                         s.apply_settings(SettingsAction::BindingReset(action));
                     })
@@ -655,6 +696,8 @@ fn removable_row(
                 .padding(4.0)
                 .items_center()
                 .radius(palette.radius_md)
+                .hover_fill(palette.foreground.alpha(0.10))
+                .press_fill(palette.foreground.alpha(0.20))
                 .on_press(on_remove)
                 .child(super::icons::icon(
                     &super::icons::set().delete,
@@ -816,6 +859,22 @@ fn file_search_pane(s: &State, palette: Palette) -> El {
                         } else {
                             palette.border
                         })
+                        .hover_fill(
+                            if enabled {
+                                palette.accent
+                            } else {
+                                palette.border
+                            }
+                            .mix(palette.foreground, 0.12),
+                        )
+                        .press_fill(
+                            if enabled {
+                                palette.accent
+                            } else {
+                                palette.border
+                            }
+                            .mix(palette.foreground, 0.24),
+                        )
                         .items_center()
                         .px(2.0)
                         .on_press(move |s: &mut State| {
