@@ -332,7 +332,7 @@ impl Launcher {
         let persist = self.remember_calc();
         self.switch_mode(Mode::Files);
         self.file_search.filter = FileFilter::All;
-        self.file_search.sort_key = FileSortKey::Modified;
+        self.file_search.sort_key = FileSortKey::Time;
         self.file_search.sort_descending = true;
         Task::batch([persist, Task::from(Effect::FocusInput)])
     }
@@ -379,7 +379,7 @@ impl Launcher {
 /// the caller applies the ascending/descending direction).
 fn compare_files(left: &EntryMeta, right: &EntryMeta, key: FileSortKey) -> CmpOrdering {
     match key {
-        FileSortKey::Modified => left.mtime.cmp(&right.mtime),
+        FileSortKey::Time => left.mtime.cmp(&right.mtime),
         FileSortKey::Size => {
             let size_key = |file: &EntryMeta| {
                 if file.is_dir {

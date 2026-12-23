@@ -1708,28 +1708,41 @@ fn section_label(s: &State, palette: Palette) -> El {
 }
 
 /// Type tabs (left) and sort controls (right) above the Files list.
+/// The selected tab is a fused flat tab: its background matches the
+/// results surface and its bottom edge covers the bar's hairline.
 fn file_filter_bar(s: &State, palette: Palette) -> El {
     let launcher = &s.launcher;
     let active_filter = launcher.file_search().filter();
     let sort_key = launcher.file_search().sort_key();
     let sort_descending = launcher.file_search().sort_descending();
+    let active_border = palette.border.mix(palette.foreground, 0.12);
 
-    let mut tabs = row().items_center().gap(6.0);
+    let mut tabs = row().items_end().gap(6.0);
     for filter in FileFilter::ALL {
         let filter = *filter;
         let selected = filter == active_filter;
         let fill = if selected {
-            palette.accent
+            palette.background
         } else {
             Color::TRANSPARENT
         };
         let chip = hover_press(
             el().key(format!("file-filter-{}", filter.label()))
                 .label(filter.label())
-                .px(8.0)
-                .py(4.0)
+                .h(33.0)
+                .px(10.0)
                 .radius(5.0)
                 .fill(fill)
+                .border_sides(
+                    [1.0, 1.0, 0.0, 1.0],
+                    if selected {
+                        active_border
+                    } else {
+                        Color::TRANSPARENT
+                    },
+                )
+                .items_center()
+                .justify_center()
                 .on_press(move |s: &mut State| {
                     s.apply(Message::Ui(AppAction::FileFilterChanged(filter)));
                 }),
@@ -1741,7 +1754,7 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
                 text(filter.label().to_uppercase())
                     .font(TextStyle::new(11.5, if selected { 700.0 } else { 600.0 }).tracking(0.5))
                     .color(if selected {
-                        palette.background
+                        palette.foreground
                     } else {
                         palette.muted
                     }),
@@ -1749,16 +1762,11 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
         );
     }
 
-    let mut sort_bar = row()
-        .items_center()
-        .gap(4.0)
-        .border_sides([0.0, 0.0, 0.0, 1.0], palette.border)
-        .child(el().w(10.0))
-        .child(
-            text("SORT")
-                .font(TextStyle::new(11.0, 600.0).tracking(0.4))
-                .color(palette.muted),
-        );
+    let mut sort_bar = row().items_center().gap(8.0).pb(4.0).child(
+        text("SORT")
+            .font(TextStyle::new(11.0, 600.0).tracking(0.4))
+            .color(palette.muted),
+    );
     for key in FileSortKey::ALL {
         let key = *key;
         sort_bar = sort_bar.child(file_sort_button(
@@ -1769,18 +1777,27 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
         ));
     }
 
-    row()
-        .key("file-filters")
+    let content = row()
         .w_full()
-        .items_center()
+        .h(42.0)
+        .items_end()
         .gap(14.0)
         .px(16.0)
-        .pt(0.0)
-        .pb(8.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], palette.border)
+        .pt(8.0)
         .child(tabs)
         .child(el().grow(1.0))
-        .child(sort_bar)
+        .child(sort_bar);
+
+    el().key("file-filters")
+        .w_full()
+        .fill(palette.secondary.alpha(0.22))
+        // Hairline painted first so the active tab covers it.
+        .child(
+            el().pin(Some(0.0), None, Some(0.0), Some(0.0))
+                .h(1.0)
+                .fill(palette.border),
+        )
+        .child(content)
 }
 
 fn file_sort_button(palette: Palette, key: FileSortKey, active: bool, descending: bool) -> El {
@@ -2239,11 +2256,11 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         );
     }
 
-    // Files toolbar: 8px above the content, 8px to its bottom border
-    // (toolbar padding), and 8px from there to the first row (body gap).
+    // The Files toolbar carries its own 8px top padding; the body gap
+    // gives the same 8px below its hairline before the first row.
     let (pad_top, pad_bottom) = match mode {
         Mode::Calculator => (0.0, 0.0),
-        Mode::Files => (8.0, 12.0),
+        Mode::Files => (0.0, 12.0),
         Mode::Search | Mode::Clipboard | Mode::Unicode => (12.0, 12.0),
     };
     let mut body_col = col()
@@ -2688,7 +2705,7 @@ mod tests {
         assert!(rt.find("file-sort-size").is_some(), "sort control rendered");
         assert_eq!(
             rt.state.launcher.file_search().sort_key(),
-            FileSortKey::Modified
+            FileSortKey::Time
         );
         click(&mut rt, "file-sort-size");
         assert_eq!(

@@ -138,18 +138,18 @@ fn extension_in(file: &EntryMeta, extensions: &[&str]) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FileSortKey {
     #[default]
-    Modified,
+    Time,
     Size,
     Name,
 }
 
 impl FileSortKey {
-    pub const ALL: &'static [Self] = &[Self::Modified, Self::Size, Self::Name];
+    pub const ALL: &'static [Self] = &[Self::Time, Self::Size, Self::Name];
 
     #[must_use]
     pub const fn key(self) -> &'static str {
         match self {
-            Self::Modified => "modified",
+            Self::Time => "time",
             Self::Size => "size",
             Self::Name => "name",
         }
@@ -158,7 +158,7 @@ impl FileSortKey {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Modified => "Modified",
+            Self::Time => "Time",
             Self::Size => "Size",
             Self::Name => "Name",
         }
@@ -173,9 +173,9 @@ impl FileSortKey {
     #[must_use]
     pub const fn next(self) -> Self {
         match self {
-            Self::Modified => Self::Size,
+            Self::Time => Self::Size,
             Self::Size => Self::Name,
-            Self::Name => Self::Modified,
+            Self::Name => Self::Time,
         }
     }
 }
@@ -556,7 +556,7 @@ impl Default for FileSearchState {
         Self {
             entries: Vec::new(),
             filter: FileFilter::All,
-            sort_key: FileSortKey::Modified,
+            sort_key: FileSortKey::Time,
             sort_descending: true,
             index: None,
             fingerprint: 0,
