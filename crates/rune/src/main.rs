@@ -52,8 +52,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use pirsa::app::{
-    AppAction, Effect, FileFilter, Launcher, Message, Mode, SettingsAction, Task, UnicodeSymbol,
-    WindowId,
+    AppAction, Effect, FileFilter, FileSortKey, Launcher, Message, Mode, SettingsAction, Task,
+    UnicodeSymbol, WindowId,
 };
 use pirsa_config::keybind::{BindingAction, KeyChord};
 use pirsa_config::settings::{CornerRadius, FontChoice, Settings, ThemeChoice};
@@ -944,6 +944,17 @@ fn on_key_preview(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
 
+    // Ctrl+S cycles the Files sort column; Ctrl+Shift+S flips its
+    // direction (hard bind, like Ctrl+Enter reveal).
+    if ctrl
+        && !e.mods.alt
+        && s.launcher.mode() == Mode::Files
+        && event_key_name(e).as_deref() == Some("s")
+    {
+        s.apply(Message::Ui(AppAction::CycleFileSort { flip: e.mods.shift }));
+        return true;
+    }
+
     // Ctrl+1..9, Ctrl+0, Ctrl+-, Ctrl+= activate rows 1..12.
     if ctrl && !e.mods.alt {
         let number = match event_key_name(e).as_deref() {
@@ -1130,8 +1141,14 @@ fn file_row(
     file: &EntryMeta,
     font_size: f32,
 ) -> El {
-    let parent = file_parent_label(file.path());
-    let kind = file.kind_label();
+    let path = file_display_path(file.path(), file.is_dir);
+    let extension = file_extension_label(file);
+    let size = if file.is_dir {
+        "—".to_owned()
+    } else {
+        format_file_size(file.size)
+    };
+    let modified = pirsa_platform::local_date(file.mtime);
     let action_path = file.path().to_path_buf();
     let secondary_size = (font_size - 2.0).max(9.0);
     result_row(
@@ -1145,29 +1162,88 @@ fn file_row(
         },
         |row| {
             row.gap(12.0)
+                .child(file_ext_badge(&extension, file.is_dir, selected, palette))
                 .child(
                     text(file.name.clone())
                         .font(small(font_size))
                         .color(palette.foreground)
-                        .grow(1.0)
+                        .w(280.0)
                         .truncate(),
                 )
                 .child(
-                    text(parent)
+                    text(path)
                         .font(small(secondary_size))
                         .color(palette.muted)
                         .grow(1.0)
                         .truncate(),
                 )
                 .child(
-                    text(kind)
-                        .font(small(secondary_size))
+                    text(size)
+                        .font(small(11.5))
                         .color(palette.muted)
-                        .w(110.0)
-                        .truncate(),
+                        .w(74.0)
+                        .align(Align::End),
+                )
+                .child(
+                    text(modified)
+                        .font(small(11.5))
+                        .color(palette.muted)
+                        .w(96.0)
+                        .align(Align::End),
                 )
         },
     )
+}
+
+/// Uppercase extension shown in the row's right-aligned badge; folders
+/// get `DIR`, extensionless files `FILE`.
+fn file_extension_label(file: &EntryMeta) -> String {
+    if file.is_dir {
+        return "DIR".to_owned();
+    }
+    file.extension()
+        .filter(|extension| !extension.is_empty())
+        .map_or_else(|| "FILE".to_owned(), str::to_ascii_uppercase)
+}
+
+fn file_ext_badge(label: &str, is_dir: bool, selected: bool, palette: Palette) -> El {
+    let (fg, bg, border) = if is_dir {
+        (palette.muted, palette.secondary, palette.border)
+    } else if selected {
+        (
+            palette.foreground,
+            palette.accent.alpha(0.20),
+            palette.accent.alpha(0.55),
+        )
+    } else {
+        (
+            palette.accent.mix(palette.foreground, 0.25),
+            palette.accent.alpha(0.12),
+            palette.accent.alpha(0.36),
+        )
+    };
+    el().w(58.0).justify_end().child(
+        el().px(6.0)
+            .py(1.0)
+            .radius(palette.radius_sm)
+            .fill(bg)
+            .border(1.0, border)
+            .child(
+                text(label.to_owned())
+                    .font(TextStyle::new(11.0, 700.0).tracking(0.5))
+                    .color(fg),
+            ),
+    )
+}
+
+fn format_file_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
 }
 
 /// Short relative age for a clipboard entry, like "just now" or "5m ago".
@@ -1268,29 +1344,29 @@ fn clipboard_row(
     )
 }
 
-/// Shows the parent folder with the home directory shortened to `~`.
-fn file_parent_label(path: &Path) -> String {
-    let Some(parent) = path.parent() else {
-        return String::new();
-    };
-    let parent = parent.display().to_string();
-
-    if let Some(home) = cached_home_dir()
-        && let Some(rest) = parent.get(home.len()..).filter(|_| {
-            parent
+/// Shows the full path with the home directory shortened to `~`;
+/// folders get a trailing separator.
+fn file_display_path(path: &Path, is_dir: bool) -> String {
+    let display = path.display().to_string();
+    let mut shortened = if let Some(home) = cached_home_dir()
+        && let Some(rest) = display.get(home.len()..).filter(|_| {
+            display
                 .get(..home.len())
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case(home))
-        })
-    {
+        }) {
         let rest = rest.trim_start_matches(['\\', '/']);
-        return if rest.is_empty() {
+        if rest.is_empty() {
             "~".to_owned()
         } else {
             format!("~\\{rest}")
-        };
+        }
+    } else {
+        display
+    };
+    if is_dir && !shortened.ends_with(['\\', '/']) {
+        shortened.push('\\');
     }
-
-    parent
+    shortened
 }
 
 fn cached_home_dir() -> Option<&'static str> {
@@ -1571,49 +1647,136 @@ fn section_label(s: &State, palette: Palette) -> El {
         .child(text(title).font(category_style).color(palette.muted))
 }
 
+/// Type tabs (left) and sort controls (right) above the Files list.
 fn file_filter_bar(s: &State, palette: Palette) -> El {
-    let mut bar = row()
+    let launcher = &s.launcher;
+    let active_filter = launcher.file_search().filter();
+    let sort_key = launcher.file_search().sort_key();
+    let sort_descending = launcher.file_search().sort_descending();
+
+    let mut tabs = row().items_center().gap(6.0);
+    for filter in FileFilter::ALL {
+        let filter = *filter;
+        let selected = filter == active_filter;
+        let fill = if selected {
+            palette.accent
+        } else {
+            Color::TRANSPARENT
+        };
+        let chip = hover_press(
+            el().key(format!("file-filter-{}", filter.label()))
+                .label(filter.label())
+                .px(8.0)
+                .py(4.0)
+                .radius(5.0)
+                .fill(fill)
+                .on_press(move |s: &mut State| {
+                    s.apply(Message::Ui(AppAction::FileFilterChanged(filter)));
+                }),
+            fill,
+            palette,
+        );
+        tabs = tabs.child(
+            chip.child(
+                text(filter.label().to_uppercase())
+                    .font(TextStyle::new(11.5, if selected { 700.0 } else { 600.0 }).tracking(0.5))
+                    .color(if selected {
+                        palette.background
+                    } else {
+                        palette.muted
+                    }),
+            ),
+        );
+    }
+
+    let mut sort_bar = row()
+        .items_center()
+        .gap(4.0)
+        .border_sides([0.0, 0.0, 0.0, 1.0], palette.border)
+        .child(el().w(10.0))
+        .child(
+            text("SORT")
+                .font(TextStyle::new(11.0, 600.0).tracking(0.4))
+                .color(palette.muted),
+        );
+    for key in FileSortKey::ALL {
+        let key = *key;
+        sort_bar = sort_bar.child(file_sort_button(
+            palette,
+            key,
+            key == sort_key,
+            sort_descending,
+        ));
+    }
+
+    row()
         .key("file-filters")
         .w_full()
         .items_center()
-        .gap(4.0)
+        .gap(14.0)
         .px(16.0)
-        .pb(8.0);
-    for filter in FileFilter::ALL {
-        let filter = *filter;
-        let selected = s.launcher.file_search().filter() == filter;
-        let fill = if selected {
-            palette.foreground
-        } else {
-            palette.background
-        };
-        let base = el()
-            .key(format!("file-filter-{}", filter.label()))
-            .label(filter.label())
+        .pt(10.0)
+        .pb(8.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], palette.border)
+        .child(tabs)
+        .child(el().grow(1.0))
+        .child(sort_bar)
+}
+
+fn file_sort_button(palette: Palette, key: FileSortKey, active: bool, descending: bool) -> El {
+    let fill = if active {
+        palette.accent.alpha(0.12)
+    } else {
+        Color::TRANSPARENT
+    };
+    let border = if active {
+        palette.accent.alpha(0.36)
+    } else {
+        Color::TRANSPARENT
+    };
+    let text_color = if active {
+        palette.accent.mix(palette.foreground, 0.30)
+    } else {
+        palette.muted
+    };
+    let triangle = if active {
+        if descending { "▾" } else { "▴" }
+    } else if key == FileSortKey::Name {
+        "▴"
+    } else {
+        "▾"
+    };
+    let button = hover_press(
+        el().key(format!("file-sort-{}", key.key()))
+            .label(format!("Sort by {}", key.label()))
+            .items_center()
+            .gap(5.0)
             .px(8.0)
-            .py(4.0)
-            .radius(palette.radius_sm)
+            .py(3.0)
+            .radius(5.0)
             .fill(fill)
+            .border(1.0, border)
             .on_press(move |s: &mut State| {
-                s.apply(Message::Ui(AppAction::FileFilterChanged(filter)));
-            });
-        let chip = if selected {
-            // Selected chip's fill is already the foreground; dim it
-            // toward the background instead of blending into itself.
-            base.hover_fill(palette.foreground.mix(palette.background, 0.12))
-                .press_fill(palette.foreground.mix(palette.background, 0.24))
-        } else {
-            hover_press(base, fill, palette)
-        };
-        bar = bar.child(
-            chip.child(text(filter.label()).font(small(12.0)).color(if selected {
-                palette.background
-            } else {
-                palette.muted
-            })),
-        );
-    }
-    bar
+                s.apply(Message::Ui(AppAction::FileSortChanged(key)));
+            }),
+        fill,
+        palette,
+    );
+    button
+        .child(
+            text(key.label().to_owned())
+                .font(TextStyle::new(11.5, 600.0))
+                .color(text_color),
+        )
+        .child(
+            text(triangle.to_owned())
+                .font(TextStyle::new(10.0, 400.0))
+                .color(if active {
+                    text_color
+                } else {
+                    palette.muted.alpha(0.55)
+                }),
+        )
 }
 
 /// Centered title + muted subtitle empty-state block.
@@ -1902,6 +2065,15 @@ fn footer(s: &State, palette: Palette) -> El {
                 prev_key,
                 |s: &mut State| s.apply(Message::Ui(AppAction::PrevFileFilter)),
             ))
+            .child(footer_hint(
+                palette,
+                "Cycle / flip sort",
+                palette.muted,
+                Some("Ctrl+S".to_owned()),
+                |s: &mut State| {
+                    s.apply(Message::Ui(AppAction::CycleFileSort { flip: false }));
+                },
+            ))
         }
         Mode::Calculator => enter(
             "Copy Answer",
@@ -2058,7 +2230,7 @@ fn demo_scan() -> ScanResult {
     }
 }
 
-fn demo_file(display: &str, is_dir: bool) -> Arc<EntryMeta> {
+fn demo_file(display: &str, is_dir: bool, size: u64, mtime: i64) -> Arc<EntryMeta> {
     Arc::new(EntryMeta {
         item_id: file_item_id_from_display(display),
         name: Path::new(display).file_name().map_or_else(
@@ -2067,17 +2239,28 @@ fn demo_file(display: &str, is_dir: bool) -> Arc<EntryMeta> {
         ),
         display: display.to_owned(),
         is_dir,
-        mtime: 0,
+        size,
+        mtime,
         indexed_at: 0,
     })
 }
 
 fn demo_files() -> Vec<Arc<EntryMeta>> {
     vec![
-        demo_file(r"C:\Users\me\Documents\report.pdf", false),
-        demo_file(r"C:\Users\me\Documents\photos", true),
-        demo_file(r"C:\Users\me\code\main.rs", false),
-        demo_file(r"C:\Users\me\Pictures\cat.png", false),
+        demo_file(
+            r"C:\Users\me\Documents\report.pdf",
+            false,
+            2_516_582,
+            1_780_000_000,
+        ),
+        demo_file(r"C:\Users\me\Documents\photos", true, 0, 1_770_000_000),
+        demo_file(r"C:\Users\me\code\main.rs", false, 24_576, 1_785_000_000),
+        demo_file(
+            r"C:\Users\me\Pictures\cat.png",
+            false,
+            421_888,
+            1_760_000_000,
+        ),
     ]
 }
 
@@ -2374,6 +2557,36 @@ mod tests {
         }
         assert_eq!(rt.state.launcher.rows().len(), 1, "only the photos folder");
         assert!(rt.find(&photos_key).is_some());
+    }
+
+    #[test]
+    fn files_toolbar_sort_button_toggles_sort() {
+        let mut rt = runtime(scanned_state());
+        rt.state.apply(Message::Ui(AppAction::OpenFiles));
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        rt.state.drain_completions();
+        rt.state.launcher.set_file_entries(demo_files());
+        rt.state
+            .apply(Message::Ui(AppAction::FileFilterChanged(FileFilter::All)));
+        rt.frame(0.0);
+
+        assert!(rt.find("file-sort-size").is_some(), "sort control rendered");
+        assert_eq!(
+            rt.state.launcher.file_search().sort_key(),
+            FileSortKey::Modified
+        );
+        click(&mut rt, "file-sort-size");
+        assert_eq!(
+            rt.state.launcher.file_search().sort_key(),
+            FileSortKey::Size
+        );
+        assert!(rt.state.launcher.file_search().sort_descending());
+        click(&mut rt, "file-sort-size");
+        assert!(!rt.state.launcher.file_search().sort_descending());
+
+        click(&mut rt, "file-filter-Media");
+        assert_eq!(rt.state.launcher.file_search().filter(), FileFilter::Media);
+        assert!(rt.state.launcher.rows().is_empty(), "no media demo files");
     }
 
     #[test]

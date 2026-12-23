@@ -826,6 +826,10 @@ fn searching_returns_every_match_not_just_the_first_screenful() {
 }
 
 fn file_entry(path: &str, is_dir: bool) -> Arc<EntryMeta> {
+    file_entry_with_meta(path, is_dir, 0, 0)
+}
+
+fn file_entry_with_meta(path: &str, is_dir: bool, size: u64, mtime: i64) -> Arc<EntryMeta> {
     let path = PathBuf::from(path);
     let name = path
         .file_name()
@@ -838,7 +842,8 @@ fn file_entry(path: &str, is_dir: bool) -> Arc<EntryMeta> {
         display,
         name,
         is_dir,
-        mtime: 0,
+        size,
+        mtime,
         indexed_at: 0,
     })
 }
@@ -1921,15 +1926,82 @@ fn ctrl_w_e_cycles_file_filters_forward_and_backward() {
 
     // Wraps from All backwards to the last filter.
     cycle(&mut launcher, true);
-    assert_eq!(launcher.file_search.filter, FileFilter::Code);
+    assert_eq!(launcher.file_search.filter, FileFilter::Exec);
 
-    // A full cycle of five forward steps returns to the same filter.
-    for _ in 0..5 {
+    // A full cycle of eight forward steps returns to the same filter.
+    for _ in 0..8 {
         cycle(&mut launcher, false);
     }
-    assert_eq!(launcher.file_search.filter, FileFilter::Code);
+    assert_eq!(launcher.file_search.filter, FileFilter::Exec);
     cycle(&mut launcher, false);
     assert_eq!(launcher.file_search.filter, FileFilter::All);
+}
+
+#[test]
+fn media_archive_and_exec_filters_match_extensions() {
+    let mut launcher = launcher_with_results(0);
+    launcher.mode = Mode::Files;
+    launcher.apply_file_hits(vec![
+        file_entry("C:\\work\\clip.mp4", false),
+        file_entry("C:\\work\\song.mp3", false),
+        file_entry("C:\\work\\pack.zip", false),
+        file_entry("C:\\work\\setup.exe", false),
+        file_entry("C:\\work\\notes.txt", false),
+    ]);
+
+    for (filter, expected) in [
+        (
+            FileFilter::Media,
+            vec![ResultRow::File(0), ResultRow::File(1)],
+        ),
+        (FileFilter::Archives, vec![ResultRow::File(2)]),
+        (FileFilter::Exec, vec![ResultRow::File(3)]),
+    ] {
+        assert_no_effects(launcher.update(Message::Ui(AppAction::FileFilterChanged(filter))));
+        assert_eq!(launcher.rows, expected, "{filter:?}");
+    }
+}
+
+#[test]
+fn file_sort_cycles_and_orders_rows() {
+    let mut launcher = launcher_with_results(0);
+    launcher.mode = Mode::Files;
+    launcher.apply_file_hits(vec![
+        file_entry_with_meta("C:\\work\\b.txt", false, 200, 10),
+        file_entry_with_meta("C:\\work\\a.txt", false, 100, 30),
+        file_entry_with_meta("C:\\work\\folder", true, 0, 20),
+    ]);
+
+    // Default: Modified descending.
+    assert_eq!(
+        launcher.rows,
+        vec![ResultRow::File(1), ResultRow::File(2), ResultRow::File(0)]
+    );
+
+    assert_no_effects(launcher.update(Message::Ui(AppAction::FileSortChanged(FileSortKey::Size))));
+    assert_eq!(
+        launcher.rows,
+        vec![ResultRow::File(0), ResultRow::File(1), ResultRow::File(2)]
+    );
+
+    // Clicking the active column flips direction.
+    assert_no_effects(launcher.update(Message::Ui(AppAction::FileSortChanged(FileSortKey::Size))));
+    assert_eq!(
+        launcher.rows,
+        vec![ResultRow::File(2), ResultRow::File(1), ResultRow::File(0)]
+    );
+
+    // Ctrl+S cycles to Name, which starts ascending.
+    assert_no_effects(launcher.update(Message::Ui(AppAction::CycleFileSort { flip: false })));
+    assert_eq!(launcher.file_search.sort_key(), FileSortKey::Name);
+    assert!(!launcher.file_search.sort_descending());
+    assert_eq!(
+        launcher.rows,
+        vec![ResultRow::File(1), ResultRow::File(0), ResultRow::File(2)]
+    );
+
+    assert_no_effects(launcher.update(Message::Ui(AppAction::CycleFileSort { flip: true })));
+    assert!(launcher.file_search.sort_descending());
 }
 
 #[test]

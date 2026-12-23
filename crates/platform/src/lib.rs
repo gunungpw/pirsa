@@ -16,6 +16,7 @@ mod folder_picker;
 mod folders;
 mod local_fonts;
 mod shell;
+mod time;
 mod window_placement;
 
 pub use apps::launch;
@@ -25,6 +26,7 @@ pub use folder_picker::pick_async as pick_folder;
 pub use folders::{open_path, reveal_path};
 pub use local_fonts::{LocalFonts, local_fonts};
 pub use shell::scan;
+pub use time::local_date;
 
 static START_VISIBLE: AtomicBool = AtomicBool::new(false);
 

@@ -1,4 +1,6 @@
-//! File-search mode: index queries, filtering, opening, and revealing.
+//! File-search mode: index queries, filtering, sorting, opening, and revealing.
+
+use std::cmp::Ordering as CmpOrdering;
 
 use pirsa_config::search_scope::IndexPhase;
 
@@ -241,17 +243,68 @@ impl Launcher {
         self.refilter_files();
     }
 
-    /// Rebuilds the visible rows from `files` using the active filter.
+    /// Rebuilds the visible rows from `files` using the active filter
+    /// and sort order.
     pub(super) fn refilter_files(&mut self) {
         self.rows.clear();
 
-        for (index, file) in self.file_search.entries.iter().enumerate() {
-            if self.file_search.filter.matches(file) {
-                self.rows.push(ResultRow::File(index));
+        let mut visible: Vec<usize> = self
+            .file_search
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, file)| self.file_search.filter.matches(file))
+            .map(|(index, _)| index)
+            .collect();
+        let key = self.file_search.sort_key;
+        let descending = self.file_search.sort_descending;
+        visible.sort_by(|&left, &right| {
+            let ordering = compare_files(
+                &self.file_search.entries[left],
+                &self.file_search.entries[right],
+                key,
+            );
+            if descending {
+                ordering.reverse()
+            } else {
+                ordering
             }
-        }
+        });
 
+        self.rows = visible.into_iter().map(ResultRow::File).collect();
         self.clamp_selected();
+    }
+
+    /// Selects a sort column from the Files toolbar. Clicking the active
+    /// column flips its direction; a new column starts in its default
+    /// direction (descending for Modified/Size, ascending for Name).
+    pub(super) fn set_file_sort(&mut self, key: FileSortKey) -> Task {
+        if self.file_search.sort_key == key {
+            self.file_search.sort_descending = !self.file_search.sort_descending;
+        } else {
+            self.file_search.sort_key = key;
+            self.file_search.sort_descending = key.default_descending();
+        }
+        self.refilter_files();
+        self.selected = 0;
+        Task::none()
+    }
+
+    /// Ctrl+S cycles the sort column; Ctrl+Shift+S flips its direction.
+    pub(super) fn cycle_file_sort(&mut self, flip: bool) -> Task {
+        if self.mode != Mode::Files {
+            return Task::none();
+        }
+        if flip {
+            self.file_search.sort_descending = !self.file_search.sort_descending;
+        } else {
+            let next = self.file_search.sort_key.next();
+            self.file_search.sort_key = next;
+            self.file_search.sort_descending = next.default_descending();
+        }
+        self.refilter_files();
+        self.selected = 0;
+        Task::none()
     }
 
     /// Cycles the file filter in Files mode. The Next/Previous file filter
@@ -279,6 +332,8 @@ impl Launcher {
         let persist = self.remember_calc();
         self.switch_mode(Mode::Files);
         self.file_search.filter = FileFilter::All;
+        self.file_search.sort_key = FileSortKey::Modified;
+        self.file_search.sort_descending = true;
         Task::batch([persist, Task::from(Effect::FocusInput)])
     }
 
@@ -317,5 +372,42 @@ impl Launcher {
         }
 
         self.hide()
+    }
+}
+
+/// Ordering for two file entries under `key` (never reversed here;
+/// the caller applies the ascending/descending direction).
+fn compare_files(left: &EntryMeta, right: &EntryMeta, key: FileSortKey) -> CmpOrdering {
+    match key {
+        FileSortKey::Modified => left.mtime.cmp(&right.mtime),
+        FileSortKey::Size => {
+            let size_key = |file: &EntryMeta| {
+                if file.is_dir {
+                    -1
+                } else {
+                    i64::try_from(file.size).unwrap_or(i64::MAX)
+                }
+            };
+            size_key(left).cmp(&size_key(right))
+        }
+        FileSortKey::Name => cmp_names_ignore_case(&left.name, &right.name),
+    }
+}
+
+/// Case-insensitive name ordering without per-comparison allocation.
+fn cmp_names_ignore_case(left: &str, right: &str) -> CmpOrdering {
+    let mut left = left.chars().flat_map(char::to_lowercase);
+    let mut right = right.chars().flat_map(char::to_lowercase);
+    loop {
+        match (left.next(), right.next()) {
+            (Some(a), Some(b)) => {
+                if a != b {
+                    return a.cmp(&b);
+                }
+            }
+            (None, None) => return CmpOrdering::Equal,
+            (None, Some(_)) => return CmpOrdering::Less,
+            (Some(_), None) => return CmpOrdering::Greater,
+        }
     }
 }

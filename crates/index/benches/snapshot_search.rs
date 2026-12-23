@@ -75,6 +75,7 @@ fn build_snapshot(entries: usize) -> Snapshot {
                 display,
                 name,
                 is_dir: false,
+                size: 0,
                 mtime: index as i64,
                 indexed_at: 0,
             })

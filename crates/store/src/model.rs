@@ -19,6 +19,8 @@ pub struct EntryMeta {
     pub display: String,
     pub name: String,
     pub is_dir: bool,
+    /// File size in bytes; 0 for directories.
+    pub size: u64,
     pub mtime: i64,
     pub indexed_at: i64,
 }
@@ -38,11 +40,13 @@ impl EntryMeta {
             .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |duration| duration.as_secs() as i64);
 
+        let is_dir = metadata.is_dir();
         Self {
             item_id: file_item_id_from_display(&display),
             display,
             name,
-            is_dir: metadata.is_dir(),
+            is_dir,
+            size: if is_dir { 0 } else { metadata.len() },
             mtime,
             indexed_at: now,
         }
@@ -62,7 +66,9 @@ impl EntryMeta {
         Path::new(&self.display)
     }
 
-    fn extension(&self) -> Option<&str> {
+    /// The file extension (without the dot), when the name has one.
+    #[must_use]
+    pub fn extension(&self) -> Option<&str> {
         self.path().extension().and_then(std::ffi::OsStr::to_str)
     }
 

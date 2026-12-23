@@ -29,7 +29,8 @@ use snapshot::{FORMAT_VERSION, JOURNAL_COMPACT_BYTES, MAGIC, load_state, write_b
 
 pub use model::EntryMeta;
 
-pub const SCHEMA_VERSION: u64 = 3;
+/// Bumped when the entry record layout changes (v4 added file size).
+pub const SCHEMA_VERSION: u64 = 4;
 
 /// Metadata keys persisted in `meta.bin`.
 pub const META_SCHEMA_VERSION: &str = "schema_version";

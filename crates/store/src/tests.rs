@@ -17,6 +17,7 @@ fn entry(name: &str) -> std::sync::Arc<EntryMeta> {
         display: path.to_string_lossy().into_owned(),
         name: name.to_owned(),
         is_dir: false,
+        size: 0,
         mtime: 1,
         indexed_at: 3,
     })

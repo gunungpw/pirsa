@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Files mode reworked to a tabbed file-browser layout: type tabs
+  (All, Folders, Documents, Images, Code, Media, Archives, Exec),
+  sort controls (Modified, Size, Name with descending/ascending
+  arrows; clicking the active column flips direction), a right-aligned
+  uppercase extension badge, full home-shortened path, file size, and
+  modification date per row. Ctrl+S cycles the sort column;
+  Ctrl+Shift+S flips direction. The file index schema bump triggers an
+  automatic rescan so sizes populate. Search input and footer styling
+  are unchanged.
 - File search result font size is now configurable in Settings →
   Appearance → Fonts (10–24 px, default 14; persisted as
   `[appearance] file-result-font-size` in `settings.toml`).

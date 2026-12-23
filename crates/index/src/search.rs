@@ -515,6 +515,7 @@ mod tests {
             display: path.to_string_lossy().into_owned(),
             name: name.to_owned(),
             is_dir: false,
+            size: 0,
             mtime,
             indexed_at: 0,
         })

@@ -69,7 +69,8 @@ them (`app.rs:1120-1167`).
 `ActivateNumber`, `ToggleLauncher`, `ShowLauncher`, `OpenCalculator`,
 `ToggleCalculator`, `OpenFiles`, `OpenClipboard`, `ToggleClipboard`,
 `CopyClipboardEntry`, `DeleteClipboardSelected`, `RevealSelected`,
-`FileFilterChanged`, `NextFileFilter`, `PrevFileFilter`, `Refresh`.
+`FileFilterChanged`, `NextFileFilter`, `PrevFileFilter`,
+`FileSortChanged`, `CycleFileSort { flip }`, `Refresh`.
 
 `SettingsAction` (`app.rs:241-271`): appearance changes
 (`FontChanged`, `AppNameFontChanged`, `CategoryFontChanged`,

@@ -46,6 +46,9 @@ pub enum FileFilter {
     Documents,
     Images,
     Code,
+    Media,
+    Archives,
+    Exec,
 }
 
 impl FileFilter {
@@ -55,6 +58,9 @@ impl FileFilter {
         Self::Documents,
         Self::Images,
         Self::Code,
+        Self::Media,
+        Self::Archives,
+        Self::Exec,
     ];
 
     /// The next filter in the cycle order, wrapping at the end.
@@ -65,7 +71,10 @@ impl FileFilter {
             Self::Folders => Self::Documents,
             Self::Documents => Self::Images,
             Self::Images => Self::Code,
-            Self::Code => Self::All,
+            Self::Code => Self::Media,
+            Self::Media => Self::Archives,
+            Self::Archives => Self::Exec,
+            Self::Exec => Self::All,
         }
     }
 
@@ -73,11 +82,14 @@ impl FileFilter {
     #[must_use]
     pub const fn previous(self) -> Self {
         match self {
-            Self::All => Self::Code,
+            Self::All => Self::Exec,
             Self::Folders => Self::All,
             Self::Documents => Self::Folders,
             Self::Images => Self::Documents,
             Self::Code => Self::Images,
+            Self::Media => Self::Code,
+            Self::Archives => Self::Media,
+            Self::Exec => Self::Archives,
         }
     }
 
@@ -89,6 +101,9 @@ impl FileFilter {
             Self::Documents => "Documents",
             Self::Images => "Images",
             Self::Code => "Code",
+            Self::Media => "Media",
+            Self::Archives => "Archives",
+            Self::Exec => "Exec",
         }
     }
 
@@ -99,6 +114,68 @@ impl FileFilter {
             Self::Documents => file.category() == FileCategory::Document,
             Self::Images => file.category() == FileCategory::Image,
             Self::Code => file.category() == FileCategory::Code,
+            Self::Media => extension_in(
+                file,
+                &[
+                    "mp4", "mkv", "avi", "mov", "webm", "mp3", "wav", "flac", "ogg", "m4a",
+                ],
+            ),
+            Self::Archives => extension_in(file, &["zip", "7z", "rar", "tar", "gz", "bz2", "xz"]),
+            Self::Exec => extension_in(file, &["exe", "msi", "com", "bat", "cmd", "ps1"]),
+        }
+    }
+}
+
+fn extension_in(file: &EntryMeta, extensions: &[&str]) -> bool {
+    file.extension().is_some_and(|extension| {
+        extensions
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(extension))
+    })
+}
+
+/// Sort order for the Files mode result list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FileSortKey {
+    #[default]
+    Modified,
+    Size,
+    Name,
+}
+
+impl FileSortKey {
+    pub const ALL: &'static [Self] = &[Self::Modified, Self::Size, Self::Name];
+
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Modified => "modified",
+            Self::Size => "size",
+            Self::Name => "name",
+        }
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Modified => "Modified",
+            Self::Size => "Size",
+            Self::Name => "Name",
+        }
+    }
+
+    /// Whether a fresh sort on this key starts descending.
+    #[must_use]
+    pub const fn default_descending(self) -> bool {
+        !matches!(self, Self::Name)
+    }
+
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Modified => Self::Size,
+            Self::Size => Self::Name,
+            Self::Name => Self::Modified,
         }
     }
 }
@@ -266,6 +343,8 @@ pub enum AppAction {
     FileFilterChanged(FileFilter),
     NextFileFilter,
     PrevFileFilter,
+    FileSortChanged(FileSortKey),
+    CycleFileSort { flip: bool },
     Refresh,
 }
 
@@ -439,6 +518,10 @@ pub struct FileSearchState {
     entries: Vec<Arc<EntryMeta>>,
     /// Active filter in file-search mode.
     filter: FileFilter,
+    /// Active sort column in file-search mode.
+    sort_key: FileSortKey,
+    /// Whether the active sort runs descending (newest/largest/Z→A).
+    sort_descending: bool,
     /// Durable file index, if it started.
     index: Option<IndexHandle>,
     /// Scope fingerprint the running index was built with.
@@ -473,6 +556,8 @@ impl Default for FileSearchState {
         Self {
             entries: Vec::new(),
             filter: FileFilter::All,
+            sort_key: FileSortKey::Modified,
+            sort_descending: true,
             index: None,
             fingerprint: 0,
             status: IndexStatus::default(),
@@ -691,6 +776,16 @@ impl FileSearchState {
     #[must_use]
     pub const fn filter(&self) -> FileFilter {
         self.filter
+    }
+
+    #[must_use]
+    pub const fn sort_key(&self) -> FileSortKey {
+        self.sort_key
+    }
+
+    #[must_use]
+    pub const fn sort_descending(&self) -> bool {
+        self.sort_descending
     }
 
     #[must_use]
@@ -1226,6 +1321,8 @@ impl Launcher {
             AppAction::FileFilterChanged(filter) => self.set_file_filter(filter),
             AppAction::NextFileFilter => self.cycle_file_filter(false),
             AppAction::PrevFileFilter => self.cycle_file_filter(true),
+            AppAction::FileSortChanged(key) => self.set_file_sort(key),
+            AppAction::CycleFileSort { flip } => self.cycle_file_sort(flip),
             AppAction::Refresh => {
                 let scan = self.rescan();
                 let index = self.rebuild_index();
