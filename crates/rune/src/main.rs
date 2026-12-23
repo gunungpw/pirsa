@@ -2245,7 +2245,17 @@ fn footer(s: &State, palette: Palette) -> El {
         )
 }
 
-fn view(s: &State, _: &mut Cx<State>) -> El {
+/// Applies Pirsa's Animations setting on top of the OS reduced-motion
+/// preference: disabling animations forces Rune's reduced-motion path
+/// (instant transitions, fades, and scroll glides) in every window.
+fn apply_motion_preference(s: &State, cx: &mut Cx<State>) {
+    let system_reduced_motion = cx.system_reduced_motion();
+    let animations = s.launcher.settings().animations;
+    cx.reduced_motion(!animations || system_reduced_motion);
+}
+
+fn view(s: &State, cx: &mut Cx<State>) -> El {
+    apply_motion_preference(s, cx);
     let palette = Palette::new(s.launcher.theme(), s.launcher.settings().corner_radius);
     let launcher = &s.launcher;
     let mode = launcher.mode();
@@ -2836,6 +2846,36 @@ mod tests {
             rt.state.launcher.settings().file_result_font_size,
             before + 1
         );
+    }
+
+    #[test]
+    fn settings_animations_toggle_disables_rune_motion() {
+        let mut rt = settings_runtime(scanned_state());
+        rt.frame(0.0);
+        assert!(!rt.reduced_motion());
+
+        click(&mut rt, "animations-toggle");
+        rt.frame(0.0);
+        assert!(!rt.state.launcher.settings().animations);
+        assert!(rt.reduced_motion());
+
+        click(&mut rt, "animations-toggle");
+        rt.frame(0.0);
+        assert!(rt.state.launcher.settings().animations);
+        assert!(!rt.reduced_motion());
+    }
+
+    #[test]
+    fn launcher_applies_animations_setting() {
+        let mut rt = runtime(scanned_state());
+        rt.frame(0.0);
+        assert!(!rt.reduced_motion());
+
+        rt.update(|s, _| {
+            s.apply_settings(SettingsAction::AnimationsChanged(false));
+        });
+        rt.frame(0.0);
+        assert!(rt.reduced_motion());
     }
 
     #[test]

@@ -264,6 +264,10 @@ impl Launcher {
                 self.settings.corner_radius = radius;
                 self.persist_settings()
             }
+            SettingsAction::AnimationsChanged(enabled) => {
+                self.settings.animations = enabled;
+                self.persist_settings()
+            }
             SettingsAction::BindingRecordRequested(action) => {
                 self.settings_ui.recording = Some(action);
                 self.settings_ui.notice = None;

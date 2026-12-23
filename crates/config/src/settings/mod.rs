@@ -46,6 +46,9 @@ pub struct Settings {
     pub corner_radius: CornerRadius,
     /// Font size (logical pixels) used for file-search result rows.
     pub file_result_font_size: u8,
+    /// Whether UI motion (transitions, fades, scroll glides) is enabled.
+    /// When false, Rune's reduced-motion path lands changes instantly.
+    pub animations: bool,
     /// Recordable key chords for launcher commands.
     pub bindings: Bindings,
     /// When true, clipboard changes are skipped (advanced past without
@@ -62,6 +65,7 @@ impl Default for Settings {
             theme: ThemeChoice::Dark,
             corner_radius: CornerRadius::Medium,
             file_result_font_size: FILE_RESULT_FONT_SIZE_DEFAULT,
+            animations: true,
             bindings: default_bindings(),
             clipboard_paused: false,
         }
@@ -169,6 +173,14 @@ impl Settings {
                 }
                 None => {}
             }
+
+            match appearance.get("animations") {
+                Some(Value::Boolean(enabled)) => settings.animations = *enabled,
+                Some(_) => {
+                    crate::util::log("ignoring invalid animations in settings");
+                }
+                None => {}
+            }
         }
 
         if let Some(Value::Table(bindings_table)) = table.get("bindings") {
@@ -226,6 +238,7 @@ impl Settings {
             "file-result-font-size".to_owned(),
             Value::Integer(i64::from(self.file_result_font_size)),
         );
+        let _ = appearance.insert("animations".to_owned(), Value::Boolean(self.animations));
 
         let mut bindings_table = Table::new();
         for action in BindingAction::ALL {
@@ -331,6 +344,7 @@ mod tests {
             settings.file_result_font_size,
             FILE_RESULT_FONT_SIZE_DEFAULT
         );
+        assert!(settings.animations);
         assert_eq!(
             settings
                 .binding(BindingAction::ToggleLauncher)
@@ -355,6 +369,7 @@ mod tests {
             theme: ThemeChoice::CatppuccinMocha,
             corner_radius: CornerRadius::Large,
             file_result_font_size: 18,
+            animations: false,
             bindings: default_bindings(),
             clipboard_paused: true,
         };
@@ -485,6 +500,17 @@ mod tests {
             );
             let _ = std::fs::remove_file(path);
         }
+    }
+
+    #[test]
+    fn invalid_animations_falls_back_to_enabled() {
+        let path = settings_path();
+        std::fs::write(&path, "[appearance]\nanimations = \"off\"\n").unwrap();
+
+        let loaded = Settings::load_from(&path);
+
+        assert!(loaded.animations);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

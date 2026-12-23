@@ -1000,6 +1000,19 @@ fn corner_radius_change_updates_settings() {
 }
 
 #[test]
+fn animations_change_updates_and_persists_settings() {
+    let mut launcher = launcher_with_results(0);
+    assert!(launcher.settings.animations);
+
+    assert_has_effects(
+        launcher.update(Message::Settings(SettingsAction::AnimationsChanged(false))),
+        &["Perform"],
+    );
+
+    assert!(!launcher.settings.animations);
+}
+
+#[test]
 fn a_scope_change_without_a_live_index_asks_for_a_restart_until_reverted() {
     let mut launcher = launcher_with_results(0);
     let original = launcher.scope.depth;

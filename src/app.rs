@@ -357,6 +357,7 @@ pub enum SettingsAction {
     FileResultFontSizeChanged(u8),
     ThemeChanged(ThemeChoice),
     CornerRadiusChanged(CornerRadius),
+    AnimationsChanged(bool),
     BindingRecordRequested(BindingAction),
     BindingRecorded(KeyChord),
     BindingRecordCancelled,

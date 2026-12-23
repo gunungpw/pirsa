@@ -39,9 +39,12 @@ implementations):
 - Top-level `version` integer (`VERSION` in `config.rs`, inserted on
   every write by `update_table`).
 - `[appearance]`: `font`, `app-name-font`, `category-font` (font keys),
-  `theme`, `corner-radius`, `file-result-font-size` (10–24 logical px,
+  `theme`, `corner-radius`, `file-result-font-size` (10-24 logical px,
   default 14; drives file-search result row text; out-of-range or
-  non-integer values fall back to the default with a log line).
+  non-integer values fall back to the default with a log line),
+  `animations` (bool, default true; false forces Rune's reduced-motion
+  path so transitions, fades, and scroll glides land instantly; merged
+  with the OS reduced-motion preference rather than overriding it).
 - `[bindings]`: one key per `BindingAction::key()` (RFC 0006 §3), value
   is `KeyChord::storage()` (`ctrl+alt+shift+logo+key`, lowercase).
 - `[file-search]`: scope fields (§3) including frecency tunables
@@ -55,8 +58,9 @@ implementations):
 
 `font`, `app_name_font`, `category_font: FontChoice` (default
 `CascadiaMono`), `theme: ThemeChoice` (default `Dark`),
-`corner_radius: CornerRadius` (default `Medium`), `bindings:
-HashMap<BindingAction, KeyChord>` (defaults from
+`corner_radius: CornerRadius` (default `Medium`),
+`file_result_font_size: u8` (default `14`), `animations: bool` (default
+true), `bindings: HashMap<BindingAction, KeyChord>` (defaults from
 `BindingAction::default_chord`). Submodules: `fonts.rs` (`FontChoice`),
 `themes.rs` (`ThemeChoice` + the single-row-per-theme palette table,
 905 lines), `corner.rs` (`CornerRadius` presets square/s/m/l scaling

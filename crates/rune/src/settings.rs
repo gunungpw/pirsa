@@ -171,6 +171,60 @@ fn card(palette: Palette) -> El {
         .border(1.0, palette.border)
 }
 
+/// Compact 30x16 switch used by Settings rows and section headers.
+fn toggle_switch(
+    palette: Palette,
+    key: &'static str,
+    label: &'static str,
+    enabled: bool,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let track = el()
+        .key(key)
+        .label(label)
+        .role("switch")
+        .checked(enabled)
+        .w(30.0)
+        .h(16.0)
+        .radius(palette.radius_full)
+        .border(1.0, palette.border)
+        .fill(if enabled {
+            palette.accent
+        } else {
+            palette.border
+        })
+        .hover_fill(
+            if enabled {
+                palette.accent
+            } else {
+                palette.border
+            }
+            .mix(palette.foreground, 0.12),
+        )
+        .press_fill(
+            if enabled {
+                palette.accent
+            } else {
+                palette.border
+            }
+            .mix(palette.foreground, 0.24),
+        )
+        .items_center()
+        .px(2.0)
+        .on_press(on_press)
+        .child(
+            el().w(12.0)
+                .h(12.0)
+                .radius(palette.radius_full)
+                .fill(palette.background),
+        );
+    if enabled {
+        track.justify_end()
+    } else {
+        track.justify_start()
+    }
+}
+
 fn nav(s: &State, palette: Palette) -> El {
     let mut rows = col().key("settings-nav").w_full().gap(4.0).padding(8.0);
     for category in SettingsCategory::ALL {
@@ -556,6 +610,21 @@ fn appearance_pane(s: &State, palette: Palette) -> El {
                     ),
             ),
         )
+        .child(section_title("Motion", palette))
+        .child(card(palette).child(setting_row(
+            palette,
+            "Animations",
+            "Enable transitions, hover fades, and scroll glides. Disable for instant changes.",
+            toggle_switch(
+                palette,
+                "animations-toggle",
+                "Animations",
+                settings.animations,
+                move |s: &mut State| {
+                    s.apply_settings(SettingsAction::AnimationsChanged(!settings.animations));
+                },
+            ),
+        )))
         .child(section_title("Fonts", palette))
         .child(
             card(palette).child(
@@ -893,47 +962,15 @@ fn file_search_pane(s: &State, palette: Palette) -> El {
                         .font(small(12.0))
                         .color(palette.muted),
                 )
-                .child(
-                    el().key("dotfiles-toggle")
-                        .label("Skip listed names")
-                        .role("switch")
-                        .w(30.0)
-                        .h(16.0)
-                        .radius(palette.radius_full)
-                        .border(1.0, palette.border)
-                        .fill(if enabled {
-                            palette.accent
-                        } else {
-                            palette.border
-                        })
-                        .hover_fill(
-                            if enabled {
-                                palette.accent
-                            } else {
-                                palette.border
-                            }
-                            .mix(palette.foreground, 0.12),
-                        )
-                        .press_fill(
-                            if enabled {
-                                palette.accent
-                            } else {
-                                palette.border
-                            }
-                            .mix(palette.foreground, 0.24),
-                        )
-                        .items_center()
-                        .px(2.0)
-                        .on_press(move |s: &mut State| {
-                            s.apply_settings(SettingsAction::DotFilesToggled(!enabled));
-                        })
-                        .child(
-                            el().w(12.0)
-                                .h(12.0)
-                                .radius(palette.radius_full)
-                                .fill(palette.background),
-                        ),
-                ),
+                .child(toggle_switch(
+                    palette,
+                    "dotfiles-toggle",
+                    "Skip listed names",
+                    enabled,
+                    move |s: &mut State| {
+                        s.apply_settings(SettingsAction::DotFilesToggled(!enabled));
+                    },
+                )),
             row()
                 .w_full()
                 .items_center()
@@ -1122,7 +1159,8 @@ fn maintenance_pane(s: &State, palette: Palette) -> El {
         ))
 }
 
-pub(super) fn view(s: &State, _: &mut Cx<State>) -> El {
+pub(super) fn view(s: &State, cx: &mut Cx<State>) -> El {
+    super::apply_motion_preference(s, cx);
     let palette = Palette::new(s.launcher.theme(), s.launcher.settings().corner_radius);
     let ui = s.launcher.settings_ui();
     let category = ui.category();
