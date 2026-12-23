@@ -103,7 +103,7 @@ const VIEW_H: f32 = 300.0;
 const PAGE_ROWS: i32 = 10;
 
 const SEARCH_WINDOW: (f32, f32) = (780.0, 480.0);
-const FILES_WINDOW: (f32, f32) = (1280.0, 600.0);
+const FILES_WINDOW: (f32, f32) = (1500.0, 820.0);
 const CALC_WINDOW: (f32, f32) = (780.0, 560.0);
 
 /// Shared tokio runtime for `Effect::Perform` futures.
@@ -1142,7 +1142,7 @@ fn file_row(
     font_size: f32,
 ) -> El {
     let path = file_display_path(file.path(), file.is_dir);
-    let extension = file_extension_label(file);
+    let (extension, dim_extension) = file_extension_label(file);
     let size = if file.is_dir {
         "—".to_owned()
     } else {
@@ -1162,7 +1162,7 @@ fn file_row(
         },
         |row| {
             row.gap(12.0)
-                .child(file_ext_badge(&extension, file.is_dir, selected, palette))
+                .child(file_ext_badge(&extension, dim_extension, selected, palette))
                 .child(
                     text(file.name.clone())
                         .font(small(font_size))
@@ -1195,19 +1195,24 @@ fn file_row(
     )
 }
 
-/// Uppercase extension shown in the row's right-aligned badge; folders
-/// get `DIR`, extensionless files `FILE`.
-fn file_extension_label(file: &EntryMeta) -> String {
+/// Uppercase extension shown in the row's right-aligned badge,
+/// paired with a dim flag: folders get dim `DIR`, extensionless files
+/// `FILE`, and extensions longer than five letters dim `OTHER`.
+fn file_extension_label(file: &EntryMeta) -> (String, bool) {
     if file.is_dir {
-        return "DIR".to_owned();
+        return ("DIR".to_owned(), true);
     }
-    file.extension()
-        .filter(|extension| !extension.is_empty())
-        .map_or_else(|| "FILE".to_owned(), str::to_ascii_uppercase)
+    match file.extension().filter(|extension| !extension.is_empty()) {
+        Some(extension) if extension.chars().count() <= 5 => {
+            (extension.to_ascii_uppercase(), false)
+        }
+        Some(_) => ("OTHER".to_owned(), true),
+        None => ("FILE".to_owned(), false),
+    }
 }
 
-fn file_ext_badge(label: &str, is_dir: bool, selected: bool, palette: Palette) -> El {
-    let (fg, bg, border) = if is_dir {
+fn file_ext_badge(label: &str, dim: bool, selected: bool, palette: Palette) -> El {
+    let (fg, bg, border) = if dim {
         (palette.muted, palette.secondary, palette.border)
     } else if selected {
         (
@@ -1715,8 +1720,8 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
         .items_center()
         .gap(14.0)
         .px(16.0)
-        .pt(10.0)
-        .pb(8.0)
+        .pt(2.0)
+        .pb(6.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], palette.border)
         .child(tabs)
         .child(el().grow(1.0))
@@ -2557,6 +2562,22 @@ mod tests {
         }
         assert_eq!(rt.state.launcher.rows().len(), 1, "only the photos folder");
         assert!(rt.find(&photos_key).is_some());
+    }
+
+    #[test]
+    fn file_extension_badges_are_short_or_other() {
+        assert_eq!(
+            file_extension_label(&demo_file(r"C:\x\a.pdf", false, 0, 0)),
+            ("PDF".to_owned(), false)
+        );
+        assert_eq!(
+            file_extension_label(&demo_file(r"C:\x\a.verylong", false, 0, 0)),
+            ("OTHER".to_owned(), true)
+        );
+        assert_eq!(
+            file_extension_label(&demo_file(r"C:\x\folder", true, 0, 0)),
+            ("DIR".to_owned(), true)
+        );
     }
 
     #[test]

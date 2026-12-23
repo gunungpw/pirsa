@@ -52,7 +52,7 @@ the scroller instead of jumping.
 ## 4. Launcher view (`main.rs`)
 
 One assembly for all modes, at per-mode window sizes (search/clipboard
-780×480, files 1280×600, calculator 780×560):
+780×480, files 1500×820, calculator 780×560):
 
 - Search row: 20px mode icon, semibold text field (placeholder
   "Type to search…"), clear button when the query is non-empty, Esc

@@ -13,8 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (All, Folders, Documents, Images, Code, Media, Archives, Exec),
   sort controls (Modified, Size, Name with descending/ascending
   arrows; clicking the active column flips direction), a right-aligned
-  uppercase extension badge, full home-shortened path, file size, and
-  modification date per row. Ctrl+S cycles the sort column;
+  uppercase extension badge (extensions over five letters render as a
+  dim `OTHER` badge like `DIR`), full home-shortened path, file size,
+  and modification date per row. The Files window is 1500×820 with a
+  tighter gap under the search bar. Ctrl+S cycles the sort column;
   Ctrl+Shift+S flips direction. The file index schema bump triggers an
   automatic rescan so sizes populate. Search input and footer styling
   are unchanged.
