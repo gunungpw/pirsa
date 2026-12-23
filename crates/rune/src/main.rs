@@ -1717,8 +1717,8 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
         .items_center()
         .gap(14.0)
         .px(16.0)
-        .pt(4.0)
-        .pb(4.0)
+        .pt(0.0)
+        .pb(8.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], palette.border)
         .child(tabs)
         .child(el().grow(1.0))
@@ -2177,8 +2177,8 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         );
     }
 
-    // Files toolbar: 8px body padding + 4px toolbar padding = 12px top
-    // and bottom gaps, with the toolbar content centered in its band.
+    // Files toolbar: 8px above the content, 8px to its bottom border
+    // (toolbar padding), and 8px from there to the first row (body gap).
     let (pad_top, pad_bottom) = match mode {
         Mode::Calculator => (0.0, 0.0),
         Mode::Files => (8.0, 12.0),
