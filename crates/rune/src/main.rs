@@ -1142,7 +1142,7 @@ fn file_row(
     font_size: f32,
 ) -> El {
     let path = file_display_path(file.path(), file.is_dir);
-    let (extension, dim_extension) = file_extension_label(file);
+    let extension = file_extension_label(file);
     let size = if file.is_dir {
         "—".to_owned()
     } else {
@@ -1162,7 +1162,7 @@ fn file_row(
         },
         |row| {
             row.gap(12.0)
-                .child(file_ext_badge(&extension, dim_extension, selected, palette))
+                .child(file_ext_badge(&extension, file.is_dir, selected, palette))
                 .child(
                     text(file.name.clone())
                         .font(small(font_size))
@@ -1195,24 +1195,21 @@ fn file_row(
     )
 }
 
-/// Uppercase extension shown in the row's right-aligned badge,
-/// paired with a dim flag: folders get dim `DIR`, extensionless files
-/// `FILE`, and extensions longer than five letters dim `OTHER`.
-fn file_extension_label(file: &EntryMeta) -> (String, bool) {
+/// Uppercase extension shown in the row's right-aligned badge; folders
+/// get `DIR`, and extensions longer than five letters fall back to
+/// `FILE` like extensionless files.
+fn file_extension_label(file: &EntryMeta) -> String {
     if file.is_dir {
-        return ("DIR".to_owned(), true);
+        return "DIR".to_owned();
     }
     match file.extension().filter(|extension| !extension.is_empty()) {
-        Some(extension) if extension.chars().count() <= 5 => {
-            (extension.to_ascii_uppercase(), false)
-        }
-        Some(_) => ("OTHER".to_owned(), true),
-        None => ("FILE".to_owned(), false),
+        Some(extension) if extension.chars().count() <= 5 => extension.to_ascii_uppercase(),
+        Some(_) | None => "FILE".to_owned(),
     }
 }
 
-fn file_ext_badge(label: &str, dim: bool, selected: bool, palette: Palette) -> El {
-    let (fg, bg, border) = if dim {
+fn file_ext_badge(label: &str, is_dir: bool, selected: bool, palette: Palette) -> El {
+    let (fg, bg, border) = if is_dir {
         (palette.muted, palette.secondary, palette.border)
     } else if selected {
         (
@@ -2565,18 +2562,18 @@ mod tests {
     }
 
     #[test]
-    fn file_extension_badges_are_short_or_other() {
+    fn file_extension_badges_are_short_or_file() {
         assert_eq!(
             file_extension_label(&demo_file(r"C:\x\a.pdf", false, 0, 0)),
-            ("PDF".to_owned(), false)
+            "PDF"
         );
         assert_eq!(
             file_extension_label(&demo_file(r"C:\x\a.verylong", false, 0, 0)),
-            ("OTHER".to_owned(), true)
+            "FILE"
         );
         assert_eq!(
             file_extension_label(&demo_file(r"C:\x\folder", true, 0, 0)),
-            ("DIR".to_owned(), true)
+            "DIR"
         );
     }
 
