@@ -1141,7 +1141,7 @@ fn file_row(
     file: &EntryMeta,
     font_size: f32,
 ) -> El {
-    let path = file_display_path(file.path(), file.is_dir);
+    let path = file_parent_label(file.path());
     let extension = file_extension_label(file);
     let size = if file.is_dir {
         "—".to_owned()
@@ -1346,29 +1346,29 @@ fn clipboard_row(
     )
 }
 
-/// Shows the full path with the home directory shortened to `~`;
-/// folders get a trailing separator.
-fn file_display_path(path: &Path, is_dir: bool) -> String {
-    let display = path.display().to_string();
-    let mut shortened = if let Some(home) = cached_home_dir()
-        && let Some(rest) = display.get(home.len()..).filter(|_| {
-            display
+/// Shows the parent directory with the home directory shortened to `~`.
+fn file_parent_label(path: &Path) -> String {
+    let Some(parent) = path.parent() else {
+        return String::new();
+    };
+    let parent = parent.display().to_string();
+
+    if let Some(home) = cached_home_dir()
+        && let Some(rest) = parent.get(home.len()..).filter(|_| {
+            parent
                 .get(..home.len())
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case(home))
-        }) {
+        })
+    {
         let rest = rest.trim_start_matches(['\\', '/']);
-        if rest.is_empty() {
+        return if rest.is_empty() {
             "~".to_owned()
         } else {
             format!("~\\{rest}")
-        }
-    } else {
-        display
-    };
-    if is_dir && !shortened.ends_with(['\\', '/']) {
-        shortened.push('\\');
+        };
     }
-    shortened
+
+    parent
 }
 
 fn cached_home_dir() -> Option<&'static str> {
@@ -1717,8 +1717,8 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
         .items_center()
         .gap(14.0)
         .px(16.0)
-        .pt(2.0)
-        .pb(6.0)
+        .pt(0.0)
+        .pb(4.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], palette.border)
         .child(tabs)
         .child(el().grow(1.0))
