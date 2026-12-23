@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sort controls (Time, Size, Name with descending/ascending arrows;
   clicking the active column flips direction), a vertically centered
   fused flat active tab whose side borders run down a square-bottom
-  connector to the results hairline, a right-aligned
+  connector to the results hairline (inactive hover/press washes reach
+  the same hairline), a right-aligned
   uppercase extension badge in a compact column (extensions over five
   letters fall back to `FILE`), a wide filename column, parent-folder
   path (home-shortened), file size, and modification date per row. The

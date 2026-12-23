@@ -1749,7 +1749,7 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
         let mut chip = if selected {
             base
         } else {
-            hover_press(base, fill, palette)
+            hover_press(base, fill, palette).hover_group().press_group()
         };
         chip = chip.child(
             text(filter.label().to_uppercase())
@@ -1769,6 +1769,17 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
                     .h(4.0)
                     .fill(palette.background)
                     .border_sides([0.0, 1.0, 0.0, 1.0], active_border),
+            );
+        } else {
+            // The hover/press wash continues down to the hairline too, so
+            // hovered filters read as bookmarks instead of floating chips.
+            chip = chip.child(
+                el().pin(Some(0.0), Some(33.0), Some(0.0), None)
+                    .h(4.0)
+                    .fill(Color::TRANSPARENT)
+                    .group_fill(palette.foreground.alpha(0.10))
+                    .group_press()
+                    .press_fill(palette.foreground.alpha(0.20)),
             );
         }
         tabs = tabs.child(chip);
