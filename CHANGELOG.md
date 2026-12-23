@@ -18,8 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   uppercase extension badge in a compact column (extensions over five
   letters fall back to `FILE`), a wide filename column, parent-folder
   path (home-shortened), file size, and modification date per row. The
-  Files window is 1500×820 with the filter/sort bar vertically centered
-  and equal gaps above and below it. Ctrl+S cycles the sort column;
+  Files window is 1500×820 with a compact filter/sort bar vertically
+  centered and equal 4px padding above and below it. Ctrl+S cycles the sort column;
   Ctrl+Shift+S flips direction. The file index schema bump triggers an
   automatic rescan so sizes populate. Search input and footer styling
   are unchanged.

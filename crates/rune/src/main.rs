@@ -1766,7 +1766,7 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
             // active filter reads as a bookmark hung from the list.
             chip = chip.child(
                 el().pin(Some(0.0), Some(33.0), Some(0.0), None)
-                    .h(8.0)
+                    .h(4.0)
                     .fill(palette.background)
                     .border_sides([0.0, 1.0, 0.0, 1.0], active_border),
             );
@@ -1800,8 +1800,8 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
 
     el().key("file-filters")
         .w_full()
-        .pt(8.0)
-        .pb(8.0)
+        .pt(4.0)
+        .pb(4.0)
         .fill(palette.secondary.alpha(0.22))
         // Hairline painted first so the active tab's connector covers it.
         .child(
@@ -2267,8 +2267,8 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         );
     }
 
-    // Files toolbar: its own 8px padding centers the controls in the band
-    // and leaves the same 8px below its hairline before the first row.
+    // Files toolbar: its own 4px padding centers the controls in a compact
+    // band; the body gap leaves 8px below its hairline before the first row.
     let (pad_top, pad_bottom) = match mode {
         Mode::Calculator => (0.0, 0.0),
         Mode::Files => (0.0, 12.0),
