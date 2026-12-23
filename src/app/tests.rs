@@ -871,6 +871,25 @@ fn files_mode_results_render_files_and_folders() {
 }
 
 #[test]
+fn typing_a_new_file_query_keeps_previous_rows_until_hits_land() {
+    let mut launcher = launcher_with_results(0);
+    launcher.mode = Mode::Files;
+    launcher.apply_file_hits(vec![file_entry("C:\\Users\\me\\report.pdf", false)]);
+    assert_eq!(launcher.rows, vec![ResultRow::File(0)]);
+
+    assert_no_effects(launcher.change_query("budget".to_owned()));
+
+    assert_eq!(
+        launcher.rows,
+        vec![ResultRow::File(0)],
+        "old rows stay visible while the debounced search runs"
+    );
+
+    launcher.apply_file_hits(vec![]);
+    assert!(launcher.rows.is_empty());
+}
+
+#[test]
 fn clearing_the_query_clears_file_rows() {
     let mut launcher = launcher_with_results(0);
     launcher.mode = Mode::Files;

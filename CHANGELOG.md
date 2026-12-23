@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Files search no longer flashes a “No files match” / empty state while
+  typing fast: previous rows stay visible during the debounced search,
+  and the no-match hint waits 250 ms after the last keystroke.
 - Window corners now follow the system setting instead of the
   corner-radius preset: both windows paint square and opaque while DWM
   rounds/clips them to the system shape, so background and border colors

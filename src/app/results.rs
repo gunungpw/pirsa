@@ -67,15 +67,19 @@ impl Launcher {
         }
 
         if self.mode == Mode::Files {
-            self.cancel_file_search();
             self.selected = 0;
             let term = self.query.trim().to_owned();
 
-            return if term.is_empty() {
-                Task::none()
-            } else {
-                self.search_files(term)
-            };
+            if term.is_empty() {
+                self.cancel_file_search();
+                return Task::none();
+            }
+
+            // Keep the previous rows visible while the debounced search
+            // runs so fast typing does not flash an empty list;
+            // `search_files` bumps the generation and cancels the stale
+            // request itself.
+            return self.search_files(term);
         }
 
         self.cancel_file_search();

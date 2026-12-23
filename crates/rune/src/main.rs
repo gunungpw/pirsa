@@ -50,6 +50,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use pirsa::app::{
     AppAction, Effect, FileFilter, FileSortKey, Launcher, Message, Mode, SettingsAction, Task,
@@ -101,6 +102,10 @@ const CALC_ROW_H: f32 = 40.0;
 /// are not plumbed here yet).
 const VIEW_H: f32 = 300.0;
 const PAGE_ROWS: i32 = 10;
+
+/// How long an empty Files search waits before showing “No files
+/// match”, so fast typing never flashes the hint between keystrokes.
+const FILE_EMPTY_HINT_DELAY: Duration = Duration::from_millis(250);
 
 const SEARCH_WINDOW: (f32, f32) = (780.0, 480.0);
 const FILES_WINDOW: (f32, f32) = (1500.0, 820.0);
@@ -305,6 +310,11 @@ struct State {
     /// when Settings closes. State-machine visibility/mode are not
     /// touched (the shell's focus-loss guard keeps them alive).
     launcher_hidden_for_settings: bool,
+    /// Files no-match hint delay: query it was last armed for, the
+    /// deadline, and whether the hint may show yet.
+    file_hint_query: String,
+    file_hint_deadline: Option<Instant>,
+    file_hint_ready: bool,
     /// Bumped whenever a message/settings action may change the row
     /// list (not on pure selection navigation); feeds
     /// `virtual_rows_version` so huge file lists skip per-row key
@@ -358,6 +368,9 @@ impl State {
             font_attempts: HashSet::new(),
             settings_window_id: None,
             launcher_hidden_for_settings: false,
+            file_hint_query: String::new(),
+            file_hint_deadline: None,
+            file_hint_ready: true,
             row_list_version: 0,
         }
     }
@@ -465,7 +478,51 @@ impl State {
             self.row_list_version = self.row_list_version.wrapping_add(1);
         }
         let task = self.launcher.update(message);
+        self.refresh_file_hint_timer();
         self.execute(task);
+    }
+
+    /// Arms the Files no-match hint delay whenever the Files query
+    /// changes: the hint stays hidden until the query is quiet for
+    /// `FILE_EMPTY_HINT_DELAY`, preventing flicker while typing fast.
+    fn refresh_file_hint_timer(&mut self) {
+        if self.launcher.mode() != Mode::Files {
+            self.file_hint_query.clear();
+            self.file_hint_deadline = None;
+            self.file_hint_ready = true;
+            return;
+        }
+        let query = self.launcher.query().to_owned();
+        if query == self.file_hint_query {
+            return;
+        }
+        self.file_hint_query.clone_from(&query);
+        if query.trim().is_empty() {
+            self.file_hint_deadline = None;
+            self.file_hint_ready = true;
+            return;
+        }
+        self.file_hint_ready = false;
+        self.file_hint_deadline = Some(Instant::now() + FILE_EMPTY_HINT_DELAY);
+        let waker = self.waker.clone();
+        runtime().spawn(async move {
+            tokio::time::sleep(FILE_EMPTY_HINT_DELAY).await;
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+    }
+
+    /// Flips `file_hint_ready` once the delay has elapsed.
+    fn refresh_file_hint_deadline(&mut self) -> bool {
+        if let Some(deadline) = self.file_hint_deadline
+            && Instant::now() >= deadline
+        {
+            self.file_hint_deadline = None;
+            self.file_hint_ready = true;
+            return true;
+        }
+        false
     }
 
     /// Hides the launcher window behind Settings (any mode). Only the
@@ -726,6 +783,7 @@ fn poll(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed = s.query.sync_from(s.launcher.query()) || changed;
+    changed = s.refresh_file_hint_deadline() || changed;
 
     if let Some(text) = s
         .exclude_input
@@ -1860,6 +1918,10 @@ fn body(s: &State, palette: Palette) -> El {
                         "Type a name to search your indexed files.",
                         "empty-files-idle",
                     )
+                } else if !s.file_hint_ready {
+                    // Still inside the debounce/typing window: leave the
+                    // area blank rather than flashing "No files match".
+                    return el().key("empty-files-waiting").w_full().h(320.0);
                 } else {
                     (
                         format!("No files match “{query}”"),
@@ -2294,7 +2356,7 @@ fn files_scene(s: &mut State) {
     // Let the detached index's empty searches land (40 ms
     // debounce) so they cannot clobber the injected entries,
     // then inject and refilter last.
-    std::thread::sleep(std::time::Duration::from_millis(150));
+    std::thread::sleep(Duration::from_millis(150));
     s.drain_completions();
     s.launcher.set_file_entries(demo_files());
     s.apply(Message::Ui(AppAction::FileFilterChanged(FileFilter::All)));
@@ -2540,7 +2602,7 @@ mod tests {
         rt.state.apply(Message::Ui(AppAction::OpenFiles));
         // Let the detached index's empty search land (40 ms
         // debounce) so it cannot clobber the injected entries.
-        std::thread::sleep(std::time::Duration::from_millis(120));
+        std::thread::sleep(Duration::from_millis(120));
         rt.state.drain_completions();
         rt.state.launcher.set_file_entries(demo_files());
         rt.state
@@ -2586,10 +2648,37 @@ mod tests {
     }
 
     #[test]
+    fn files_empty_hint_waits_for_typing_to_settle() {
+        let mut rt = runtime(scanned_state());
+        rt.state.apply(Message::Ui(AppAction::OpenFiles));
+        rt.state
+            .apply(Message::Ui(AppAction::QueryChanged("zzzz".to_owned())));
+        rt.state.query.set("zzzz");
+        rt.frame(0.0);
+
+        assert!(
+            rt.find("empty-files-waiting").is_some(),
+            "no-match hint is held back while typing"
+        );
+        assert!(rt.find("empty-files-no-match").is_none());
+
+        std::thread::sleep(Duration::from_millis(300));
+        rt.update(|s, _tx| {
+            assert!(s.refresh_file_hint_deadline());
+        });
+        rt.frame(0.0);
+
+        assert!(
+            rt.find("empty-files-no-match").is_some(),
+            "hint appears after the query settles"
+        );
+    }
+
+    #[test]
     fn files_toolbar_sort_button_toggles_sort() {
         let mut rt = runtime(scanned_state());
         rt.state.apply(Message::Ui(AppAction::OpenFiles));
-        std::thread::sleep(std::time::Duration::from_millis(120));
+        std::thread::sleep(Duration::from_millis(120));
         rt.state.drain_completions();
         rt.state.launcher.set_file_entries(demo_files());
         rt.state
