@@ -1717,7 +1717,7 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
     let sort_descending = launcher.file_search().sort_descending();
     let active_border = palette.border.mix(palette.foreground, 0.12);
 
-    let mut tabs = row().items_end().gap(6.0);
+    let mut tabs = row().items_center().gap(6.0);
     for filter in FileFilter::ALL {
         let filter = *filter;
         let selected = filter == active_filter;
@@ -1726,43 +1726,54 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
         } else {
             Color::TRANSPARENT
         };
-        let chip = hover_press(
-            el().key(format!("file-filter-{}", filter.label()))
-                .label(filter.label())
-                .h(33.0)
-                .px(10.0)
-                .radius(5.0)
-                .fill(fill)
-                .border_sides(
-                    [1.0, 1.0, 0.0, 1.0],
-                    if selected {
-                        active_border
-                    } else {
-                        Color::TRANSPARENT
-                    },
-                )
-                .items_center()
-                .justify_center()
-                .on_press(move |s: &mut State| {
-                    s.apply(Message::Ui(AppAction::FileFilterChanged(filter)));
+        let base = el()
+            .key(format!("file-filter-{}", filter.label()))
+            .label(filter.label())
+            .h(33.0)
+            .px(10.0)
+            .corners([5.0, 5.0, 0.0, 0.0])
+            .fill(fill)
+            .border_sides(
+                [1.0, 1.0, 0.0, 1.0],
+                if selected {
+                    active_border
+                } else {
+                    Color::TRANSPARENT
+                },
+            )
+            .items_center()
+            .justify_center()
+            .on_press(move |s: &mut State| {
+                s.apply(Message::Ui(AppAction::FileFilterChanged(filter)));
+            });
+        let mut chip = if selected {
+            base.hover_border(active_border.mix(palette.foreground, 0.25))
+                .press_border(palette.accent)
+        } else {
+            hover_press(base, fill, palette)
+        };
+        chip = chip.child(
+            text(filter.label().to_uppercase())
+                .font(TextStyle::new(11.5, if selected { 700.0 } else { 600.0 }).tracking(0.5))
+                .color(if selected {
+                    palette.foreground
+                } else {
+                    palette.muted
                 }),
-            fill,
-            palette,
         );
-        tabs = tabs.child(
-            chip.child(
-                text(filter.label().to_uppercase())
-                    .font(TextStyle::new(11.5, if selected { 700.0 } else { 600.0 }).tracking(0.5))
-                    .color(if selected {
-                        palette.foreground
-                    } else {
-                        palette.muted
-                    }),
-            ),
-        );
+        if selected {
+            // Square connector extending through the bar's bottom padding
+            // to cover the hairline beneath the fused tab.
+            chip = chip.child(
+                el().pin(Some(0.0), Some(33.0), Some(0.0), None)
+                    .h(8.0)
+                    .fill(palette.background),
+            );
+        }
+        tabs = tabs.child(chip);
     }
 
-    let mut sort_bar = row().items_center().gap(8.0).pb(4.0).child(
+    let mut sort_bar = row().items_center().gap(8.0).child(
         text("SORT")
             .font(TextStyle::new(11.0, 600.0).tracking(0.4))
             .color(palette.muted),
@@ -1779,19 +1790,19 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
 
     let content = row()
         .w_full()
-        .h(42.0)
-        .items_end()
+        .items_center()
         .gap(14.0)
         .px(16.0)
-        .pt(8.0)
         .child(tabs)
         .child(el().grow(1.0))
         .child(sort_bar);
 
     el().key("file-filters")
         .w_full()
+        .pt(8.0)
+        .pb(8.0)
         .fill(palette.secondary.alpha(0.22))
-        // Hairline painted first so the active tab covers it.
+        // Hairline painted first so the active tab's connector covers it.
         .child(
             el().pin(Some(0.0), None, Some(0.0), Some(0.0))
                 .h(1.0)
@@ -2226,7 +2237,6 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
     let palette = Palette::new(s.launcher.theme(), s.launcher.settings().corner_radius);
     let launcher = &s.launcher;
     let mode = launcher.mode();
-    let calculator = mode == Mode::Calculator;
 
     let mut root = col()
         .key("launcher-root")
@@ -2256,8 +2266,8 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         );
     }
 
-    // The Files toolbar carries its own 8px top padding; the body gap
-    // gives the same 8px below its hairline before the first row.
+    // Files toolbar: its own 8px padding centers the controls in the band
+    // and leaves the same 8px below its hairline before the first row.
     let (pad_top, pad_bottom) = match mode {
         Mode::Calculator => (0.0, 0.0),
         Mode::Files => (0.0, 12.0),
@@ -2269,7 +2279,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .min_h(0.0)
         .pt(pad_top)
         .pb(pad_bottom)
-        .gap(if calculator { 0.0 } else { 8.0 });
+        .gap(if mode == Mode::Calculator { 0.0 } else { 8.0 });
 
     match mode {
         Mode::Search | Mode::Unicode => body_col = body_col.child(section_label(s, palette)),
