@@ -103,6 +103,27 @@ impl TextIndex {
 
     /// Indexes one item. Replacing an existing slot removes its old tokens.
     pub fn insert(&mut self, slot: Slot, text: &str) {
+        let lowered = text.to_lowercase();
+        self.insert_inner(slot, &lowered, text);
+    }
+
+    /// Indexes one item whose text is already lowercase (for example a
+    /// normalized path key), avoiding a second lowercase copy. Replacing an
+    /// existing slot removes its old tokens.
+    pub fn insert_lowercased(&mut self, slot: Slot, text: &str) {
+        self.insert_inner(slot, text, text);
+    }
+
+    /// Like [`Self::insert`], but takes the lowercase form the caller
+    /// already computed (and keeps for match-tier scoring) instead of
+    /// lowercasing `text` a second time. `lowered_text` must be
+    /// `text.to_lowercase()`; the acronym token is still derived from
+    /// `text`, exactly as in [`Self::insert`].
+    pub fn insert_with_lowercase(&mut self, slot: Slot, text: &str, lowered_text: &str) {
+        self.insert_inner(slot, lowered_text, text);
+    }
+
+    fn insert_inner(&mut self, slot: Slot, lowered: &str, acronym_text: &str) {
         self.ensure_slot(slot);
 
         if self.item_tokens[slot as usize].is_some() {
@@ -110,7 +131,6 @@ impl TextIndex {
         }
 
         let mut ids: Vec<u32> = Vec::new();
-        let lowered = text.to_lowercase();
 
         for word in lowered
             .split(|character: char| !character.is_alphanumeric())
@@ -126,7 +146,7 @@ impl TextIndex {
         // Acronym token: the first letter of each word, so "Visual Studio
         // Code" also matches the query "vsc". Single-word items would only
         // reproduce their own first letter, which prefix matching covers.
-        let acronym: String = text
+        let acronym: String = acronym_text
             .split(|character: char| !character.is_alphanumeric())
             .filter(|word| !word.is_empty())
             .filter_map(|word| word.chars().next())
@@ -741,6 +761,17 @@ mod tests {
             hits.iter().any(|candidate| candidate.slot == 0),
             "the initials of a multi-word name should match as a token"
         );
+    }
+
+    #[test]
+    fn insert_with_lowercase_matches_insert() {
+        let mut index = TextIndex::new();
+        index.insert_with_lowercase(0, "Visual Studio Code", "visual studio code");
+
+        let acronym = index.search("vsc", 10);
+        assert!(acronym.iter().any(|candidate| candidate.slot == 0));
+        let word = index.search("visual", 10);
+        assert!(word.iter().any(|candidate| candidate.slot == 0));
     }
 
     #[test]

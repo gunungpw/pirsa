@@ -58,7 +58,7 @@ fn build(apps: &[AppEntry], fingerprint: u64) -> AppSearch {
     let mut index = TextIndex::new();
 
     for (position, app) in apps.iter().enumerate() {
-        index.insert(position as u32, app.name());
+        index.insert_with_lowercase(position as u32, app.name(), app.name_lower());
     }
 
     AppSearch { index, fingerprint }

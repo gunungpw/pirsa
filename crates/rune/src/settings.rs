@@ -75,12 +75,12 @@ fn record_key(s: &mut State, action: BindingAction, e: &KeyEvent) -> bool {
                 return false;
             };
             if matches!(
-                name.as_str(),
+                name.as_ref(),
                 "alt" | "control" | "shift" | "super" | "cmd" | "win" | "function"
             ) {
                 return false;
             }
-            let chord = KeyChord::new(&name).with_modifiers(
+            let chord = KeyChord::new(name.as_ref()).with_modifiers(
                 e.mods.ctrl,
                 e.mods.alt,
                 e.mods.shift,
@@ -487,7 +487,8 @@ fn font_size_stepper(palette: Palette, size: u8) -> El {
 // One cohesive pane (theme grid, corner radius, fonts).
 #[allow(clippy::too_many_lines)]
 fn appearance_pane(s: &State, palette: Palette) -> El {
-    let settings = s.launcher.settings().clone();
+    let settings = s.launcher.settings();
+    let animations_enabled = settings.animations;
 
     let mut grid = col()
         .key("theme-preview-grid")
@@ -621,7 +622,7 @@ fn appearance_pane(s: &State, palette: Palette) -> El {
                 "Animations",
                 settings.animations,
                 move |s: &mut State| {
-                    s.apply_settings(SettingsAction::AnimationsChanged(!settings.animations));
+                    s.apply_settings(SettingsAction::AnimationsChanged(!animations_enabled));
                 },
             ),
         )))
@@ -873,7 +874,7 @@ fn draft_input(
 // One cohesive pane builder (roots list, exclusions, depth, toggles).
 #[allow(clippy::too_many_lines)]
 fn file_search_pane(s: &State, palette: Palette) -> El {
-    let scope = s.launcher.scope().clone();
+    let scope = s.launcher.scope();
 
     let include_rows: Vec<El> = scope
         .include

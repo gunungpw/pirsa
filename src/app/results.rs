@@ -128,7 +128,15 @@ impl Launcher {
     /// The key survives rescans, so a click that races a scan can never launch
     /// whichever app happened to move into the same row.
     pub(super) fn activate(&mut self, key: &str) -> Task {
-        let Some(app) = self.apps.iter().find(|app| app.search_key() == key) else {
+        let Some(index) = self.apps.iter().position(|app| app.search_key() == key) else {
+            return Task::none();
+        };
+
+        self.activate_app_at(index)
+    }
+
+    fn activate_app_at(&mut self, index: usize) -> Task {
+        let Some(app) = self.apps.get(index) else {
             return Task::none();
         };
 
@@ -136,7 +144,7 @@ impl Launcher {
         // loop; calling it inside a UI event handler lets the shell's own
         // tasks re-enter rendering and panic.
         let app = app.clone();
-        let key = key.to_owned();
+        let key = app.search_key().to_owned();
         let name = app.name().to_owned();
 
         Task::perform(
@@ -166,14 +174,7 @@ impl Launcher {
     /// Launches whatever row sits at `position`: an app, file, or folder.
     pub(super) fn activate_row(&mut self, position: usize) -> Task {
         match self.rows.get(position) {
-            Some(ResultRow::App(index)) => {
-                let Some(app) = self.apps.get(*index) else {
-                    return Task::none();
-                };
-
-                let key = app.search_key().to_owned();
-                self.activate(&key)
-            }
+            Some(ResultRow::App(index)) => self.activate_app_at(*index),
             Some(ResultRow::File(index)) => {
                 let Some(file) = self.file_search.entries.get(*index) else {
                     return Task::none();

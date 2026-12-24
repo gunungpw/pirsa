@@ -924,9 +924,8 @@ fn scroll_selected(s: &mut State, tx: &mut Tx) {
 /// The settings-configured launcher-local bindings (global chords —
 /// Calculator,
 /// clipboard global, toggle — go through Rune's shortcut service).
-fn configured_action(s: &State, e: &KeyEvent) -> Option<AppAction> {
-    let settings = s.launcher.settings();
-    let bindings = [
+fn configured_action(s: &State, e: &KeyEvent, key_name: Option<&str>) -> Option<AppAction> {
+    const BINDINGS: [(BindingAction, AppAction); 8] = [
         (BindingAction::FileSearch, AppAction::OpenFiles),
         (BindingAction::Clipboard, AppAction::ToggleClipboard),
         (BindingAction::Unicode, AppAction::OpenUnicode),
@@ -936,47 +935,55 @@ fn configured_action(s: &State, e: &KeyEvent) -> Option<AppAction> {
         (BindingAction::NextFileFilter, AppAction::NextFileFilter),
         (BindingAction::PrevFileFilter, AppAction::PrevFileFilter),
     ];
-    bindings.iter().find_map(|(binding, action)| {
+
+    let key_name = key_name?;
+    let settings = s.launcher.settings();
+    BINDINGS.iter().find_map(|(binding, action)| {
         if let Some(chord) = settings.binding(*binding) {
-            return matches_chord(e, chord).then(|| action.clone());
+            return matches_chord(e, chord, key_name).then(|| action.clone());
         }
         let default = binding.default_chord()?;
-        matches_chord(e, &default).then(|| action.clone())
+        matches_chord(e, &default, key_name).then(|| action.clone())
     })
 }
 
-/// Canonical lowercase key name for chord comparison.
-fn event_key_name(e: &KeyEvent) -> Option<String> {
+/// Canonical lowercase key name for chord comparison. Borrowed whenever
+/// the text is already lowercase (the common keystroke case), so a key
+/// event allocates nothing unless its text actually needs lowercasing.
+fn event_key_name(e: &KeyEvent) -> Option<Cow<'_, str>> {
     let name = match &e.key {
-        Key::Text(text) => text.to_lowercase(),
-        Key::Command(ch) => ch.to_string(),
-        Key::Enter => "enter".to_owned(),
-        Key::Escape => "escape".to_owned(),
-        Key::Delete => "delete".to_owned(),
-        Key::Backspace => "backspace".to_owned(),
-        Key::Tab => "tab".to_owned(),
-        Key::PageUp => "pageup".to_owned(),
-        Key::PageDown => "pagedown".to_owned(),
-        Key::Home => "home".to_owned(),
-        Key::End => "end".to_owned(),
-        Key::Function(n) => format!("f{n}"),
+        Key::Text(text) if text == " " => Cow::Borrowed("space"),
+        Key::Text(text) if text.chars().any(char::is_uppercase) => Cow::Owned(text.to_lowercase()),
+        Key::Text(text) => Cow::Borrowed(text.as_str()),
+        Key::Command(' ') => Cow::Borrowed("space"),
+        Key::Command(ch) => Cow::Owned(ch.to_string()),
+        Key::Enter => Cow::Borrowed("enter"),
+        Key::Escape => Cow::Borrowed("escape"),
+        Key::Delete => Cow::Borrowed("delete"),
+        Key::Backspace => Cow::Borrowed("backspace"),
+        Key::Tab => Cow::Borrowed("tab"),
+        Key::PageUp => Cow::Borrowed("pageup"),
+        Key::PageDown => Cow::Borrowed("pagedown"),
+        Key::Home => Cow::Borrowed("home"),
+        Key::End => Cow::Borrowed("end"),
+        Key::Function(n) => Cow::Owned(format!("f{n}")),
         _ => return None,
     };
-    Some(if name == " " {
-        "space".to_owned()
-    } else {
-        name
-    })
+    Some(name)
 }
 
-fn matches_chord(e: &KeyEvent, chord: &KeyChord) -> bool {
-    let Some(name) = event_key_name(e) else {
-        return false;
-    };
+/// Compares a chord's key against the canonical event name. The chord key
+/// is lowercased on the fly instead of allocating a second string per
+/// binding checked.
+fn matches_chord(e: &KeyEvent, chord: &KeyChord, key_name: &str) -> bool {
     // On Windows Rune reports Ctrl both as `mods.ctrl`/`mods.cmd`
     // and as `Key::Command(ch)` for shortcut letters.
     let ctrl = e.mods.ctrl || e.mods.cmd || matches!(e.key, Key::Command(_));
-    chord.key.to_lowercase() == name
+    chord
+        .key
+        .chars()
+        .flat_map(char::to_lowercase)
+        .eq(key_name.chars())
         && chord.ctrl == ctrl
         && chord.alt == e.mods.alt
         && (!chord.shift || e.mods.shift)
@@ -996,7 +1003,11 @@ fn on_key_preview(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
 
-    if let Some(action) = configured_action(s, e) {
+    // Computed once per key event and shared by every chord check below;
+    // ordinary typing then allocates nothing here.
+    let key_name = event_key_name(e);
+
+    if let Some(action) = configured_action(s, e, key_name.as_deref()) {
         s.apply(Message::Ui(action));
         scroll_selected(s, tx);
         return true;
@@ -1004,18 +1015,14 @@ fn on_key_preview(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 
     // Ctrl+S cycles the Files sort column; Ctrl+Shift+S flips its
     // direction (hard bind, like Ctrl+Enter reveal).
-    if ctrl
-        && !e.mods.alt
-        && s.launcher.mode() == Mode::Files
-        && event_key_name(e).as_deref() == Some("s")
-    {
+    if ctrl && !e.mods.alt && s.launcher.mode() == Mode::Files && key_name.as_deref() == Some("s") {
         s.apply(Message::Ui(AppAction::CycleFileSort { flip: e.mods.shift }));
         return true;
     }
 
     // Ctrl+1..9, Ctrl+0, Ctrl+-, Ctrl+= activate rows 1..12.
     if ctrl && !e.mods.alt {
-        let number = match event_key_name(e).as_deref() {
+        let number = match key_name.as_deref() {
             Some("1") => Some(1),
             Some("2") => Some(2),
             Some("3") => Some(3),

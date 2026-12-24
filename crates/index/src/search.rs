@@ -12,8 +12,8 @@ use pirsa_search::TextIndex;
 
 use pirsa_store::EntryMeta;
 
-type Hit = (u32, ItemId, usize);
-type HeapEntry = Reverse<(u32, Reverse<ItemId>, usize)>;
+type Hit<'a> = (u32, &'a str, usize);
+type HeapEntry<'a> = Reverse<(u32, Reverse<&'a str>, usize)>;
 
 /// The searchable in-memory view of the stored entries.
 ///
@@ -68,18 +68,26 @@ impl Snapshot {
             if snapshot.index.contains_key(&entry.item_id) {
                 continue;
             }
-            let slot = snapshot.entries.len() as u32;
-            snapshot.names.insert(slot, &entry.name);
-            snapshot.paths.insert(slot, entry.path_key());
-            snapshot.index.insert(entry.item_id.clone(), slot);
-            snapshot
-                .names_lower
-                .push(Some(entry.name.to_lowercase().into_boxed_str()));
-            snapshot.entries.push(Some(entry));
-            snapshot.live += 1;
+            snapshot.push_new_slot(entry);
         }
 
         snapshot
+    }
+
+    /// Appends an entry at a fresh slot, indexing its name and path and
+    /// caching its lowercase name for match-tier scoring. Callers remove
+    /// any existing slot for the same id first (`new` skips duplicates
+    /// instead, keeping only the first occurrence).
+    fn push_new_slot(&mut self, meta: Arc<EntryMeta>) {
+        let slot = self.entries.len() as u32;
+        let name_lower = meta.name.to_lowercase();
+        self.names
+            .insert_with_lowercase(slot, &meta.name, &name_lower);
+        self.paths.insert_lowercased(slot, meta.path_key());
+        self.index.insert(meta.item_id.clone(), slot);
+        self.names_lower.push(Some(name_lower.into_boxed_str()));
+        self.entries.push(Some(meta));
+        self.live += 1;
     }
 
     #[must_use]
@@ -121,15 +129,7 @@ impl Snapshot {
 
         for meta in batch {
             let _ = self.remove_slot(&meta.item_id);
-
-            let slot = self.entries.len() as u32;
-            self.names.insert(slot, &meta.name);
-            self.paths.insert(slot, meta.path_key());
-            self.index.insert(meta.item_id.clone(), slot);
-            self.names_lower
-                .push(Some(meta.name.to_lowercase().into_boxed_str()));
-            self.entries.push(Some(Arc::clone(meta)));
-            self.live += 1;
+            self.push_new_slot(Arc::clone(meta));
         }
 
         self.maybe_compact();
@@ -250,7 +250,7 @@ impl Snapshot {
             return Some(Vec::new());
         }
 
-        let mut heap: BinaryHeap<HeapEntry> = BinaryHeap::with_capacity(limit + 1);
+        let mut heap: BinaryHeap<HeapEntry<'_>> = BinaryHeap::with_capacity(limit + 1);
         let max_boost = frecency::boost_points(1.0, config);
 
         for (slot, text_score) in merged {
@@ -292,7 +292,7 @@ impl Snapshot {
 
             heap.push(Reverse((
                 score,
-                Reverse(entry.item_id.clone()),
+                Reverse(entry.item_id.as_str()),
                 slot as usize,
             )));
             if heap.len() > limit {
@@ -300,11 +300,11 @@ impl Snapshot {
             }
         }
 
-        let mut hits: Vec<Hit> = heap
+        let mut hits: Vec<Hit<'_>> = heap
             .into_iter()
             .map(|Reverse((score, Reverse(item_id), position))| (score, item_id, position))
             .collect();
-        hits.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+        hits.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(right.1)));
 
         Some(
             hits.into_iter()
@@ -329,7 +329,8 @@ impl Snapshot {
 
         // Bounded top-N pass over usage-bearing entries: no collect of
         // the whole index just to keep the best `top` of them.
-        let mut used_heap: BinaryHeap<Reverse<UsedHeapEntry>> = BinaryHeap::with_capacity(top + 1);
+        let mut used_heap: BinaryHeap<Reverse<UsedHeapEntry<'_>>> =
+            BinaryHeap::with_capacity(top + 1);
         for entry in self.entries.iter().flatten() {
             let Some(stats) = usage.get(&*entry.item_id) else {
                 continue;
@@ -341,16 +342,14 @@ impl Snapshot {
                 && let Some(worst) = used_heap.peek()
             {
                 let worst = &worst.0;
-                if key < worst.key
-                    || (key == worst.key && entry.item_id.as_str() > worst.item_id.as_str())
-                {
+                if key < worst.key || (key == worst.key && entry.item_id.as_str() > worst.item_id) {
                     continue;
                 }
             }
 
             used_heap.push(Reverse(UsedHeapEntry {
                 key,
-                item_id: entry.item_id.clone(),
+                item_id: entry.item_id.as_str(),
                 score,
                 entry: Arc::clone(entry),
             }));
@@ -373,12 +372,12 @@ impl Snapshot {
 
         // Fill the remainder with the most recent unused entries, again
         // through a bounded heap instead of collecting the whole index.
-        let seen: HashSet<ItemId> = result.iter().map(|entry| entry.item_id.clone()).collect();
+        let seen: HashSet<&str> = result.iter().map(|entry| entry.item_id.as_str()).collect();
         let remaining = top - result.len();
-        let mut recent_heap: BinaryHeap<Reverse<RecentHeapEntry>> =
+        let mut recent_heap: BinaryHeap<Reverse<RecentHeapEntry<'_>>> =
             BinaryHeap::with_capacity(remaining + 1);
         for entry in self.entries.iter().flatten() {
-            if seen.contains(&entry.item_id) {
+            if seen.contains(entry.item_id.as_str()) {
                 continue;
             }
             if recent_heap.len() >= remaining
@@ -387,7 +386,7 @@ impl Snapshot {
                 let worst = &worst.0;
                 let below_worst = (entry.mtime, entry.indexed_at) < (worst.mtime, worst.indexed_at)
                     || ((entry.mtime, entry.indexed_at) == (worst.mtime, worst.indexed_at)
-                        && entry.item_id.as_str() > worst.item_id.as_str());
+                        && entry.item_id.as_str() > worst.item_id);
                 if below_worst {
                     continue;
                 }
@@ -396,7 +395,7 @@ impl Snapshot {
             recent_heap.push(Reverse(RecentHeapEntry {
                 mtime: entry.mtime,
                 indexed_at: entry.indexed_at,
-                item_id: entry.item_id.clone(),
+                item_id: entry.item_id.as_str(),
                 entry: Arc::clone(entry),
             }));
             if recent_heap.len() > remaining {
@@ -445,60 +444,60 @@ fn score_key(score: f64) -> u64 {
 /// Heap entry for the used-entries pass of `empty_query`. Ordered worst
 /// first (lowest score, then largest id) so a `Reverse` heap's peek is
 /// the weakest kept entry.
-struct UsedHeapEntry {
+struct UsedHeapEntry<'a> {
     key: u64,
-    item_id: ItemId,
+    item_id: &'a str,
     score: f64,
     entry: Arc<EntryMeta>,
 }
 
-impl PartialEq for UsedHeapEntry {
+impl PartialEq for UsedHeapEntry<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key && self.item_id == other.item_id
     }
 }
-impl Eq for UsedHeapEntry {}
-impl PartialOrd for UsedHeapEntry {
+impl Eq for UsedHeapEntry<'_> {}
+impl PartialOrd for UsedHeapEntry<'_> {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
-impl Ord for UsedHeapEntry {
+impl Ord for UsedHeapEntry<'_> {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.key
             .cmp(&other.key)
-            .then_with(|| other.item_id.cmp(&self.item_id))
+            .then_with(|| other.item_id.cmp(self.item_id))
     }
 }
 
 /// Heap entry for the recents pass of `empty_query`, ordered least
 /// recent first (oldest mtime, then oldest indexed_at, then largest id).
-struct RecentHeapEntry {
+struct RecentHeapEntry<'a> {
     mtime: i64,
     indexed_at: i64,
-    item_id: ItemId,
+    item_id: &'a str,
     entry: Arc<EntryMeta>,
 }
 
-impl PartialEq for RecentHeapEntry {
+impl PartialEq for RecentHeapEntry<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.mtime == other.mtime
             && self.indexed_at == other.indexed_at
             && self.item_id == other.item_id
     }
 }
-impl Eq for RecentHeapEntry {}
-impl PartialOrd for RecentHeapEntry {
+impl Eq for RecentHeapEntry<'_> {}
+impl PartialOrd for RecentHeapEntry<'_> {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
-impl Ord for RecentHeapEntry {
+impl Ord for RecentHeapEntry<'_> {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.mtime
             .cmp(&other.mtime)
             .then_with(|| self.indexed_at.cmp(&other.indexed_at))
-            .then_with(|| other.item_id.cmp(&self.item_id))
+            .then_with(|| other.item_id.cmp(self.item_id))
     }
 }
 #[cfg(test)]
