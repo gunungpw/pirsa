@@ -235,6 +235,7 @@ impl Launcher {
         let count = scan.apps.len();
 
         self.apps = scan.apps;
+        self.app_index = search::AppIndex::new(&self.apps);
         self.warning = scan.warning;
         self.indexing = false;
         // Only manage the scan's own empty-result error; a launch/open
@@ -279,10 +280,10 @@ impl Launcher {
         // frecency config's top-N, as configured.)
         let hits = search::rank_apps(
             &self.apps,
+            &self.app_index,
             &self.query,
             &usage,
             &self.frecency,
-            self.scan_generation,
             usize::MAX,
         );
         drop(usage);

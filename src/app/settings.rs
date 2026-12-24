@@ -217,7 +217,7 @@ impl Launcher {
     pub(super) fn start_settings_write(&mut self, generation: u64) -> Task {
         let settings = self.settings.clone();
         let scope = self.scope.clone();
-        let config_path = self.config_path.clone();
+        let config_path = self.persist_paths.config.clone();
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || -> Result<(), String> {

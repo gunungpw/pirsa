@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+use tokio::sync::Notify;
+
 use anyhow::{Context, Result};
 use pirsa_store::Database;
 
@@ -31,6 +33,9 @@ pub(crate) struct ScanJob {
     pub usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
     pub status: Arc<StatusBoard>,
     pub scanning: Arc<AtomicBool>,
+    /// Signalled after `scanning` clears in `spawn_scan`, so waiters can
+    /// sleep on completion instead of polling the flag.
+    pub scan_done: Arc<Notify>,
     pub pending: Arc<Mutex<Vec<PathBuf>>>,
     pub apply_queue: Arc<ApplyQueue>,
 }
@@ -43,6 +48,7 @@ pub(crate) fn spawn_scan(job: ScanJob) {
         usage,
         status,
         scanning,
+        scan_done,
         pending,
         apply_queue,
     } = job;
@@ -96,6 +102,7 @@ pub(crate) fn spawn_scan(job: ScanJob) {
         // themselves (see the service loop), so batches can neither be
         // stranded nor applied out of order relative to the drain.
         scanning.store(false, Ordering::SeqCst);
+        scan_done.notify_waiters();
         loop {
             let pending_paths = std::mem::take(&mut *pirsa_config::util::lock_recover(&pending));
             if pending_paths.is_empty() {

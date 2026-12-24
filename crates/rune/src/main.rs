@@ -57,7 +57,7 @@ use pirsa::app::{
     UnicodeSymbol, WindowId,
 };
 use pirsa_config::keybind::{BindingAction, KeyChord};
-use pirsa_config::settings::{CornerRadius, FontChoice, Settings, ThemeChoice};
+use pirsa_config::settings::{FontChoice, Settings};
 use pirsa_core::model::{AppEntry, HotkeyStatus, LaunchTarget, ScanResult};
 use pirsa_core::results::ResultRow;
 use pirsa_rank::ids::file_item_id_from_display;
@@ -92,7 +92,12 @@ fn center_window(window: &WindowHandle) {
 
 mod activation;
 mod icons;
+mod keyboard;
+mod palette;
 mod settings;
+
+use keyboard::{event_key_name, matches_chord};
+use palette::Palette;
 
 /// Result-row geometry (32 + 1 gap). Calculator history rows are taller.
 const ROW_H: f32 = 32.0;
@@ -124,61 +129,6 @@ fn runtime() -> &'static tokio::runtime::Handle {
                 .expect("could not start the UI runtime")
         })
         .handle()
-}
-
-/// The shell palette, sourced from the per-theme data
-/// (`ThemeChoice::palette_hex`:
-/// background, foreground, muted, border, accent, secondary,
-/// danger, warning, success) so every bundled theme matches.
-#[derive(Clone, Copy)]
-struct Palette {
-    background: Color,
-    foreground: Color,
-    muted: Color,
-    border: Color,
-    accent: Color,
-    secondary: Color,
-    danger: Color,
-    warning: Color,
-    success: Color,
-    /// Component radius tiers derived from the CornerRadius preset.
-    radius_sm: f32,
-    radius_md: f32,
-    radius_lg: f32,
-    radius_full: f32,
-}
-
-impl Palette {
-    fn new(theme: ThemeChoice, corner_radius: CornerRadius) -> Self {
-        let p = theme.palette_hex();
-        // Decode the sRGB hex triples straight to Rune's linear Color
-        // (no per-color format!/parse allocation in the theme grid).
-        let color = |hex: u32| Color {
-            r: rune::color::srgb_decode(((hex >> 16) & 0xff) as f32 / 255.0),
-            g: rune::color::srgb_decode(((hex >> 8) & 0xff) as f32 / 255.0),
-            b: rune::color::srgb_decode((hex & 0xff) as f32 / 255.0),
-            a: 1.0,
-        };
-        Self {
-            background: color(p[0]),
-            foreground: color(p[1]),
-            muted: color(p[2]),
-            border: color(p[3]),
-            accent: color(p[4]),
-            secondary: color(p[5]),
-            danger: color(p[6]),
-            warning: color(p[7]),
-            success: color(p[8]),
-            radius_sm: corner_radius.radius() / 2.0,
-            radius_md: corner_radius.radius(),
-            radius_lg: corner_radius.radius_lg(),
-            radius_full: if corner_radius == CornerRadius::Square {
-                0.0
-            } else {
-                9999.0
-            },
-        }
-    }
 }
 
 /// A text field mirrored into the state machine (search query,
@@ -945,49 +895,6 @@ fn configured_action(s: &State, e: &KeyEvent, key_name: Option<&str>) -> Option<
         let default = binding.default_chord()?;
         matches_chord(e, &default, key_name).then(|| action.clone())
     })
-}
-
-/// Canonical lowercase key name for chord comparison. Borrowed whenever
-/// the text is already lowercase (the common keystroke case), so a key
-/// event allocates nothing unless its text actually needs lowercasing.
-fn event_key_name(e: &KeyEvent) -> Option<Cow<'_, str>> {
-    let name = match &e.key {
-        Key::Text(text) if text == " " => Cow::Borrowed("space"),
-        Key::Text(text) if text.chars().any(char::is_uppercase) => Cow::Owned(text.to_lowercase()),
-        Key::Text(text) => Cow::Borrowed(text.as_str()),
-        Key::Command(' ') => Cow::Borrowed("space"),
-        Key::Command(ch) => Cow::Owned(ch.to_string()),
-        Key::Enter => Cow::Borrowed("enter"),
-        Key::Escape => Cow::Borrowed("escape"),
-        Key::Delete => Cow::Borrowed("delete"),
-        Key::Backspace => Cow::Borrowed("backspace"),
-        Key::Tab => Cow::Borrowed("tab"),
-        Key::PageUp => Cow::Borrowed("pageup"),
-        Key::PageDown => Cow::Borrowed("pagedown"),
-        Key::Home => Cow::Borrowed("home"),
-        Key::End => Cow::Borrowed("end"),
-        Key::Function(n) => Cow::Owned(format!("f{n}")),
-        _ => return None,
-    };
-    Some(name)
-}
-
-/// Compares a chord's key against the canonical event name. The chord key
-/// is lowercased on the fly instead of allocating a second string per
-/// binding checked.
-fn matches_chord(e: &KeyEvent, chord: &KeyChord, key_name: &str) -> bool {
-    // On Windows Rune reports Ctrl both as `mods.ctrl`/`mods.cmd`
-    // and as `Key::Command(ch)` for shortcut letters.
-    let ctrl = e.mods.ctrl || e.mods.cmd || matches!(e.key, Key::Command(_));
-    chord
-        .key
-        .chars()
-        .flat_map(char::to_lowercase)
-        .eq(key_name.chars())
-        && chord.ctrl == ctrl
-        && chord.alt == e.mods.alt
-        && (!chord.shift || e.mods.shift)
-        && chord.logo == e.mods.logo
 }
 
 /// Capture-phase keys on the root element: runs even while the
@@ -2595,6 +2502,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use pirsa::app::SettingsCategory;
+    use pirsa_config::settings::ThemeChoice;
 
     use super::*;
     use rune::{Env, Mods, Runtime};
@@ -3064,55 +2972,6 @@ mod tests {
         s.restore_launcher_after_settings();
         assert!(!s.launcher_hidden_for_settings);
         assert_eq!(s.launcher.mode(), Mode::Calculator);
-    }
-
-    /// Ignored timing probe (Phase 1 palette-cache measurement, 2026-12-24):
-    /// measured ~727–740 ns per `Palette::new` in release — negligible per
-    /// frame (one launcher palette, plus 9 theme preview cards in Settings),
-    /// so no palette cache was added. Re-run explicitly to re-check:
-    /// `cargo test -p pirsa-rune palette_new_timing_probe --release -- --ignored --nocapture`
-    #[test]
-    #[ignore = "timing probe; run explicitly with --ignored"]
-    fn palette_new_timing_probe() {
-        use std::hint::black_box;
-        use std::time::Instant;
-
-        let iterations = 1_000_000_u32;
-        let start = Instant::now();
-        let mut sink = 0.0_f32;
-        for i in 0..iterations {
-            let theme = ThemeChoice::ALL[(i as usize) % ThemeChoice::ALL.len()];
-            let radius = CornerRadius::ALL[(i as usize) % CornerRadius::ALL.len()];
-            let palette = Palette::new(theme, radius);
-            sink += palette.background.r + palette.radius_md;
-        }
-        let elapsed = start.elapsed();
-        let calibrated = black_box(sink);
-        eprintln!(
-            "Palette::new: {iterations} iterations in {elapsed:?} ({:.1} ns each, sink={calibrated})",
-            elapsed.as_nanos() as f64 / f64::from(iterations),
-        );
-    }
-
-    #[test]
-    fn changing_corner_radius_updates_palette_tiers() {
-        let m = Palette::new(ThemeChoice::Dark, CornerRadius::Medium);
-        let square = Palette::new(ThemeChoice::Dark, CornerRadius::Square);
-        let large = Palette::new(ThemeChoice::Dark, CornerRadius::Large);
-        assert_eq!((m.radius_sm, m.radius_md, m.radius_lg), (3.0, 6.0, 8.0));
-        assert_eq!(
-            (
-                square.radius_sm,
-                square.radius_md,
-                square.radius_lg,
-                square.radius_full
-            ),
-            (0.0, 0.0, 0.0, 0.0)
-        );
-        assert_eq!(
-            (large.radius_sm, large.radius_md, large.radius_lg),
-            (4.5, 9.0, 12.0)
-        );
     }
 
     #[test]

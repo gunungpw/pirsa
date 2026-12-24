@@ -692,6 +692,9 @@ enum QuitState {
 #[allow(missing_debug_implementations)]
 pub struct Launcher {
     apps: Vec<AppEntry>,
+    /// Text index built together with `apps` in `apply_scan` (empty
+    /// until the first scan lands, matching the empty app list).
+    app_index: search::AppIndex,
     /// Rows for the active query: apps, or files and folders from the index.
     rows: Vec<ResultRow>,
     /// Which mode the launcher is showing.
@@ -723,16 +726,9 @@ pub struct Launcher {
     indexing: bool,
     /// Monotonic token for the newest scan; older results are discarded.
     scan_generation: u64,
-    /// Explicit `settings.toml` path for persistence. `Some` only for
-    /// test/preview launchers from `empty_with_scope`, so they can never
-    /// overwrite the installed app's settings; production uses `save()`.
-    config_path: Option<PathBuf>,
-    /// Explicit clipboard-history path, with the same rule as
-    /// `config_path`.
-    clipboard_path: Option<PathBuf>,
-    /// Explicit calculator-history path, with the same rule as
-    /// `config_path`.
-    calculator_path: Option<PathBuf>,
+    /// Explicit persistence paths for test/preview launchers (see
+    /// [`PersistPaths`]); production uses the real per-user locations.
+    persist_paths: PersistPaths,
     /// Serialized async writer state for `settings.toml` (settings +
     /// file-search sections share the file-locked writer below).
     settings_persist: PersistState,
@@ -1115,6 +1111,7 @@ impl Launcher {
 
         Self {
             apps: Vec::new(),
+            app_index: search::AppIndex::default(),
             rows: Vec::new(),
             mode: Mode::Search,
             calculator: CalculatorState {
@@ -1151,9 +1148,7 @@ impl Launcher {
             warning: None,
             indexing,
             scan_generation: 0,
-            config_path: persist.config,
-            clipboard_path: persist.clipboard,
-            calculator_path: persist.calculator,
+            persist_paths: persist,
             settings_persist: PersistState::default(),
             clipboard_persist: PersistState::default(),
             calculator_persist: PersistState::default(),

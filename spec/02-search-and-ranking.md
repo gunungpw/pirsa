@@ -202,9 +202,10 @@ harmless), unknown ids simply miss the usage map (boost 0).
   letters-in-order fallback runs only when the index returns zero
   candidates and is then scored by the normal combined-score path
   (`core/search.rs:181-201`).
-- The app-index fingerprint samples 3 ids + slice pointer; a caller
-  that mutated apps in place without bumping generation could serve
-  stale results — the contract is “generation changes iff the list was
-  replaced,” enforced by convention (scan application in
-  `src/app/results.rs`), not by types.
+- The app text index is owned by the launcher state machine
+  (`AppIndex` in `crates/core/src/search.rs`), built together with
+  the app list in `apply_scan` (`src/app/results.rs`) and passed to
+  `rank_apps` explicitly — there is no global fingerprint cache, so a
+  list and its index can never disagree. (Previously a process-global
+  cache keyed by generation + slice pointer + sampled ids.)
 - Memory scales linearly with indexed entries (deliberate; RFC 0003 §7).

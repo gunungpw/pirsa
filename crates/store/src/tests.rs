@@ -3,6 +3,35 @@ use crate::model::{EntriesFile, MetaFile};
 use crate::snapshot::{read_bincode, write_bincode_atomic};
 use pirsa_rank::ids::{app_item_id, file_item_id as item_id, path_key};
 
+/// Ignored timing probe (Phase 2 measurement, 2026-12-24): times
+/// extension classification + label lookup over representative
+/// extensions. Re-run explicitly to re-check before precomputing:
+/// `cargo test -p pirsa-store entry_classification_timing_probe --release -- --ignored --nocapture`
+#[test]
+#[ignore = "timing probe; run explicitly with --ignored"]
+fn entry_classification_timing_probe() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    const EXTENSIONS: &[&str] = &[
+        "pdf", "docx", "png", "rs", "mp4", "zip", "exe", "unknown", "txt", "md",
+    ];
+    let iterations = 1_000_000_u32;
+    let start = Instant::now();
+    let mut sink = 0_usize;
+    for i in 0..iterations {
+        let extension = EXTENSIONS[(i as usize) % EXTENSIONS.len()];
+        sink += pirsa_core::file_category(false, Some(extension)) as usize;
+        sink += pirsa_core::file_kind_label(false, Some(extension)).len();
+    }
+    let elapsed = start.elapsed();
+    let calibrated = black_box(sink);
+    eprintln!(
+        "category+label: {iterations} iterations in {elapsed:?} ({:.1} ns each, sink={calibrated})",
+        elapsed.as_nanos() as f64 / f64::from(iterations),
+    );
+}
+
 fn temp_db() -> (tempfile::TempDir, Database) {
     let directory = tempfile::tempdir().unwrap();
     let db = reopen_with_retry(&directory.path().join("index"));

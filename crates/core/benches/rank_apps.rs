@@ -4,12 +4,11 @@
 //! the UI thread, or does it need the off-thread treatment file search
 //! already has? Re-measure before quoting any numbers (they go stale).
 
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use pirsa_core::search::rank_apps;
+use pirsa_core::search::{AppIndex, rank_apps};
 use pirsa_core::{AppEntry, LaunchTarget};
 use pirsa_rank::frecency::{FrecencyConfig, UsageStats};
 
@@ -43,46 +42,43 @@ fn bench_rank_apps(criterion: &mut Criterion) {
         );
     }
     let config = FrecencyConfig::default();
-    // rank_apps caches by (generation, slice); bump the generation every
-    // iteration so the bench measures the cold ranking path a keystroke
-    // pays on a cache miss, not the cached fast path.
-    let generation = Cell::new(0_u64);
+    // The index is built once per scan in production (`apply_scan`), so
+    // build it here outside the loop: this measures the per-keystroke
+    // ranking path, which is the UI-thread budget question.
+    let app_index = AppIndex::new(&apps);
 
     criterion.bench_function("rank_apps/empty_query", |bench| {
         bench.iter(|| {
-            generation.set(generation.get() + 1);
             black_box(rank_apps(
                 black_box(&apps),
+                black_box(&app_index),
                 black_box(""),
                 black_box(&usage),
                 black_box(&config),
-                generation.get(),
                 black_box(24),
             ))
         });
     });
     criterion.bench_function("rank_apps/exact_word", |bench| {
         bench.iter(|| {
-            generation.set(generation.get() + 1);
             black_box(rank_apps(
                 black_box(&apps),
+                black_box(&app_index),
                 black_box("alpha"),
                 black_box(&usage),
                 black_box(&config),
-                generation.get(),
                 black_box(24),
             ))
         });
     });
     criterion.bench_function("rank_apps/fuzzy", |bench| {
         bench.iter(|| {
-            generation.set(generation.get() + 1);
             black_box(rank_apps(
                 black_box(&apps),
+                black_box(&app_index),
                 black_box("alpah"),
                 black_box(&usage),
                 black_box(&config),
-                generation.get(),
                 black_box(24),
             ))
         });

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use pirsa_store::Database;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 use pirsa_config::search_scope::{IndexPhase, IndexStatus};
 use pirsa_config::{CompiledScope, SearchScope};
@@ -114,32 +114,70 @@ fn drain_latest_search(
     latest
 }
 
-/// Flushes pending usage rows. A failed flush requeues its rows for the
-/// next trigger instead of dropping history on the floor; after three
-/// consecutive failures the batch is dropped with a log line so a broken
-/// store cannot spin the flush timer forever. `failures` resets on success.
-fn flush_usage(db: &Database, pending: &mut Vec<(ItemId, UsageStats)>, failures: &mut u32) {
-    if pending.is_empty() {
-        return;
+/// Pending launch-usage rows waiting for the next coalesced journal
+/// flush. The in-memory usage map is updated at record time, so ranking
+/// never waits for this; only durability is batched.
+struct UsageFlusher {
+    db: Arc<Database>,
+    pending: Vec<(ItemId, UsageStats)>,
+    failures: u32,
+}
+
+impl UsageFlusher {
+    fn new(db: Arc<Database>) -> Self {
+        Self {
+            db,
+            pending: Vec::new(),
+            failures: 0,
+        }
     }
-    let rows = std::mem::take(pending);
-    match store::store_usage(db, &rows) {
-        Ok(()) => *failures = 0,
-        Err(error) => {
-            *failures += 1;
-            if *failures >= 3 {
-                pirsa_config::util::log(format!(
-                    "could not save launch usage after {} attempts, dropping {} rows: {error:#}",
-                    *failures,
-                    rows.len()
-                ));
-                *failures = 0;
-            } else {
-                pirsa_config::util::log(format!(
-                    "could not save launch usage (attempt {}), will retry: {error:#}",
-                    *failures
-                ));
-                pending.extend(rows);
+
+    fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+
+    fn extend(&mut self, rows: Vec<(ItemId, UsageStats)>) {
+        self.pending.extend(rows);
+    }
+
+    fn len(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Drops every pending row without writing (usage reset path).
+    fn discard(&mut self) {
+        self.pending.clear();
+        self.failures = 0;
+    }
+
+    /// Flushes pending rows. A failed flush requeues its rows for the
+    /// next trigger instead of dropping history on the floor; after three
+    /// consecutive failures the batch is dropped with a log line so a
+    /// broken store cannot spin the flush timer forever. `failures`
+    /// resets on success.
+    fn flush(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let rows = std::mem::take(&mut self.pending);
+        match store::store_usage(&self.db, &rows) {
+            Ok(()) => self.failures = 0,
+            Err(error) => {
+                self.failures += 1;
+                if self.failures >= 3 {
+                    pirsa_config::util::log(format!(
+                        "could not save launch usage after {} attempts, dropping {} rows: {error:#}",
+                        self.failures,
+                        rows.len()
+                    ));
+                    self.failures = 0;
+                } else {
+                    pirsa_config::util::log(format!(
+                        "could not save launch usage (attempt {}), will retry: {error:#}",
+                        self.failures
+                    ));
+                    self.pending.extend(rows);
+                }
             }
         }
     }
@@ -486,6 +524,7 @@ async fn run(
     // only decide queue-vs-apply, where a stale read merely queues paths
     // for the next apply pass.
     let scanning = Arc::new(AtomicBool::new(false));
+    let scan_done = Arc::new(Notify::new());
     let pending_paths: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
     let apply_queue = Arc::new(crate::scan::ApplyQueue::new());
     let scan_ctx = ScanContext {
@@ -494,6 +533,7 @@ async fn run(
         usage: usage.clone(),
         status: status.clone(),
         scanning: scanning.clone(),
+        scan_done: scan_done.clone(),
         pending: pending_paths.clone(),
         apply_queue: apply_queue.clone(),
     };
@@ -546,16 +586,12 @@ async fn run(
 
     // Commands deferred behind a coalesced search, in arrival order.
     let mut deferred: VecDeque<Command> = VecDeque::new();
-    // Launch-usage rows waiting for the next coalesced journal flush.
-    // The in-memory usage map is updated at record time, so ranking never
-    // waits for this; only durability is batched.
-    let mut pending_usage: Vec<(ItemId, UsageStats)> = Vec::new();
-    let mut flush_failures: u32 = 0;
+    let mut usage_flusher = UsageFlusher::new(db.clone());
 
     'command_loop: loop {
         let command = if let Some(command) = deferred.pop_front() {
             command
-        } else if pending_usage.is_empty() {
+        } else if usage_flusher.is_empty() {
             match rx.recv().await {
                 Some(command) => command,
                 None => break 'command_loop,
@@ -569,7 +605,7 @@ async fn run(
                 () = tokio::time::sleep(std::time::Duration::from_millis(
                     USAGE_FLUSH_WINDOW_MS,
                 )) => {
-                    flush_usage(&db, &mut pending_usage, &mut flush_failures);
+                    usage_flusher.flush();
                     continue 'command_loop;
                 }
             }
@@ -634,9 +670,9 @@ async fn run(
                 });
             }
             Command::Usage(rows) => {
-                pending_usage.extend(rows);
-                if pending_usage.len() >= USAGE_FLUSH_BATCH {
-                    flush_usage(&db, &mut pending_usage, &mut flush_failures);
+                usage_flusher.extend(rows);
+                if usage_flusher.len() >= USAGE_FLUSH_BATCH {
+                    usage_flusher.flush();
                 }
             }
             Command::ResolveLabels { item_ids, reply } => {
@@ -665,25 +701,24 @@ async fn run(
                 });
             }
             Command::ResetUsage => {
-                flush_usage(&db, &mut pending_usage, &mut flush_failures);
+                usage_flusher.flush();
                 // Clearing is intentional: never let a failed flush
                 // resurrect the history afterwards. Also clear the shared
                 // in-memory map here, not only at request time — a usage
                 // seed landing after the handle-side clear would otherwise
                 // repopulate it while the database stays cleared.
-                pending_usage.clear();
-                flush_failures = 0;
+                usage_flusher.discard();
                 pirsa_config::util::write_recover(&usage).clear();
                 if let Err(error) = store::clear_usage(&db) {
                     pirsa_config::util::log(format!("could not clear launch history: {error:#}"));
                 }
             }
             Command::Rebuild => {
-                flush_usage(&db, &mut pending_usage, &mut flush_failures);
+                usage_flusher.flush();
                 scan_ctx.spawn(config.clone());
             }
             Command::UpdateScope(new_config) => {
-                flush_usage(&db, &mut pending_usage, &mut flush_failures);
+                usage_flusher.flush();
                 if new_config.fingerprint != config.fingerprint {
                     config = new_config;
                     // Applies queued for the old scope's snapshot are stale.
@@ -699,12 +734,18 @@ async fn run(
                         // spawn_scan dropped that job because a scan is
                         // already running; requeue a rebuild behind it.
                         // It clones the then-current config when processed,
-                        // so rapid successive scope edits coalesce.
+                        // so rapid successive scope edits coalesce. Sleep
+                        // on the scan-completion Notify (signalled in
+                        // spawn_scan after the flag clears) instead of
+                        // polling every 100 ms; re-check the flag after
+                        // each wake so a notify racing the spawn cannot
+                        // lose the rebuild (Notify stores no permit).
                         let rebuild_tx = command_tx.clone();
                         let scanning_wait = scanning.clone();
+                        let scan_done_wait = scan_done.clone();
                         tokio::spawn(async move {
                             while scanning_wait.load(Ordering::SeqCst) {
-                                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                                scan_done_wait.notified().await;
                             }
                             let _ = rebuild_tx.send(Command::Rebuild);
                         });
@@ -712,7 +753,7 @@ async fn run(
                 }
             }
             Command::ApplyPaths(paths) => {
-                flush_usage(&db, &mut pending_usage, &mut flush_failures);
+                usage_flusher.flush();
                 // Drop stragglers from a replaced watcher's roots: after a
                 // live scope change only paths under the current roots may
                 // enter the new snapshot.
@@ -751,7 +792,7 @@ async fn run(
                 }
             }
             Command::Shutdown => {
-                flush_usage(&db, &mut pending_usage, &mut flush_failures);
+                usage_flusher.flush();
                 break 'command_loop;
             }
         }
@@ -770,6 +811,7 @@ struct ScanContext {
     usage: Arc<RwLock<HashMap<ItemId, UsageStats>>>,
     status: Arc<StatusBoard>,
     scanning: Arc<AtomicBool>,
+    scan_done: Arc<Notify>,
     pending: Arc<Mutex<Vec<PathBuf>>>,
     apply_queue: Arc<crate::scan::ApplyQueue>,
 }
@@ -783,6 +825,7 @@ impl ScanContext {
             usage: self.usage.clone(),
             status: self.status.clone(),
             scanning: self.scanning.clone(),
+            scan_done: self.scan_done.clone(),
             pending: self.pending.clone(),
             apply_queue: self.apply_queue.clone(),
         });

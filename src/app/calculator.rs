@@ -189,7 +189,7 @@ impl Launcher {
     /// Persists the history off the UI thread through the serialized
     /// [`PersistState`] writer, matching the clipboard history path.
     pub(super) fn persist_calculator_history(&mut self) -> Task {
-        let override_path = self.calculator_path.clone();
+        let override_path = self.persist_paths.calculator.clone();
         let Some(path) = self.resolve_history_path(
             override_path.as_ref(),
             CALCULATOR_HISTORY_FILE,

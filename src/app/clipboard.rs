@@ -212,7 +212,7 @@ impl Launcher {
     /// follow-up write instead of a synchronous multi-hundred-KiB TOML
     /// serialize on every clipboard poll hit.
     pub(super) fn persist_clipboard(&mut self) -> Task {
-        let override_path = self.clipboard_path.clone();
+        let override_path = self.persist_paths.clipboard.clone();
         let Some(path) =
             self.resolve_history_path(override_path.as_ref(), CLIPBOARD_HISTORY_FILE, "clipboard")
         else {

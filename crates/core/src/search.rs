@@ -1,8 +1,6 @@
 //! In-memory application search with the shared frecency boost.
 
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::{Arc, Mutex, OnceLock};
 
 use pirsa_config::util;
 use pirsa_rank::frecency::{self, FrecencyConfig, UsageStats};
@@ -23,61 +21,28 @@ pub struct AppHit {
     pub frecency: f64,
 }
 
-/// An in-memory text index over the current app list.
-struct AppSearch {
+/// An in-memory text index over one app list, built once per scan.
+///
+/// Owning the index (instead of a process-global fingerprint cache)
+/// removes the stale-index risk entirely: the list and its index are
+/// created together in `apply_scan`, so a reused generation, a recycled
+/// slice pointer, or sampled ids can never match the wrong list, and
+/// no lock is held while building.
+#[derive(Debug, Default)]
+pub struct AppIndex {
     index: TextIndex,
-    fingerprint: u64,
 }
 
-static APP_SEARCH: OnceLock<Mutex<Option<Arc<AppSearch>>>> = OnceLock::new();
-
-fn cache() -> std::sync::MutexGuard<'static, Option<Arc<AppSearch>>> {
-    util::lock_recover(APP_SEARCH.get_or_init(|| Mutex::new(None)))
-}
-
-/// Cheap identity of the app list for cache purposes. The caller passes a
-/// generation that changes whenever the list is replaced, so the full
-/// per-app hash on every keystroke is unnecessary; slice identity plus a
-/// few sampled ids guard against unrelated lists sharing a generation.
-fn fingerprint(apps: &[AppEntry], generation: u64) -> u64 {
-    let mut hasher = DefaultHasher::new();
-
-    generation.hash(&mut hasher);
-    apps.len().hash(&mut hasher);
-    (apps.as_ptr() as usize).hash(&mut hasher);
-    for position in [0, apps.len() / 2, apps.len().saturating_sub(1)] {
-        if let Some(app) = apps.get(position) {
-            app.item_id().hash(&mut hasher);
+impl AppIndex {
+    /// Builds the text index for `apps` (slot = position in the slice).
+    #[must_use]
+    pub fn new(apps: &[AppEntry]) -> Self {
+        let mut index = TextIndex::new();
+        for (position, app) in apps.iter().enumerate() {
+            index.insert_with_lowercase(position as u32, app.name(), app.name_lower());
         }
+        Self { index }
     }
-
-    hasher.finish()
-}
-
-fn build(apps: &[AppEntry], fingerprint: u64) -> AppSearch {
-    let mut index = TextIndex::new();
-
-    for (position, app) in apps.iter().enumerate() {
-        index.insert_with_lowercase(position as u32, app.name(), app.name_lower());
-    }
-
-    AppSearch { index, fingerprint }
-}
-
-/// Returns the cached index for this app list, rebuilding it when the list
-/// changed. The returned `Arc` is used after the lock is released, so
-/// searching never blocks on the cache mutex.
-fn cached_index(apps: &[AppEntry], generation: u64) -> Arc<AppSearch> {
-    let current = fingerprint(apps, generation);
-    let mut guard = cache();
-
-    if let Some(cached) = guard.as_ref().filter(|index| index.fingerprint == current) {
-        return Arc::clone(cached);
-    }
-
-    let built = Arc::new(build(apps, current));
-    *guard = Some(Arc::clone(&built));
-    built
 }
 
 /// Apps whose alphanumeric name contains the query's alphanumeric
@@ -123,10 +88,10 @@ fn is_subsequence(needle: &[char], haystack: impl Iterator<Item = char>) -> bool
 #[must_use]
 pub fn rank_apps<S: std::hash::BuildHasher>(
     apps: &[AppEntry],
+    app_index: &AppIndex,
     query_text: &str,
     usage: &HashMap<ItemId, UsageStats, S>,
     config: &FrecencyConfig,
-    generation: u64,
     limit: usize,
 ) -> Vec<AppHit> {
     if apps.is_empty() {
@@ -181,8 +146,7 @@ pub fn rank_apps<S: std::hash::BuildHasher>(
     let needle = term.to_lowercase();
 
     let hits = {
-        let search = cached_index(apps, generation);
-        let mut candidates = search.index.search(&needle, 4_000);
+        let mut candidates = app_index.index.search(&needle, 4_000);
 
         // Letters-in-order fallback for queries no single token matches,
         // such as "vscode" for "Visual Studio Code": a linear scan is fine
@@ -253,7 +217,14 @@ mod tests {
         stats.insert(app_item_id("bravo"), usage(30, now));
 
         let config = FrecencyConfig::default();
-        let hits = rank_apps(&apps, "", &stats, &config, 1, usize::MAX);
+        let hits = rank_apps(
+            &apps,
+            &AppIndex::new(&apps),
+            "",
+            &stats,
+            &config,
+            usize::MAX,
+        );
 
         assert_eq!(
             hits.iter()
@@ -276,7 +247,14 @@ mod tests {
         let mut stats = HashMap::new();
         stats.insert(app_item_id("reports 2025"), usage(1_000_000, now));
 
-        let hits = rank_apps(&apps, "reports", &stats, &FrecencyConfig::default(), 2, 10);
+        let hits = rank_apps(
+            &apps,
+            &AppIndex::new(&apps),
+            "reports",
+            &stats,
+            &FrecencyConfig::default(),
+            10,
+        );
 
         assert_eq!(apps[hits[0].index].search_key(), "reports");
     }
@@ -288,7 +266,14 @@ mod tests {
         let mut stats = HashMap::new();
         stats.insert(app_item_id("alpha b"), usage(50, now));
 
-        let hits = rank_apps(&apps, "alpha", &stats, &FrecencyConfig::default(), 3, 10);
+        let hits = rank_apps(
+            &apps,
+            &AppIndex::new(&apps),
+            "alpha",
+            &stats,
+            &FrecencyConfig::default(),
+            10,
+        );
 
         assert_eq!(apps[hits[0].index].search_key(), "alpha b");
     }
@@ -299,10 +284,10 @@ mod tests {
 
         let hits = rank_apps(
             &apps,
+            &AppIndex::new(&apps),
             "slinger",
             &HashMap::new(),
             &FrecencyConfig::default(),
-            5,
             10,
         );
 
@@ -316,10 +301,10 @@ mod tests {
         for query in ["vsc", "vscode"] {
             let hits = rank_apps(
                 &apps,
+                &AppIndex::new(&apps),
                 query,
                 &HashMap::new(),
                 &FrecencyConfig::default(),
-                9,
                 10,
             );
             assert_eq!(hits.len(), 1, "{query} should find exactly one app");
@@ -333,10 +318,10 @@ mod tests {
 
         let hits = rank_apps(
             &apps,
+            &AppIndex::new(&apps),
             "zzz",
             &HashMap::new(),
             &FrecencyConfig::default(),
-            4,
             10,
         );
 

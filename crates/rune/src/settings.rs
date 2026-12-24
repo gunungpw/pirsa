@@ -15,7 +15,9 @@ use rune::{
     TextStyle, Tx, WindowHandle, WindowOptions, col, el, row, text, text_input,
 };
 
-use super::{Palette, State, event_key_name, kbd_combo, small};
+use super::keyboard::event_key_name;
+use super::palette::Palette;
+use super::{State, kbd_combo, small};
 
 pub(super) const SETTINGS_WINDOW: (f32, f32) = (980.0, 680.0);
 

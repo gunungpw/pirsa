@@ -14,4 +14,4 @@ pub use model::{
     AppEntry, FileCategory, HotkeyStatus, LaunchTarget, ScanResult, file_category, file_kind_label,
 };
 pub use results::ResultRow;
-pub use search::AppHit;
+pub use search::{AppHit, AppIndex};
