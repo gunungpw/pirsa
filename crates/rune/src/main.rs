@@ -3066,6 +3066,34 @@ mod tests {
         assert_eq!(s.launcher.mode(), Mode::Calculator);
     }
 
+    /// Ignored timing probe (Phase 1 palette-cache measurement, 2026-12-24):
+    /// measured ~727–740 ns per `Palette::new` in release — negligible per
+    /// frame (one launcher palette, plus 9 theme preview cards in Settings),
+    /// so no palette cache was added. Re-run explicitly to re-check:
+    /// `cargo test -p pirsa-rune palette_new_timing_probe --release -- --ignored --nocapture`
+    #[test]
+    #[ignore = "timing probe; run explicitly with --ignored"]
+    fn palette_new_timing_probe() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let iterations = 1_000_000_u32;
+        let start = Instant::now();
+        let mut sink = 0.0_f32;
+        for i in 0..iterations {
+            let theme = ThemeChoice::ALL[(i as usize) % ThemeChoice::ALL.len()];
+            let radius = CornerRadius::ALL[(i as usize) % CornerRadius::ALL.len()];
+            let palette = Palette::new(theme, radius);
+            sink += palette.background.r + palette.radius_md;
+        }
+        let elapsed = start.elapsed();
+        let calibrated = black_box(sink);
+        eprintln!(
+            "Palette::new: {iterations} iterations in {elapsed:?} ({:.1} ns each, sink={calibrated})",
+            elapsed.as_nanos() as f64 / f64::from(iterations),
+        );
+    }
+
     #[test]
     fn changing_corner_radius_updates_palette_tiers() {
         let m = Palette::new(ThemeChoice::Dark, CornerRadius::Medium);

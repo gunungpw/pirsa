@@ -181,11 +181,12 @@ snapshot, debounced 40 ms and cancellable end-to-end (RFC 0001 §4.1).
 - **`rank_apps` budget:** the synchronous UI-thread ranking stays
   on-thread until the bench exceeds a recorded budget of **≤ 2 ms per
   keystroke at 300 apps** (cold generation, so the index rebuild is
-  included). Recorded baseline (2026-12-17, dev machine, reduced
-  sampling): empty query ≈ 20.8 µs, exact word ≈ 730 µs, fuzzy ≈ 766 µs
-  — well inside budget. Re-measure with
-  `cargo bench -p pirsa-core --bench rank_apps` before revisiting the
-  off-thread option (`spec/08` §6, `PLAN.md`).
+  included). Recorded baseline (2026-12-24, rustc 1.102.0-nightly,
+  Windows NT 10.0.26300.0, Criterion defaults via
+  `scripts/bench.ps1`): empty query median 19.6 µs, exact word median
+  624.7 µs, fuzzy median 634.8 µs — well inside budget. Re-measure with
+  `scripts/bench.ps1` before revisiting the off-thread option
+  (`spec/08` §6, `PLAN.md`).
 
 ## 7. Error handling
 

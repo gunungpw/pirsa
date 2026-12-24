@@ -11,13 +11,13 @@ rest.
 ## Larger investments
 
 - [ ] **Decompose remaining god-objects, opportunistically**
-  Problem: `Launcher` still carries ~30 fields (`src/app.rs:551-603`;
-  sub-states extracted for calculator/clipboard/file-search/
-  settings-ui/persist, core fields — query/mode/rows/window — remain,
+  Problem: `Launcher` still carries ~25 fields in `src/app.rs`
+  (sub-states extracted for calculator/clipboard/file-search/
+  settings-ui/persist; core fields — query/mode/rows/window — remain,
   deferred in spec/01-state-machine.md §8).
-  `crates/rune/src/settings.rs` is ~1080 lines, and
+  `crates/rune/src/settings.rs` is ~1,170 lines, and
   `crates/index/src/service.rs::run`
-  is a ~280-line command loop (allow + rationale at `service.rs:410-413`).
+  is a ~320-line command loop (allow + rationale at its definition).
   Change: extract only when touching these areas — remaining
   `Launcher` field groups when a feature needs them; settings panes
   following the `appearance.rs`/`file_search.rs` split pattern;
@@ -32,10 +32,10 @@ rest.
   spec/01 §8.)
 
 - [ ] **Off-thread app search — only if the bench budget is blown**
-  Problem: `rank_apps` (`crates/core/src/search.rs:124-221`) runs
+  Problem: `rank_apps` in `crates/core/src/search.rs` runs
   synchronously in `Launcher::update` on the UI thread. File search
   already has the worker + generation-cancellation pattern to copy
-  (`src/app/files.rs:96-103`).
+  (`search_files` in `src/app/files.rs`).
   Change: gated on the recorded baseline (budget: RFC 0002 §6): if
   300-app cold ranking exceeds budget, move ranking to the blocking
   pool with generation tokens like file search, keeping the
@@ -50,10 +50,10 @@ Checked during the review; recorded here so they are not
 re-investigated:
 
 - Crate graph is one-way with no cycles; `pirsa-rune` has no direct
-  Win32 FFI; all `unsafe` is confined to
-  `pirsa-platform` (plus one commented `SetThreadPriority` in
-  `crates/index/src/service.rs:815-823`), each block with a
-  `// SAFETY:` comment. Single shared effect executor in the shell.
+  Win32 FFI; `unsafe` is confined to `pirsa-platform` plus the
+  index worker's `SetThreadPriority` thread-priority call in
+  `crates/index/src/service.rs`, each block with a `// SAFETY:`
+  comment. Single shared effect executor in the shell.
 - Persistence: atomic writes with `sync_all` before rename
   (`crates/config/src/util.rs:223-236`), cross-process config lock,
   corrupt-config backup-and-repair (`crates/config/src/config.rs:141-168`),

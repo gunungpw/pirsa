@@ -115,13 +115,34 @@ false` per crate:
 - `crates/fs/benches/walker.rs` — 5,020-entry temp tree.
 - `crates/core/benches/rank_apps.rs` — 300 apps, cold generation per
   iteration (UI-thread budget question, RFC 0002 §6). Baseline recorded
-  2026-12-17 (reduced sampling, dev machine): empty query ≈ 20.8 µs,
-  exact word ≈ 730 µs, fuzzy ≈ 766 µs per keystroke; budget ≤ 2 ms.
+  2026-12-24 (rustc 1.102.0-nightly, Windows NT 10.0.26300.0, Criterion
+  defaults): empty query median 19.6 µs, exact word median 624.7 µs,
+  fuzzy median 634.8 µs per keystroke; budget ≤ 2 ms.
 
-Run e.g. `cargo bench -p pirsa-search --bench text_index`; quick
-checks append `-- --sample-size 20 --warm-up-time 1 --measurement-time 2`.
+Run `scripts/bench.ps1` for the full baseline (rank_apps, text_index,
+snapshot_search) or `scripts/bench.ps1 -Quick` for reduced sampling;
+individual benches also run via
+`cargo bench -p pirsa-search --bench text_index`.
 Benches compile under `--all-targets` (clippy gate covers bit-rot) but
 timings are not asserted anywhere.
+
+Recorded baseline medians (2026-12-24, same environment as above):
+
+| Bench | Median |
+|---|---:|
+| `rank_apps/empty_query` | 19.6 µs |
+| `rank_apps/exact_word` | 624.7 µs |
+| `rank_apps/fuzzy` | 634.8 µs |
+| `text_index/exact` | 95.1 µs |
+| `text_index/prefix` | 89.8 µs |
+| `text_index/fuzzy_deletion` | 150.9 µs |
+| `text_index/fuzzy_transposed` | 64.8 µs |
+| `text_index/common_token` | 517.1 µs |
+| `text_index/multiword` | 385.5 µs |
+| `snapshot_search/exact` | 1.390 ms |
+| `snapshot_search/common_token` | 3.046 ms |
+| `snapshot_search/fuzzy` | 1.616 ms |
+| `snapshot_search/no_match` | 175.1 µs |
 
 ## 7. Install script (`scripts/install.ps1`)
 
