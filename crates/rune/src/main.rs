@@ -1008,6 +1008,14 @@ fn on_key_preview(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     let key_name = event_key_name(e);
 
     if let Some(action) = configured_action(s, e, key_name.as_deref()) {
+        // Cycling the Files filter is a tab switch: snap it like a tab
+        // click instead of exit-fading the removed rows.
+        if matches!(
+            action,
+            AppAction::NextFileFilter | AppAction::PrevFileFilter
+        ) {
+            tx.instant();
+        }
         s.apply(Message::Ui(action));
         scroll_selected(s, tx);
         return true;
@@ -1717,6 +1725,7 @@ fn section_label(s: &State, palette: Palette) -> El {
 /// Type tabs (left) and sort controls (right) above the Files list.
 /// The selected tab is a fused flat tab: its background matches the
 /// results surface and its bottom edge covers the bar's hairline.
+#[allow(clippy::too_many_lines)]
 fn file_filter_bar(s: &State, palette: Palette) -> El {
     let launcher = &s.launcher;
     let active_filter = launcher.file_search().filter();
@@ -1750,8 +1759,12 @@ fn file_filter_bar(s: &State, palette: Palette) -> El {
             )
             .items_center()
             .justify_center()
-            .on_press(move |s: &mut State| {
+            .on_press(move |s: &mut State, tx: &mut Tx| {
                 s.apply(Message::Ui(AppAction::FileFilterChanged(filter)));
+                // A tab switch replaces the whole row set; snap the commit
+                // instead of exit-fading the removed rows (the fade reads
+                // as a torn cut between tab and list).
+                tx.instant();
             });
         let mut chip = if selected {
             base
@@ -2727,6 +2740,59 @@ mod tests {
         assert!(
             rt.find("empty-files-no-match").is_some(),
             "hint appears after the query settles"
+        );
+    }
+
+    #[test]
+    fn files_tab_click_switches_filter_without_exit_transition() {
+        let mut rt = runtime(scanned_state());
+        rt.state.apply(Message::Ui(AppAction::OpenFiles));
+        std::thread::sleep(Duration::from_millis(120));
+        rt.state.drain_completions();
+        rt.state.launcher.set_file_entries(demo_files());
+        rt.state
+            .apply(Message::Ui(AppAction::FileFilterChanged(FileFilter::All)));
+        rt.frame(0.0);
+
+        let report_key = rt.state.launcher.file_search().entries()[0]
+            .path_key()
+            .to_owned();
+        let photos_key = rt.state.launcher.file_search().entries()[1]
+            .path_key()
+            .to_owned();
+        assert!(rt.find(&report_key).is_some(), "all-filter row rendered");
+
+        click(&mut rt, "file-filter-Folders");
+        assert_eq!(
+            rt.state.launcher.file_search().filter(),
+            FileFilter::Folders
+        );
+        // Instant commit: removed rows are gone in the same frame instead
+        // of lingering through an exit fade.
+        assert!(
+            rt.find(&report_key).is_none(),
+            "removed row must not exit-fade after a tab click"
+        );
+        assert!(rt.find(&photos_key).is_some(), "folder row rendered");
+        assert!(!rt.animating(), "tab switch must not start an animation");
+
+        // Keyboard cycling (Ctrl+W) is the same tab switch: also instant.
+        rt.key(KeyEvent {
+            key: Key::Text("w".to_owned()),
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        });
+        rt.frame(0.0);
+        assert_eq!(
+            rt.state.launcher.file_search().filter(),
+            FileFilter::Documents
+        );
+        assert!(rt.find(&report_key).is_some(), "document row rendered");
+        assert!(
+            rt.find(&photos_key).is_none(),
+            "folder row must not exit-fade after Ctrl+W"
         );
     }
 
