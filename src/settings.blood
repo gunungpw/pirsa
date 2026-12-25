@@ -692,24 +692,24 @@ pub fn Settings.use_available_fonts(mut s: Settings, available: Vec<FontChoice>)
     let fallback = available[0].clone()
     let changed = false
 
-    if !font_in(available, s.font.clone()) {
-        if font_by_name(available, s.font.clone()) is .Some(replacement) {
+    if !font_in(available, s.font) {
+        if font_by_name(available, s.font) is .Some(replacement) {
             s.font = replacement
         } else {
             s.font = fallback.clone()
         }
         changed = true
     }
-    if !font_in(available, s.app_name_font.clone()) {
-        if font_by_name(available, s.app_name_font.clone()) is .Some(replacement) {
+    if !font_in(available, s.app_name_font) {
+        if font_by_name(available, s.app_name_font) is .Some(replacement) {
             s.app_name_font = replacement
         } else {
             s.app_name_font = fallback.clone()
         }
         changed = true
     }
-    if !font_in(available, s.category_font.clone()) {
-        if font_by_name(available, s.category_font.clone()) is .Some(replacement) {
+    if !font_in(available, s.category_font) {
+        if font_by_name(available, s.category_font) is .Some(replacement) {
             s.category_font = replacement
         } else {
             s.category_font = fallback.clone()
@@ -776,27 +776,27 @@ pub fn from_value(table: toml.Value) -> Settings {
 
     match table.get_table("appearance") {
         .Some(appearance) => {
-            if appearance.clone().get_str("font") is .Some(value) {
+            if appearance.get_str("font") is .Some(value) {
                 if font_from_key(value) is .Some(font) {
                     settings.font = font
                 }
             }
-            if appearance.clone().get_str("app-name-font") is .Some(value) {
+            if appearance.get_str("app-name-font") is .Some(value) {
                 if font_from_key(value) is .Some(font) {
                     app_name_font = .Some(font)
                 }
             }
-            if appearance.clone().get_str("category-font") is .Some(value) {
+            if appearance.get_str("category-font") is .Some(value) {
                 if font_from_key(value) is .Some(font) {
                     category_font = .Some(font)
                 }
             }
-            if appearance.clone().get_str("theme") is .Some(value) {
+            if appearance.get_str("theme") is .Some(value) {
                 if theme_from_key(value) is .Some(theme) {
                     settings.theme = theme
                 }
             }
-            if appearance.clone().get_str("corner-radius") is .Some(value) {
+            if appearance.get_str("corner-radius") is .Some(value) {
                 if corner_from_key(value) is .Some(radius) {
                     settings.corner_radius = radius
                 }

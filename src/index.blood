@@ -41,7 +41,7 @@ pub fn IndexConfig.from_scope(scope: pirsa.scope.SearchScope) -> IndexConfig {
     IndexConfig {
         roots: scope.roots(),
         fingerprint: scope.fingerprint(),
-        frecency: pirsa.rank.frecency_from_scope(scope.clone()),
+        frecency: pirsa.rank.frecency_from_scope(scope),
         compiled: pirsa.scope.CompiledScope.new(scope),
     }
 }
@@ -156,7 +156,7 @@ priv fn Snapshot.insert_batch(mut s: Snapshot, batch: Vec<pirsa.store.EntryMeta>
     }
     for i in 0..batch.len() {
         let meta = batch[i].clone()
-        let _ = remove_slot(mut s, meta.item_id.clone())
+        let _ = remove_slot(mut s, meta.item_id)
         push_new_slot(mut s, meta)
     }
     maybe_compact(mut s)
@@ -175,7 +175,7 @@ priv fn Snapshot.remove_batch(mut s: Snapshot, item_ids: Vec<str>) {
         return
     }
     for item_id in item_ids {
-        let _ = remove_slot(mut s, item_id.clone())
+        let _ = remove_slot(mut s, item_id)
     }
     maybe_compact(mut s)
 }
@@ -249,8 +249,8 @@ pub fn Snapshot.search_with_cancel(
     s: Snapshot, term: str, limit: u64, usage: Map<str, pirsa.rank.UsageStats>,
     config: pirsa.rank.FrecencyConfig, now: i64, cancel: bool,
 ) -> Option<Vec<pirsa.store.EntryMeta>> {
-    let term = term.trim().clone()
-    let limit = std.num.clamp(limit, 1, 5000)
+    let trimmed = term.trim().clone()
+    let limit_cap = std.num.clamp(limit, 1, 5000)
 
     if s.is_empty() {
         return .Some([])
@@ -258,12 +258,12 @@ pub fn Snapshot.search_with_cancel(
     if cancel {
         return .None
     }
-    if term.is_empty() {
-        return .Some(empty_query(s, limit, usage, config, now))
+    if trimmed.is_empty() {
+        return .Some(empty_query(s, limit_cap, usage, config, now))
     }
 
-    let needle = std.text.lower(term)
-    let cap = limit.saturating_mul(100)
+    let needle = std.text.lower(trimmed)
+    let cap = limit_cap.saturating_mul(100)
     let cap = if cap < 2_000 { 2_000 } else { cap }
     let candidates = if cap > s.entries.len() { s.entries.len() } else { cap }
 
@@ -303,8 +303,8 @@ pub fn Snapshot.search_with_cancel(
             other => other,
         }
     }
-    if rows.len() > limit {
-        rows.truncate(limit)
+    if rows.len() > limit_cap {
+        rows.truncate(limit_cap)
     }
 
     let out: Vec<pirsa.store.EntryMeta> = []
@@ -406,6 +406,7 @@ fn empty_query(
 }
 
 /// Outcome of rebuilding the index.
+@derive(Copy)
 pub struct ReindexOutcome {
     pub entries: u64
     pub complete: bool
@@ -418,7 +419,7 @@ pub fn reindex(
     let db = pirsa.store.open(db_path)?
     pirsa.store.ensure_schema(mut db)?
     let now = pirsa.util.now_secs()
-    let (entries, report) = pirsa.walker.walk(config.roots.clone(), config.compiled.clone(), now)
+    let (entries, report) = pirsa.walker.walk(config.roots, config.compiled, now)
     let complete = report.is_complete(config.roots.len())
     let count = entries.len()
     pirsa.store.replace_entries(mut db, entries, "${config.fingerprint}", complete)?
@@ -585,18 +586,18 @@ priv fn reindex_test() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } 
     let dir = std.test.TempDir.with_prefix("pirsa-index")?
     defer std.test.TempDir.close_quiet(move dir)
     let root = std.path.join(dir.path(), "root")
-    let reports = std.path.join(root.clone(), "reports")
-    std.sys.Fs.make_dir_all(reports.clone())?
-    std.sys.write_text(std.path.join(reports.clone(), "annual.txt"), "hello")?
-    std.sys.write_text(std.path.join(root.clone(), "notes.md"), "hello")?
+    let reports = std.path.join(root, "reports")
+    std.sys.Fs.make_dir_all(reports)?
+    std.sys.write_text(std.path.join(reports, "annual.txt"), "hello")?
+    std.sys.write_text(std.path.join(root, "notes.md"), "hello")?
 
-    let scope = pirsa.scope.default_with_profile(root.clone())
+    let scope = pirsa.scope.default_with_profile(root)
     scope.exclude = []
     scope.skip_dotfiles = false
     let config = IndexConfig.from_scope(scope)
     let db_path = std.path.join(dir.path(), "index")
 
-    let outcome = reindex(db_path.clone(), config)?
+    let outcome = reindex(db_path, config)?
     assert outcome.complete
     assert outcome.entries == 3
 

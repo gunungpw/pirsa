@@ -317,7 +317,7 @@ fn cmd_top_usage(limit: u64) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.En
 }
 
 fn cmd_reset_usage(confirmed: bool) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     if !confirmed {
         eprintln("Clear all launch history? Re-run with --yes in a non-interactive session.")
         return 0
@@ -348,7 +348,7 @@ fn cmd_reset_usage(confirmed: bool) -> u8
 fn cmd_add_root(path: str) -> u8
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let scope = pirsa.config.load_scope()
-    scope.add_include(path.clone())
+    scope.add_include(path)
     match try pirsa.config.save_scope_to(pirsa.config.config_path(), scope) {
         .Ok(_) => {
             print_line("Added ${path}. Restart Pirsa to rebuild the file index.")
@@ -364,7 +364,7 @@ fn cmd_add_root(path: str) -> u8
 fn cmd_remove_root(path: str) -> u8
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let scope = pirsa.config.load_scope()
-    scope.remove_include(path.clone())
+    scope.remove_include(path)
     match try pirsa.config.save_scope_to(pirsa.config.config_path(), scope) {
         .Ok(_) => {
             print_line("Removed ${path}. Restart Pirsa to rebuild the file index.")
@@ -377,7 +377,7 @@ fn cmd_remove_root(path: str) -> u8
     }
 }
 
-fn cmd_list_roots() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+fn cmd_list_roots() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     let scope = pirsa.config.load_scope()
     for root in scope.roots() {
         print_line(root)
@@ -430,9 +430,9 @@ fn cmd_symbol(query: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env }
     0
 }
 
-fn cmd_launch(query: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.mem.Arena, pirsa.platform.win, pirsa.platform.win_scan } {
+fn cmd_launch(query: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.mem.Arena, pirsa.platform.win, pirsa.platform.win_scan } {
     let result = pirsa.platform.scan()
-    let wanted = pirsa.util.normalize_name(query.clone())
+    let wanted = pirsa.util.normalize_name(query)
     let chosen: Option<pirsa.core.AppEntry> = .None
     // Exact search-key match first.
     for app in result.apps {
@@ -474,8 +474,8 @@ fn cmd_launch(query: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, 
     }
 }
 
-fn cmd_open(target: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.mem.Arena, pirsa.platform.win } {
-    match pirsa.platform.open_target(target.clone()) {
+fn cmd_open(target: str) -> u8 needs { std.sys.Stdio, std.mem.Arena, pirsa.platform.win } {
+    match pirsa.platform.open_target(target) {
         .None => {
             print_line("Opened ${target}")
             0
@@ -531,7 +531,7 @@ fn cmd_watch(seconds: u64) -> u8
     }
     let db_path = std.path.join(directory, "index")
     let (_settings, scope) = pirsa.config.load_settings_and_scope()
-    let config = pirsa.index.IndexConfig.from_scope(scope.clone())
+    let config = pirsa.index.IndexConfig.from_scope(scope)
     let roots = scope.roots()
     let exit_code: u8 = 0
 
@@ -557,7 +557,7 @@ fn cmd_watch(seconds: u64) -> u8
             _ => {}
         }
 
-        let started = pirsa.platform.watch_start(roots.clone())
+        let started = pirsa.platform.watch_start(roots)
         if !started {
             print_line("Watcher could not start.")
             exit_code = 1
@@ -786,11 +786,11 @@ fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.C
         if command == "app" {
             let apps = l.apps()
             apps.push(pirsa.core.AppEntry.new(
-                rest.clone(), pirsa.core.LaunchTarget.Shell { target: "session:${rest}" },
+                rest, pirsa.core.LaunchTarget.Shell { target: "session:${rest}" },
             ))
             l.set_apps(apps, .None)
         } else if command == "query" {
-            l.query_changed(rest.clone())
+            l.query_changed(rest)
         } else if command == "clear" {
             l.clear_query()
         } else if command == "nav" {
@@ -802,9 +802,9 @@ fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.C
             let number = parse_u64_opt(rest) ?? 0
             perform_activation(mut l, l.activate_number(number))
         } else if command == "activate" {
-            perform_activation(mut l, l.activate(rest.clone()))
+            perform_activation(mut l, l.activate(rest))
         } else if command == "mode" {
-            match std.text.lower(rest.clone()) {
+            match std.text.lower(rest) {
                 "search" => {
                     l.switch_mode(pirsa.app.Mode.Search)
                     l.recompute()
@@ -834,7 +834,7 @@ fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.C
             if l.mode() != pirsa.app.Mode.Calculator {
                 l.open_calculator()
             }
-            l.query_changed(rest.clone())
+            l.query_changed(rest)
         } else if command == "copy-calc" {
             perform_activation(mut l, l.copy_calc())
         } else if command == "copy-calc-history" {
@@ -846,7 +846,7 @@ fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.C
             if l.mode() != pirsa.app.Mode.Files {
                 l.open_files()
             }
-            l.query_changed(rest.clone())
+            l.query_changed(rest)
         } else if command == "files-filter" {
             match file_filter_from(rest) {
                 .Some(filter) => l.set_file_filter(filter),
@@ -893,14 +893,14 @@ fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.C
             match pirsa.platform.clipboard_read_text() {
                 .Some(text) => {
                     let sequence = pirsa.platform.clipboard_sequence()
-                    l.record_clipboard(text.clone(), sequence)
+                    l.record_clipboard(text, sequence)
                     print_line("captured ${text}")
                 }
                 .None => print_line("clipboard empty"),
             }
         } else if command == "clipboard-set" {
             // `clipboard-set <text>` records an external copy with a fresh sequence.
-            l.record_clipboard(rest.clone(), sequence)
+            l.record_clipboard(rest, sequence)
             sequence += 1
         } else if command == "clipboard-copy" {
             let index = parse_u64_opt(rest) ?? 0
@@ -956,9 +956,9 @@ fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.C
         } else if command == "clipboard-paused" {
             l.set_clipboard_paused(flag_from(rest))
         } else if command == "bind" {
-            let (action_name, chord_text) = split_command(rest.clone())
+            let (action_name, chord_text) = split_command(rest)
             match pirsa.keybind.action_from_key(action_name) {
-                .Some(action) => match pirsa.keybind.parse_chord(chord_text.clone()) {
+                .Some(action) => match pirsa.keybind.parse_chord(chord_text) {
                     .Some(chord) => {
                         if l.set_binding(action, chord) {
                             print_line("bound ${action_name} ${chord_text}")
@@ -984,23 +984,23 @@ fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.C
             let depth = parse_u64_opt(rest) ?? 6
             l.set_depth(depth)
         } else if command == "add-root" {
-            l.add_root(rest.clone())
+            l.add_root(rest)
         } else if command == "remove-root" {
-            l.remove_root(rest.clone())
+            l.remove_root(rest)
         } else if command == "add-exclude" {
-            if l.add_exclude(rest.clone()) {
+            if l.add_exclude(rest) {
                 print_line("excluded ${rest}")
             }
         } else if command == "remove-exclude" {
-            l.remove_exclude(rest.clone())
+            l.remove_exclude(rest)
         } else if command == "skip-dotfiles" {
             l.set_skip_dotfiles(flag_from(rest))
         } else if command == "add-dot" {
-            if l.add_dot_name(rest.clone()) {
+            if l.add_dot_name(rest) {
                 print_line("dot ${rest}")
             }
         } else if command == "remove-dot" {
-            l.remove_dot_name(rest.clone())
+            l.remove_dot_name(rest)
         } else if command == "save-settings" {
             match try l.persist_settings() {
                 .Ok(_) => print_line("settings saved"),
@@ -1012,7 +1012,7 @@ fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.C
             l.set_apps(result.apps, result.warning)
             print_line("scanned=${count}")
         } else if command == "unicode-load" {
-            let read: Option<str> = try std.sys.Fs.read_text(rest.clone())
+            let read: Option<str> = try std.sys.Fs.read_text(rest)
             match read {
                 .Some(text) => {
                     let symbols = pirsa.unicode.parse_symbols(text)

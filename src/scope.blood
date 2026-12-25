@@ -234,12 +234,12 @@ fn dedupe_roots(roots: Vec<str>) -> Vec<str> {
         if key.is_empty() {
             continue
         }
-        let covered = false
-        for parent in kept_keys {
+        let covered = for parent in kept_keys {
             if is_within(parent, key) {
-                covered = true
-                break
+                break true
             }
+        } else {
+            false
         }
         if covered {
             continue
@@ -309,9 +309,9 @@ pub fn CompiledScope.new(scope: SearchScope) -> CompiledScope {
         if rule.starts_with("*\\") {
             rules.push(CompiledRule.Suffix { text: std.text.ascii_lower_str(rule[2..].clone()) })
         } else if rule.contains("*") {
-            rules.push(CompiledRule.Glob { pattern: std.text.ascii_lower_str(rule.clone()) })
+            rules.push(CompiledRule.Glob { pattern: std.text.ascii_lower_str(rule) })
         } else {
-            rules.push(CompiledRule.Name { text: std.text.ascii_lower_str(rule.clone()) })
+            rules.push(CompiledRule.Name { text: std.text.ascii_lower_str(rule) })
         }
     }
     let dot_names: Vec<str> = []
@@ -568,7 +568,7 @@ pub fn from_value(table: toml.Value) -> SearchScope needs { std.sys.Env } {
 }
 
 priv fn float_field(table: toml.Value, key: str) -> Option<f64> {
-    match table.clone().get_float(key) {
+    match table.get_float(key) {
         .Some(v) => .Some(v),
         .None => match table.get_int(key) {
             .Some(v) => .Some(v.to_f64()),

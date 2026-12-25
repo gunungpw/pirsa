@@ -30,19 +30,28 @@ pub fn KeyChord.with_logo(c: KeyChord) -> KeyChord {
     KeyChord { ctrl: c.ctrl, alt: c.alt, shift: c.shift, logo: true, key: c.key.clone() }
 }
 
+/// Modifier flags for a key chord.
+@derive(Copy)
+pub struct ChordModifiers {
+    pub ctrl: bool
+    pub alt: bool
+    pub shift: bool
+    pub logo: bool
+}
+
 pub fn KeyChord.with_modifiers(
-    move c: KeyChord, ctrl: bool, alt: bool, shift: bool, logo: bool,
+    move c: KeyChord, mods: ChordModifiers,
 ) -> KeyChord {
-    if ctrl {
+    if mods.ctrl {
         c.ctrl = true
     }
-    if alt {
+    if mods.alt {
         c.alt = true
     }
-    if shift {
+    if mods.shift {
         c.shift = true
     }
-    if logo {
+    if mods.logo {
         c.logo = true
     }
     c

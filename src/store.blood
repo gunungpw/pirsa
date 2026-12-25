@@ -406,7 +406,7 @@ priv fn apply_rust_journal(bytes: Vec<u8>, mut db: Database) -> u64 {
             break
         }
         let payload = bytes.slice(start, start + len)
-        if pirsa.bincode.checksum(payload.clone()) != crc {
+        if pirsa.bincode.checksum(payload) != crc {
             break
         }
         match decode_rust_record(payload) {
@@ -422,7 +422,7 @@ priv fn apply_rust_journal(bytes: Vec<u8>, mut db: Database) -> u64 {
 
 /// Loads a Rust Pirsa `.store` directory (bincode v2 snapshots + journal).
 priv fn load_rust_store(directory: str) -> Option<Database> needs { std.sys.Fs } {
-    let meta_bytes = read_bytes_opt(std.path.join(directory.clone(), "meta.bin"))?
+    let meta_bytes = read_bytes_opt(std.path.join(directory, "meta.bin"))?
     let meta_info = decode_rust_meta(meta_bytes)?
     let generation = meta_info.0
     let meta: Map<str, str> = Map.new()
@@ -432,7 +432,7 @@ priv fn load_rust_store(directory: str) -> Option<Database> needs { std.sys.Fs }
 
     let entries: Map<str, EntryMeta> = Map.new()
     let entries_valid = true
-    let entries_path = std.path.join(directory.clone(), "entries-${generation}.bin")
+    let entries_path = std.path.join(directory, "entries-${generation}.bin")
     match read_bytes_opt(entries_path) {
         .Some(bytes) => match decode_rust_entries(bytes, generation) {
             .Some(list) => {
@@ -449,7 +449,7 @@ priv fn load_rust_store(directory: str) -> Option<Database> needs { std.sys.Fs }
     }
 
     let usage: Map<str, pirsa.rank.UsageStats> = Map.new()
-    let usage_path = std.path.join(directory.clone(), "usage-${generation}.bin")
+    let usage_path = std.path.join(directory, "usage-${generation}.bin")
     match read_bytes_opt(usage_path) {
         .Some(bytes) => match decode_rust_usage(bytes, generation) {
             .Some(rows) => {
@@ -496,7 +496,7 @@ priv fn write_rust_generation(db: Database, generation: u64)
         }
     }
     std.sys.Fs.write(
-        std.path.join(db.directory.clone(), "entries-${generation}.bin"), ew.out,
+        std.path.join(db.directory, "entries-${generation}.bin"), ew.out,
     )?
 
     let usage_ids = db.usage.keys()
@@ -509,14 +509,14 @@ priv fn write_rust_generation(db: Database, generation: u64)
     for id in usage_ids {
         match db.usage.lookup(id.clone()) {
             .Some(stats) => {
-                uw.push_str(id.clone())
+                uw.push_str(id)
                 encode_usage(mut uw, stats)
             }
             .None => {}
         }
     }
     std.sys.Fs.write(
-        std.path.join(db.directory.clone(), "usage-${generation}.bin"), uw.out,
+        std.path.join(db.directory, "usage-${generation}.bin"), uw.out,
     )?
 
     let meta_keys = db.meta.keys()
@@ -529,24 +529,24 @@ priv fn write_rust_generation(db: Database, generation: u64)
     for key in meta_keys {
         match db.meta.lookup(key.clone()) {
             .Some(value) => {
-                mw.push_str(key.clone())
+                mw.push_str(key)
                 mw.push_str(value)
             }
             .None => {}
         }
     }
-    std.sys.Fs.write(std.path.join(db.directory.clone(), "meta.bin"), mw.out)?
+    std.sys.Fs.write(std.path.join(db.directory, "meta.bin"), mw.out)?
 
     let empty: Vec<u8> = []
     std.sys.Fs.write(
-        std.path.join(db.directory.clone(), "journal-${generation}.bin"), empty,
+        std.path.join(db.directory, "journal-${generation}.bin"), empty,
     )?
 
     let old = db.generation
     if old != 0 && old != generation {
-        let _ = try std.sys.Fs.remove(std.path.join(db.directory.clone(), "entries-${old}.bin"))
-        let _ = try std.sys.Fs.remove(std.path.join(db.directory.clone(), "usage-${old}.bin"))
-        let _ = try std.sys.Fs.remove(std.path.join(db.directory.clone(), "journal-${old}.bin"))
+        std.sys.Fs.remove(std.path.join(db.directory, "entries-${old}.bin")) ?? ()
+        std.sys.Fs.remove(std.path.join(db.directory, "usage-${old}.bin")) ?? ()
+        std.sys.Fs.remove(std.path.join(db.directory, "journal-${old}.bin")) ?? ()
     }
 }
 
@@ -611,12 +611,12 @@ priv fn persist(mut db: Database) -> () needs { std.sys.Fs } fails { std.sys.IoE
 /// either implementation.
 pub fn open(path: str) -> Database needs { std.sys.Fs } fails { std.sys.IoError } {
     let directory = store_directory(path)
-    std.sys.Fs.make_dir_all(directory.clone())?
+    std.sys.Fs.make_dir_all(directory)?
 
-    let db = fresh_store(directory.clone())
+    let db = fresh_store(directory)
     let loaded = false
-    let file_path = store_file_path(directory.clone())
-    if std.sys.Fs.exists(file_path.clone())? {
+    let file_path = store_file_path(directory)
+    if std.sys.Fs.exists(file_path)? {
         let read: Option<str> = try std.sys.Fs.read_text(file_path)
         let text = match read {
             .Some(text) => text,
@@ -645,7 +645,7 @@ pub fn open(path: str) -> Database needs { std.sys.Fs } fails { std.sys.IoError 
         }
     }
     if !loaded {
-        match load_rust_store(directory.clone()) {
+        match load_rust_store(directory) {
             .Some(rust_db) => {
                 db = rust_db
             }
@@ -654,8 +654,8 @@ pub fn open(path: str) -> Database needs { std.sys.Fs } fails { std.sys.IoError 
     }
 
     // Apply the latest usage-only overlay if present.
-    let usage_path = std.path.join(directory.clone(), "usage.json")
-    if std.sys.Fs.exists(usage_path.clone()) ?? false {
+    let usage_path = std.path.join(directory, "usage.json")
+    if std.sys.Fs.exists(usage_path) ?? false {
         let read: Option<str> = try std.sys.Fs.read_text(usage_path)
         match read {
             .Some(text) => if !text.is_empty() {
@@ -789,12 +789,12 @@ priv fn remove_paths(
     }
     let ids = db.entries.keys()
     for id in ids {
-        let hit = false
-        for root in roots {
+        let hit = for root in roots {
             if id == root || id.starts_with("${root}\\") {
-                hit = true
-                break
+                break true
             }
+        } else {
+            false
         }
         if hit {
             removed.push(id.clone())
@@ -979,16 +979,16 @@ priv fn usage_overlay_test() -> bool needs { std.sys.Env, std.sys.Fs } fails { s
     let dir = std.test.TempDir.with_prefix("pirsa-usage-overlay")?
     defer std.test.TempDir.close_quiet(move dir)
     let base = std.path.join(dir.path(), "index")
-    let db = open(base.clone())?
+    let db = open(base)?
     ensure_schema(mut db)?
     let entries: Vec<EntryMeta> = [
         EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 5),
     ]
     replace_entries(mut db, entries, "fp-overlay", true)?
 
-    let store_path = std.path.join(db.directory.clone(), "store.json")
-    let usage_path = std.path.join(db.directory.clone(), "usage.json")
-    let before_read: Option<str> = try std.sys.Fs.read_text(store_path.clone())
+    let store_path = std.path.join(db.directory, "store.json")
+    let usage_path = std.path.join(db.directory, "usage.json")
+    let before_read: Option<str> = try std.sys.Fs.read_text(store_path)
     let before = match before_read {
         .Some(text) => text,
         .None => "",
@@ -999,29 +999,29 @@ priv fn usage_overlay_test() -> bool needs { std.sys.Env, std.sys.Fs } fails { s
             stats: pirsa.rank.UsageStats { launch_count: 1, first_seen: 10, last_used: 20 },
         },
     ]
-    store_usage(mut db, rows.clone())?
-    assert (std.sys.Fs.exists(usage_path.clone()) ?? false)
-    let after_read: Option<str> = try std.sys.Fs.read_text(store_path.clone())
+    store_usage(mut db, rows)?
+    assert (std.sys.Fs.exists(usage_path) ?? false)
+    let after_read: Option<str> = try std.sys.Fs.read_text(store_path)
     let after = match after_read {
         .Some(text) => text,
         .None => "",
     }
     assert before == after
 
-    let reopened = open(base.clone())?
+    let reopened = open(base)?
     match load_usage(reopened).lookup_str("file:c:\\work\\alpha.txt") {
         .Some(stats) => assert stats.launch_count == 1,
         .None => assert false,
     }
 
     clear_usage(mut db)?
-    let cleared = open(base.clone())?
+    let cleared = open(base)?
     assert load_usage(cleared).is_empty()
 
     store_usage(mut db, rows)?
     set_meta(mut db, "touch", "1")?
-    assert !(std.sys.Fs.exists(usage_path.clone()) ?? true)
-    let folded = open(base.clone())?
+    assert !(std.sys.Fs.exists(usage_path) ?? true)
+    let folded = open(base)?
     match load_usage(folded).lookup_str("file:c:\\work\\alpha.txt") {
         .Some(stats) => assert stats.launch_count == 1,
         .None => assert false,
@@ -1117,7 +1117,7 @@ priv fn test_frame(payload: Vec<u8>) -> Vec<u8> {
         ((len >> 16) & 0xff).to_u8(),
         ((len >> 24) & 0xff).to_u8(),
     ]
-    let crc = pirsa.bincode.checksum(payload.clone())
+    let crc = pirsa.bincode.checksum(payload)
     out.push((crc & 0xff).to_u8())
     out.push(((crc >> 8) & 0xff).to_u8())
     out.push(((crc >> 16) & 0xff).to_u8())
@@ -1133,7 +1133,7 @@ priv fn rust_store_compat() -> bool needs { std.sys.Env, std.sys.Fs } fails { st
     defer std.test.TempDir.close_quiet(move dir)
     let base = std.path.join(dir.path(), "index")
     let store_dir = std.path.join(dir.path(), "index.store")
-    std.sys.Fs.make_dir_all(store_dir.clone())?
+    std.sys.Fs.make_dir_all(store_dir)?
 
     // meta.bin: generation 1 with schema_version, index_complete, fingerprint.
     let mw = pirsa.bincode.writer_new()
@@ -1147,7 +1147,7 @@ priv fn rust_store_compat() -> bool needs { std.sys.Env, std.sys.Fs } fails { st
     mw.push_str("1")
     mw.push_str("fingerprint")
     mw.push_str("fp-rust")
-    std.sys.Fs.write(std.path.join(store_dir.clone(), "meta.bin"), mw.out)?
+    std.sys.Fs.write(std.path.join(store_dir, "meta.bin"), mw.out)?
 
     // entries-1.bin: two entries.
     let ew = pirsa.bincode.writer_new()
@@ -1157,7 +1157,7 @@ priv fn rust_store_compat() -> bool needs { std.sys.Env, std.sys.Fs } fails { st
     ew.push_var_u64(2)
     encode_entry(mut ew, EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 5))
     encode_entry(mut ew, EntryMeta.from_info("C:\\work\\bravo.txt", false, 20, 200, 5))
-    std.sys.Fs.write(std.path.join(store_dir.clone(), "entries-1.bin"), ew.out)?
+    std.sys.Fs.write(std.path.join(store_dir, "entries-1.bin"), ew.out)?
 
     // usage-1.bin: one usage row.
     let uw = pirsa.bincode.writer_new()
@@ -1167,7 +1167,7 @@ priv fn rust_store_compat() -> bool needs { std.sys.Env, std.sys.Fs } fails { st
     uw.push_var_u64(1)
     uw.push_str("file:c:\\work\\alpha.txt")
     encode_usage(mut uw, pirsa.rank.UsageStats { launch_count: 4, first_seen: 10, last_used: 20 })
-    std.sys.Fs.write(std.path.join(store_dir.clone(), "usage-1.bin"), uw.out)?
+    std.sys.Fs.write(std.path.join(store_dir, "usage-1.bin"), uw.out)?
 
     // journal-1.bin: a valid Meta frame followed by a torn tail.
     let jw = pirsa.bincode.writer_new()
@@ -1177,7 +1177,7 @@ priv fn rust_store_compat() -> bool needs { std.sys.Env, std.sys.Fs } fails { st
     let journal = test_frame(jw.out)
     journal.push(9)
     journal.push(9)
-    std.sys.Fs.write(std.path.join(store_dir.clone(), "journal-1.bin"), journal)?
+    std.sys.Fs.write(std.path.join(store_dir, "journal-1.bin"), journal)?
 
     // open() imports the Rust store because no JSON snapshot exists yet.
     let db = open(base)?
@@ -1199,13 +1199,13 @@ priv fn rust_store_compat() -> bool needs { std.sys.Env, std.sys.Fs } fails { st
 
     // A commit writes generation 2 in both formats and retires generation 1.
     set_meta(mut db, "touch", "1")?
-    assert !(std.sys.Fs.exists(std.path.join(store_dir.clone(), "entries-1.bin")) ?? true)
-    let next_bytes = read_bytes_opt(std.path.join(store_dir.clone(), "entries-2.bin")) ?? unreachable_bytes()
+    assert !(std.sys.Fs.exists(std.path.join(store_dir, "entries-1.bin")) ?? true)
+    let next_bytes = read_bytes_opt(std.path.join(store_dir, "entries-2.bin")) ?? unreachable_bytes()
     match decode_rust_entries(next_bytes, 2) {
         .Some(list) => assert list.len() == 2,
         .None => assert false,
     }
-    let meta_bytes = read_bytes_opt(std.path.join(store_dir.clone(), "meta.bin")) ?? unreachable_bytes()
+    let meta_bytes = read_bytes_opt(std.path.join(store_dir, "meta.bin")) ?? unreachable_bytes()
     match decode_rust_meta(meta_bytes) {
         .Some(info) => {
             assert info.0 == 2
@@ -1219,9 +1219,9 @@ priv fn rust_store_compat() -> bool needs { std.sys.Env, std.sys.Fs } fails { st
         }
         .None => assert false,
     }
-    assert (std.sys.Fs.exists(std.path.join(store_dir.clone(), "usage-2.bin")) ?? false)
-    assert (std.sys.Fs.exists(std.path.join(store_dir.clone(), "journal-2.bin")) ?? false)
-    assert (std.sys.Fs.exists(std.path.join(store_dir.clone(), "store.json")) ?? false)
+    assert (std.sys.Fs.exists(std.path.join(store_dir, "usage-2.bin")) ?? false)
+    assert (std.sys.Fs.exists(std.path.join(store_dir, "journal-2.bin")) ?? false)
+    assert (std.sys.Fs.exists(std.path.join(store_dir, "store.json")) ?? false)
     true
 }
 

@@ -23,7 +23,7 @@ pub const MASK_BYTES: u64 = SIZE * SIZE * 4u64
 
 /// Uploaded, theme-tinted copies of every Material icon, one set per ink
 /// colour used by the UI.
-@derive(Copy, Eq)
+@derive(Eq)
 pub struct IconImages {
     pub muted: [ui.ImageId; 14]
     pub fg: [ui.ImageId; 14]

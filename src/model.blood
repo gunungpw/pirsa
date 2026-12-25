@@ -313,10 +313,10 @@ pub fn rank_apps_at(
     }
 
     let term = query_text.trim().clone()
-    let limit = if limit < 1 { 1 } else { limit }
+    let limit_cap = if limit < 1 { 1 } else { limit }
 
     if term.is_empty() {
-        let cap = if limit < config.empty_query_top_n { limit } else { config.empty_query_top_n }
+        let cap = if limit_cap < config.empty_query_top_n { limit_cap } else { config.empty_query_top_n }
         let rows: Vec<(f64, f64, u64)> = []
         for position in 0..apps.len() {
             let stats = usage.lookup_str(apps[position].item_id())
@@ -379,8 +379,8 @@ pub fn rank_apps_at(
             other => other,
         }
     }
-    if hits.len() > limit {
-        hits.truncate(limit)
+    if hits.len() > limit_cap {
+        hits.truncate(limit_cap)
     }
     hits
 }

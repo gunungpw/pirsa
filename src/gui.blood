@@ -90,7 +90,6 @@ pub enum Msg {
     Tick
 }
 
-@derive(Copy)
 struct Palette {
     bg: ui.Color
     fg: ui.Color
@@ -176,7 +175,7 @@ priv fn load_existing_snapshot(mut l: pirsa.app.Launcher) -> u64
         .None => return 0,
     }
     let db_path = std.path.join(directory, "index")
-    if !(std.sys.Fs.exists(std.path.join(db_path.clone(), "store.json")) ?? false) {
+    if !(std.sys.Fs.exists(std.path.join(db_path, "store.json")) ?? false) {
         return 0
     }
     match try pirsa.index.load_snapshot(db_path) {
@@ -201,7 +200,7 @@ priv fn load_symbols(mut l: pirsa.app.Launcher) needs { std.sys.Env, std.sys.Fs 
     }
 }
 
-priv fn save_settings(mut s: ShellState) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+priv fn save_settings(mut s: ShellState) needs { std.sys.Env, std.sys.Fs } {
     match try s.l.persist_settings() {
         .Ok(_) => {}
         .Err(_) => {
@@ -257,7 +256,7 @@ priv fn next_font(current: pirsa.settings.FontChoice) -> pirsa.settings.FontChoi
 
 priv fn restart_watcher(s: ShellState)
     needs { std.sys.Fs, std.mem.Arena, pirsa.platform.win } {
-    let compiled = pirsa.scope.CompiledScope.new(s.l.scope.clone())
+    let compiled = pirsa.scope.CompiledScope.new(s.l.scope)
     let _ = pirsa.platform.watch_start_scoped(s.l.scope.roots(), compiled)
 }
 
@@ -270,7 +269,7 @@ priv fn request_scan(mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.worker.Cm
         return
     }
     let generation = s.next_scan_generation + 1
-    let config = pirsa.index.IndexConfig.from_scope(s.l.scope.clone())
+    let config = pirsa.index.IndexConfig.from_scope(s.l.scope)
     match cmd_ch.try_send(pirsa.worker.Cmd.Scan { generation: generation, config: config }) {
         .Ok(_) => {
             s.next_scan_generation = generation
@@ -302,7 +301,7 @@ priv fn request_apps_scan(mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.work
 }
 
 priv fn reload_scope(mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.worker.Cmd>)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, pirsa.platform.win, std.mem.Arena } {
+    needs { std.sys.Env, std.sys.Fs, pirsa.platform.win, std.mem.Arena } {
     save_settings(mut s)
     restart_watcher(s)
     register_hotkeys(s.l)
@@ -674,14 +673,14 @@ priv fn handle_msg(
                 .Some(directory) => directory,
                 .None => return true,
             }
-            match try std.sys.Fs.make_dir_all(directory.clone()) {
+            match try std.sys.Fs.make_dir_all(directory) {
                 .Ok(_) => {}
                 .Err(_) => return true,
             }
             let out_path = std.path.join(directory, "folder-pick.txt")
-            if pirsa.platform.pick_folder(out_path.clone()) {
-                let read: Option<str> = try std.sys.Fs.read_text(out_path.clone())
-                let _ = try std.sys.Fs.remove(out_path)
+            if pirsa.platform.pick_folder(out_path) {
+                let read: Option<str> = try std.sys.Fs.read_text(out_path)
+                std.sys.Fs.remove(out_path) ?? ()
                 match read {
                     .Some(chosen) => {
                         let path = std.text.trim(chosen)
@@ -982,7 +981,7 @@ fn truncate_to_width(mut v: ui.View<Msg>, text: str, font: ui.Font, max_width: f
     if ellipsis_w > max_width {
         return ""
     }
-    let cut = text_prefix_width(mut v, text.clone(), font, max_width - ellipsis_w)
+    let cut = text_prefix_width(mut v, text, font, max_width - ellipsis_w)
     "${text[0..cut].clone()}…"
 }
 
@@ -1036,7 +1035,7 @@ fn icon_button(mut v: ui.View<Msg>, pal: Palette, key: str, icon: u64, move msg:
     }
 }
 
-fn button(
+priv fn button(
     mut v: ui.View<Msg>, pal: Palette, key: str, label: str, move msg: Msg,
     primary: bool, block: bool,
 ) {
@@ -2145,10 +2144,18 @@ fn theme_card(
     }
 }
 
-fn font_select_row(
-    mut v: ui.View<Msg>, pal: Palette, key: str, title: str, desc: str, current: str,
+struct FontRowLabels {
+    key: str
+    title: str
+    desc: str
+    current: str
+}
+
+priv fn font_select_row(
+    mut v: ui.View<Msg>, pal: Palette, move labels: FontRowLabels,
     kind: u8, fonts: Vec<str>, menu_open: bool,
 ) {
+    let FontRowLabels { key, title, desc, current } = move labels
     v.col("${key}-wrap", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .End }) { mut v =>
         v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 16.0, align: .Center, pad: ui.Insets.xy(16.0, 13.0) }) { mut v =>
         v.col("txt", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
@@ -2184,7 +2191,7 @@ fn font_select_row(
                 v.col("${key}-list", ui.Box { w: .Fill, h: .Hug, gap: 1.0, pad: ui.Insets.all(4.0) }) { mut v =>
                     for i in 0..fonts.len() {
                         let family = fonts[i].clone()
-                        let is_current = std.text.eq_ignore_ascii_case(family.clone(), current)
+                        let is_current = std.text.eq_ignore_ascii_case(family, current)
                         let item_style = v.style(ui.Style {
                             bg: .Some(if is_current { pal.border } else { ui.Color.clear() }),
                             hover_bg: .Some(ui.Color.over_srgb(pal.surface, pal.fg, 0.08)),
@@ -2300,20 +2307,32 @@ fn draw_appearance(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
     v.col("fonts-card", ui.Box { w: .Fill, h: .Hug, style: fonts_style }) { mut v =>
         let app_font = s.l.settings.font.name()
         font_select_row(
-            mut v, pal, "font-app", "App font", "Base font used for launcher text.",
-            app_font, 0, s.system_fonts, s.font_menu_open && s.font_menu_kind == 0,
+            mut v, pal,
+            FontRowLabels {
+                key: "font-app", title: "App font",
+                desc: "Base font used for launcher text.", current: app_font,
+            },
+            0, s.system_fonts, s.font_menu_open && s.font_menu_kind == 0,
         )
         divider(mut v, pal, "font-div-1")
         let name_font = s.l.settings.app_name_font.name()
         font_select_row(
-            mut v, pal, "font-appname", "App name font", "Font used for application names.",
-            name_font, 1, s.system_fonts, s.font_menu_open && s.font_menu_kind == 1,
+            mut v, pal,
+            FontRowLabels {
+                key: "font-appname", title: "App name font",
+                desc: "Font used for application names.", current: name_font,
+            },
+            1, s.system_fonts, s.font_menu_open && s.font_menu_kind == 1,
         )
         divider(mut v, pal, "font-div-2")
         let cat_font = s.l.settings.category_font.name()
         font_select_row(
-            mut v, pal, "font-cat", "Category font", "Font used for section labels and categories.",
-            cat_font, 2, s.system_fonts, s.font_menu_open && s.font_menu_kind == 2,
+            mut v, pal,
+            FontRowLabels {
+                key: "font-cat", title: "Category font",
+                desc: "Font used for section labels and categories.", current: cat_font,
+            },
+            2, s.system_fonts, s.font_menu_open && s.font_menu_kind == 2,
         )
         divider(mut v, pal, "font-div-3")
         v.row("font-size-row", ui.Box {
@@ -2781,7 +2800,8 @@ priv fn chord_from_record(name: str, mods: u8) -> pirsa.keybind.KeyChord {
     let shift = (mods & 4u8) != 0u8
     let logo = (mods & 8u8) != 0u8
     pirsa.keybind.KeyChord.with_modifiers(
-        pirsa.keybind.KeyChord.new(name), ctrl, alt, shift, logo,
+        pirsa.keybind.KeyChord.new(name),
+        pirsa.keybind.ChordModifiers { ctrl: ctrl, alt: alt, shift: shift, logo: logo },
     )
 }
 
@@ -2972,7 +2992,6 @@ fn draw_title_bar(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
 
 fn draw(s: ShellState, mut v: ui.View<Msg>) needs { pirsa.platform.win } {
     let pal = palette_of(s.l.settings.theme, s.l.settings.corner_radius)
-    pal.icons = s.icon_images
     let root_style = v.style(ui.Style { bg: .Some(pal.bg), color: .Some(pal.fg) })
     // Hidden tray windows still tick for hotkeys and clipboard capture; skip
     // building and measuring the full launcher tree until they are shown.
@@ -2982,6 +3001,7 @@ fn draw(s: ShellState, mut v: ui.View<Msg>) needs { pirsa.platform.win } {
         }
         return
     }
+    pal.icons = s.icon_images.clone()
     v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root_style }) { mut v =>
         draw_title_bar(s, mut v, pal)
         if s.show_settings {
@@ -3046,7 +3066,7 @@ priv fn build_shell() -> ShellState
     let l = pirsa.app.launcher_with_history(settings, scope)
     let files = load_existing_snapshot(mut l)
     load_symbols(mut l)
-    let compiled = pirsa.scope.CompiledScope.new(l.scope.clone())
+    let compiled = pirsa.scope.CompiledScope.new(l.scope)
     let _watcher = pirsa.platform.watch_start_scoped(l.scope.roots(), compiled)
     let _shell = pirsa.platform.shell_start()
     register_hotkeys(l)

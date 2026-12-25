@@ -219,7 +219,7 @@ test "varint and zigzag round trip across encoding thresholds" {
     for v in values {
         w.push_var_u64(v)
     }
-    let r = reader_new(w.out.clone())
+    let r = reader_new(w.out)
     for v in values {
         match r.read_var_u64() {
             .Some(got) => assert got == v,
@@ -233,7 +233,7 @@ test "varint and zigzag round trip across encoding thresholds" {
     for v in signed {
         w2.push_var_i64(v)
     }
-    let r2 = reader_new(w2.out.clone())
+    let r2 = reader_new(w2.out)
     for v in signed {
         match r2.read_var_i64() {
             .Some(got) => assert got == v,
@@ -250,7 +250,7 @@ test "strings and booleans round trip" {
     w.push_str("hello")
     w.push_str("caf\u{e9}")
     w.push_str("")
-    let r = reader_new(w.out.clone())
+    let r = reader_new(w.out)
     assert r.read_bool() == .Some(true)
     assert r.read_bool() == .Some(false)
     match r.read_str() {

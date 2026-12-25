@@ -141,7 +141,7 @@ priv fn TextIndex.insert(mut t: TextIndex, slot: u32, text: str) {
 
 /// Indexes one item whose text is already lowercase.
 pub fn TextIndex.insert_lowercased(mut t: TextIndex, slot: u32, text: str) {
-    insert_inner(mut t, slot, text.clone(), text)
+    insert_inner(mut t, slot, text, text)
 }
 
 /// Like `insert`, but takes the lowercase form the caller already computed.
@@ -180,12 +180,12 @@ priv fn insert_inner(mut t: TextIndex, slot: u32, lowered: str, acronym_text: st
     }
 
     if acronym_chars >= 2 {
-        let existing = false
-        for id in ids {
+        let existing = for id in ids {
             if t.tokens[id] == acronym {
-                existing = true
-                break
+                break true
             }
+        } else {
+            false
         }
         if !existing {
             let id = token_id(mut t, acronym)
@@ -613,7 +613,7 @@ priv const EXTRA_BYTES: [u8; 36] = [
 /// `score_fuzzy` without materializing a variant vector.
 priv fn splice_bytes(word: str, from: u64, to: u64, insert: str) -> str {
     let out = word[0..from].clone()
-    out.push(insert.clone())
+    out.push(insert)
     out.push(word[to..].clone())
     out
 }

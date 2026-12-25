@@ -61,7 +61,7 @@ pub fn worker_main(
             Cmd.Scan { generation, config } => {
                 let now = pirsa.util.now_secs()
                 let (entries, report) = pirsa.walker.walk(
-                    config.roots.clone(), config.compiled.clone(), now,
+                    config.roots, config.compiled, now,
                 )
                 let complete = report.is_complete(config.roots.len())
                 frecency = config.frecency
@@ -188,13 +188,13 @@ priv fn worker_test() -> bool
     let dir = std.test.TempDir.with_prefix("pirsa-worker")?
     defer std.test.TempDir.close_quiet(move dir)
     let root = std.path.join(dir.path(), "root")
-    let reports = std.path.join(root.clone(), "reports")
-    std.sys.Fs.make_dir_all(reports.clone())?
-    std.sys.write_text(std.path.join(reports.clone(), "annual-report.txt"), "hello")?
-    std.sys.write_text(std.path.join(root.clone(), "notes.md"), "notes")?
+    let reports = std.path.join(root, "reports")
+    std.sys.Fs.make_dir_all(reports)?
+    std.sys.write_text(std.path.join(reports, "annual-report.txt"), "hello")?
+    std.sys.write_text(std.path.join(root, "notes.md"), "notes")?
     let extra_root = std.path.join(dir.path(), "extra-root")
-    std.sys.Fs.make_dir_all(extra_root.clone())?
-    std.sys.write_text(std.path.join(extra_root.clone(), "extra.txt"), "x")?
+    std.sys.Fs.make_dir_all(extra_root)?
+    std.sys.write_text(std.path.join(extra_root, "extra.txt"), "x")?
     let db_path = std.path.join(dir.path(), "index")
 
     scope {
@@ -204,7 +204,7 @@ priv fn worker_test() -> bool
             try worker_main(db_path, cmd_ch, event_ch)
         }
 
-        let _ = cmd_ch.try_send(Cmd.Scan { generation: 1, config: scan_config(root.clone()) })
+        let _ = cmd_ch.try_send(Cmd.Scan { generation: 1, config: scan_config(root) })
         match wait_scan(event_ch) {
             Event.ScanDone { generation, entries, complete, heartbeat, changed, full, removed, upserts } => {
                 assert generation == 1
@@ -217,7 +217,7 @@ priv fn worker_test() -> bool
         }
 
         // An unchanged rescan skips persistence and keeps the worker snapshot.
-        let _ = cmd_ch.try_send(Cmd.Scan { generation: 2, config: scan_config(root.clone()) })
+        let _ = cmd_ch.try_send(Cmd.Scan { generation: 2, config: scan_config(root) })
         match wait_scan(event_ch) {
             Event.ScanDone { generation, entries, changed, full, removed, upserts, .. } => {
                 assert generation == 2

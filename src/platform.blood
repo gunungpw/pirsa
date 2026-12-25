@@ -73,7 +73,7 @@ pub fn clipboard_read_text() -> Option<str>
     needs { win, std.mem.Arena, std.sys.Env, std.sys.Fs } {
     let temp = std.sys.Env.var_non_empty("TEMP") ?? "."
     let path = std.path.join(temp, "pirsa-clipboard-${clipboard_sequence()}.tmp")
-    let c_path = match try std.ffi.CStr.from_str(path.clone()) {
+    let c_path = match try std.ffi.CStr.from_str(path) {
         .Ok(value) => value,
         .Err(_) => return .None,
     }
@@ -81,12 +81,12 @@ pub fn clipboard_read_text() -> Option<str>
     if result != 1 {
         return .None
     }
-    let read: Option<str> = try std.sys.Fs.read_text(path.clone())
+    let read: Option<str> = try std.sys.Fs.read_text(path)
     let text = match read {
         .Some(text) => text,
         .None => return .None,
     }
-    let _ = try std.sys.Fs.remove(path)
+    std.sys.Fs.remove(path) ?? ()
     .Some(text)
 }
 
@@ -154,7 +154,7 @@ pub fn watch_start(roots: Vec<str>) -> bool needs { win, std.mem.Arena } {
     win.pirsa_watch_stop()
     let added: u32 = 0
     for root in roots {
-        match try std.ffi.CStr.from_str(root.clone()) {
+        match try std.ffi.CStr.from_str(root) {
             .Ok(c_root) => {
                 if win.pirsa_watch_add(c_root) > 0 {
                     added += 1
@@ -183,15 +183,15 @@ pub fn list_system_fonts() -> Vec<str>
     needs { win, std.sys.Env, std.sys.Fs, std.mem.Arena } {
     let temp = std.sys.Env.var_non_empty("TEMP") ?? "."
     let out_path = std.path.join(temp, "pirsa-system-fonts.tmp")
-    let c_path = match try std.ffi.CStr.from_str(out_path.clone()) {
+    let c_path = match try std.ffi.CStr.from_str(out_path) {
         .Ok(value) => value,
         .Err(_) => return [],
     }
     if win.pirsa_list_system_fonts(c_path) != 1 {
         return []
     }
-    let read: Option<str> = try std.sys.Fs.read_text(out_path.clone())
-    let _ = try std.sys.Fs.remove(out_path)
+    let read: Option<str> = try std.sys.Fs.read_text(out_path)
+    std.sys.Fs.remove(out_path) ?? ()
     let text = match read {
         .Some(value) => value,
         .None => return [],
@@ -432,7 +432,7 @@ pub fn collect_shortcuts(
         return
     }
 
-    let listing = match try std.sys.Fs.list(directory.clone()) {
+    let listing = match try std.sys.Fs.list(directory) {
         .Ok(listing) => listing,
         .Err(_) => {
             warnings.push("Could not read ${directory}")
@@ -471,7 +471,7 @@ pub fn collect_shortcuts(
         let key = pirsa.util.normalize_name(name)
         // "Uninstall Steam", "Readme", "Website" and friends are support
         // material, not applications worth a row.
-        if key.is_empty() || pirsa.util.is_noise_name(key.clone()) {
+        if key.is_empty() || pirsa.util.is_noise_name(key) {
             continue
         }
         if !seen.insert(key) {
@@ -479,7 +479,7 @@ pub fn collect_shortcuts(
         }
 
         apps.push(pirsa.core.AppEntry.new(
-            name.clone(),
+            name,
             pirsa.core.LaunchTarget.Shortcut { path: full },
         ))
     }
@@ -494,14 +494,14 @@ priv fn collect_apps_folder(
         .Some(directory) => directory,
         .None => return .Some("Could not scan shell:AppsFolder: no data directory"),
     }
-    let out_path = std.path.join(directory.clone(), "apps-folder.scan")
-    let _ = try std.sys.Fs.make_dir_all(directory)
+    let out_path = std.path.join(directory, "apps-folder.scan")
+    std.sys.Fs.make_dir_all(directory) ?? ()
     let count = win_scan.pirsa_scan_apps_folder_len(out_path.clone())
     if count < 0 {
         return .Some("Could not enumerate shell:AppsFolder (code ${count})".clone())
     }
-    let read: Option<str> = try std.sys.Fs.read_text(out_path.clone())
-    let _ = try std.sys.Fs.remove(out_path)
+    let read: Option<str> = try std.sys.Fs.read_text(out_path)
+    std.sys.Fs.remove(out_path) ?? ()
     let text = match read {
         .Some(text) => text,
         .None => return .None,
@@ -517,14 +517,14 @@ priv fn collect_apps_folder(
         }
         let name = trimmed[0..tab].clone()
         let parsing = std.text.trim(trimmed[tab + 1..].clone())
-        let key = pirsa.util.normalize_name(name.clone())
-        if key.is_empty() || pirsa.util.is_noise_name(key.clone()) || seen.contains(key.clone()) {
+        let key = pirsa.util.normalize_name(name)
+        if key.is_empty() || pirsa.util.is_noise_name(key) || seen.contains(key.clone()) {
             continue
         }
         match apps_folder_target(parsing) {
             .Some(target) => {
                 if seen.insert(key) {
-                    apps.push(pirsa.core.AppEntry.new(name.clone(), target))
+                    apps.push(pirsa.core.AppEntry.new(name, target))
                 }
             }
             .None => {}
@@ -543,7 +543,7 @@ pub fn scan_with_env(env: AppScanEnv) -> pirsa.core.ScanResult needs { std.sys.F
     let warnings: Vec<str> = []
 
     for root in roots {
-        if !(std.sys.Fs.exists(root.clone()) ?? false) {
+        if !(std.sys.Fs.exists(root) ?? false) {
             continue
         }
         collect_shortcuts(root, 0, mut apps, mut seen, mut warnings)
@@ -741,13 +741,13 @@ priv fn collect_shortcuts_test() -> bool needs { std.sys.Env, std.sys.Fs } fails
     let dir = std.test.TempDir.with_prefix("pirsa-apps")?
     defer std.test.TempDir.close_quiet(move dir)
     let root = std.path.join(dir.path(), "Programs")
-    let tools = std.path.join(root.clone(), "Tools")
-    std.sys.Fs.make_dir_all(tools.clone())?
+    let tools = std.path.join(root, "Tools")
+    std.sys.Fs.make_dir_all(tools)?
     for relative in ["Alpha.lnk", "notes.txt", "Desktop.lnk"] {
         std.sys.write_text(std.path.join(root, relative), "")?
     }
-    std.sys.write_text(std.path.join(tools.clone(), "Beta.url"), "")?
-    std.sys.write_text(std.path.join(tools.clone(), "Alpha.lnk"), "")?
+    std.sys.write_text(std.path.join(tools, "Beta.url"), "")?
+    std.sys.write_text(std.path.join(tools, "Alpha.lnk"), "")?
 
     let apps: Vec<pirsa.core.AppEntry> = []
     let seen: Set<str> = Set.new()
@@ -789,7 +789,7 @@ priv fn collect_shortcuts_depth_test() -> bool needs { std.sys.Env, std.sys.Fs }
             std.path.join(
                 std.path.join(
                     std.path.join(
-                        std.path.join(std.path.join(root.clone(), "a"), "b"), "c",
+                        std.path.join(std.path.join(root, "a"), "b"), "c",
                     ),
                     "d",
                 ),
@@ -799,9 +799,9 @@ priv fn collect_shortcuts_depth_test() -> bool needs { std.sys.Env, std.sys.Fs }
         ),
         "g",
     )
-    std.sys.Fs.make_dir_all(deep.clone())?
-    std.sys.write_text(std.path.join(root.clone(), "Shallow.lnk"), "")?
-    std.sys.write_text(std.path.join(deep.clone(), "Deep.lnk"), "")?
+    std.sys.Fs.make_dir_all(deep)?
+    std.sys.write_text(std.path.join(root, "Shallow.lnk"), "")?
+    std.sys.write_text(std.path.join(deep, "Deep.lnk"), "")?
 
     let apps: Vec<pirsa.core.AppEntry> = []
     let seen: Set<str> = Set.new()
@@ -838,19 +838,19 @@ priv fn scan_test() -> bool needs { std.sys.Env, std.sys.Fs } fails { std.sys.Io
     let appdata = std.path.join(dir.path(), "appdata")
     let programdata = std.path.join(dir.path(), "programdata")
     let user_programs = std.path.join(
-        std.path.join(std.path.join(std.path.join(appdata.clone(), "Microsoft"), "Windows"), "Start Menu"),
+        std.path.join(std.path.join(std.path.join(appdata, "Microsoft"), "Windows"), "Start Menu"),
         "Programs",
     )
     let common_programs = std.path.join(
-        std.path.join(std.path.join(std.path.join(programdata.clone(), "Microsoft"), "Windows"), "Start Menu"),
+        std.path.join(std.path.join(std.path.join(programdata, "Microsoft"), "Windows"), "Start Menu"),
         "Programs",
     )
-    std.sys.Fs.make_dir_all(user_programs.clone())?
-    std.sys.Fs.make_dir_all(common_programs.clone())?
-    std.sys.write_text(std.path.join(user_programs.clone(), "Notepad.lnk"), "")?
-    std.sys.write_text(std.path.join(user_programs.clone(), "Uninstall Steam.lnk"), "")?
-    std.sys.write_text(std.path.join(common_programs.clone(), "Visual Studio Code.lnk"), "")?
-    std.sys.write_text(std.path.join(common_programs.clone(), "Notepad.lnk"), "")?
+    std.sys.Fs.make_dir_all(user_programs)?
+    std.sys.Fs.make_dir_all(common_programs)?
+    std.sys.write_text(std.path.join(user_programs, "Notepad.lnk"), "")?
+    std.sys.write_text(std.path.join(user_programs, "Uninstall Steam.lnk"), "")?
+    std.sys.write_text(std.path.join(common_programs, "Visual Studio Code.lnk"), "")?
+    std.sys.write_text(std.path.join(common_programs, "Notepad.lnk"), "")?
 
     let result = with_env_roots(appdata, programdata)
     let names: Vec<str> = []
@@ -935,7 +935,7 @@ test "watcher reports directory changes" {
 }
 
 priv fn watcher_test() -> bool
-    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, pirsa.platform.win, std.mem.Arena }
+    needs { std.sys.Env, std.sys.Fs, std.tasks.Tasks, pirsa.platform.win, std.mem.Arena }
     fails { std.sys.IoError } {
     let dir = std.test.TempDir.with_prefix("pirsa-watch")?
     defer std.test.TempDir.close_quiet(move dir)

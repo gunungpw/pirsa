@@ -95,12 +95,12 @@ pub fn search_symbols(all: Vec<UnicodeSymbol>, query: str) -> Vec<UnicodeSymbol>
     let tokens = std.text.split_whitespace(upper)
     let matches: Vec<(u64, u64, UnicodeSymbol)> = []
     for symbol in all {
-        let contains_all = true
-        for token in tokens {
+        let contains_all = for token in tokens {
             if !symbol.name.contains(token) {
-                contains_all = false
-                break
+                break false
             }
+        } else {
+            true
         }
         if !contains_all {
             continue

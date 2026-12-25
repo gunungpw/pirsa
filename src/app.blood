@@ -403,7 +403,7 @@ fn bare_launcher(
         calculator: calculator,
         clipboard: clipboard,
         usage: Map.new(),
-        frecency: pirsa.rank.frecency_from_scope(scope.clone()),
+        frecency: pirsa.rank.frecency_from_scope(scope),
         file_search: FileSearchState.new(),
         snapshot: pirsa.index.Snapshot.new(),
         symbols: [],
@@ -440,8 +440,8 @@ pub fn launcher_with_history(
         .Some(directory) => bare_launcher(
             settings,
             scope,
-            .Some(std.path.join(directory.clone(), "clipboard-history.toml")),
-            .Some(std.path.join(directory.clone(), "calculator-history.toml")),
+            .Some(std.path.join(directory, "clipboard-history.toml")),
+            .Some(std.path.join(directory, "calculator-history.toml")),
             .Some(std.path.join(directory, "settings.toml")),
         ),
         .None => bare_launcher(settings, scope, .None, .None, .None),
@@ -1133,7 +1133,7 @@ priv fn remember_calc(mut l: Launcher) needs { std.sys.Fs } {
             return
         }
     }
-    let _ = try l.calculator.history.insert(0, calc)
+    l.calculator.history.insert(0, calc) ?? ()
     if l.calculator.history.len() > CALC_HISTORY_LIMIT {
         l.calculator.history.truncate(CALC_HISTORY_LIMIT)
     }
@@ -1236,11 +1236,11 @@ pub fn Launcher.record_clipboard_at(
             }
             let entry = removed
             entry.copied_at = now
-            let _ = try l.clipboard.entries.insert(0, entry)
+            l.clipboard.entries.insert(0, entry) ?? ()
         }
         .None => {
             let entry = clipboard_entry_new(text, now)
-            let _ = try l.clipboard.entries.insert(0, entry)
+            l.clipboard.entries.insert(0, entry) ?? ()
         }
     }
 
@@ -1272,7 +1272,7 @@ pub fn Launcher.copy_clipboard_entry(mut l: Launcher, index: u64) -> Activation
     Activation.Copy { text: text }
 }
 
-pub fn Launcher.delete_selected_clipboard(mut l: Launcher) needs { std.sys.Clock, std.sys.Fs } {
+pub fn Launcher.delete_selected_clipboard(mut l: Launcher) needs { std.sys.Fs } {
     if l.selected >= l.rows.len() {
         return
     }
@@ -1311,7 +1311,7 @@ pub fn Launcher.clear_clipboard_history(mut l: Launcher) needs { std.sys.Fs } {
 /// Reads the `entries` array of a history file; a missing or corrupt file
 /// answers an empty list.
 pub fn load_history_entries(path: str) -> Vec<toml.Value> needs { std.sys.Fs } {
-    if !(std.sys.Fs.exists(path.clone()) ?? false) {
+    if !(std.sys.Fs.exists(path) ?? false) {
         return []
     }
     let read: Option<str> = try std.sys.Fs.read_text(path)
@@ -1335,12 +1335,12 @@ pub fn load_history_entries(path: str) -> Vec<toml.Value> needs { std.sys.Fs } {
 pub fn load_clipboard_from(path: str) -> Vec<ClipboardEntry> needs { std.sys.Fs } {
     let entries: Vec<ClipboardEntry> = []
     for item in load_history_entries(path) {
-        match item.clone().get_str("text") {
+        match item.get_str("text") {
             .Some(text) => {
                 if text.trim().is_empty() || text.len() > CLIPBOARD_MAX_TEXT_BYTES {
                     continue
                 }
-                let copied_at = item.clone().get_int("copied_at") ?? 0
+                let copied_at = item.get_int("copied_at") ?? 0
                 entries.push(clipboard_entry_new(text, copied_at))
             }
             .None => {}
@@ -1373,11 +1373,11 @@ pub fn save_clipboard_to(
 pub fn load_calculator_from(path: str) -> Vec<pirsa.calc.CalcResult> needs { std.sys.Fs } {
     let entries: Vec<pirsa.calc.CalcResult> = []
     for item in load_history_entries(path) {
-        let expression = match item.clone().get_str("expression") {
+        let expression = match item.get_str("expression") {
             .Some(expression) => expression,
             .None => continue,
         }
-        let result = match item.clone().get_str("result") {
+        let result = match item.get_str("result") {
             .Some(result) => result,
             .None => continue,
         }
@@ -1463,7 +1463,7 @@ priv fn maybe_save_calculator(mut l: Launcher) needs { std.sys.Fs } {
 
 /// Writes settings and scope to the configured path.
 pub fn Launcher.persist_settings(mut l: Launcher)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let path = match l.settings_path {
         .Some(path) => path,
         .None => pirsa.config.config_path(),
@@ -1509,7 +1509,7 @@ pub fn Launcher.set_clipboard_paused(mut l: Launcher, paused: bool) {
 pub fn Launcher.set_binding(
     mut l: Launcher, action: pirsa.keybind.BindingAction, chord: pirsa.keybind.KeyChord,
 ) -> bool {
-    if l.settings.binding_conflicts(action, chord.clone()) {
+    if l.settings.binding_conflicts(action, chord) {
         return false
     }
     l.settings.set_binding(action, chord)
@@ -1532,12 +1532,12 @@ pub fn Launcher.reset_binding(mut l: Launcher, action: pirsa.keybind.BindingActi
 
 pub fn Launcher.add_root(mut l: Launcher, path: str) {
     l.scope.add_include(path)
-    l.frecency = pirsa.rank.frecency_from_scope(l.scope.clone())
+    l.frecency = pirsa.rank.frecency_from_scope(l.scope)
 }
 
 pub fn Launcher.remove_root(mut l: Launcher, path: str) {
     l.scope.remove_include(path)
-    l.frecency = pirsa.rank.frecency_from_scope(l.scope.clone())
+    l.frecency = pirsa.rank.frecency_from_scope(l.scope)
 }
 
 pub fn Launcher.add_exclude(mut l: Launcher, rule: str) -> bool {
@@ -1657,13 +1657,13 @@ pub fn Launcher.perform_activation(mut l: Launcher, a: Activation) -> str
         }
         Activation.OpenFile { index, path } => {
             let _ = index
-            match pirsa.platform.open_target(path.clone()) {
+            match pirsa.platform.open_target(path) {
                 .None => "Opened ${path}",
                 .Some(code) => "Could not open ${path} (code ${code})",
             }
         }
         Activation.Copy { text } => {
-            if pirsa.platform.clipboard_write_text(text.clone()) {
+            if pirsa.platform.clipboard_write_text(text) {
                 l.record_clipboard_own_write(pirsa.platform.clipboard_sequence())
                 "Copied ${text}"
             } else {
@@ -1997,8 +1997,8 @@ priv fn history_round_trip() -> bool needs { std.sys.Env, std.sys.Fs } fails { s
         clipboard_entry_new("first \"quoted\" text\nsecond line", 42),
         clipboard_entry_new("older", 7),
     ]
-    save_clipboard_to(clip_path.clone(), entries)?
-    let loaded = load_clipboard_from(clip_path.clone())
+    save_clipboard_to(clip_path, entries)?
+    let loaded = load_clipboard_from(clip_path)
     assert loaded.len() == 2
     assert loaded[0].text == "first \"quoted\" text\nsecond line"
     assert loaded[0].copied_at == 42
@@ -2008,16 +2008,16 @@ priv fn history_round_trip() -> bool needs { std.sys.Env, std.sys.Fs } fails { s
         pirsa.calc.CalcResult { expression: "2 + 2", primary: "4" },
         pirsa.calc.CalcResult { expression: "1 inch to cm", primary: "2.54 cm" },
     ]
-    save_calculator_to(calc_path.clone(), results)?
-    let loaded_results = load_calculator_from(calc_path.clone())
+    save_calculator_to(calc_path, results)?
+    let loaded_results = load_calculator_from(calc_path)
     assert loaded_results.len() == 2
     assert loaded_results[0].expression == "2 + 2"
     assert loaded_results[1].primary == "2.54 cm"
 
     // Corrupt history loads as empty instead of failing.
     let corrupt = std.path.join(dir.path(), "corrupt.toml")
-    std.sys.write_text(corrupt.clone(), "not = [valid")?
-    assert load_clipboard_from(corrupt.clone()).is_empty()
+    std.sys.write_text(corrupt, "not = [valid")?
+    assert load_clipboard_from(corrupt).is_empty()
     assert load_calculator_from(corrupt).is_empty()
     true
 }

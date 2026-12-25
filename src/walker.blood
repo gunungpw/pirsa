@@ -81,12 +81,12 @@ pub fn is_system_directory(path: str) -> bool {
 
 /// System-directory check when the final path component is already known.
 pub fn is_system_directory_named(path: str, name: str) -> bool {
-    let matched = false
-    for dir in SYSTEM_DIRECTORIES {
+    let matched = for dir in SYSTEM_DIRECTORIES {
         if std.text.eq_ignore_ascii_case(name, dir) {
-            matched = true
-            break
+            break true
         }
+    } else {
+        false
     }
     if !matched {
         return false
@@ -163,12 +163,12 @@ pub fn walk(
     let report = WalkReport { roots_walked: 0, errors: false }
 
     for root in roots {
-        let exists = std.sys.Fs.exists(root.clone()) ?? false
+        let exists = std.sys.Fs.exists(root) ?? false
         if !exists {
             continue
         }
         report.roots_walked += 1
-        if is_excluded_tree(root.clone(), scope) {
+        if is_excluded_tree(root, scope) {
             continue
         }
         walk_tree(root, scope, now, mut entries, mut report)
@@ -191,10 +191,10 @@ priv fn walk_tree(
         let last = dirs.len() - 1
         let dir = dirs[last].clone()
         let level = levels[last]
-        let _ = try dirs.pop()
-        let _ = try levels.pop()
+        let _ = dirs.pop() ?? ""
+        let _ = levels.pop() ?? 0u64
 
-        let listing = match try std.sys.Fs.list(dir.clone()) {
+        let listing = match try std.sys.Fs.list(dir) {
             .Ok(listing) => listing,
             .Err(_) => {
                 report.errors = true
@@ -212,7 +212,7 @@ priv fn walk_tree(
             if kind is std.sys.FileKind.Symlink {
                 continue
             }
-            let stat = match try std.sys.Fs.stat(full.clone()) {
+            let stat = match try std.sys.Fs.stat(full) {
                 .Ok(stat) => stat,
                 .Err(_) => {
                     report.errors = true
@@ -272,7 +272,7 @@ priv fn test_scope() -> pirsa.scope.CompiledScope {
 }
 
 priv fn write_file(path: str) needs { std.sys.Fs } {
-    let _ = try std.sys.write_text(path, "x")
+    std.sys.write_text(path, "x") ?? ()
 }
 
 test "walks files and directories but skips excluded names" {
@@ -285,10 +285,10 @@ priv fn walk_test_basic() -> bool needs { std.sys.Env, std.sys.Fs } {
     let dir = std.test.TempDir.with_prefix("pirsa-walk") ?? return false
     defer std.test.TempDir.close_quiet(move dir)
     let root = std.path.join(dir.path(), "root")
-    std.sys.Fs.make_dir_all(std.path.join(root.clone(), "reports")) ?? return false
-    std.sys.Fs.make_dir_all(std.path.join(root.clone(), "node_modules")) ?? return false
-    write_file(std.path.join(std.path.join(root.clone(), "reports"), "annual.txt"))
-    write_file(std.path.join(std.path.join(root.clone(), "node_modules"), "skip.txt"))
+    std.sys.Fs.make_dir_all(std.path.join(root, "reports")) ?? return false
+    std.sys.Fs.make_dir_all(std.path.join(root, "node_modules")) ?? return false
+    write_file(std.path.join(std.path.join(root, "reports"), "annual.txt"))
+    write_file(std.path.join(std.path.join(root, "node_modules"), "skip.txt"))
 
     let roots: Vec<str> = [root]
     let (found, report) = walk(roots, test_scope(), 0)
@@ -328,11 +328,11 @@ priv fn walk_test_every_entry() -> bool needs { std.sys.Env, std.sys.Fs } {
     let expected: Vec<str> = []
     for dir_index in 0..4 {
         let sub = std.path.join(root, "dir${dir_index}")
-        std.sys.Fs.make_dir_all(sub.clone()) ?? return false
+        std.sys.Fs.make_dir_all(sub) ?? return false
         expected.push("dir${dir_index}")
         for file_index in 0..50 {
             let name = "file-${dir_index}-${file_index}.txt"
-            write_file(std.path.join(sub, name.clone()))
+            write_file(std.path.join(sub, name))
             expected.push(name)
         }
     }
@@ -363,8 +363,8 @@ priv fn walk_test_excluded_root() -> bool needs { std.sys.Env, std.sys.Fs } {
     let dir = std.test.TempDir.with_prefix("pirsa-walk") ?? return false
     defer std.test.TempDir.close_quiet(move dir)
     let root = std.path.join(dir.path(), "node_modules")
-    std.sys.Fs.make_dir_all(root.clone()) ?? return false
-    write_file(std.path.join(root.clone(), "skip.txt"))
+    std.sys.Fs.make_dir_all(root) ?? return false
+    write_file(std.path.join(root, "skip.txt"))
 
     let roots: Vec<str> = [root]
     let (found, report) = walk(roots, test_scope(), 0)
@@ -383,9 +383,9 @@ priv fn walk_test_user_windows() -> bool needs { std.sys.Env, std.sys.Fs } {
     let dir = std.test.TempDir.with_prefix("pirsa-walk") ?? return false
     defer std.test.TempDir.close_quiet(move dir)
     let root = std.path.join(dir.path(), "root")
-    let sub = std.path.join(root.clone(), "windows")
-    std.sys.Fs.make_dir_all(sub.clone()) ?? return false
-    write_file(std.path.join(sub.clone(), "notes.txt"))
+    let sub = std.path.join(root, "windows")
+    std.sys.Fs.make_dir_all(sub) ?? return false
+    write_file(std.path.join(sub, "notes.txt"))
 
     let roots: Vec<str> = [root]
     let (found, report) = walk(roots, test_scope(), 0)
@@ -410,14 +410,14 @@ priv fn walk_test_missing_root() -> bool needs { std.sys.Env, std.sys.Fs } {
     let dir = std.test.TempDir.with_prefix("pirsa-walk") ?? return false
     defer std.test.TempDir.close_quiet(move dir)
     let root = std.path.join(dir.path(), "root")
-    std.sys.Fs.make_dir_all(root.clone()) ?? return false
-    write_file(std.path.join(root.clone(), "notes.txt"))
+    std.sys.Fs.make_dir_all(root) ?? return false
+    write_file(std.path.join(root, "notes.txt"))
 
     let one: Vec<str> = [root.clone()]
     let (_, complete) = walk(one, test_scope(), 0)
     assert complete.is_complete(1)
 
-    let missing = std.path.join(root.clone(), "missing")
+    let missing = std.path.join(root, "missing")
     let both: Vec<str> = [root, missing]
     let (_, report) = walk(both, test_scope(), 0)
     assert report.roots_walked == 1

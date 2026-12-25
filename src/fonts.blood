@@ -43,7 +43,7 @@ pub fn is_font_file(path: str) -> bool {
 pub fn collect_font_files(
     directory: str, depth: u64, mut out: Vec<str>,
 ) needs { std.sys.Fs } {
-    let listing = match try std.sys.Fs.list(directory.clone()) {
+    let listing = match try std.sys.Fs.list(directory) {
         .Ok(listing) => listing,
         .Err(_) => return,
     }
@@ -63,7 +63,7 @@ pub fn collect_font_files(
 
 /// Scans `directory` for local fonts and returns their families.
 pub fn scan_directory(directory: str) -> LocalFonts needs { std.sys.Fs } {
-    if !(std.sys.Fs.exists(directory.clone()) ?? false) {
+    if !(std.sys.Fs.exists(directory) ?? false) {
         return local_fonts_empty()
     }
     let paths: Vec<str> = []
@@ -73,7 +73,7 @@ pub fn scan_directory(directory: str) -> LocalFonts needs { std.sys.Fs } {
     let files: Vec<str> = []
     let family_set: Set<str> = Set.new()
     for path in paths {
-        let families = families_in_file(path.clone())
+        let families = families_in_file(path)
         if families.is_empty() {
             continue
         }
@@ -379,7 +379,7 @@ priv fn nested_font_test() -> bool needs { std.sys.Env, std.sys.Fs } fails { std
     let dir = std.test.TempDir.with_prefix("pirsa-fonts")?
     defer std.test.TempDir.close_quiet(move dir)
     let nested = std.path.join(dir.path(), "nested")
-    std.sys.Fs.make_dir_all(nested.clone())?
+    std.sys.Fs.make_dir_all(nested)?
     let sample = build_font("Local Demo Family")
     std.sys.Fs.write(std.path.join(nested, "demo.ttf"), sample)?
     std.sys.write_text(std.path.join(dir.path(), "readme.txt"), "not a font")?

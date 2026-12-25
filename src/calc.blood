@@ -1188,7 +1188,7 @@ fn parse_primary(mut p: Parser) -> Option<Quantity> {
         if name == "e" { return .Some(scalar_quantity(2.718281828459045)) }
         if name == "tau" { return .Some(scalar_quantity(6.283185307179586)) }
         if name == "phi" { return .Some(scalar_quantity(1.618033988749895)) }
-        match lookup_unit(name.clone()) {
+        match lookup_unit(name) {
             .Some(def) => return .Some(unit_quantity(def, name)),
             .None => {}
         }
@@ -1628,7 +1628,7 @@ pub fn Calculator.evaluate(mut c: Calculator, input: str) -> CalcOutcome {
     if trimmed.len() > MAX_INPUT_BYTES {
         return CalcOutcome.Error { message: TOO_LONG_MESSAGE }
     }
-    let normalized = normalize_input(trimmed.clone())
+    let normalized = normalize_input(trimmed)
     let toks = match tokenize(normalized) {
         .Some(toks) => parenthesize_divisions(toks),
         .None => return CalcOutcome.Error { message: "syntax error" },
@@ -1640,7 +1640,7 @@ pub fn Calculator.evaluate(mut c: Calculator, input: str) -> CalcOutcome {
     // Assignment: `name = expression`.
     if toks.len() >= 3 && toks[0].kind.ident && tok_is_sym(toks[1].clone(), '=') {
         let name = std.text.lower(toks[0].text.clone())
-        let parser = parser_at(toks, 2, toks.len(), c.vars.clone())
+        let parser = parser_at(toks, 2, toks.len(), c.vars)
         let parsed = parse_expr(mut parser)
         if parsed is .None {
             return CalcOutcome.Error { message: parser.error }
@@ -1661,7 +1661,7 @@ pub fn Calculator.evaluate(mut c: Calculator, input: str) -> CalcOutcome {
             depth += 1
         } else if tok.kind.sym && tok.ch == ')' {
             depth -= 1
-        } else if depth == 0 && i > 0 && (tok_is_ident(tok.clone(), "to") || tok_is_ident(tok, "in")) {
+        } else if depth == 0 && i > 0 && (tok_is_ident(tok, "to") || tok_is_ident(tok, "in")) {
             convert_at = .Some(i)
             break
         }
@@ -1672,7 +1672,7 @@ pub fn Calculator.evaluate(mut c: Calculator, input: str) -> CalcOutcome {
             if index + 1 >= toks.len() {
                 return CalcOutcome.Error { message: "missing unit after conversion" }
             }
-            let lhs_parser = parser_at(toks.clone(), 0, index, c.vars.clone())
+            let lhs_parser = parser_at(toks, 0, index, c.vars)
             let lhs = match parse_expr(mut lhs_parser) {
                 .Some(q) => q,
                 .None => return CalcOutcome.Error { message: lhs_parser.error },
@@ -1716,7 +1716,7 @@ pub fn Calculator.evaluate(mut c: Calculator, input: str) -> CalcOutcome {
                     result: CalcResult { expression: trimmed, primary: format_quantity(converted) },
                 }
             }
-            let rhs_parser = parser_at(toks.clone(), index + 1, toks.len(), c.vars.clone())
+            let rhs_parser = parser_at(toks, index + 1, toks.len(), c.vars)
             let rhs = match parse_expr(mut rhs_parser) {
                 .Some(q) => q,
                 .None => return CalcOutcome.Error { message: rhs_parser.error },
@@ -1738,7 +1738,7 @@ pub fn Calculator.evaluate(mut c: Calculator, input: str) -> CalcOutcome {
             }
         }
         .None => {
-            let parser = parser_at(toks.clone(), 0, toks.len(), c.vars.clone())
+            let parser = parser_at(toks, 0, toks.len(), c.vars)
             match parse_expr(mut parser) {
                 .Some(q) => CalcOutcome.Result {
                     result: CalcResult { expression: trimmed, primary: format_quantity(q) },
