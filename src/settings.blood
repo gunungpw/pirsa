@@ -1,0 +1,1064 @@
+namespace pirsa.settings
+
+/// Smallest `file_result_font_size` accepted from settings.
+pub const FILE_RESULT_FONT_SIZE_MIN: u8 = 10
+/// Largest `file_result_font_size` accepted from settings.
+pub const FILE_RESULT_FONT_SIZE_MAX: u8 = 24
+/// Default file-search result font size (logical pixels).
+pub const FILE_RESULT_FONT_SIZE_DEFAULT: u8 = 14
+
+/// A font offered by the settings window.
+@derive(Eq)
+pub enum FontChoice {
+    SegoeUi
+    SegoeUiVariable
+    Arial
+    Calibri
+    Cambria
+    CascadiaCode
+    CascadiaMono
+    Consolas
+    Georgia
+    MicrosoftYaHei
+    Tahoma
+    TrebuchetMs
+    Verdana
+    /// A font family loaded from the user's local font directory.
+    Custom { family: str, key: str }
+}
+
+pub fn all_fonts() -> Vec<FontChoice> {
+    let fonts: Vec<FontChoice> = [
+        FontChoice.SegoeUi,
+        FontChoice.SegoeUiVariable,
+        FontChoice.Arial,
+        FontChoice.Calibri,
+        FontChoice.Cambria,
+        FontChoice.CascadiaCode,
+        FontChoice.CascadiaMono,
+        FontChoice.Consolas,
+        FontChoice.Georgia,
+        FontChoice.MicrosoftYaHei,
+        FontChoice.Tahoma,
+        FontChoice.TrebuchetMs,
+        FontChoice.Verdana,
+    ]
+    fonts
+}
+
+/// The Windows font family name.
+pub fn FontChoice.name(f: FontChoice) -> str {
+    match f {
+        FontChoice.SegoeUi => "Segoe UI",
+        FontChoice.SegoeUiVariable => "Segoe UI Variable",
+        FontChoice.Arial => "Arial",
+        FontChoice.Calibri => "Calibri",
+        FontChoice.Cambria => "Cambria",
+        FontChoice.CascadiaCode => "Cascadia Code",
+        FontChoice.CascadiaMono => "Cascadia Mono",
+        FontChoice.Consolas => "Consolas",
+        FontChoice.Georgia => "Georgia",
+        FontChoice.MicrosoftYaHei => "Microsoft YaHei",
+        FontChoice.Tahoma => "Tahoma",
+        FontChoice.TrebuchetMs => "Trebuchet MS",
+        FontChoice.Verdana => "Verdana",
+        FontChoice.Custom { family, .. } => family.clone(),
+    }
+}
+
+pub fn FontChoice.key(f: FontChoice) -> str {
+    match f {
+        FontChoice.SegoeUi => "segoe-ui",
+        FontChoice.SegoeUiVariable => "segoe-ui-variable",
+        FontChoice.Arial => "arial",
+        FontChoice.Calibri => "calibri",
+        FontChoice.Cambria => "cambria",
+        FontChoice.CascadiaCode => "cascadia-code",
+        FontChoice.CascadiaMono => "cascadia-mono",
+        FontChoice.Consolas => "consolas",
+        FontChoice.Georgia => "georgia",
+        FontChoice.MicrosoftYaHei => "microsoft-yahei",
+        FontChoice.Tahoma => "tahoma",
+        FontChoice.TrebuchetMs => "trebuchet-ms",
+        FontChoice.Verdana => "verdana",
+        FontChoice.Custom { key, .. } => key.clone(),
+    }
+}
+
+/// Creates a choice for a font family discovered in the user's local font
+/// directory.
+pub fn FontChoice.custom(family: str) -> FontChoice {
+    let trimmed = family.trim().clone()
+    FontChoice.Custom { family: trimmed.clone(), key: "custom:$trimmed" }
+}
+
+pub fn font_from_key(value: str) -> Option<FontChoice> {
+    let trimmed = value.trim()
+    if trimmed.starts_with("custom:") {
+        let family = trimmed[7..].trim()
+        if !family.is_empty() {
+            return .Some(FontChoice.custom(family))
+        }
+        return .None
+    }
+    let normalized = std.text.ascii_lower_str(trimmed).replace(" ", "-")
+    for choice in all_fonts() {
+        if choice.key() == normalized {
+            return .Some(choice.clone())
+        }
+    }
+    .None
+}
+
+/// Corner radius preset for cards and controls.
+@derive(Copy, Eq)
+pub enum CornerRadius {
+    Square
+    Small
+    Medium
+    Large
+}
+
+pub fn all_corner_radii() -> [CornerRadius; 4] {
+    [CornerRadius.Square, CornerRadius.Small, CornerRadius.Medium, CornerRadius.Large]
+}
+
+pub fn CornerRadius.key(c: CornerRadius) -> str {
+    match c {
+        CornerRadius.Square => "square",
+        CornerRadius.Small => "s",
+        CornerRadius.Medium => "m",
+        CornerRadius.Large => "l",
+    }
+}
+
+pub fn CornerRadius.label(c: CornerRadius) -> str {
+    match c {
+        CornerRadius.Square => "Square",
+        CornerRadius.Small => "S",
+        CornerRadius.Medium => "M",
+        CornerRadius.Large => "L",
+    }
+}
+
+/// Base corner radius in pixels, for controls and medium surfaces.
+pub fn CornerRadius.radius(c: CornerRadius) -> f32 {
+    match c {
+        CornerRadius.Square => 0.0,
+        CornerRadius.Small => 3.0,
+        CornerRadius.Medium => 6.0,
+        CornerRadius.Large => 9.0,
+    }
+}
+
+/// Corner radius in pixels for large surfaces such as cards.
+pub fn CornerRadius.radius_lg(c: CornerRadius) -> f32 {
+    match c {
+        CornerRadius.Square => 0.0,
+        CornerRadius.Small => 4.0,
+        CornerRadius.Medium => 8.0,
+        CornerRadius.Large => 12.0,
+    }
+}
+
+pub fn corner_from_key(value: str) -> Option<CornerRadius> {
+    let normalized = std.text.ascii_lower_str(value.trim()).replace(" ", "-")
+    if normalized == "square" {
+        .Some(CornerRadius.Square)
+    } else if normalized == "s" || normalized == "small" {
+        .Some(CornerRadius.Small)
+    } else if normalized == "m" || normalized == "medium" {
+        .Some(CornerRadius.Medium)
+    } else if normalized == "l" || normalized == "large"
+        || normalized == "xl" || normalized == "extra-large" {
+        .Some(CornerRadius.Large)
+    } else {
+        .None
+    }
+}
+
+/// A theme offered in the settings window. There is intentionally no
+/// "follow system" option.
+@derive(Copy, Eq)
+pub enum ThemeChoice {
+    Light
+    Dark
+    Nord
+    Dracula
+    GruvboxDark
+    CatppuccinMocha
+    TokyoNight
+    SolarizedLight
+    GruvboxLight
+    CatppuccinLatte
+    TokyoNightLight
+    OneDarkPro
+    NightOwl
+    MaterialTheme
+    MaterialPalenight
+    MaterialOcean
+    AyuDark
+    AyuMirage
+    Cobalt2
+    GitHubDark
+    GitHubDarkDimmed
+    SynthWave84
+    ShadesOfPurple
+    WinterIsComing
+    Horizon
+    EverforestDark
+    RosePine
+    RosePineMoon
+    Kanagawa
+    Monokai
+    SolarizedDark
+    CatppuccinFrappe
+    CatppuccinMacchiato
+    TokyoNightStorm
+    DarkModern
+    Abyss
+    TomorrowNightBlue
+    GitHubLight
+    AyuLight
+    LightModern
+    QuietLight
+    OneLight
+    LightOwl
+    RosePineDawn
+}
+
+/// One row of the theme metadata table: storage key, display label, and
+/// light/dark classification.
+pub struct ThemeMeta {
+    pub key: str
+    pub label: str
+    pub dark: bool
+    /// Raw palette as `0x00RRGGBB` values in order: background, foreground,
+    /// muted foreground, border, accent, secondary, danger, warning, success.
+    pub palette: [u32; 9]
+}
+
+pub fn all_themes() -> Vec<ThemeChoice> {
+    let themes: Vec<ThemeChoice> = [
+        ThemeChoice.Light,
+        ThemeChoice.Dark,
+        ThemeChoice.Nord,
+        ThemeChoice.Dracula,
+        ThemeChoice.GruvboxDark,
+        ThemeChoice.CatppuccinMocha,
+        ThemeChoice.TokyoNight,
+        ThemeChoice.SolarizedLight,
+        ThemeChoice.GruvboxLight,
+        ThemeChoice.CatppuccinLatte,
+        ThemeChoice.TokyoNightLight,
+        ThemeChoice.OneDarkPro,
+        ThemeChoice.NightOwl,
+        ThemeChoice.MaterialTheme,
+        ThemeChoice.MaterialPalenight,
+        ThemeChoice.MaterialOcean,
+        ThemeChoice.AyuDark,
+        ThemeChoice.AyuMirage,
+        ThemeChoice.Cobalt2,
+        ThemeChoice.GitHubDark,
+        ThemeChoice.GitHubDarkDimmed,
+        ThemeChoice.SynthWave84,
+        ThemeChoice.ShadesOfPurple,
+        ThemeChoice.WinterIsComing,
+        ThemeChoice.Horizon,
+        ThemeChoice.EverforestDark,
+        ThemeChoice.RosePine,
+        ThemeChoice.RosePineMoon,
+        ThemeChoice.Kanagawa,
+        ThemeChoice.Monokai,
+        ThemeChoice.SolarizedDark,
+        ThemeChoice.CatppuccinFrappe,
+        ThemeChoice.CatppuccinMacchiato,
+        ThemeChoice.TokyoNightStorm,
+        ThemeChoice.DarkModern,
+        ThemeChoice.Abyss,
+        ThemeChoice.TomorrowNightBlue,
+        ThemeChoice.GitHubLight,
+        ThemeChoice.AyuLight,
+        ThemeChoice.LightModern,
+        ThemeChoice.QuietLight,
+        ThemeChoice.OneLight,
+        ThemeChoice.LightOwl,
+        ThemeChoice.RosePineDawn
+    ]
+    themes
+}
+
+pub fn theme_meta(t: ThemeChoice) -> ThemeMeta {
+    match t {
+        ThemeChoice.Light => ThemeMeta {
+            key: "light"
+            label: "Light"
+            dark: false
+            palette: [0xFFFFFF, 0x1F2937, 0x6B7280, 0xE5E7EB, 0x2563EB, 0xF3F4F6, 0xDC2626, 0xD97706, 0x059669, ]
+        },
+        ThemeChoice.Dark => ThemeMeta {
+            key: "dark"
+            label: "Dark"
+            dark: true
+            palette: [0x18181B, 0xF4F4F5, 0xA1A1AA, 0x3F3F46, 0x60A5FA, 0x27272A, 0xEF4444, 0xF59E0B, 0x10B981, ]
+        },
+        ThemeChoice.Nord => ThemeMeta {
+            key: "nord"
+            label: "Nord"
+            dark: true
+            palette: [0x2E3440, 0xD8DEE9, 0x88C0D0, 0x4C566A, 0x88C0D0, 0x3B4252, 0xC26871, 0xEBCB8B, 0xA3BE8C, ]
+        },
+        ThemeChoice.Dracula => ThemeMeta {
+            key: "dracula"
+            label: "Dracula"
+            dark: true
+            palette: [0x282A36, 0xF8F8F2, 0x7583AF, 0x44475A, 0xBD93F9, 0x343746, 0xFF5555, 0xF1FA8C, 0x50FA7B, ]
+        },
+        ThemeChoice.GruvboxDark => ThemeMeta {
+            key: "gruvbox-dark"
+            label: "Gruvbox Dark"
+            dark: true
+            palette: [0x282828, 0xEBDBB2, 0x928374, 0x504945, 0xFE8019, 0x3C3836, 0xFB4934, 0xFABD2F, 0xB8BB26, ]
+        },
+        ThemeChoice.CatppuccinMocha => ThemeMeta {
+            key: "catppuccin-mocha"
+            label: "Catppuccin Mocha"
+            dark: true
+            palette: [0x1E1E2E, 0xCDD6F4, 0x7C7F95, 0x313244, 0xCBA6F7, 0x313244, 0xF38BA8, 0xF9E2AF, 0xA6E3A1, ]
+        },
+        ThemeChoice.TokyoNight => ThemeMeta {
+            key: "tokyo-night"
+            label: "Tokyo Night"
+            dark: true
+            palette: [0x1A1B26, 0xC0CAF5, 0x6973A1, 0x292E42, 0x7AA2F7, 0x24283B, 0xF7768E, 0xE0AF68, 0x9ECE6A, ]
+        },
+        ThemeChoice.SolarizedLight => ThemeMeta {
+            key: "solarized-light"
+            label: "Solarized Light"
+            dark: false
+            palette: [0xFDF6E3, 0x5D7279, 0x748585, 0xD3D7CF, 0x268BD2, 0xEEE8D5, 0xDC322F, 0xB58900, 0x859900, ]
+        },
+        ThemeChoice.GruvboxLight => ThemeMeta {
+            key: "gruvbox-light"
+            label: "Gruvbox Light"
+            dark: false
+            palette: [0xFBF1C7, 0x3C3836, 0x857668, 0xD5C4A1, 0xAF3A03, 0xEBDBB2, 0xCC241D, 0xD79921, 0x79840F, ]
+        },
+        ThemeChoice.CatppuccinLatte => ThemeMeta {
+            key: "catppuccin-latte"
+            label: "Catppuccin Latte"
+            dark: false
+            palette: [0xEFF1F5, 0x4C4F69, 0x7E8196, 0xCCD0DA, 0x8839EF, 0xE6E9EF, 0xD20F39, 0xDF8E1D, 0x40A02B, ]
+        },
+        ThemeChoice.TokyoNightLight => ThemeMeta {
+            key: "tokyo-night-light"
+            label: "Tokyo Night Light"
+            dark: false
+            palette: [0xEAEAF0, 0x343B58, 0x6F7692, 0xC0C5D5, 0x34548A, 0xDCE0EE, 0xC53B53, 0xA4761C, 0x408564, ]
+        },
+        ThemeChoice.OneDarkPro => ThemeMeta {
+            key: "one-dark-pro"
+            label: "One Dark Pro"
+            dark: true
+            palette: [0x282C34, 0xABB2BF, 0x7B8493, 0x3E4453, 0x61AFEF, 0x33373F, 0xE06C75, 0xD19A66, 0x98C379, ]
+        },
+        ThemeChoice.NightOwl => ThemeMeta {
+            key: "night-owl"
+            label: "Night Owl"
+            dark: true
+            palette: [0x011627, 0xD6DEEB, 0x657A7A, 0x102A44, 0x82AAFF, 0x0E2C44, 0xEF5350, 0xFFCB8B, 0x22DA6E, ]
+        },
+        ThemeChoice.MaterialTheme => ThemeMeta {
+            key: "material-theme"
+            label: "Material Theme"
+            dark: true
+            palette: [0x263238, 0xEEFFFF, 0x7E8E95, 0x3A4750, 0x89DDFF, 0x1E272D, 0xFF5370, 0xFFCB6B, 0xC3E88D, ]
+        },
+        ThemeChoice.MaterialPalenight => ThemeMeta {
+            key: "material-palenight"
+            label: "Material Palenight"
+            dark: true
+            palette: [0x292D3E, 0xA6ACCD, 0x7D83A5, 0x3B4055, 0xC792EA, 0x32374D, 0xFF5370, 0xFFCB6B, 0xC3E88D, ]
+        },
+        ThemeChoice.MaterialOcean => ThemeMeta {
+            key: "material-ocean"
+            label: "Material Ocean"
+            dark: true
+            palette: [0x0F111A, 0xB0BEC5, 0x5A6F8C, 0x2A3042, 0x84FFFF, 0x1A1E2E, 0xFF5572, 0xFFCB6B, 0xC3E88D, ]
+        },
+        ThemeChoice.AyuDark => ThemeMeta {
+            key: "ayu-dark"
+            label: "Ayu Dark"
+            dark: true
+            palette: [0x0F1419, 0xBFBDB6, 0x666C79, 0x1F242C, 0xFFB454, 0x191F26, 0xF07178, 0xFFEE99, 0xAAD94C, ]
+        },
+        ThemeChoice.AyuMirage => ThemeMeta {
+            key: "ayu-mirage"
+            label: "Ayu Mirage"
+            dark: true
+            palette: [0x1F2430, 0xCCCAC2, 0x717B85, 0x2E3542, 0xFFCC66, 0x272D3B, 0xFFA759, 0xFFD580, 0xAAD94C, ]
+        },
+        ThemeChoice.Cobalt2 => ThemeMeta {
+            key: "cobalt2"
+            label: "Cobalt2"
+            dark: true
+            palette: [0x193549, 0xFFFFFF, 0x61859E, 0x2A4A63, 0xFFC600, 0x122A3F, 0xFF628C, 0xFFC88A, 0xA4E07F, ]
+        },
+        ThemeChoice.GitHubDark => ThemeMeta {
+            key: "github-dark"
+            label: "GitHub Dark"
+            dark: true
+            palette: [0x0D1117, 0xE6EDF3, 0x7D8590, 0x30363D, 0x58A6FF, 0x161B22, 0xF85149, 0xD29922, 0x3FB950, ]
+        },
+        ThemeChoice.GitHubDarkDimmed => ThemeMeta {
+            key: "github-dark-dimmed"
+            label: "GitHub Dark Dimmed"
+            dark: true
+            palette: [0x272E37, 0xADBAC7, 0x768390, 0x444C56, 0x539BF5, 0x2D333B, 0xE5534B, 0xC69026, 0x57AB5A, ]
+        },
+        ThemeChoice.SynthWave84 => ThemeMeta {
+            key: "synthwave-84"
+            label: "SynthWave '84"
+            dark: true
+            palette: [0x262335, 0xFFFFFF, 0x8A7CA8, 0x495495, 0xFF7EDB, 0x2A2139, 0xFE4450, 0xFEDE5D, 0x72F1B8, ]
+        },
+        ThemeChoice.ShadesOfPurple => ThemeMeta {
+            key: "shades-of-purple"
+            label: "Shades of Purple"
+            dark: true
+            palette: [0x2D2B55, 0xC9C5E8, 0x8581AC, 0x3D3A6B, 0xFFD866, 0x37335F, 0xEF6B73, 0xF5A97F, 0x26A69A, ]
+        },
+        ThemeChoice.WinterIsComing => ThemeMeta {
+            key: "winter-is-coming"
+            label: "Winter Is Coming"
+            dark: true
+            palette: [0x052026, 0xD6DEEB, 0x5D7B8B, 0x0F3A44, 0x82AAFF, 0x0A2E38, 0xFF5874, 0xFFCB6B, 0xC3E88D, ]
+        },
+        ThemeChoice.Horizon => ThemeMeta {
+            key: "horizon"
+            label: "Horizon"
+            dark: true
+            palette: [0x1A1C23, 0xD5D8DA, 0x707379, 0x2E303E, 0xE95678, 0x232530, 0xE95678, 0xFAB795, 0x29BEB0, ]
+        },
+        ThemeChoice.EverforestDark => ThemeMeta {
+            key: "everforest-dark"
+            label: "Everforest Dark"
+            dark: true
+            palette: [0x2D353B, 0xD3C6AA, 0x859289, 0x475258, 0xA7C080, 0x343F44, 0xE67E80, 0xDBBC7F, 0xA7C080, ]
+        },
+        ThemeChoice.RosePine => ThemeMeta {
+            key: "rose-pine"
+            label: "Rosé Pine"
+            dark: true
+            palette: [0x191724, 0xE0DEF4, 0x6E6A86, 0x403D52, 0xC4A7E7, 0x1F1D2E, 0xEB6F92, 0xF6C177, 0x9CCFD8, ]
+        },
+        ThemeChoice.RosePineMoon => ThemeMeta {
+            key: "rose-pine-moon"
+            label: "Rosé Pine Moon"
+            dark: true
+            palette: [0x232136, 0xE0DEF4, 0x787491, 0x44415A, 0xC4A7E7, 0x2A273F, 0xEB6F92, 0xF6C177, 0x9CCFD8, ]
+        },
+        ThemeChoice.Kanagawa => ThemeMeta {
+            key: "kanagawa"
+            label: "Kanagawa"
+            dark: true
+            palette: [0x1F1F28, 0xDCD7BA, 0x79786F, 0x2A2A37, 0x7E9CD8, 0x2A2A37, 0xC34043, 0xE6C384, 0x76946A, ]
+        },
+        ThemeChoice.Monokai => ThemeMeta {
+            key: "monokai"
+            label: "Monokai"
+            dark: true
+            palette: [0x272822, 0xF8F8F2, 0x7F7B66, 0x3E3D32, 0x66D9EF, 0x2D2E27, 0xF92672, 0xFD971F, 0xA6E22E, ]
+        },
+        ThemeChoice.SolarizedDark => ThemeMeta {
+            key: "solarized-dark"
+            label: "Solarized Dark"
+            dark: true
+            palette: [0x002B36, 0x839496, 0x68838B, 0x073642, 0x268BD2, 0x073642, 0xDC322F, 0xB58900, 0x859900, ]
+        },
+        ThemeChoice.CatppuccinFrappe => ThemeMeta {
+            key: "catppuccin-frappe"
+            label: "Catppuccin Frappé"
+            dark: true
+            palette: [0x303446, 0xC6D0F5, 0x949CBB, 0x414559, 0xCA9EE6, 0x292C3C, 0xE78284, 0xE5C890, 0xA6D189, ]
+        },
+        ThemeChoice.CatppuccinMacchiato => ThemeMeta {
+            key: "catppuccin-macchiato"
+            label: "Catppuccin Macchiato"
+            dark: true
+            palette: [0x24273A, 0xCAD3F5, 0x939AB7, 0x363A4F, 0xC6A0F6, 0x1E2030, 0xED8796, 0xEED49F, 0xA6DA95, ]
+        },
+        ThemeChoice.TokyoNightStorm => ThemeMeta {
+            key: "tokyo-night-storm"
+            label: "Tokyo Night Storm"
+            dark: true
+            palette: [0x24283B, 0xC0CAF5, 0x7079A5, 0x414868, 0x7AA2F7, 0x292E42, 0xF7768E, 0xE0AF68, 0x9ECE6A, ]
+        },
+        ThemeChoice.DarkModern => ThemeMeta {
+            key: "dark-modern"
+            label: "Dark Modern"
+            dark: true
+            palette: [0x1F1F1F, 0xCCCCCC, 0x9D9D9D, 0x3C3C3C, 0x3794FF, 0x2B2B2B, 0xF48771, 0xCCA700, 0x89D185, ]
+        },
+        ThemeChoice.Abyss => ThemeMeta {
+            key: "abyss"
+            label: "Abyss"
+            dark: true
+            palette: [0x000C18, 0xD6DEEB, 0x5A6B7A, 0x12263F, 0x7FDBCA, 0x081626, 0xEF5350, 0xFFEB95, 0x22DA6E, ]
+        },
+        ThemeChoice.TomorrowNightBlue => ThemeMeta {
+            key: "tomorrow-night-blue"
+            label: "Tomorrow Night Blue"
+            dark: true
+            palette: [0x002451, 0xFFFFFF, 0x82A6C7, 0x003A73, 0x82AAFF, 0x003B73, 0xFF5874, 0xFFCB6B, 0xC3E88D, ]
+        },
+        ThemeChoice.GitHubLight => ThemeMeta {
+            key: "github-light"
+            label: "GitHub Light"
+            dark: false
+            palette: [0xFFFFFF, 0x1F2328, 0x59636E, 0xD1D9E0, 0x0969DA, 0xF6F8FA, 0xD1242F, 0x9A6700, 0x1A7F37, ]
+        },
+        ThemeChoice.AyuLight => ThemeMeta {
+            key: "ayu-light"
+            label: "Ayu Light"
+            dark: false
+            palette: [0xFAFAFA, 0x5C6166, 0x808891, 0xE6E6E6, 0xD2711E, 0xF0F0F0, 0xD45D67, 0xB07D10, 0x5C8A1E, ]
+        },
+        ThemeChoice.LightModern => ThemeMeta {
+            key: "light-modern"
+            label: "Light Modern"
+            dark: false
+            palette: [0xFFFFFF, 0x3B3B3B, 0x767676, 0xE0E0E0, 0x0078D4, 0xF3F3F3, 0xC50F1F, 0x8A6D00, 0x107C10, ]
+        },
+        ThemeChoice.QuietLight => ThemeMeta {
+            key: "quiet-light"
+            label: "Quiet Light"
+            dark: false
+            palette: [0xF5F5F5, 0x333333, 0x828282, 0xDDDDDD, 0x7A68A6, 0xEBE8F0, 0xB85450, 0xA67C00, 0x4A7C59, ]
+        },
+        ThemeChoice.OneLight => ThemeMeta {
+            key: "one-light"
+            label: "One Light"
+            dark: false
+            palette: [0xFAFAFA, 0x383A42, 0x84858D, 0xE3E4E6, 0x4078F2, 0xF0F0F1, 0xE45649, 0xC98A1B, 0x50A14F, ]
+        },
+        ThemeChoice.LightOwl => ThemeMeta {
+            key: "light-owl"
+            label: "Light Owl"
+            dark: false
+            palette: [0xFFFFFF, 0x011627, 0x637777, 0xD6DEEB, 0x0077CC, 0xF3F6FA, 0xD32F2F, 0xB07D2B, 0x1E9E57, ]
+        },
+        ThemeChoice.RosePineDawn => ThemeMeta {
+            key: "rose-pine-dawn"
+            label: "Rosé Pine Dawn"
+            dark: false
+            palette: [0xFAF4ED, 0x575279, 0x888297, 0xE4DDD5, 0x907AA9, 0xF5EEE6, 0xB4637A, 0xEA9D34, 0x286A7A, ]
+        },
+    }
+}
+
+
+pub fn ThemeChoice.dark(t: ThemeChoice) -> bool {
+    theme_meta(t).dark
+}
+
+pub fn ThemeChoice.key(t: ThemeChoice) -> str {
+    theme_meta(t).key
+}
+
+pub fn ThemeChoice.label(t: ThemeChoice) -> str {
+    theme_meta(t).label
+}
+
+pub fn ThemeChoice.palette_hex(t: ThemeChoice) -> [u32; 9] {
+    theme_meta(t).palette
+}
+
+pub fn theme_from_key(value: str) -> Option<ThemeChoice> {
+    let normalized = std.text.ascii_lower_str(value.trim()).replace(" ", "-")
+    for choice in all_themes() {
+        if choice.key() == normalized {
+            return .Some(choice)
+        }
+    }
+    .None
+}
+
+/// The built-in key bindings every fresh Settings starts with.
+pub fn default_bindings() -> Map<pirsa.keybind.BindingAction, pirsa.keybind.KeyChord> {
+    let map: Map<pirsa.keybind.BindingAction, pirsa.keybind.KeyChord> = Map.new()
+    for action in pirsa.keybind.all_actions() {
+        match action.default_chord() {
+            .Some(chord) => map.insert(action, chord),
+            .None => {}
+        }
+    }
+    map
+}
+
+/// User appearance settings.
+pub struct Settings {
+    /// Font used by the search field, headings, footer, and settings window.
+    pub font: FontChoice
+    /// Font used for application names in the result list.
+    pub app_name_font: FontChoice
+    /// Font used for the app category/detail text.
+    pub category_font: FontChoice
+    pub theme: ThemeChoice
+    /// Corner radius preset for cards and controls.
+    pub corner_radius: CornerRadius
+    /// Font size (logical pixels) used for file-search result rows.
+    pub file_result_font_size: u8
+    /// Whether UI motion (transitions, fades, scroll glides) is enabled.
+    pub animations: bool
+    /// Recordable key chords for launcher commands.
+    pub bindings: Map<pirsa.keybind.BindingAction, pirsa.keybind.KeyChord>
+    /// When true, clipboard changes are skipped until capture resumes.
+    pub clipboard_paused: bool
+}
+
+pub fn default_settings() -> Settings {
+    Settings {
+        font: FontChoice.CascadiaMono,
+        app_name_font: FontChoice.CascadiaMono,
+        category_font: FontChoice.CascadiaMono,
+        theme: ThemeChoice.Dark,
+        corner_radius: CornerRadius.Medium,
+        file_result_font_size: FILE_RESULT_FONT_SIZE_DEFAULT,
+        animations: true,
+        bindings: default_bindings(),
+        clipboard_paused: false,
+    }
+}
+
+pub fn Settings.set_file_result_font_size(mut s: Settings, size: u8) {
+    s.file_result_font_size = std.num.clamp(size, FILE_RESULT_FONT_SIZE_MIN, FILE_RESULT_FONT_SIZE_MAX)
+}
+
+pub fn Settings.binding(s: Settings, action: pirsa.keybind.BindingAction) -> Option<pirsa.keybind.KeyChord> {
+    s.bindings.lookup(action)
+}
+
+pub fn chords_equal(a: pirsa.keybind.KeyChord, b: pirsa.keybind.KeyChord) -> bool {
+    a.ctrl == b.ctrl && a.alt == b.alt && a.shift == b.shift && a.logo == b.logo
+        && a.key == b.key
+}
+
+/// Whether a chord is already assigned to a different action.
+pub fn Settings.binding_conflicts(
+    s: Settings, action: pirsa.keybind.BindingAction, chord: pirsa.keybind.KeyChord,
+) -> bool {
+    for other in pirsa.keybind.all_actions() {
+        if other == action {
+            continue
+        }
+        match s.bindings.lookup(other) {
+            .Some(existing) => {
+                if chords_equal(existing, chord) {
+                    return true
+                }
+            }
+            .None => {}
+        }
+    }
+    false
+}
+
+/// Assigns a chord, rejecting duplicates used by another action.
+pub fn Settings.set_binding(
+    mut s: Settings, action: pirsa.keybind.BindingAction, chord: pirsa.keybind.KeyChord,
+) -> bool {
+    if s.binding_conflicts(action, chord) {
+        return false
+    }
+    s.bindings.insert(action, chord.clone())
+    true
+}
+
+pub fn Settings.clear_binding(mut s: Settings, action: pirsa.keybind.BindingAction) {
+    let _ = s.bindings.remove(action)
+}
+
+priv fn font_names_equal(a: FontChoice, b: FontChoice) -> bool {
+    std.text.eq_ignore_ascii_case(a.name(), b.name())
+}
+
+/// Replaces font choices that are not in `available` with the first
+/// available choice. Returns true when a value changed.
+pub fn Settings.use_available_fonts(mut s: Settings, available: Vec<FontChoice>) -> bool {
+    if available.is_empty() {
+        return false
+    }
+    let fallback = available[0].clone()
+    let changed = false
+
+    if !font_in(available, s.font.clone()) {
+        if font_by_name(available, s.font.clone()) is .Some(replacement) {
+            s.font = replacement
+        } else {
+            s.font = fallback.clone()
+        }
+        changed = true
+    }
+    if !font_in(available, s.app_name_font.clone()) {
+        if font_by_name(available, s.app_name_font.clone()) is .Some(replacement) {
+            s.app_name_font = replacement
+        } else {
+            s.app_name_font = fallback.clone()
+        }
+        changed = true
+    }
+    if !font_in(available, s.category_font.clone()) {
+        if font_by_name(available, s.category_font.clone()) is .Some(replacement) {
+            s.category_font = replacement
+        } else {
+            s.category_font = fallback.clone()
+        }
+        changed = true
+    }
+    changed
+}
+
+priv fn font_in(available: Vec<FontChoice>, font: FontChoice) -> bool {
+    for choice in available {
+        if choice == font {
+            return true
+        }
+    }
+    false
+}
+
+priv fn font_by_name(available: Vec<FontChoice>, font: FontChoice) -> Option<FontChoice> {
+    for choice in available {
+        if font_names_equal(choice, font) {
+            return .Some(choice.clone())
+        }
+    }
+    .None
+}
+
+/// Field-by-field equality (the binding map has no derived Eq).
+priv fn settings_equal(a: Settings, b: Settings) -> bool {
+    if a.font != b.font || a.app_name_font != b.app_name_font || a.category_font != b.category_font {
+        return false
+    }
+    if a.theme != b.theme || a.corner_radius != b.corner_radius
+        || a.file_result_font_size != b.file_result_font_size || a.animations != b.animations
+        || a.clipboard_paused != b.clipboard_paused {
+        return false
+    }
+    for action in pirsa.keybind.all_actions() {
+        match a.bindings.lookup(action) {
+            .Some(left) => match b.bindings.lookup(action) {
+                .Some(right) => {
+                    if !chords_equal(left, right) {
+                        return false
+                    }
+                }
+                .None => return false,
+            },
+            .None => {
+                if b.bindings.lookup(action) is .Some(_) {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+// --- TOML ---------------------------------------------------------------
+
+pub fn from_value(table: toml.Value) -> Settings {
+    let settings = default_settings()
+    let app_name_font: Option<FontChoice> = .None
+    let category_font: Option<FontChoice> = .None
+
+    match table.get_table("appearance") {
+        .Some(appearance) => {
+            if appearance.clone().get_str("font") is .Some(value) {
+                if font_from_key(value) is .Some(font) {
+                    settings.font = font
+                }
+            }
+            if appearance.clone().get_str("app-name-font") is .Some(value) {
+                if font_from_key(value) is .Some(font) {
+                    app_name_font = .Some(font)
+                }
+            }
+            if appearance.clone().get_str("category-font") is .Some(value) {
+                if font_from_key(value) is .Some(font) {
+                    category_font = .Some(font)
+                }
+            }
+            if appearance.clone().get_str("theme") is .Some(value) {
+                if theme_from_key(value) is .Some(theme) {
+                    settings.theme = theme
+                }
+            }
+            if appearance.clone().get_str("corner-radius") is .Some(value) {
+                if corner_from_key(value) is .Some(radius) {
+                    settings.corner_radius = radius
+                }
+            }
+            if appearance.get_int("file-result-font-size") is .Some(value) {
+                if value >= 0 && value <= 255 {
+                    let size = value.to_u8()
+                    if size >= FILE_RESULT_FONT_SIZE_MIN && size <= FILE_RESULT_FONT_SIZE_MAX {
+                        settings.file_result_font_size = size
+                    }
+                }
+            }
+            if appearance.get_bool("animations") is .Some(enabled) {
+                settings.animations = enabled
+            }
+        }
+        .None => {}
+    }
+
+    match table.get_table("bindings") {
+        .Some(bindings_table) => {
+            for action in pirsa.keybind.all_actions() {
+                if bindings_table.get_str(action.key()) is .Some(value) {
+                    if pirsa.keybind.parse_chord(value) is .Some(chord) {
+                        settings.bindings.insert(action, chord)
+                    }
+                }
+            }
+        }
+        .None => {}
+    }
+
+    match table.get_table("clipboard") {
+        .Some(clipboard) => {
+            if clipboard.get_bool("paused") is .Some(paused) {
+                settings.clipboard_paused = paused
+            }
+        }
+        .None => {}
+    }
+
+    match app_name_font {
+        .Some(font) => settings.app_name_font = font,
+        .None => settings.app_name_font = settings.font.clone(),
+    }
+    match category_font {
+        .Some(font) => settings.category_font = font,
+        .None => settings.category_font = settings.font.clone(),
+    }
+    settings
+}
+
+/// Appends the `[appearance]`, `[bindings]`, and `[clipboard]` TOML sections.
+pub fn append_toml(s: Settings, mut lines: Vec<str>) {
+    lines.push("[appearance]")
+    lines.push("font = ${pirsa.scope.toml_quote(s.font.key())}")
+    lines.push("app-name-font = ${pirsa.scope.toml_quote(s.app_name_font.key())}")
+    lines.push("category-font = ${pirsa.scope.toml_quote(s.category_font.key())}")
+    lines.push("theme = ${pirsa.scope.toml_quote(s.theme.key())}")
+    lines.push("corner-radius = ${pirsa.scope.toml_quote(s.corner_radius.key())}")
+    lines.push("file-result-font-size = ${s.file_result_font_size}")
+    lines.push("animations = ${s.animations}")
+    lines.push("")
+    lines.push("[bindings]")
+    for action in pirsa.keybind.all_actions() {
+        if s.bindings.lookup(action) is .Some(chord) {
+            lines.push("${action.key()} = ${pirsa.scope.toml_quote(chord.storage())}")
+        }
+    }
+    lines.push("")
+    lines.push("[clipboard]")
+    lines.push("paused = ${s.clipboard_paused}")
+    lines.push("")
+}
+
+test "missing values use defaults" {
+    let settings = default_settings()
+    assert settings.font == FontChoice.CascadiaMono
+    assert settings.theme == ThemeChoice.Dark
+    assert settings.corner_radius == CornerRadius.Medium
+    assert settings.file_result_font_size == FILE_RESULT_FONT_SIZE_DEFAULT
+    assert settings.animations
+    match settings.binding(pirsa.keybind.BindingAction.ToggleLauncher) {
+        .Some(chord) => assert chord.label() == "Alt+Space",
+        .None => assert false,
+    }
+    match settings.binding(pirsa.keybind.BindingAction.FileSearch) {
+        .Some(chord) => assert chord.label() == "Alt+L",
+        .None => assert false,
+    }
+}
+
+test "theme metadata table covers all choices in order" {
+    let all = all_themes()
+    assert all.len() == 44
+    let light: u64 = 0
+    let labels: Vec<str> = []
+    for choice in all {
+        let meta = theme_meta(choice)
+        assert meta.key == choice.key()
+        assert meta.label == choice.label()
+        assert meta.dark == choice.dark()
+        if !choice.dark() {
+            light += 1
+        }
+        labels.push(choice.label())
+    }
+    assert light == 12
+    let count = labels.len()
+    labels.sort()
+    let unique: u64 = 0
+    for i in 0..count {
+        if i == 0 || labels[i] != labels[i - 1] {
+            unique += 1
+        }
+    }
+    assert unique == count
+}
+
+test "all theme keys round trip and are distinct" {
+    let keys: Vec<str> = []
+    for choice in all_themes() {
+        keys.push(choice.key())
+        match theme_from_key(choice.key()) {
+            .Some(back) => assert back == choice,
+            .None => assert false,
+        }
+    }
+    let count = keys.len()
+    keys.sort()
+    let unique: u64 = 0
+    for i in 0..count {
+        if i == 0 || keys[i] != keys[i - 1] {
+            unique += 1
+        }
+    }
+    assert unique == count
+}
+
+test "all corner radius keys round trip and are distinct" {
+    for choice in all_corner_radii() {
+        match corner_from_key(choice.key()) {
+            .Some(back) => assert back == choice,
+            .None => assert false,
+        }
+    }
+    match corner_from_key("large") {
+        .Some(c) => assert c == CornerRadius.Large,
+        .None => assert false,
+    }
+    match corner_from_key(" Extra Large ") {
+        .Some(c) => assert c == CornerRadius.Large,
+        .None => assert false,
+    }
+    match corner_from_key("xl") {
+        .Some(c) => assert c == CornerRadius.Large,
+        .None => assert false,
+    }
+}
+
+test "corner radius scales grow together and square is sharp" {
+    let all = all_corner_radii()
+    assert all[0].radius() == 0.0
+    assert all[0].radius_lg() == 0.0
+    for i in 1..all.len() {
+        assert all[i - 1].radius() < all[i].radius()
+        assert all[i - 1].radius_lg() < all[i].radius_lg()
+    }
+}
+
+test "file result font size is clamped to its range" {
+    let settings = default_settings()
+    settings.set_file_result_font_size(1)
+    assert settings.file_result_font_size == FILE_RESULT_FONT_SIZE_MIN
+    settings.set_file_result_font_size(100)
+    assert settings.file_result_font_size == FILE_RESULT_FONT_SIZE_MAX
+}
+
+test "duplicate bindings are rejected" {
+    let settings = default_settings()
+    match settings.binding(pirsa.keybind.BindingAction.Calculator) {
+        .Some(chord) => {
+            assert !settings.set_binding(pirsa.keybind.BindingAction.Settings, chord)
+            assert settings.set_binding(pirsa.keybind.BindingAction.Refresh, pirsa.keybind.KeyChord.new("K").with_ctrl())
+            settings.clear_binding(pirsa.keybind.BindingAction.Refresh)
+            assert settings.binding(pirsa.keybind.BindingAction.Refresh) is .None
+        }
+        .None => assert false,
+    }
+}
+
+test "unavailable fonts are replaced with an installed one" {
+    let settings = default_settings()
+    let changed = settings.use_available_fonts([FontChoice.SegoeUi, FontChoice.Arial])
+    assert changed
+    assert settings.font == FontChoice.SegoeUi
+    assert settings.app_name_font == FontChoice.SegoeUi
+    assert settings.category_font == FontChoice.SegoeUi
+}
+
+test "available fonts are kept" {
+    let settings = default_settings()
+    let original = default_settings()
+    assert !settings.use_available_fonts([FontChoice.CascadiaMono, FontChoice.SegoeUi])
+    assert settings_equal(settings, original)
+}
+
+test "local font choices are kept when available" {
+    let custom = FontChoice.custom("JetBrains Mono")
+    let settings = default_settings()
+    settings.app_name_font = custom.clone()
+    assert !settings.use_available_fonts([FontChoice.CascadiaMono, custom.clone()])
+    assert settings.app_name_font == custom
+}
+
+test "a local font can replace a builtin with the same family" {
+    let local = FontChoice.custom("Cascadia Code")
+    let settings = default_settings()
+    settings.app_name_font = FontChoice.CascadiaCode
+    let changed = settings.use_available_fonts([FontChoice.SegoeUi, local.clone()])
+    assert changed
+    assert settings.app_name_font == local
+    assert settings.app_name_font.name() == "Cascadia Code"
+}
+
+test "settings round trip through toml text" {
+    let settings = default_settings()
+    settings.font = FontChoice.Consolas
+    settings.app_name_font = FontChoice.Georgia
+    settings.theme = ThemeChoice.CatppuccinMocha
+    settings.corner_radius = CornerRadius.Large
+    settings.file_result_font_size = 18
+    settings.animations = false
+    settings.clipboard_paused = true
+    let _ = settings.set_binding(pirsa.keybind.BindingAction.Refresh, pirsa.keybind.KeyChord.new("F9").with_ctrl())
+
+    let lines: Vec<str> = []
+    pirsa.settings.append_toml(settings, mut lines)
+    let text = std.text.join(lines, "\n")
+    let parsed = toml.parse(text) ?? toml.Value.Table { entries: [] }
+    let back = from_value(parsed)
+
+    assert settings_equal(back, settings)
+}
+
+test "invalid values fall back to defaults" {
+    let text = "[appearance]\ncorner-radius = \"huge\"\nfile-result-font-size = 99\nanimations = \"off\"\n"
+    let parsed = toml.parse(text) ?? toml.Value.Table { entries: [] }
+    let loaded = from_value(parsed)
+    assert loaded.corner_radius == CornerRadius.Medium
+    assert loaded.file_result_font_size == FILE_RESULT_FONT_SIZE_DEFAULT
+    assert loaded.animations
+}
+
+test "custom fonts round trip" {
+    let settings = default_settings()
+    settings.app_name_font = FontChoice.custom("JetBrains Mono")
+    let lines: Vec<str> = []
+    pirsa.settings.append_toml(settings, mut lines)
+    let parsed = toml.parse(std.text.join(lines, "\n")) ?? toml.Value.Table { entries: [] }
+    let loaded = from_value(parsed)
+    assert loaded.app_name_font == settings.app_name_font
+    assert loaded.app_name_font.name() == "JetBrains Mono"
+    assert loaded.app_name_font.key() == "custom:JetBrains Mono"
+}

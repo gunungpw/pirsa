@@ -1,13 +1,13 @@
-﻿[CmdletBinding()]
-# -Dev installs a dev-profile (debug) build instead of release, for faster
-# test cycles. -ReleaseOpt installs the optimized release profile (fat
-# LTO, single codegen unit). The default (no -Dev) is the shipped
-# release build.
+[CmdletBinding()]
+# Installs the Blood port of Pirsa following the layout and behavior of the
+# original Rust/Rune installer (pirsa-rune branch, scripts/install.ps1):
+#   %LOCALAPPDATA%\Programs\Pirsa\pirsa.exe
+#   Start Menu\Programs\Pirsa.lnk
+#   optional Startup\Pirsa.lnk (-Startup)
+# User data in %LOCALAPPDATA%\Pirsa is never touched.
 param(
     [switch]$Startup,
-    [switch]$NoLaunch,
-    [switch]$Dev,
-    [switch]$ReleaseOpt
+    [switch]$NoLaunch
 )
 
 Set-StrictMode -Version Latest
@@ -29,23 +29,56 @@ if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
     throw 'Pirsa must be installed from a normal, non-elevated PowerShell. An elevated shell uses the administrator LOCALAPPDATA, so the app reads a different settings.toml and index and your settings appear reset. Close the elevated shell and run install.ps1 normally.'
 }
 
-# The installer only replaces the executable and shortcuts. It never creates,
-# edits, moves, or deletes %LOCALAPPDATA%\Pirsa, so an existing user's settings,
-# history, and index survive a reinstall.
 Write-Host "User data preserved: $localAppData\Pirsa" -ForegroundColor DarkGray
 
-if ($Dev -and $ReleaseOpt) {
-    throw 'Pass only one of -Dev and -ReleaseOpt.'
-}
-
-$profileDirectory = if ($Dev) { 'debug' } elseif ($ReleaseOpt) { 'release-opt' } else { 'release' }
-$profileLabel = if ($Dev) { 'dev' } elseif ($ReleaseOpt) { 'release-opt' } else { 'release' }
-$source = Join-Path $root "target\$profileDirectory\pirsa-rune.exe"
+# Single unified executable: GUI and CLI commands live in the same binary,
+# installed as pirsa.exe to match the original installer layout. CLI commands
+# attach to the invoking console at runtime from the GUI-subsystem PE.
+$source = Join-Path $root 'pirsa.exe'
 $destination = Join-Path $localAppData 'Programs\Pirsa'
 $target = Join-Path $destination 'pirsa.exe'
-$processName = 'pirsa'
-$quitEventName = 'Local\Pirsa.Quit.v1'
-$eventModifyState = 0x0002
+$legacyCliTarget = Join-Path $destination 'pirsa-cli.exe'
+
+# Blood emits console-subsystem PEs by default. The unified app is a windowed
+# app, so flip the PE optional-header Subsystem field from
+# IMAGE_SUBSYSTEM_WINDOWS_CUI (3) to IMAGE_SUBSYSTEM_WINDOWS_GUI (2); embedded
+# CLI commands attach/allocate a console at runtime.
+function Set-GuiSubsystem {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    if ($bytes.Length -lt 0x40 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+        throw "Not a PE executable: $Path"
+    }
+
+    $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+    if ($peOffset -le 0 -or $peOffset + 0x60 -gt $bytes.Length -or
+        $bytes[$peOffset] -ne 0x50 -or $bytes[$peOffset + 1] -ne 0x45) {
+        throw "Invalid PE header: $Path"
+    }
+
+    $optionalHeader = $peOffset + 24
+    $magic = [BitConverter]::ToUInt16($bytes, $optionalHeader)
+    if ($magic -ne 0x10B -and $magic -ne 0x20B) {
+        throw "Unknown PE optional header magic in $Path"
+    }
+
+    $subsystemOffset = $optionalHeader + 0x44
+    $subsystem = [BitConverter]::ToUInt16($bytes, $subsystemOffset)
+    if ($subsystem -eq 2) {
+        return
+    }
+    if ($subsystem -ne 3) {
+        throw "Unexpected PE subsystem $subsystem in $Path"
+    }
+
+    $bytes[$subsystemOffset] = 2
+    $bytes[$subsystemOffset + 1] = 0
+    [System.IO.File]::WriteAllBytes($Path, $bytes)
+}
 
 function New-PirsaShortcut {
     param(
@@ -66,91 +99,11 @@ function New-PirsaShortcut {
     $shortcut.Save()
 }
 
-# Named events belong to the running process, not to .NET, so use the Win32
-# APIs directly. (The Rune shell does not listen for the quit event; when
-# signaling times out, Stop-PirsaInstances falls back to force-stop.)
-function Initialize-NativeMethods {
-    if ('Pirsa.Install.NativeMethods' -as [type]) {
-        return $true
-    }
-
-    try {
-        Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-
-namespace Pirsa.Install
-{
-    public static class NativeMethods
-    {
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "OpenEventW")]
-        public static extern IntPtr OpenEvent(uint desiredAccess, bool inheritHandle, string name);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool SetEvent(IntPtr handle);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool CloseHandle(IntPtr handle);
-    }
-}
-'@
-        return $true
-    }
-    catch {
-        Write-Warning "Clean shutdown is unavailable: $($_.Exception.Message)"
-        return $false
-    }
-}
-
+# Include legacy standalone process names so an older install is stopped too.
 function Get-PirsaProcess {
-    Get-Process -Name $processName -ErrorAction SilentlyContinue
+    @(Get-Process -Name 'pirsa', 'pirsa-gui', 'pirsa-cli' -ErrorAction SilentlyContinue)
 }
 
-# Asks the running app to shut down through its quit event. Returns $false when
-# the event does not exist, which happens when an older build is running.
-function Request-PirsaQuit {
-    if (-not ('Pirsa.Install.NativeMethods' -as [type])) {
-        return $false
-    }
-
-    $handle = [Pirsa.Install.NativeMethods]::OpenEvent(
-        $eventModifyState,
-        $false,
-        $quitEventName
-    )
-
-    if ($handle -eq [IntPtr]::Zero) {
-        return $false
-    }
-
-    try {
-        return [Pirsa.Install.NativeMethods]::SetEvent($handle)
-    }
-    finally {
-        [void][Pirsa.Install.NativeMethods]::CloseHandle($handle)
-    }
-}
-
-function Wait-ForPirsaExit {
-    param([int]$TimeoutMilliseconds)
-
-    $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMilliseconds)
-
-    while ([DateTime]::UtcNow -lt $deadline) {
-        if (@(Get-PirsaProcess).Count -eq 0) {
-            return $true
-        }
-
-        Start-Sleep -Milliseconds 100
-    }
-
-    return (@(Get-PirsaProcess).Count -eq 0)
-}
-
-# Stops every running copy, since a surviving copy would keep the single
-# instance mutex and make the freshly installed one exit at startup.
 function Stop-PirsaInstances {
     $running = @(Get-PirsaProcess)
 
@@ -162,23 +115,7 @@ function Stop-PirsaInstances {
     $pids = ($running | ForEach-Object { $_.Id }) -join ', '
     Write-Host "Stopping running Pirsa instance(s): $pids" -ForegroundColor Cyan
 
-    $quitRequested = $false
-
-    try {
-        $quitRequested = Request-PirsaQuit
-    }
-    catch {
-        Write-Warning "Could not ask Pirsa to quit cleanly: $($_.Exception.Message)"
-    }
-
-    if ($quitRequested) {
-        if (Wait-ForPirsaExit -TimeoutMilliseconds 5000) {
-            Write-Host 'Pirsa closed cleanly.' -ForegroundColor Green
-            return
-        }
-    }
-
-    foreach ($process in @(Get-PirsaProcess)) {
+    foreach ($process in $running) {
         try {
             Stop-Process -Id $process.Id -Force -ErrorAction Stop
         }
@@ -187,65 +124,78 @@ function Stop-PirsaInstances {
         }
     }
 
-    if (-not (Wait-ForPirsaExit -TimeoutMilliseconds 10000)) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if (@(Get-PirsaProcess).Count -eq 0) {
+            Write-Host 'Pirsa stopped.' -ForegroundColor Green
+            return
+        }
+        Start-Sleep -Milliseconds 100
+    }
+
+    if (@(Get-PirsaProcess).Count -ne 0) {
         $pids = (@(Get-PirsaProcess) | ForEach-Object { $_.Id }) -join ', '
         throw "Pirsa is still running (PID: $pids). Close it manually and try again."
     }
-
-    Write-Host 'Pirsa stopped.' -ForegroundColor Green
 }
 
 Push-Location $root
 try {
-    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-        throw 'cargo was not found. Install Rust from https://rustup.rs and try again.'
+    if (-not (Get-Command blood -ErrorAction SilentlyContinue)) {
+        throw 'blood was not found on PATH. Install the Blood toolchain and try again.'
     }
 
     # Build before touching the running app, so a failed build leaves the
     # existing installation and its process untouched.
-    Write-Host "Building Pirsa ($profileLabel)..." -ForegroundColor Cyan
-    if ($Dev) {
-        cargo build --locked
-    }
-    elseif ($ReleaseOpt) {
-        cargo build --profile release-opt --locked
-    }
-    else {
-        cargo build --release --locked
-    }
+    Write-Host 'Building Pirsa Blood (GUI + CLI)...' -ForegroundColor Cyan
+    blood build -o .\pirsa.exe
     if ($LASTEXITCODE -ne 0) {
-        throw "cargo build failed with exit code $LASTEXITCODE"
+        throw "blood build failed with exit code $LASTEXITCODE"
     }
-
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
         throw "Build succeeded but $source was not produced."
     }
+    Set-GuiSubsystem -Path $source
 
-    Initialize-NativeMethods | Out-Null
     Stop-PirsaInstances
 
     New-Item -ItemType Directory -Force -Path $destination | Out-Null
 
-    $copies = @(
-        [pscustomobject]@{ From = $source; To = $target }
-    )
-
-    foreach ($copy in $copies) {
-        for ($attempt = 1; $attempt -le 5; $attempt++) {
-            try {
-                Copy-Item -LiteralPath $copy.From -Destination $copy.To -Force -ErrorAction Stop
-                break
-            }
-            catch {
-                if ($attempt -eq 5) {
-                    throw "Could not replace $($copy.To): $($_.Exception.Message)"
-                }
-
-                # A virus scanner or a process still releasing its image can hold
-                # the file for a moment; retry briefly before giving up.
-                Start-Sleep -Milliseconds 300
-            }
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        try {
+            Copy-Item -LiteralPath $source -Destination $target -Force -ErrorAction Stop
+            break
         }
+        catch {
+            if ($attempt -eq 5) {
+                throw "Could not replace $($target): $($_.Exception.Message)"
+            }
+
+            # A virus scanner or a process still releasing its image can hold
+            # the file for a moment; retry briefly before giving up.
+            Start-Sleep -Milliseconds 300
+        }
+    }
+    if (Test-Path -LiteralPath $legacyCliTarget) {
+        Remove-Item -LiteralPath $legacyCliTarget -Force -ErrorAction SilentlyContinue
+    }
+
+    # Unicode mode loads the symbol table relative to the working directory.
+    $assetsSource = Join-Path $root 'assets'
+    $assetsDestination = Join-Path $destination 'assets'
+    New-Item -ItemType Directory -Force -Path $assetsDestination | Out-Null
+    $symbolSource = Join-Path $assetsSource 'unicode-symbols.tsv'
+    if (Test-Path -LiteralPath $symbolSource -PathType Leaf) {
+        Copy-Item -LiteralPath $symbolSource -Destination (Join-Path $assetsDestination 'unicode-symbols.tsv') -Force
+    }
+    else {
+        throw "Missing assets file: $symbolSource"
+    }
+    $materialSource = Join-Path $assetsSource 'material'
+    if (Test-Path -LiteralPath $materialSource -PathType Container) {
+        $materialDestination = Join-Path $assetsDestination 'material'
+        New-Item -ItemType Directory -Force -Path $materialDestination | Out-Null
+        Copy-Item -Path (Join-Path $materialSource '*') -Destination $materialDestination -Force
     }
 
     $programsFolder = [Environment]::GetFolderPath('Programs')
@@ -275,22 +225,18 @@ try {
 
     Write-Host "Installed: $target" -ForegroundColor Green
 
-    if ($Dev) {
-        Write-Host 'Note: this is a dev (debug) build for testing. Re-run without -Dev to install the release build.' -ForegroundColor Yellow
-    }
-
     if ($NoLaunch) {
         Write-Host 'Pirsa is not running (-NoLaunch).' -ForegroundColor Yellow
     }
     else {
-        $process = Start-Process -FilePath $target -WorkingDirectory $destination -WindowStyle Hidden -PassThru
-        Start-Sleep -Milliseconds 750
+        $process = Start-Process -FilePath $target -WorkingDirectory $destination -PassThru
+        Start-Sleep -Milliseconds 1200
 
         if ($process.HasExited) {
-            throw "Pirsa started but exited immediately (exit code $($process.ExitCode)). Check $localAppData\Pirsa\launcher.log."
+            throw "Pirsa started but exited immediately (exit code $($process.ExitCode))."
         }
 
-        Write-Host 'Pirsa is running in the background. Press Alt+Space.' -ForegroundColor Green
+        Write-Host 'Pirsa is running in the background. Press Alt+Space to open.' -ForegroundColor Green
     }
 }
 finally {

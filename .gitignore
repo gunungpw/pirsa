@@ -1,5 +1,10 @@
-/target
+.blood/
+/target/
+*.exe
+*.dll
 *.pdb
-*.log
-/screenshots
-.opencode/
+*.lib
+*.exp
+*.o
+*.obj
+/pirsa

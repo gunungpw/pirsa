@@ -1,0 +1,285 @@
+namespace pirsa.worker
+
+/// Commands handled by the background index worker.
+pub enum Cmd {
+    /// Walk every configured root, persist the entries, and replace the
+    /// in-memory snapshot.
+    Scan { generation: u64, config: pirsa.index.IndexConfig }
+    /// Rescan the Start Menu and `shell:AppsFolder` for applications.
+    ScanApps { generation: u64, env: pirsa.platform.AppScanEnv }
+    /// Search the current snapshot and answer with `Event.SearchDone`.
+    Search { generation: u64, term: str }
+    /// Record one launch in the shared usage map and persist it.
+    RecordUsage { item_id: str, now: i64 }
+    /// Exit the worker loop and emit `Event.Stopped`.
+    Stop
+}
+
+/// Events emitted by the background index worker.
+pub enum Event {
+    ScanDone {
+        generation: u64,
+        entries: Vec<pirsa.store.EntryMeta>,
+        complete: bool,
+        heartbeat: u64,
+        /// False when the store already matched this scan (skipped persist and
+        /// lets the GUI avoid touching its search snapshot).
+        changed: bool,
+        /// True when the change set was too large for an incremental update;
+        /// rebuild the snapshot from `entries`.
+        full: bool,
+        removed: Vec<str>,
+        upserts: Vec<pirsa.store.EntryMeta>
+    }
+    AppsDone { generation: u64, apps: Vec<pirsa.core.AppEntry>, warning: Option<str> }
+    SearchDone { generation: u64, hits: Vec<pirsa.store.EntryMeta> }
+    UsageSaved { ok: bool }
+    Stopped
+}
+
+/// Worker loop: owns the snapshot, usage map, and store database for the
+/// lifetime of one forked task. Mirrors the Rust index service loop with a
+/// serialized command queue.
+pub fn worker_main(
+    db_path: str, cmds: std.sync.Channel<Cmd>, events: std.sync.Channel<Event>,
+) needs { std.sys.Fs, std.sys.Clock, pirsa.platform.win_scan }
+    fails { std.sys.IoError } {
+    let db = pirsa.store.open(db_path)?
+    pirsa.store.ensure_schema(mut db)?
+    let snapshot = pirsa.index.Snapshot.new()
+    let frecency = pirsa.rank.default_frecency_config()
+    // Keep one in-memory usage map for searches and launches instead of
+    // re-reading and cloning it from the store on every command.
+    let usage = pirsa.store.load_usage(db)
+
+    loop {
+        let cmd = match try cmds.recv() {
+            .Ok(cmd) => cmd,
+            .Err(_) => break,
+        }
+        match cmd {
+            Cmd.Scan { generation, config } => {
+                let now = pirsa.util.now_secs()
+                let (entries, report) = pirsa.walker.walk(
+                    config.roots.clone(), config.compiled.clone(), now,
+                )
+                let complete = report.is_complete(config.roots.len())
+                frecency = config.frecency
+                let diff = match try pirsa.store.replace_entries_diff(
+                    mut db, entries, "${config.fingerprint}", complete,
+                ) {
+                    .Ok(diff) => diff,
+                    .Err(_) => {
+                        let none_removed: Vec<str> = []
+                        let none_upserts: Vec<pirsa.store.EntryMeta> = []
+                        let _ = events.send(Event.ScanDone {
+                            generation: generation,
+                            entries: [],
+                            complete: false,
+                            heartbeat: 0,
+                            changed: false,
+                            full: false,
+                            removed: none_removed,
+                            upserts: none_upserts,
+                        })
+                        continue
+                    }
+                }
+                let changed = diff.changed
+                if changed || snapshot.len() == 0u64 {
+                    if snapshot.len() == 0u64 || diff.full {
+                        snapshot = pirsa.index.Snapshot.from_entries(entries)
+                    } else {
+                        snapshot.apply_changes(diff.removed.clone(), diff.upserts.clone())
+                    }
+                }
+                let count = entries.len()
+                let _ = events.send(Event.ScanDone {
+                    generation: generation,
+                    entries: entries,
+                    complete: complete,
+                    heartbeat: count,
+                    changed: changed,
+                    full: diff.full,
+                    removed: diff.removed,
+                    upserts: diff.upserts,
+                })
+            }
+            Cmd.ScanApps { generation, env } => {
+                let scan = pirsa.platform.scan_with_env(env)
+                let _ = events.send(Event.AppsDone {
+                    generation: generation,
+                    apps: scan.apps,
+                    warning: scan.warning,
+                })
+            }
+            Cmd.Search { generation, term } => {
+                let now = pirsa.util.now_secs()
+                let hits = snapshot.search_at(term, 5000, usage, frecency, now)
+                let _ = events.send(Event.SearchDone { generation: generation, hits: hits })
+            }
+            Cmd.RecordUsage { item_id, now } => {
+                let stats = usage.lookup_str(item_id)
+                    ?? pirsa.rank.UsageStats { launch_count: 0, first_seen: 0, last_used: 0 }
+                pirsa.rank.record(mut stats, now)
+                usage.insert(item_id.clone(), stats)
+                let rows: Vec<pirsa.store.UsageRow> = [
+                    pirsa.store.UsageRow { item_id: item_id.clone(), stats: stats },
+                ]
+                let ok = match try pirsa.store.store_usage(mut db, rows) {
+                    .Ok(_) => true,
+                    .Err(_) => false,
+                }
+                let _ = events.send(Event.UsageSaved { ok: ok })
+            }
+            Cmd.Stop => break,
+        }
+    }
+    let _ = events.send(Event.Stopped)
+}
+
+/// Drains pending commands? Helper for callers: waits for the next
+/// `ScanDone` event, ignoring other events.
+pub fn wait_scan(events: std.sync.Channel<Event>) -> Event {
+    loop {
+        match events.recv_timeout(5_000_000) {
+            .Ok(event) => match event {
+                Event.ScanDone { .. } => return event,
+                _ => continue,
+            },
+            .Err(_) => continue,
+        }
+    }
+}
+
+// --- tests --------------------------------------------------------------
+
+priv fn scan_config2(root: str, extra: str) -> pirsa.index.IndexConfig {
+    let scope = test_scope()
+    scope.include = [root.clone(), extra.clone()]
+    scope.exclude = []
+    scope.skip_dotfiles = false
+    let config = pirsa.index.IndexConfig.from_scope(scope)
+    config
+}
+
+priv fn test_scope() -> pirsa.scope.SearchScope {
+    pirsa.scope.default_with_profile("C:\\Users\\me")
+}
+
+priv fn scan_config(root: str) -> pirsa.index.IndexConfig {
+    let scope = test_scope()
+    scope.include = [root.clone()]
+    scope.exclude = []
+    scope.skip_dotfiles = false
+    let config = pirsa.index.IndexConfig.from_scope(scope)
+    config
+}
+
+test "worker scans searches and records usage in the background" {
+    provide { std.sys.Host, std.tasks.PoolTasks, pirsa.platform.win_scan } {
+        assert worker_test() ?? false
+    }
+}
+
+priv fn worker_test() -> bool
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, pirsa.platform.win_scan }
+    fails { std.sys.IoError } {
+    let dir = std.test.TempDir.with_prefix("pirsa-worker")?
+    defer std.test.TempDir.close_quiet(move dir)
+    let root = std.path.join(dir.path(), "root")
+    let reports = std.path.join(root.clone(), "reports")
+    std.sys.Fs.make_dir_all(reports.clone())?
+    std.sys.write_text(std.path.join(reports.clone(), "annual-report.txt"), "hello")?
+    std.sys.write_text(std.path.join(root.clone(), "notes.md"), "notes")?
+    let extra_root = std.path.join(dir.path(), "extra-root")
+    std.sys.Fs.make_dir_all(extra_root.clone())?
+    std.sys.write_text(std.path.join(extra_root.clone(), "extra.txt"), "x")?
+    let db_path = std.path.join(dir.path(), "index")
+
+    scope {
+        let cmd_ch = std.sync.Channel.unbounded<Cmd>()
+        let event_ch = std.sync.Channel.unbounded<Event>()
+        let task = fork {
+            try worker_main(db_path, cmd_ch, event_ch)
+        }
+
+        let _ = cmd_ch.try_send(Cmd.Scan { generation: 1, config: scan_config(root.clone()) })
+        match wait_scan(event_ch) {
+            Event.ScanDone { generation, entries, complete, heartbeat, changed, full, removed, upserts } => {
+                assert generation == 1
+                assert complete
+                assert entries.len() == 3
+                assert heartbeat == 3
+                assert changed && !full && removed.is_empty() && upserts.len() == 3
+            }
+            _ => assert false,
+        }
+
+        // An unchanged rescan skips persistence and keeps the worker snapshot.
+        let _ = cmd_ch.try_send(Cmd.Scan { generation: 2, config: scan_config(root.clone()) })
+        match wait_scan(event_ch) {
+            Event.ScanDone { generation, entries, changed, full, removed, upserts, .. } => {
+                assert generation == 2
+                assert !changed && !full
+                assert entries.len() == 3
+                assert removed.is_empty() && upserts.is_empty()
+            }
+            _ => assert false,
+        }
+
+        // Adding a root with one new file produces a small incremental diff.
+        let _ = cmd_ch.try_send(Cmd.Scan { generation: 3, config: scan_config2(root, extra_root) })
+        match wait_scan(event_ch) {
+            Event.ScanDone { generation, entries, changed, full, removed, upserts, .. } => {
+                assert generation == 3
+                assert changed && !full
+                assert entries.len() == 4
+                assert removed.is_empty() && upserts.len() == 1
+                assert upserts[0].name == "extra.txt"
+            }
+            _ => assert false,
+        }
+
+        let _ = cmd_ch.try_send(Cmd.Search { generation: 7, term: "annual" })
+        match event_ch.recv_timeout(2_000_000_000) {
+            .Ok(event) => match event {
+                Event.SearchDone { generation, hits } => {
+                    assert generation == 7
+                    assert hits.len() == 1
+                    assert hits[0].name == "annual-report.txt"
+                }
+                _ => assert false,
+            },
+            .Err(_) => assert false,
+        }
+
+        let _ = cmd_ch.try_send(Cmd.RecordUsage {
+            item_id: "file:c:\\work\\alpha.txt", now: 1234,
+        })
+        match event_ch.recv_timeout(2_000_000_000) {
+            .Ok(event) => match event {
+                Event.UsageSaved { ok } => assert ok,
+                _ => assert false,
+            },
+            .Err(_) => assert false,
+        }
+
+        let _ = cmd_ch.try_send(Cmd.Stop)
+        match std.tasks.Task.join_ok(move task) {
+            .Ok(_) => {}
+            .Err(_) => assert false,
+        }
+        std.sync.Channel.release(move cmd_ch)
+        std.sync.Channel.release(move event_ch)
+    }
+
+    // Usage recorded through the worker survives in the store.
+    let db = pirsa.store.open(db_path)?
+    let usage = pirsa.store.load_usage(db)
+    match usage.lookup_str("file:c:\\work\\alpha.txt") {
+        .Some(stats) => assert stats.launch_count == 1,
+        .None => assert false,
+    }
+    true
+}

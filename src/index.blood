@@ -1,0 +1,611 @@
+namespace pirsa.index
+
+/// Build state of the persistent file index.
+@derive(Copy, Eq)
+pub enum IndexPhase {
+    Idle
+    Building
+    Ready
+    Failed
+}
+
+/// Status of the file index.
+@derive(Copy, Eq)
+pub struct IndexStatus {
+    pub phase: IndexPhase
+    pub entries: u64
+    pub heartbeat: u64
+}
+
+pub fn index_status_default() -> IndexStatus {
+    IndexStatus { phase: IndexPhase.Idle, entries: 0, heartbeat: 0 }
+}
+
+pub fn IndexStatus.is_building(s: IndexStatus) -> bool {
+    s.phase == IndexPhase.Building
+}
+
+pub fn IndexStatus.is_ready(s: IndexStatus) -> bool {
+    s.phase == IndexPhase.Ready
+}
+
+/// Everything a scan needs.
+pub struct IndexConfig {
+    pub roots: Vec<str>
+    pub compiled: pirsa.scope.CompiledScope
+    pub fingerprint: u64
+    pub frecency: pirsa.rank.FrecencyConfig
+}
+
+pub fn IndexConfig.from_scope(scope: pirsa.scope.SearchScope) -> IndexConfig {
+    IndexConfig {
+        roots: scope.roots(),
+        fingerprint: scope.fingerprint(),
+        frecency: pirsa.rank.frecency_from_scope(scope.clone()),
+        compiled: pirsa.scope.CompiledScope.new(scope),
+    }
+}
+
+/// The searchable in-memory view of the stored entries.
+///
+/// Entries use stable slots with tombstones, so removing an entry does not
+/// renumber the text indexes. Tombstones are compacted when they grow.
+pub struct Snapshot {
+    entries: Vec<Option<pirsa.store.EntryMeta>>
+    index: Map<str, u64>
+    /// One combined inverted index over the lowercased full path (which
+    /// already contains the file name) plus the name acronym. One index
+    /// replaces the old separate name + path indexes.
+    text: pirsa.search.TextIndex
+    live: u64
+}
+
+pub fn Snapshot.new() -> Snapshot {
+    Snapshot {
+        entries: [],
+        index: Map.new(),
+        text: pirsa.search.TextIndex.new(),
+        live: 0,
+    }
+}
+
+/// Builds a snapshot from existing entries, keeping only the first slot for
+/// duplicate item ids.
+pub fn Snapshot.from_entries(entries: Vec<pirsa.store.EntryMeta>) -> Snapshot {
+    let snapshot = Snapshot.new()
+    for entry in entries {
+        if snapshot.index.contains_str(entry.item_id) {
+            continue
+        }
+        push_new_slot(mut snapshot, entry)
+    }
+    snapshot
+}
+
+/// Consumes the entry list so the snapshot can take ownership of the metadata
+/// instead of deep-cloning every entry (used on GUI scan completion).
+pub fn Snapshot.from_entries_owned(move entries: Vec<pirsa.store.EntryMeta>) -> Snapshot {
+    let snapshot = Snapshot.new()
+    while !entries.is_empty() {
+        let entry = match try entries.pop() {
+            .Ok(entry) => entry,
+            .Err(_) => break,
+        }
+        if snapshot.index.contains_str(entry.item_id) {
+            continue
+        }
+        push_owned_slot(mut snapshot, move entry)
+    }
+    snapshot
+}
+
+priv fn push_new_slot(mut s: Snapshot, meta: pirsa.store.EntryMeta) {
+    let slot = s.entries.len()
+    s.text.insert_with_lowercase(slot.to_u32(), meta.name, meta.path_key())
+    s.index.insert(meta.item_id.clone(), slot)
+    s.entries.push(.Some(meta.clone()))
+    s.live += 1
+}
+
+priv fn push_owned_slot(mut s: Snapshot, move meta: pirsa.store.EntryMeta) {
+    let slot = s.entries.len()
+    s.text.insert_with_lowercase(slot.to_u32(), meta.name, meta.path_key())
+    s.index.insert(meta.item_id.clone(), slot)
+    s.entries.push(.Some(move meta))
+    s.live += 1
+}
+
+pub fn Snapshot.len(s: Snapshot) -> u64 {
+    s.live
+}
+
+pub fn Snapshot.is_empty(s: Snapshot) -> bool {
+    s.live == 0
+}
+
+priv fn Snapshot.contains(s: Snapshot, item_id: str) -> bool {
+    s.index.contains_str(item_id)
+}
+
+/// Returns the display path for a file item id, if it is indexed.
+pub fn Snapshot.display_for(s: Snapshot, item_id: str) -> Option<str> {
+    let slot = match s.index.lookup_str(item_id) {
+        .Some(slot) => slot,
+        .None => return .None,
+    }
+    let pos = slot
+    if pos >= s.entries.len() {
+        return .None
+    }
+    match s.entries[pos] {
+        .Some(entry) => .Some(entry.display.clone()),
+        .None => .None,
+    }
+}
+
+/// Inserts or replaces one entry.
+priv fn Snapshot.insert(mut s: Snapshot, meta: pirsa.store.EntryMeta) {
+    let single: Vec<pirsa.store.EntryMeta> = [meta.clone()]
+    s.insert_batch(single)
+}
+
+/// Inserts or replaces a batch of entries.
+priv fn Snapshot.insert_batch(mut s: Snapshot, batch: Vec<pirsa.store.EntryMeta>) {
+    if batch.is_empty() {
+        return
+    }
+    for i in 0..batch.len() {
+        let meta = batch[i].clone()
+        let _ = remove_slot(mut s, meta.item_id.clone())
+        push_new_slot(mut s, meta)
+    }
+    maybe_compact(mut s)
+}
+
+/// Removes one entry by id.
+priv fn Snapshot.remove(mut s: Snapshot, item_id: str) -> Option<pirsa.store.EntryMeta> {
+    let removed = remove_slot(mut s, item_id)
+    maybe_compact(mut s)
+    removed
+}
+
+/// Removes a batch of entries.
+priv fn Snapshot.remove_batch(mut s: Snapshot, item_ids: Vec<str>) {
+    if item_ids.is_empty() {
+        return
+    }
+    for item_id in item_ids {
+        let _ = remove_slot(mut s, item_id.clone())
+    }
+    maybe_compact(mut s)
+}
+
+priv fn remove_slot(mut s: Snapshot, item_id: str) -> Option<pirsa.store.EntryMeta> {
+    let slot = match s.index.lookup_str(item_id) {
+        .Some(slot) => slot,
+        .None => return .None,
+    }
+    let _ = s.index.remove(item_id.clone())
+    let pos = slot
+    if pos >= s.entries.len() {
+        return .None
+    }
+    if s.entries[pos] is .None {
+        return .None
+    }
+    let taken = s.entries[pos].clone()
+    s.entries[pos] = .None
+    s.text.remove(slot.to_u32())
+    if s.live > 0 {
+        s.live -= 1
+    }
+    taken
+}
+
+priv fn maybe_compact(mut s: Snapshot) {
+    let tombstones = s.entries.len() - s.live
+    // Compaction rebuilds both text indexes; wait until tombstones reach
+    // half the live set plus slack (mirrors the Rust threshold).
+    if tombstones > s.live / 2 + 4096 {
+        let live_entries: Vec<pirsa.store.EntryMeta> = []
+        for i in 0..s.entries.len() {
+            match s.entries[i] {
+                .Some(_) => {
+                    live_entries.push(s.entries[i].clone() ?? unreachable_entry())
+                }
+                .None => {}
+            }
+        }
+        let rebuilt = Snapshot.from_entries(live_entries)
+        s.entries = rebuilt.entries
+        s.index = rebuilt.index
+        s.text = rebuilt.text
+        s.live = rebuilt.live
+    }
+}
+
+/// Applies a small scan diff without rebuilding the whole text index.
+pub fn Snapshot.apply_changes(
+    mut s: Snapshot, move removed: Vec<str>, move upserts: Vec<pirsa.store.EntryMeta>,
+) {
+    s.remove_batch(removed)
+    s.insert_batch(upserts)
+}
+
+priv fn unreachable_entry() -> pirsa.store.EntryMeta {
+    pirsa.store.EntryMeta.from_info("", false, 0, 0, 0)
+}
+
+/// Searches files and folders at an explicit time.
+pub fn Snapshot.search_at(
+    s: Snapshot, term: str, limit: u64, usage: Map<str, pirsa.rank.UsageStats>,
+    config: pirsa.rank.FrecencyConfig, now: i64,
+) -> Vec<pirsa.store.EntryMeta> {
+    s.search_with_cancel(term, limit, usage, config, now, false) ?? []
+}
+
+/// Cancellable search. Returns `.None` when `cancel` was set.
+pub fn Snapshot.search_with_cancel(
+    s: Snapshot, term: str, limit: u64, usage: Map<str, pirsa.rank.UsageStats>,
+    config: pirsa.rank.FrecencyConfig, now: i64, cancel: bool,
+) -> Option<Vec<pirsa.store.EntryMeta>> {
+    let term = term.trim().clone()
+    let limit = std.num.clamp(limit, 1, 5000)
+
+    if s.is_empty() {
+        return .Some([])
+    }
+    if cancel {
+        return .None
+    }
+    if term.is_empty() {
+        return .Some(empty_query(s, limit, usage, config, now))
+    }
+
+    let needle = std.text.lower(term)
+    let cap = limit.saturating_mul(100)
+    let cap = if cap < 2_000 { 2_000 } else { cap }
+    let candidates = if cap > s.entries.len() { s.entries.len() } else { cap }
+
+    let hits = s.text.search_with_cancel(needle, candidates, cancel)
+    if cancel {
+        return .None
+    }
+    if hits.is_empty() {
+        return .Some([])
+    }
+
+    let rows: Vec<(u32, str, u64)> = []
+    for candidate in hits {
+        let text_score = candidate.score
+        let pos = candidate.slot.to_u64()
+        if pos >= s.entries.len() {
+            continue
+        }
+        match s.entries[pos] {
+            .Some(entry) => {
+                let tier = pirsa.rank.match_tier_ci(entry.name, needle)
+                let stats = usage.lookup_str(entry.item_id)
+                    ?? pirsa.rank.UsageStats { launch_count: 0, first_seen: 0, last_used: 0 }
+                let normalized = pirsa.rank.normalized(stats, now, config)
+                let score = pirsa.rank.combined_score(
+                    tier, text_score, pirsa.rank.boost_points(normalized, config),
+                )
+                rows.push((score, entry.item_id.clone(), pos))
+            }
+            .None => {}
+        }
+    }
+
+    rows.sort_by { left, right =>
+        match right.0.cmp(left.0) {
+            .Equal => left.1.cmp(right.1),
+            other => other,
+        }
+    }
+    if rows.len() > limit {
+        rows.truncate(limit)
+    }
+
+    let out: Vec<pirsa.store.EntryMeta> = []
+    for row in rows {
+        match s.entries[row.2] {
+            .Some(entry) => out.push(entry.clone()),
+            .None => {}
+        }
+    }
+    .Some(out)
+}
+
+fn empty_query(
+    s: Snapshot, limit: u64, usage: Map<str, pirsa.rank.UsageStats>,
+    config: pirsa.rank.FrecencyConfig, now: i64,
+) -> Vec<pirsa.store.EntryMeta> {
+    let top = std.num.max(std.num.min(limit, config.empty_query_top_n), 1)
+
+    // Used entries first, by raw frecency descending then id ascending.
+    let used: Vec<(f64, str, u64)> = []
+    for pos in 0..s.entries.len() {
+        match s.entries[pos] {
+            .Some(entry) => {
+                let stats = match usage.lookup_str(entry.item_id) {
+                    .Some(stats) => stats,
+                    .None => continue,
+                }
+                used.push((pirsa.rank.raw(stats, now, config), entry.item_id.clone(), pos))
+            }
+            .None => {}
+        }
+    }
+    used.sort_by { left, right =>
+        match right.0.cmp(left.0) {
+            .Equal => left.1.cmp(right.1),
+            other => other,
+        }
+    }
+    if used.len() > top {
+        used.truncate(top)
+    }
+
+    let slots: Vec<u64> = []
+    for row in used {
+        slots.push(row.2)
+    }
+
+    // Fill the remainder with the most recent unused entries.
+    if slots.len() < top {
+        let remaining = top - slots.len()
+        let seen: Set<str> = Set.new()
+        for pos in slots {
+            match s.entries[pos] {
+                .Some(entry) => {
+                    let _ = seen.insert(entry.item_id.clone())
+                }
+                .None => {}
+            }
+        }
+        let recent: Vec<(i64, i64, str, u64)> = []
+        for pos in 0..s.entries.len() {
+            match s.entries[pos] {
+                .Some(entry) => {
+                    if seen.contains(entry.item_id.clone()) {
+                        continue
+                    }
+                    recent.push((
+                        entry.mtime, entry.indexed_at, entry.item_id.clone(), pos,
+                    ))
+                }
+                .None => {}
+            }
+        }
+        recent.sort_by { left, right =>
+            match right.0.cmp(left.0) {
+                .Equal => match right.1.cmp(left.1) {
+                    .Equal => left.2.cmp(right.2),
+                    other => other,
+                },
+                other => other,
+            }
+        }
+        if recent.len() > remaining {
+            recent.truncate(remaining)
+        }
+        for row in recent {
+            slots.push(row.3)
+        }
+    }
+
+    let out: Vec<pirsa.store.EntryMeta> = []
+    for pos in slots {
+        match s.entries[pos] {
+            .Some(entry) => out.push(entry.clone()),
+            .None => {}
+        }
+    }
+    out
+}
+
+/// Outcome of rebuilding the index.
+pub struct ReindexOutcome {
+    pub entries: u64
+    pub complete: bool
+}
+
+/// Rebuilds the index synchronously, replacing stored entries.
+pub fn reindex(
+    db_path: str, config: IndexConfig,
+) -> ReindexOutcome needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let db = pirsa.store.open(db_path)?
+    pirsa.store.ensure_schema(mut db)?
+    let now = pirsa.util.now_secs()
+    let (entries, report) = pirsa.walker.walk(config.roots.clone(), config.compiled.clone(), now)
+    let complete = report.is_complete(config.roots.len())
+    let count = entries.len()
+    pirsa.store.replace_entries(mut db, entries, "${config.fingerprint}", complete)?
+    ReindexOutcome { entries: count, complete: complete }
+}
+
+/// Loads the stored entries into a fresh search snapshot.
+pub fn load_snapshot(db_path: str) -> Snapshot needs { std.sys.Fs } fails { std.sys.IoError } {
+    let db = pirsa.store.open(db_path)?
+    pirsa.store.ensure_schema(mut db)?
+    Snapshot.from_entries(pirsa.store.load_entries(db))
+}
+
+// --- tests --------------------------------------------------------------
+
+priv fn test_entry(name: str, path: str, mtime: i64) -> pirsa.store.EntryMeta {
+    pirsa.store.EntryMeta.from_info(path, false, 0, mtime, 0)
+}
+
+priv fn test_usage(count: u32, now: i64) -> pirsa.rank.UsageStats {
+    pirsa.rank.UsageStats { launch_count: count, first_seen: now, last_used: now }
+}
+
+priv fn test_entries3(
+    a: pirsa.store.EntryMeta, b: pirsa.store.EntryMeta, c: pirsa.store.EntryMeta,
+) -> Vec<pirsa.store.EntryMeta> {
+    let out: Vec<pirsa.store.EntryMeta> = [a.clone(), b.clone(), c.clone()]
+    out
+}
+
+test "empty query orders by frecency then recent mtime" {
+    let snapshot = Snapshot.from_entries(test_entries3(
+        test_entry("alpha.txt", "C:\\work\\alpha.txt", 10),
+        test_entry("bravo.txt", "C:\\work\\bravo.txt", 30),
+        test_entry("charlie.txt", "C:\\work\\charlie.txt", 20),
+    ))
+    let now = 10_000_000
+    let usage: Map<str, pirsa.rank.UsageStats> = Map.new()
+    usage.insert(pirsa.rank.file_item_id("c:\\work\\alpha.txt"), test_usage(3, now))
+    usage.insert(pirsa.rank.file_item_id("c:\\work\\charlie.txt"), test_usage(30, now))
+
+    let hits = snapshot.search_at("", 10, usage, pirsa.rank.default_frecency_config(), now)
+    assert hits[0].name == "charlie.txt"
+    assert hits[1].name == "alpha.txt"
+    assert hits[2].name == "bravo.txt"
+}
+
+test "exact match beats heavy usage on a prefix" {
+    let snapshot = Snapshot.from_entries(test_entries3(
+        test_entry("reports", "C:\\work\\reports", 0),
+        test_entry("reports-2025", "C:\\work\\reports-2025", 0),
+        test_entry("other", "C:\\work\\other", 0),
+    ))
+    let now = 10_000_000
+    let usage: Map<str, pirsa.rank.UsageStats> = Map.new()
+    usage.insert(pirsa.rank.file_item_id("c:\\work\\reports-2025"), test_usage(1_000_000, now))
+
+    let hits = snapshot.search_at("reports", 10, usage, pirsa.rank.default_frecency_config(), now)
+    assert hits[0].name == "reports"
+}
+
+test "path only matches are included" {
+    let snapshot = Snapshot.from_entries(test_entries3(
+        test_entry("notes.txt", "C:\\work\\projects\\alpha\\notes.txt", 0),
+        test_entry("other.txt", "C:\\work\\other.txt", 0),
+        test_entry("third.txt", "C:\\work\\third.txt", 0),
+    ))
+
+    let hits = snapshot.search_at(
+        "projects", 10, Map.new(), pirsa.rank.default_frecency_config(), 0,
+    )
+    assert hits.len() == 1
+    assert hits[0].name == "notes.txt"
+}
+
+test "non matches are excluded" {
+    let snapshot = Snapshot.from_entries(test_entries3(
+        test_entry("notes.txt", "C:\\work\\notes.txt", 0),
+        test_entry("other.txt", "C:\\work\\other.txt", 0),
+        test_entry("third.txt", "C:\\work\\third.txt", 0),
+    ))
+    let hits = snapshot.search_at(
+        "zzz", 10, Map.new(), pirsa.rank.default_frecency_config(), 0,
+    )
+    assert hits.is_empty()
+}
+
+test "cancelled search returns none" {
+    let snapshot = Snapshot.from_entries(test_entries3(
+        test_entry("notes.txt", "C:\\work\\notes.txt", 0),
+        test_entry("other.txt", "C:\\work\\other.txt", 0),
+        test_entry("third.txt", "C:\\work\\third.txt", 0),
+    ))
+    let hits = snapshot.search_with_cancel(
+        "notes", 10, Map.new(), pirsa.rank.default_frecency_config(), 0, true,
+    )
+    assert hits is .None
+}
+
+test "removing an entry updates the index" {
+    let snapshot = Snapshot.from_entries(test_entries3(
+        test_entry("notes.txt", "C:\\work\\notes.txt", 0),
+        test_entry("other.txt", "C:\\work\\other.txt", 0),
+        test_entry("third.txt", "C:\\work\\third.txt", 0),
+    ))
+    let id = pirsa.rank.file_item_id("c:\\work\\notes.txt")
+
+    assert snapshot.contains(id)
+    assert snapshot.remove(id) is .Some(_)
+    assert !snapshot.contains(id)
+    assert snapshot.len() == 2
+}
+
+test "removing an entry keeps the remaining name aligned" {
+    let snapshot = Snapshot.from_entries(test_entries3(
+        test_entry("alpha.txt", "C:\\work\\alpha.txt", 0),
+        test_entry("bravo.txt", "C:\\work\\bravo.txt", 0),
+        test_entry("charlie.txt", "C:\\work\\charlie.txt", 0),
+    ))
+    let id = pirsa.rank.file_item_id("c:\\work\\alpha.txt")
+
+    assert snapshot.remove(id) is .Some(_)
+    let hits = snapshot.search_at(
+        "bravo", 10, Map.new(), pirsa.rank.default_frecency_config(), 0,
+    )
+    assert hits.len() == 1
+    assert hits[0].name == "bravo.txt"
+}
+
+test "batch updates are searchable" {
+    let snapshot = Snapshot.new()
+    let batch = test_entries3(
+        test_entry("alpha.txt", "C:\\work\\alpha.txt", 0),
+        test_entry("bravo.txt", "C:\\work\\bravo.txt", 0),
+        test_entry("charlie.txt", "C:\\work\\charlie.txt", 0),
+    )
+    snapshot.insert_batch(batch)
+
+    let hits = snapshot.search_at("alpha", 10, Map.new(), pirsa.rank.default_frecency_config(), 0)
+    assert hits.len() == 1
+    assert hits[0].name == "alpha.txt"
+
+    let removed: Vec<str> = [pirsa.rank.file_item_id("c:\\work\\alpha.txt")]
+    snapshot.remove_batch(removed)
+    let hits = snapshot.search_at("alpha", 10, Map.new(), pirsa.rank.default_frecency_config(), 0)
+    assert hits.is_empty()
+    assert snapshot.len() == 2
+}
+
+test "an empty snapshot accepts inserts" {
+    let snapshot = Snapshot.new()
+    snapshot.insert(test_entry("other.txt", "C:\\work\\other.txt", 0))
+    assert snapshot.len() == 1
+    assert snapshot.contains("file:c:\\work\\other.txt")
+}
+
+test "reindex scans a temporary tree into the store" {
+    provide { std.sys.Host } {
+        assert reindex_test() ?? false
+    }
+}
+
+priv fn reindex_test() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.with_prefix("pirsa-index")?
+    defer std.test.TempDir.close_quiet(move dir)
+    let root = std.path.join(dir.path(), "root")
+    let reports = std.path.join(root.clone(), "reports")
+    std.sys.Fs.make_dir_all(reports.clone())?
+    std.sys.write_text(std.path.join(reports.clone(), "annual.txt"), "hello")?
+    std.sys.write_text(std.path.join(root.clone(), "notes.md"), "hello")?
+
+    let scope = pirsa.scope.default_with_profile(root.clone())
+    scope.exclude = []
+    scope.skip_dotfiles = false
+    let config = IndexConfig.from_scope(scope)
+    let db_path = std.path.join(dir.path(), "index")
+
+    let outcome = reindex(db_path.clone(), config)?
+    assert outcome.complete
+    assert outcome.entries == 3
+
+    let snapshot = load_snapshot(db_path)?
+    assert snapshot.len() == 3
+    let hits = snapshot.search_at(
+        "annual", 10, Map.new(), pirsa.rank.default_frecency_config(), 0,
+    )
+    assert hits.len() == 1
+    assert hits[0].name == "annual.txt"
+    true
+}

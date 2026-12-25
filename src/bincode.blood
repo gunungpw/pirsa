@@ -1,0 +1,287 @@
+namespace pirsa.bincode
+
+/// Writer for the subset of bincode 2's `standard()` configuration used by
+/// the Pirsa store: little-endian varints, zigzag signed ints, length-prefixed
+/// strings and vectors, and fixed-width header fields.
+pub struct Writer {
+    pub out: Vec<u8>
+}
+
+pub fn writer_new() -> Writer {
+    Writer { out: [] }
+}
+
+pub fn Writer.push_u8(mut w: Writer, value: u8) {
+    w.out.push(value)
+}
+
+pub fn Writer.push_bool(mut w: Writer, value: bool) {
+    w.out.push(if value { 1 } else { 0 })
+}
+
+pub fn Writer.push_u32_le(mut w: Writer, value: u32) {
+    w.out.push((value & 0xff).to_u8())
+    w.out.push(((value >> 8) & 0xff).to_u8())
+    w.out.push(((value >> 16) & 0xff).to_u8())
+    w.out.push(((value >> 24) & 0xff).to_u8())
+}
+
+pub fn Writer.push_u64_le(mut w: Writer, value: u64) {
+    for shift in 0..8 {
+        w.out.push(((value >> (shift * 8)) & 0xff).to_u8())
+    }
+}
+
+/// Unsigned varint: 0..=250 one byte, 251 + u16, 252 + u32, 253 + u64.
+pub fn Writer.push_var_u64(mut w: Writer, value: u64) {
+    if value <= 250 {
+        w.out.push(value.to_u8())
+    } else if value <= 0xFFFF {
+        w.out.push(251)
+        w.out.push((value & 0xff).to_u8())
+        w.out.push(((value >> 8) & 0xff).to_u8())
+    } else if value <= 0xFFFF_FFFF {
+        w.out.push(252)
+        w.push_u32_le(value.to_u32())
+    } else {
+        w.out.push(253)
+        w.push_u64_le(value)
+    }
+}
+
+pub fn zigzag_encode(value: i64) -> u64 {
+    if value >= 0 {
+        value.to_u64() * 2
+    } else {
+        let magnitude = (-value).to_u64()
+        magnitude * 2 - 1
+    }
+}
+
+pub fn zigzag_decode(value: u64) -> i64 {
+    if value % 2 == 0 {
+        (value / 2).to_i64()
+    } else {
+        -((value / 2 + 1).to_i64())
+    }
+}
+
+pub fn Writer.push_var_i64(mut w: Writer, value: i64) {
+    w.push_var_u64(zigzag_encode(value))
+}
+
+pub fn Writer.push_str(mut w: Writer, value: str) {
+    w.push_var_u64(value.len())
+    for i in 0..value.len() {
+        w.out.push(value.byte(i))
+    }
+}
+
+pub fn Writer.push_bytes(mut w: Writer, bytes: Vec<u8>) {
+    w.push_var_u64(bytes.len())
+    for b in bytes {
+        w.out.push(b)
+    }
+}
+
+/// Reader for the same bincode subset. Every read returns `.None` on a
+/// truncated or malformed input.
+pub struct Reader {
+    pub bytes: Vec<u8>
+    pub pos: u64
+}
+
+pub fn reader_new(bytes: Vec<u8>) -> Reader {
+    Reader { bytes: bytes.clone(), pos: 0 }
+}
+
+priv fn Reader.is_done(r: Reader) -> bool {
+    r.pos >= r.bytes.len()
+}
+
+pub fn Reader.read_u8(mut r: Reader) -> Option<u8> {
+    if r.pos >= r.bytes.len() {
+        return .None
+    }
+    let value = r.bytes[r.pos]
+    r.pos += 1
+    .Some(value)
+}
+
+pub fn Reader.read_bool(mut r: Reader) -> Option<bool> {
+    match r.read_u8() {
+        .Some(value) => {
+            if value == 0 {
+                .Some(false)
+            } else if value == 1 {
+                .Some(true)
+            } else {
+                .None
+            }
+        }
+        .None => .None,
+    }
+}
+
+pub fn Reader.read_u32_le(mut r: Reader) -> Option<u32> {
+    if r.pos + 4 > r.bytes.len() {
+        return .None
+    }
+    let value = r.bytes[r.pos].to_u32()
+        | (r.bytes[r.pos + 1].to_u32() << 8)
+        | (r.bytes[r.pos + 2].to_u32() << 16)
+        | (r.bytes[r.pos + 3].to_u32() << 24)
+    r.pos += 4
+    .Some(value)
+}
+
+pub fn Reader.read_u64_le(mut r: Reader) -> Option<u64> {
+    if r.pos + 8 > r.bytes.len() {
+        return .None
+    }
+    let value: u64 = r.bytes[r.pos].to_u64()
+        | (r.bytes[r.pos + 1].to_u64() << 8)
+        | (r.bytes[r.pos + 2].to_u64() << 16)
+        | (r.bytes[r.pos + 3].to_u64() << 24)
+        | (r.bytes[r.pos + 4].to_u64() << 32)
+        | (r.bytes[r.pos + 5].to_u64() << 40)
+        | (r.bytes[r.pos + 6].to_u64() << 48)
+        | (r.bytes[r.pos + 7].to_u64() << 56)
+    r.pos += 8
+    .Some(value)
+}
+
+pub fn Reader.read_var_u64(mut r: Reader) -> Option<u64> {
+    let tag = match r.read_u8() {
+        .Some(tag) => tag,
+        .None => return .None,
+    }
+    if tag < 251 {
+        return .Some(tag.to_u64())
+    }
+    if tag == 251 {
+        if r.pos + 2 > r.bytes.len() {
+            return .None
+        }
+        let value = r.bytes[r.pos].to_u64() | (r.bytes[r.pos + 1].to_u64() << 8)
+        r.pos += 2
+        return .Some(value)
+    }
+    if tag == 252 {
+        return match r.read_u32_le() {
+            .Some(value) => .Some(value.to_u64()),
+            .None => .None,
+        }
+    }
+    if tag == 253 {
+        return r.read_u64_le()
+    }
+    .None
+}
+
+pub fn Reader.read_var_i64(mut r: Reader) -> Option<i64> {
+    match r.read_var_u64() {
+        .Some(value) => .Some(zigzag_decode(value)),
+        .None => .None,
+    }
+}
+
+pub fn Reader.read_str(mut r: Reader) -> Option<str> {
+    let len = match r.read_var_u64() {
+        .Some(len) => len,
+        .None => return .None,
+    }
+    if len > r.bytes.len() || r.pos > r.bytes.len() - len {
+        return .None
+    }
+    let start = r.pos
+    let end = start + len
+    r.pos = end
+    let slice = r.bytes.slice(start, end)
+    match try std.text.from_utf8_slice(slice) {
+        .Ok(text) => .Some(text),
+        .Err(_) => .None,
+    }
+}
+
+/// FNV-1a 32-bit checksum used by the journal frame header.
+pub fn checksum(bytes: Vec<u8>) -> u32 {
+    let hash: u32 = 0x811c_9dc5
+    for b in bytes {
+        hash = (hash ^ b.to_u32()).wrapping_mul(0x0100_0193)
+    }
+    hash
+}
+
+test "varint and zigzag round trip across encoding thresholds" {
+    let w = writer_new()
+    let values: Vec<u64> = [0, 1, 127, 250, 251, 255, 256, 65535, 65536, 1000000, 4294967296, 18446744073709551615]
+    for v in values {
+        w.push_var_u64(v)
+    }
+    let r = reader_new(w.out.clone())
+    for v in values {
+        match r.read_var_u64() {
+            .Some(got) => assert got == v,
+            .None => assert false,
+        }
+    }
+    assert r.is_done()
+
+    let w2 = writer_new()
+    let signed: Vec<i64> = [0, 1, -1, 2, -2, 127, -128, 32767, -32768, 1000000, -1000000, 9223372036854775807, -9223372036854775807]
+    for v in signed {
+        w2.push_var_i64(v)
+    }
+    let r2 = reader_new(w2.out.clone())
+    for v in signed {
+        match r2.read_var_i64() {
+            .Some(got) => assert got == v,
+            .None => assert false,
+        }
+    }
+    assert r2.is_done()
+}
+
+test "strings and booleans round trip" {
+    let w = writer_new()
+    w.push_bool(true)
+    w.push_bool(false)
+    w.push_str("hello")
+    w.push_str("caf\u{e9}")
+    w.push_str("")
+    let r = reader_new(w.out.clone())
+    assert r.read_bool() == .Some(true)
+    assert r.read_bool() == .Some(false)
+    match r.read_str() {
+        .Some(text) => assert text == "hello",
+        .None => assert false,
+    }
+    match r.read_str() {
+        .Some(text) => assert text == "caf\u{e9}",
+        .None => assert false,
+    }
+    assert r.read_str() == .Some("")
+    assert r.is_done()
+}
+
+test "truncated input fails cleanly" {
+    let w = writer_new()
+    w.push_str("hello")
+    let truncated = w.out[0..3].to_vec()
+    let r = reader_new(truncated)
+    assert r.read_str() is .None
+
+    let empty: Vec<u8> = []
+    let r2 = reader_new(empty)
+    assert r2.read_u32_le() is .None
+    assert r2.read_var_u64() is .None
+    assert r2.read_u64_le() is .None
+}
+
+test "checksum matches fnv1a" {
+    let empty: Vec<u8> = []
+    assert checksum(empty) == 0x811c9dc5
+    let bytes: Vec<u8> = [80, 82, 83, 65]
+    assert checksum(bytes) == 0x9c15_fca7
+}

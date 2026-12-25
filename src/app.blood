@@ -1,0 +1,2133 @@
+namespace pirsa.app
+
+/// How many clipboard entries are kept.
+pub const CLIPBOARD_LIMIT: u64 = 50
+/// Clipboard texts larger than this are not captured.
+pub const CLIPBOARD_MAX_TEXT_BYTES: u64 = 256 * 1024
+/// Maximum characters kept in a clipboard entry's display preview.
+pub const CLIPBOARD_PREVIEW_MAX_CHARS: u64 = 512
+/// How many calculations are remembered for the history list.
+pub const CALC_HISTORY_LIMIT: u64 = 50
+/// Number of rows in the Maintenance most-used list.
+pub const SETTINGS_USAGE_LIMIT: u64 = 10
+/// Reject oversized calculator history entries.
+const CALC_EXPRESSION_MAX_BYTES: u64 = 1024
+const CALC_RESULT_MAX_BYTES: u64 = 64 * 1024
+
+const NO_APPS_ERROR: str = "No Start Menu applications were found."
+
+/// Which mode the launcher window is showing.
+@derive(Copy, Eq)
+pub enum Mode {
+    Search
+    Files
+    Calculator
+    Clipboard
+    Unicode
+}
+
+/// The active filter in file-search mode.
+@derive(Copy, Eq)
+pub enum FileFilter {
+    All
+    Folders
+    Documents
+    Images
+    Code
+    Media
+    Archives
+    Exec
+}
+
+pub fn all_file_filters() -> [FileFilter; 8] {
+    [
+        FileFilter.All,
+        FileFilter.Folders,
+        FileFilter.Documents,
+        FileFilter.Images,
+        FileFilter.Code,
+        FileFilter.Media,
+        FileFilter.Archives,
+        FileFilter.Exec,
+    ]
+}
+
+pub fn FileFilter.next(f: FileFilter) -> FileFilter {
+    match f {
+        FileFilter.All => FileFilter.Folders,
+        FileFilter.Folders => FileFilter.Documents,
+        FileFilter.Documents => FileFilter.Images,
+        FileFilter.Images => FileFilter.Code,
+        FileFilter.Code => FileFilter.Media,
+        FileFilter.Media => FileFilter.Archives,
+        FileFilter.Archives => FileFilter.Exec,
+        FileFilter.Exec => FileFilter.All,
+    }
+}
+
+pub fn FileFilter.previous(f: FileFilter) -> FileFilter {
+    match f {
+        FileFilter.All => FileFilter.Exec,
+        FileFilter.Folders => FileFilter.All,
+        FileFilter.Documents => FileFilter.Folders,
+        FileFilter.Images => FileFilter.Documents,
+        FileFilter.Code => FileFilter.Images,
+        FileFilter.Media => FileFilter.Code,
+        FileFilter.Archives => FileFilter.Media,
+        FileFilter.Exec => FileFilter.Archives,
+    }
+}
+
+pub fn FileFilter.label(f: FileFilter) -> str {
+    match f {
+        FileFilter.All => "All",
+        FileFilter.Folders => "Folders",
+        FileFilter.Documents => "Documents",
+        FileFilter.Images => "Images",
+        FileFilter.Code => "Code",
+        FileFilter.Media => "Media",
+        FileFilter.Archives => "Archives",
+        FileFilter.Exec => "Exec",
+    }
+}
+
+/// Whether a file name ends with one of `extensions`, comparing the suffix
+/// in place without allocating an extension string.
+priv fn extension_in_name(name: str, extensions: [str]) -> bool {
+    let dot: u64 = 0
+    let has_dot = false
+    let i: u64 = 0
+    while i < name.len() {
+        if name.byte(i) == '.' {
+            dot = i
+            has_dot = true
+        }
+        i += 1
+    }
+    if !has_dot || dot == 0 || dot + 1 >= name.len() {
+        return false
+    }
+    let ext = name[dot + 1..]
+    for candidate in extensions {
+        if std.text.eq_ignore_ascii_case(ext, candidate) {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether a file entry passes this filter.
+pub fn FileFilter.matches(f: FileFilter, file: pirsa.store.EntryMeta) -> bool {
+    match f {
+        FileFilter.All => true,
+        FileFilter.Folders => file.is_dir,
+        FileFilter.Documents => !file.is_dir && (if file.name.is_ascii() {
+            extension_in_name(file.name, [
+                "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "markdown", "log", "csv",
+                "xls", "xlsx", "ppt", "pptx",
+            ])
+        } else {
+            file.category() == pirsa.core.FileCategory.Document
+        }),
+        FileFilter.Images => !file.is_dir && (if file.name.is_ascii() {
+            extension_in_name(file.name, [
+                "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "tif", "tiff",
+                "heic", "avif",
+            ])
+        } else {
+            file.category() == pirsa.core.FileCategory.Image
+        }),
+        FileFilter.Code => !file.is_dir && (if file.name.is_ascii() {
+            extension_in_name(file.name, [
+                "rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "c", "h", "cpp", "hpp",
+                "cc", "hh", "cs", "rb", "php", "sh", "bash", "ps1", "bat", "cmd", "json",
+                "jsonc", "toml", "yaml", "yml", "xml", "html", "htm", "css", "scss", "sass",
+                "less", "sql", "kt", "kts", "swift", "lua", "r", "dart", "vue", "svelte",
+            ])
+        } else {
+            file.category() == pirsa.core.FileCategory.Code
+        }),
+        FileFilter.Media => !file.is_dir && extension_in_name(file.name, [
+            "mp4", "mkv", "avi", "mov", "webm", "mp3", "wav", "flac", "ogg", "m4a",
+        ]),
+        FileFilter.Archives => !file.is_dir && extension_in_name(file.name, [
+            "zip", "7z", "rar", "tar", "gz", "bz2", "xz",
+        ]),
+        FileFilter.Exec => !file.is_dir && extension_in_name(file.name, [
+            "exe", "msi", "com", "bat", "cmd", "ps1",
+        ]),
+    }
+}
+
+/// Sort order for the Files mode result list.
+@derive(Copy, Eq)
+pub enum FileSortKey {
+    Time
+    Size
+    Name
+}
+
+pub fn all_file_sort_keys() -> [FileSortKey; 3] {
+    [FileSortKey.Time, FileSortKey.Size, FileSortKey.Name]
+}
+
+pub fn FileSortKey.key(k: FileSortKey) -> str {
+    match k {
+        FileSortKey.Time => "time",
+        FileSortKey.Size => "size",
+        FileSortKey.Name => "name",
+    }
+}
+
+pub fn FileSortKey.label(k: FileSortKey) -> str {
+    match k {
+        FileSortKey.Time => "Time",
+        FileSortKey.Size => "Size",
+        FileSortKey.Name => "Name",
+    }
+}
+
+/// Whether a fresh sort on this key starts descending.
+pub fn FileSortKey.default_descending(k: FileSortKey) -> bool {
+    k != FileSortKey.Name
+}
+
+pub fn FileSortKey.next(k: FileSortKey) -> FileSortKey {
+    match k {
+        FileSortKey.Time => FileSortKey.Size,
+        FileSortKey.Size => FileSortKey.Name,
+        FileSortKey.Name => FileSortKey.Time,
+    }
+}
+
+/// One clipboard history entry: the copied text and when it was copied.
+pub struct ClipboardEntry {
+    pub text: str
+    pub copied_at: i64
+    lowercase: str
+    preview: str
+}
+
+pub fn clipboard_entry_new(text: str, copied_at: i64) -> ClipboardEntry {
+    ClipboardEntry {
+        lowercase: std.text.lower(text),
+        preview: collapsed_preview(text),
+        text: text.clone(),
+        copied_at: copied_at,
+    }
+}
+
+pub fn char_count(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() {
+        let _ = c
+        n += 1
+    }
+    n
+}
+
+/// Whitespace-collapsed one-line preview, truncated safely.
+pub fn collapsed_preview(text: str) -> str {
+    let preview = ""
+    for word in std.text.split_whitespace(text) {
+        let separator: u64 = if preview.is_empty() { 0 } else { 1 }
+        let used = char_count(preview)
+        if used + separator >= CLIPBOARD_PREVIEW_MAX_CHARS {
+            break
+        }
+        let remaining = CLIPBOARD_PREVIEW_MAX_CHARS - used - separator
+        if separator == 1 {
+            preview.push(" ")
+        }
+        let word_chars = char_count(word)
+        let take = if word_chars > remaining { remaining } else { word_chars }
+        byte_prefix_into(mut preview, word, take)
+        if word_chars > remaining {
+            break
+        }
+    }
+    preview
+}
+
+priv fn byte_prefix_into(mut out: str, text: str, chars: u64) {
+    let i: u64 = 0
+    let taken: u64 = 0
+    while i < text.len() && taken < chars {
+        let decoded = std.text.decode_char(text, i)
+        out.push(text[i..i + decoded.len].clone())
+        i += decoded.len
+        taken += 1
+    }
+}
+
+pub fn ClipboardEntry.preview(e: ClipboardEntry) -> str {
+    e.preview.clone()
+}
+
+pub fn ClipboardEntry.contains_lowercase(e: ClipboardEntry, needle: str) -> bool {
+    e.lowercase.contains(needle)
+}
+
+/// Calculator-mode state.
+pub struct CalculatorState {
+    pub engine: pirsa.calc.Calculator
+    pub result: Option<pirsa.calc.CalcResult>
+    pub error: Option<str>
+    pub history: Vec<pirsa.calc.CalcResult>
+    pub history_selected: Option<u64>
+    pub loaded: bool
+    pub pending_save: bool
+    pub discard_loaded: bool
+}
+
+pub fn CalculatorState.new() -> CalculatorState {
+    CalculatorState {
+        engine: pirsa.calc.Calculator.new(),
+        result: .None,
+        error: .None,
+        history: [],
+        history_selected: .None,
+        loaded: false,
+        pending_save: false,
+        discard_loaded: false,
+    }
+}
+
+/// Clipboard-history state.
+pub struct ClipboardState {
+    pub entries: Vec<ClipboardEntry>
+    pub own_write: Option<str>
+    pub own_write_sequence: Option<u32>
+    pub loaded: bool
+    pub deleted_before_load: Vec<str>
+    pub discard_loaded: bool
+}
+
+pub fn ClipboardState.new() -> ClipboardState {
+    ClipboardState {
+        entries: [],
+        own_write: .None,
+        own_write_sequence: .None,
+        loaded: false,
+        deleted_before_load: [],
+        discard_loaded: false,
+    }
+}
+
+/// File-search state.
+pub struct FileSearchState {
+    pub entries: Vec<pirsa.store.EntryMeta>
+    pub filter: FileFilter
+    pub sort_key: FileSortKey
+    pub sort_descending: bool
+    pub status: pirsa.index.IndexStatus
+    pub generation: u64
+}
+
+pub fn FileSearchState.new() -> FileSearchState {
+    FileSearchState {
+        entries: [],
+        filter: FileFilter.All,
+        sort_key: FileSortKey.Time,
+        sort_descending: true,
+        status: pirsa.index.index_status_default(),
+        generation: 0,
+    }
+}
+
+/// What activating a row asks the shell to do.
+@derive(Eq)
+pub enum Activation {
+    None
+    LaunchApp { index: u64 }
+    OpenFile { index: u64, path: str }
+    Copy { text: str }
+}
+
+/// The application's complete state.
+pub struct Launcher {
+    apps: Vec<pirsa.core.AppEntry>
+    app_index: pirsa.core.AppIndex
+    rows: Vec<pirsa.core.ResultRow>
+    mode: Mode
+    pub calculator: CalculatorState
+    pub clipboard: ClipboardState
+    pub usage: Map<str, pirsa.rank.UsageStats>
+    pub frecency: pirsa.rank.FrecencyConfig
+    pub file_search: FileSearchState
+    pub snapshot: pirsa.index.Snapshot
+    pub symbols: Vec<pirsa.unicode.UnicodeSymbol>
+    pub unicode_matches: Vec<pirsa.unicode.UnicodeSymbol>
+    pub scope: pirsa.scope.SearchScope
+    pub settings: pirsa.settings.Settings
+    pub query: str
+    pub selected: u64
+    pub visible: bool
+    pub error: Option<str>
+    pub warning: Option<str>
+    pub indexing: bool
+    clipboard_path: Option<str>
+    calculator_path: Option<str>
+    settings_path: Option<str>
+    pub notice: Option<str>
+}
+
+fn bare_launcher(
+    settings: pirsa.settings.Settings, scope: pirsa.scope.SearchScope,
+    clipboard_path: Option<str>, calculator_path: Option<str>, settings_path: Option<str>,
+) -> Launcher needs { std.sys.Fs } {
+    let clipboard = ClipboardState.new()
+    let calculator = CalculatorState.new()
+
+    match clipboard_path {
+        .Some(path) => {
+            clipboard.entries = load_clipboard_from(path)
+            clipboard.loaded = true
+        }
+        .None => {}
+    }
+    match calculator_path {
+        .Some(path) => {
+            calculator.history = load_calculator_from(path)
+            calculator.loaded = true
+        }
+        .None => {}
+    }
+
+    let no_apps: Vec<pirsa.core.AppEntry> = []
+    Launcher {
+        apps: [],
+        app_index: pirsa.core.AppIndex.new(no_apps),
+        rows: [],
+        mode: Mode.Search,
+        calculator: calculator,
+        clipboard: clipboard,
+        usage: Map.new(),
+        frecency: pirsa.rank.frecency_from_scope(scope.clone()),
+        file_search: FileSearchState.new(),
+        snapshot: pirsa.index.Snapshot.new(),
+        symbols: [],
+        unicode_matches: [],
+        scope: scope.clone(),
+        settings: settings.clone(),
+        query: "",
+        selected: 0,
+        visible: true,
+        error: .None,
+        warning: .None,
+        indexing: false,
+        clipboard_path: clipboard_path.clone(),
+        calculator_path: calculator_path.clone(),
+        settings_path: settings_path.clone(),
+        notice: .None,
+    }
+}
+
+/// A lightweight launcher with no history files or index: for tests and
+/// previews.
+priv fn launcher_empty(
+    settings: pirsa.settings.Settings, scope: pirsa.scope.SearchScope,
+) -> Launcher needs { std.sys.Fs } {
+    bare_launcher(settings, scope, .None, .None, .None)
+}
+
+/// A launcher wired to the per-user data directory for history files and
+/// settings persistence.
+pub fn launcher_with_history(
+    settings: pirsa.settings.Settings, scope: pirsa.scope.SearchScope,
+) -> Launcher needs { std.sys.Env, std.sys.Fs } {
+    match pirsa.util.data_directory() {
+        .Some(directory) => bare_launcher(
+            settings,
+            scope,
+            .Some(std.path.join(directory.clone(), "clipboard-history.toml")),
+            .Some(std.path.join(directory.clone(), "calculator-history.toml")),
+            .Some(std.path.join(directory, "settings.toml")),
+        ),
+        .None => bare_launcher(settings, scope, .None, .None, .None),
+    }
+}
+
+/// A launcher wired to explicit history/config paths.
+priv fn launcher_with_paths(
+    settings: pirsa.settings.Settings, scope: pirsa.scope.SearchScope,
+    clipboard_path: Option<str>, calculator_path: Option<str>, settings_path: Option<str>,
+) -> Launcher needs { std.sys.Fs } {
+    bare_launcher(settings, scope, clipboard_path, calculator_path, settings_path)
+}
+
+// --- accessors ----------------------------------------------------------
+
+pub fn Launcher.apps(l: Launcher) -> Vec<pirsa.core.AppEntry> {
+    l.apps.clone()
+}
+
+pub fn Launcher.rows(l: Launcher) -> Vec<pirsa.core.ResultRow> {
+    l.rows.clone()
+}
+
+/// Row count without cloning the row list (GUI hot path).
+pub fn Launcher.row_count(l: Launcher) -> u64 {
+    l.rows.len()
+}
+
+/// One result row by position without cloning the whole list.
+pub fn Launcher.row_at(l: Launcher, index: u64) -> Option<pirsa.core.ResultRow> {
+    if index < l.rows.len() {
+        .Some(l.rows[index])
+    } else {
+        .None
+    }
+}
+
+/// Application count without cloning the app list.
+pub fn Launcher.app_count(l: Launcher) -> u64 {
+    l.apps.len()
+}
+
+/// One app by position without cloning the whole app list.
+pub fn Launcher.app_at(l: Launcher, index: u64) -> Option<pirsa.core.AppEntry> {
+    if index < l.apps.len() {
+        .Some(l.apps[index].clone())
+    } else {
+        .None
+    }
+}
+
+/// One app's stable id without cloning its display fields.
+pub fn Launcher.app_item_id_at(l: Launcher, index: u64) -> Option<str> {
+    if index < l.apps.len() {
+        .Some(l.apps[index].item_id())
+    } else {
+        .None
+    }
+}
+
+/// One app's display name without cloning its target/paths.
+pub fn Launcher.app_name_at(l: Launcher, index: u64) -> Option<str> {
+    if index < l.apps.len() {
+        .Some(l.apps[index].name())
+    } else {
+        .None
+    }
+}
+
+/// Number of file-search hits without cloning them.
+pub fn Launcher.file_count(l: Launcher) -> u64 {
+    l.file_search.entries.len()
+}
+
+/// One file hit by position; clones only that entry for rendering.
+pub fn Launcher.file_at(l: Launcher, index: u64) -> Option<pirsa.store.EntryMeta> {
+    if index < l.file_search.entries.len() {
+        .Some(l.file_search.entries[index].clone())
+    } else {
+        .None
+    }
+}
+
+pub fn Launcher.mode(l: Launcher) -> Mode {
+    l.mode
+}
+
+pub fn Launcher.error(l: Launcher) -> Option<str> {
+    l.error.clone()
+}
+
+pub fn Launcher.warning(l: Launcher) -> Option<str> {
+    l.warning.clone()
+}
+
+pub fn Launcher.indexing(l: Launcher) -> bool {
+    l.indexing
+}
+
+pub fn Launcher.visible(l: Launcher) -> bool {
+    l.visible
+}
+
+pub fn Launcher.selected(l: Launcher) -> u64 {
+    l.selected
+}
+
+pub fn Launcher.calc_result(l: Launcher) -> Option<pirsa.calc.CalcResult> {
+    l.calculator.result.clone()
+}
+
+pub fn Launcher.calc_error(l: Launcher) -> Option<str> {
+    l.calculator.error.clone()
+}
+
+pub fn Launcher.calc_history(l: Launcher) -> Vec<pirsa.calc.CalcResult> {
+    l.calculator.history.clone()
+}
+
+pub fn Launcher.calc_history_selected(l: Launcher) -> Option<u64> {
+    l.calculator.history_selected
+}
+
+pub fn Launcher.clipboard_entries(l: Launcher) -> Vec<ClipboardEntry> {
+    l.clipboard.entries.clone()
+}
+
+pub fn Launcher.file_entries(l: Launcher) -> Vec<pirsa.store.EntryMeta> {
+    l.file_search.entries.clone()
+}
+
+pub fn Launcher.file_filter(l: Launcher) -> FileFilter {
+    l.file_search.filter
+}
+
+pub fn Launcher.file_sort_key(l: Launcher) -> FileSortKey {
+    l.file_search.sort_key
+}
+
+pub fn Launcher.file_sort_descending(l: Launcher) -> bool {
+    l.file_search.sort_descending
+}
+
+pub fn Launcher.unicode_matches(l: Launcher) -> Vec<pirsa.unicode.UnicodeSymbol> {
+    l.unicode_matches.clone()
+}
+
+/// Sets the symbol table used by Unicode mode.
+pub fn Launcher.set_symbols(mut l: Launcher, move symbols: Vec<pirsa.unicode.UnicodeSymbol>) {
+    l.symbols = move symbols
+}
+
+// --- mode switching and visibility --------------------------------------
+
+priv fn cancel_file_search(mut l: Launcher) {
+    l.file_search.entries = []
+    l.rows = []
+    l.file_search.generation = l.file_search.generation.wrapping_add(1)
+}
+
+/// Shared reset for every mode switch: set the mode, drop the query and any
+/// calculator result, clear file hits, and reset the selection.
+fn switch_mode(mut l: Launcher, mode: Mode) {
+    l.mode = mode
+    l.query = ""
+    l.calculator.result = .None
+    l.calculator.error = .None
+    l.calculator.history_selected = .None
+    cancel_file_search(mut l)
+    l.selected = 0
+}
+
+pub fn Launcher.switch_mode(mut l: Launcher, mode: Mode) {
+    switch_mode(mut l, mode)
+}
+
+/// Pulls the selection back into range after the row list shrank.
+pub fn Launcher.clamp_selected(mut l: Launcher) {
+    let selectable = l.rows.len()
+    if l.selected >= selectable {
+        l.selected = if selectable > 0 { selectable - 1 } else { 0 }
+    }
+}
+
+/// Rebuilds app rows from the current query at an explicit time.
+pub fn Launcher.recompute_at(mut l: Launcher, now: i64) {
+    if l.mode != Mode.Search {
+        return
+    }
+    let hits = pirsa.core.rank_apps_at(
+        l.apps, l.app_index, l.query, l.usage, l.frecency, 1_000_000, now,
+    )
+    let rows: Vec<pirsa.core.ResultRow> = []
+    for hit in hits {
+        rows.push(pirsa.core.ResultRow.App { index: hit.index })
+    }
+    l.rows = rows
+    l.clamp_selected()
+}
+
+pub fn Launcher.recompute(mut l: Launcher) needs { std.sys.Clock } {
+    l.recompute_at(pirsa.util.now_secs())
+}
+
+priv fn reset_search(mut l: Launcher) needs { std.sys.Clock } {
+    l.file_search.filter = FileFilter.All
+    switch_mode(mut l, Mode.Search)
+    l.error = .None
+    l.recompute()
+}
+
+/// Hides the launcher and returns to a clean app-search state.
+pub fn Launcher.hide(mut l: Launcher) needs { std.sys.Clock, std.sys.Fs } {
+    l.visible = false
+    remember_calc(mut l)
+    reset_search(mut l)
+}
+
+pub fn Launcher.show(mut l: Launcher) needs { std.sys.Clock } {
+    if !l.visible {
+        reset_search(mut l)
+    }
+    l.visible = true
+}
+
+pub fn Launcher.toggle(mut l: Launcher) needs { std.sys.Clock, std.sys.Fs } {
+    if l.visible {
+        l.hide()
+    } else {
+        l.show()
+    }
+}
+
+// --- app search ---------------------------------------------------------
+
+/// Replaces the indexed apps (the scan completion path).
+pub fn Launcher.set_apps(
+    mut l: Launcher, move apps: Vec<pirsa.core.AppEntry>, warning: Option<str>,
+) needs { std.sys.Clock } {
+    let count = apps.len()
+    l.apps = move apps
+    l.app_index = pirsa.core.AppIndex.new(l.apps)
+    l.warning = warning.clone()
+    l.indexing = false
+    if count == 0 {
+        l.error = .Some(NO_APPS_ERROR.clone())
+    } else if l.error is .Some(existing) && existing == NO_APPS_ERROR {
+        l.error = .None
+    }
+    if l.mode == Mode.Search {
+        l.recompute()
+        l.selected = 0
+    }
+}
+
+/// Replaces the file-index snapshot backing Files mode.
+pub fn Launcher.set_index_snapshot(mut l: Launcher, move snapshot: pirsa.index.Snapshot)
+    needs { std.sys.Clock } {
+    l.snapshot = move snapshot
+    if l.mode == Mode.Files && !l.query.trim().is_empty() {
+        l.search_files_now(l.query.trim().clone())
+    }
+}
+
+/// Stores file entries directly into a fresh snapshot (test/preview helper).
+pub fn Launcher.set_file_entries(mut l: Launcher, move entries: Vec<pirsa.store.EntryMeta>)
+    needs { std.sys.Clock } {
+    let snapshot = pirsa.index.Snapshot.from_entries_owned(move entries)
+    l.set_index_snapshot(snapshot)
+}
+
+/// Applies a small scan diff to the live snapshot without a full rebuild.
+pub fn Launcher.apply_file_changes(
+    mut l: Launcher, move removed: Vec<str>, move upserts: Vec<pirsa.store.EntryMeta>,
+) needs { std.sys.Clock } {
+    l.snapshot.apply_changes(move removed, move upserts)
+    if l.mode == Mode.Files && !l.query.trim().is_empty() {
+        l.search_files_now(l.query.trim().clone())
+    }
+}
+
+pub fn Launcher.query_changed_at(mut l: Launcher, query: str, now: i64) {
+    l.query = query.clone()
+    l.error = .None
+
+    if l.mode == Mode.Calculator {
+        l.evaluate_calculator()
+        return
+    }
+
+    l.calculator.result = .None
+    l.calculator.error = .None
+
+    if l.mode == Mode.Clipboard {
+        l.selected = 0
+        l.refilter_clipboard()
+        return
+    }
+
+    if l.mode == Mode.Unicode {
+        cancel_file_search(mut l)
+        l.selected = 0
+        l.refilter_unicode()
+        return
+    }
+
+    if l.mode == Mode.Files {
+        l.selected = 0
+        let term = l.query.trim().clone()
+        if term.is_empty() {
+            cancel_file_search(mut l)
+            return
+        }
+        search_files(mut l, term, now)
+        return
+    }
+
+    cancel_file_search(mut l)
+    l.recompute_at(now)
+    l.selected = 0
+}
+
+pub fn Launcher.query_changed(mut l: Launcher, query: str) needs { std.sys.Clock } {
+    l.query_changed_at(query, pirsa.util.now_secs())
+}
+
+pub fn Launcher.clear_query(mut l: Launcher) needs { std.sys.Clock } {
+    l.query_changed("")
+}
+
+pub fn Launcher.navigate(mut l: Launcher, delta: i64) {
+    if l.mode == Mode.Calculator {
+        l.navigate_calc_history(delta)
+        return
+    }
+    let total = l.rows.len()
+    if total == 0 {
+        return
+    }
+    let last = total - 1
+    if delta < 0 {
+        let dec = (-delta).to_u64()
+        l.selected = if l.selected > dec { l.selected - dec } else { 0 }
+        if l.selected > last {
+            l.selected = last
+        }
+    } else {
+        let inc = delta.to_u64()
+        l.selected = l.selected.saturating_add(inc)
+        if l.selected > last {
+            l.selected = last
+        }
+    }
+}
+
+priv fn record_launch(mut l: Launcher, item_id: str, now: i64) {
+    let stats = l.usage.lookup_str(item_id)
+        ?? pirsa.rank.UsageStats { launch_count: 0, first_seen: 0, last_used: 0 }
+    pirsa.rank.record(mut stats, now)
+    l.usage.insert(item_id.clone(), stats)
+}
+
+// --- activation ---------------------------------------------------------
+
+pub fn Launcher.activate_selected(mut l: Launcher) -> Activation
+    needs { std.sys.Clock, std.sys.Fs } {
+    if l.mode == Mode.Calculator {
+        return l.copy_calc()
+    }
+    l.activate_row(l.selected)
+}
+
+pub fn Launcher.activate_number(mut l: Launcher, number: u64) -> Activation
+    needs { std.sys.Clock, std.sys.Fs } {
+    if number == 0 {
+        return Activation.None
+    }
+    l.activate_row(number - 1)
+}
+
+pub fn Launcher.activate_row(mut l: Launcher, position: u64) -> Activation
+    needs { std.sys.Clock, std.sys.Fs } {
+    if position >= l.rows.len() {
+        return Activation.None
+    }
+    match l.rows[position] {
+        pirsa.core.ResultRow.App { index } => activate_app_at(mut l, index),
+        pirsa.core.ResultRow.File { index } => open_file_at(mut l, index),
+        pirsa.core.ResultRow.Clipboard { index } => copy_clipboard_entry(mut l, index),
+        pirsa.core.ResultRow.Unicode { index } => copy_unicode(mut l, index),
+    }
+}
+
+/// Launches the app identified by its stable search key.
+pub fn Launcher.activate(mut l: Launcher, key: str) -> Activation
+    needs { std.sys.Clock, std.sys.Fs } {
+    for index in 0..l.apps.len() {
+        if l.apps[index].search_key() == key {
+            return activate_app_at(mut l, index)
+        }
+    }
+    Activation.None
+}
+
+priv fn activate_app_at(mut l: Launcher, index: u64) -> Activation
+    needs { std.sys.Clock, std.sys.Fs } {
+    if index >= l.apps.len() {
+        return Activation.None
+    }
+    let now = pirsa.util.now_secs()
+    record_launch(mut l, l.apps[index].item_id(), now)
+    l.hide()
+    Activation.LaunchApp { index: index }
+}
+
+priv fn open_file_at(mut l: Launcher, index: u64) -> Activation
+    needs { std.sys.Clock, std.sys.Fs } {
+    if index >= l.file_search.entries.len() {
+        return Activation.None
+    }
+    let now = pirsa.util.now_secs()
+    let item_id = l.file_search.entries[index].item_id.clone()
+    let path = l.file_search.entries[index].display.clone()
+    record_launch(mut l, item_id, now)
+    l.hide()
+    Activation.OpenFile { index: index, path: path }
+}
+
+// --- files mode ---------------------------------------------------------
+
+pub fn Launcher.open_files(mut l: Launcher) needs { std.sys.Clock, std.sys.Fs } {
+    if l.visible {
+        if l.mode == Mode.Files {
+            return
+        }
+        enter_files(mut l)
+    } else {
+        l.show()
+        enter_files(mut l)
+    }
+}
+
+priv fn enter_files(mut l: Launcher) needs { std.sys.Fs } {
+    remember_calc(mut l)
+    switch_mode(mut l, Mode.Files)
+    l.file_search.filter = FileFilter.All
+    l.file_search.sort_key = FileSortKey.Time
+    l.file_search.sort_descending = true
+}
+
+priv fn search_files(mut l: Launcher, term: str, now: i64) {
+    l.file_search.generation = l.file_search.generation.wrapping_add(1)
+    let hits = l.snapshot.search_at(term, 5000, l.usage, l.frecency, now)
+    l.file_search.entries = hits
+    l.refilter_files()
+}
+
+pub fn Launcher.search_files_now(mut l: Launcher, term: str) needs { std.sys.Clock } {
+    search_files(mut l, term, pirsa.util.now_secs())
+}
+
+/// Rebuilds the visible file rows using the active filter and sort order.
+pub fn Launcher.refilter_files(mut l: Launcher) {
+    l.rows = []
+    let count = l.file_search.entries.len()
+    let visible: Vec<u64> = []
+    let filter = l.file_search.filter
+    for index in 0..count {
+        if filter.matches(l.file_search.entries[index]) {
+            visible.push(index)
+        }
+    }
+    let key = l.file_search.sort_key
+    let descending = l.file_search.sort_descending
+    let rows: Vec<pirsa.core.ResultRow> = []
+
+    if key == FileSortKey.Name {
+        // Lowercase each visible name once instead of once per comparison
+        // inside the sort comparator.
+        let keyed: Vec<(str, u64)> = []
+        for index in visible {
+            keyed.push((std.text.lower(l.file_search.entries[index].name), index))
+        }
+        keyed.sort_by { left, right =>
+            let ordering = match left.0.cmp(right.0) {
+                .Equal => left.1.cmp(right.1),
+                other => other,
+            }
+            if descending {
+                match ordering {
+                    .Less => .Greater,
+                    .Greater => .Less,
+                    .Equal => .Equal,
+                }
+            } else {
+                ordering
+            }
+        }
+        for item in keyed {
+            rows.push(pirsa.core.ResultRow.File { index: item.1 })
+        }
+    } else {
+        visible.sort_by { left, right =>
+            let ordering = if key == FileSortKey.Size {
+                file_size_key(l.file_search.entries[left]).cmp(
+                    file_size_key(l.file_search.entries[right]),
+                )
+            } else {
+                l.file_search.entries[left].mtime.cmp(l.file_search.entries[right].mtime)
+            }
+            if descending {
+                match ordering {
+                    .Less => .Greater,
+                    .Greater => .Less,
+                    .Equal => .Equal,
+                }
+            } else {
+                ordering
+            }
+        }
+        for index in visible {
+            rows.push(pirsa.core.ResultRow.File { index: index })
+        }
+    }
+    l.rows = rows
+    l.clamp_selected()
+}
+
+priv fn file_size_key(file: pirsa.store.EntryMeta) -> i64 {
+    if file.is_dir {
+        -1
+    } else if file.size > 9223372036854775807 {
+        9223372036854775807
+    } else {
+        file.size.to_i64()
+    }
+}
+
+/// Cycles the file filter in Files mode.
+pub fn Launcher.cycle_file_filter(mut l: Launcher, reverse: bool) {
+    if l.mode != Mode.Files {
+        return
+    }
+    let current = l.file_search.filter
+    l.file_search.filter = if reverse { current.previous() } else { current.next() }
+    l.refilter_files()
+    l.selected = 0
+}
+
+pub fn Launcher.set_file_filter(mut l: Launcher, filter: FileFilter) {
+    l.file_search.filter = filter
+    l.refilter_files()
+    l.selected = 0
+}
+
+/// Selects a sort column; clicking the active column flips its direction.
+pub fn Launcher.set_file_sort(mut l: Launcher, key: FileSortKey) {
+    if l.file_search.sort_key == key {
+        l.file_search.sort_descending = !l.file_search.sort_descending
+    } else {
+        l.file_search.sort_key = key
+        l.file_search.sort_descending = key.default_descending()
+    }
+    l.refilter_files()
+    l.selected = 0
+}
+
+/// Cycles the sort column, or flips direction when `flip` is true.
+pub fn Launcher.cycle_file_sort(mut l: Launcher, flip: bool) {
+    if l.mode != Mode.Files {
+        return
+    }
+    if flip {
+        l.file_search.sort_descending = !l.file_search.sort_descending
+    } else {
+        let next = l.file_search.sort_key.next()
+        l.file_search.sort_key = next
+        l.file_search.sort_descending = next.default_descending()
+    }
+    l.refilter_files()
+    l.selected = 0
+}
+
+// --- calculator mode ----------------------------------------------------
+
+pub fn Launcher.open_calculator(mut l: Launcher) needs { std.sys.Clock } {
+    if !l.visible {
+        l.show()
+    }
+    enter_calculator(mut l)
+}
+
+pub fn Launcher.toggle_calculator(mut l: Launcher) needs { std.sys.Clock, std.sys.Fs } {
+    if l.mode == Mode.Calculator {
+        leave_calculator(mut l)
+    } else {
+        enter_calculator(mut l)
+    }
+}
+
+priv fn enter_calculator(mut l: Launcher) {
+    switch_mode(mut l, Mode.Calculator)
+}
+
+priv fn leave_calculator(mut l: Launcher) needs { std.sys.Clock, std.sys.Fs } {
+    remember_calc(mut l)
+    switch_mode(mut l, Mode.Search)
+    l.recompute()
+}
+
+pub fn Launcher.evaluate_calculator(mut l: Launcher) {
+    l.calculator.result = .None
+    l.calculator.error = .None
+    l.calculator.history_selected = .None
+    l.selected = 0
+
+    if l.query.trim().is_empty() {
+        return
+    }
+
+    match l.calculator.engine.evaluate(l.query) {
+        pirsa.calc.CalcOutcome.Result { result } => l.calculator.result = .Some(result),
+        pirsa.calc.CalcOutcome.Error { message } => l.calculator.error = .Some(message),
+        pirsa.calc.CalcOutcome.Empty => {}
+    }
+}
+
+pub fn Launcher.copy_calc(mut l: Launcher) -> Activation
+    needs { std.sys.Clock, std.sys.Fs } {
+    match l.calculator.history_selected {
+        .Some(index) => return l.copy_calc_history(index),
+        .None => {}
+    }
+    let result = match l.calculator.result.clone() {
+        .Some(result) => result,
+        .None => return Activation.None,
+    }
+    let text = result.primary
+    l.clipboard.own_write = .Some(text.clone())
+    l.clipboard.own_write_sequence = .None
+    remember_calc(mut l)
+    l.hide()
+    Activation.Copy { text: text }
+}
+
+pub fn Launcher.copy_calc_history(mut l: Launcher, index: u64) -> Activation
+    needs { std.sys.Clock, std.sys.Fs } {
+    if index >= l.calculator.history.len() {
+        return Activation.None
+    }
+    let text = l.calculator.history[index].primary.clone()
+    l.clipboard.own_write = .Some(text.clone())
+    l.clipboard.own_write_sequence = .None
+    l.hide()
+    Activation.Copy { text: text }
+}
+
+pub fn Launcher.navigate_calc_history(mut l: Launcher, delta: i64) {
+    let count = l.calculator.history.len()
+    if count == 0 {
+        l.calculator.history_selected = .None
+        return
+    }
+    let position: i64 = match l.calculator.history_selected {
+        .Some(index) => index.to_i64(),
+        .None => -1,
+    }
+    let next = position + delta
+    if next < -1 {
+        next = -1
+    }
+    let max_position = count.to_i64() - 1
+    if next > max_position {
+        next = max_position
+    }
+    l.calculator.history_selected = if next >= 0 { .Some(next.to_u64()) } else { .None }
+}
+
+/// Moves the live result into the history list.
+priv fn remember_calc(mut l: Launcher) needs { std.sys.Fs } {
+    let calc = match l.calculator.result.clone() {
+        .Some(calc) => calc,
+        .None => return,
+    }
+    if l.calculator.history.len() > 0 {
+        let first = l.calculator.history[0].clone()
+        if first.expression == calc.expression && first.primary == calc.primary {
+            return
+        }
+    }
+    let _ = try l.calculator.history.insert(0, calc)
+    if l.calculator.history.len() > CALC_HISTORY_LIMIT {
+        l.calculator.history.truncate(CALC_HISTORY_LIMIT)
+    }
+    if l.calculator.loaded {
+        maybe_save_calculator(mut l)
+    } else {
+        l.calculator.pending_save = true
+    }
+}
+
+pub fn Launcher.clear_calculator_history(mut l: Launcher) needs { std.sys.Fs } {
+    l.calculator.history = []
+    l.calculator.history_selected = .None
+    if l.calculator.loaded {
+        maybe_save_calculator(mut l)
+    } else {
+        l.calculator.discard_loaded = true
+        l.calculator.pending_save = true
+    }
+}
+
+// --- clipboard mode -----------------------------------------------------
+
+pub fn Launcher.open_clipboard(mut l: Launcher) needs { std.sys.Clock, std.sys.Fs } {
+    if !l.visible {
+        l.show()
+    }
+    enter_clipboard(mut l)
+}
+
+pub fn Launcher.toggle_clipboard(mut l: Launcher) needs { std.sys.Clock, std.sys.Fs } {
+    if l.mode == Mode.Clipboard {
+        leave_clipboard(mut l)
+    } else {
+        enter_clipboard(mut l)
+    }
+}
+
+priv fn enter_clipboard(mut l: Launcher) needs { std.sys.Fs } {
+    remember_calc(mut l)
+    switch_mode(mut l, Mode.Clipboard)
+    l.refilter_clipboard()
+}
+
+priv fn leave_clipboard(mut l: Launcher) needs { std.sys.Clock } {
+    switch_mode(mut l, Mode.Search)
+    l.recompute()
+}
+
+/// Rebuilds the visible clipboard rows from the current query.
+pub fn Launcher.refilter_clipboard(mut l: Launcher) {
+    l.rows = []
+    let needle = std.text.lower(l.query.trim())
+    for index in 0..l.clipboard.entries.len() {
+        if needle.is_empty() || l.clipboard.entries[index].contains_lowercase(needle) {
+            l.rows.push(pirsa.core.ResultRow.Clipboard { index: index })
+        }
+    }
+    l.clamp_selected()
+}
+
+/// Records text placed on the system clipboard by another application.
+pub fn Launcher.record_clipboard(
+    mut l: Launcher, text: str, sequence: u32,
+) needs { std.sys.Clock, std.sys.Fs } {
+    let now = pirsa.util.now_secs()
+    l.record_clipboard_at(text, sequence, now)
+}
+
+pub fn Launcher.record_clipboard_at(
+    mut l: Launcher, text: str, sequence: u32, now: i64,
+) needs { std.sys.Fs } {
+    let own = match l.clipboard.own_write {
+        .Some(written) => written == text && l.clipboard.own_write_sequence == .Some(sequence),
+        .None => false,
+    }
+    if own {
+        l.clipboard.own_write = .None
+        l.clipboard.own_write_sequence = .None
+        return
+    }
+
+    if text.trim().is_empty() || text.len() > CLIPBOARD_MAX_TEXT_BYTES {
+        return
+    }
+
+    let existing: Option<u64> = .None
+    for index in 0..l.clipboard.entries.len() {
+        if l.clipboard.entries[index].text == text {
+            existing = .Some(index)
+            break
+        }
+    }
+
+    match existing {
+        .Some(position) => {
+            let removed = match try l.clipboard.entries.remove(position) {
+                .Ok(entry) => entry,
+                .Err(_) => return,
+            }
+            let entry = removed
+            entry.copied_at = now
+            let _ = try l.clipboard.entries.insert(0, entry)
+        }
+        .None => {
+            let entry = clipboard_entry_new(text, now)
+            let _ = try l.clipboard.entries.insert(0, entry)
+        }
+    }
+
+    if l.clipboard.entries.len() > CLIPBOARD_LIMIT {
+        l.clipboard.entries.truncate(CLIPBOARD_LIMIT)
+    }
+    maybe_save_clipboard(mut l)
+
+    if l.mode == Mode.Clipboard {
+        l.refilter_clipboard()
+    }
+}
+
+pub fn Launcher.record_clipboard_own_write(mut l: Launcher, sequence: u32) {
+    if l.clipboard.own_write is .Some(_) {
+        l.clipboard.own_write_sequence = .Some(sequence)
+    }
+}
+
+pub fn Launcher.copy_clipboard_entry(mut l: Launcher, index: u64) -> Activation
+    needs { std.sys.Clock, std.sys.Fs } {
+    if index >= l.clipboard.entries.len() {
+        return Activation.None
+    }
+    let text = l.clipboard.entries[index].text.clone()
+    l.clipboard.own_write = .Some(text.clone())
+    l.clipboard.own_write_sequence = .None
+    l.hide()
+    Activation.Copy { text: text }
+}
+
+pub fn Launcher.delete_selected_clipboard(mut l: Launcher) needs { std.sys.Clock, std.sys.Fs } {
+    if l.selected >= l.rows.len() {
+        return
+    }
+    let index = match l.rows[l.selected] {
+        pirsa.core.ResultRow.Clipboard { index } => index,
+        _ => return,
+    }
+    if index >= l.clipboard.entries.len() {
+        return
+    }
+    let removed = match try l.clipboard.entries.remove(index) {
+        .Ok(entry) => entry,
+        .Err(_) => return,
+    }
+    if !l.clipboard.loaded {
+        l.clipboard.deleted_before_load.push(removed.text)
+    }
+    maybe_save_clipboard(mut l)
+    l.refilter_clipboard()
+}
+
+pub fn Launcher.clear_clipboard_history(mut l: Launcher) needs { std.sys.Fs } {
+    l.clipboard.entries = []
+    l.clipboard.deleted_before_load = []
+    if !l.clipboard.loaded {
+        l.clipboard.discard_loaded = true
+    }
+    maybe_save_clipboard(mut l)
+    if l.mode == Mode.Clipboard {
+        l.refilter_clipboard()
+    }
+}
+
+// --- history persistence ------------------------------------------------
+
+/// Reads the `entries` array of a history file; a missing or corrupt file
+/// answers an empty list.
+pub fn load_history_entries(path: str) -> Vec<toml.Value> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path.clone()) ?? false) {
+        return []
+    }
+    let read: Option<str> = try std.sys.Fs.read_text(path)
+    let text = match read {
+        .Some(text) => text,
+        .None => return [],
+    }
+    if text.is_empty() {
+        return []
+    }
+    let table = match try toml.parse(text) {
+        .Ok(table) => table,
+        .Err(_) => return [],
+    }
+    match table.get_array("entries") {
+        .Some(items) => items,
+        .None => [],
+    }
+}
+
+pub fn load_clipboard_from(path: str) -> Vec<ClipboardEntry> needs { std.sys.Fs } {
+    let entries: Vec<ClipboardEntry> = []
+    for item in load_history_entries(path) {
+        match item.clone().get_str("text") {
+            .Some(text) => {
+                if text.trim().is_empty() || text.len() > CLIPBOARD_MAX_TEXT_BYTES {
+                    continue
+                }
+                let copied_at = item.clone().get_int("copied_at") ?? 0
+                entries.push(clipboard_entry_new(text, copied_at))
+            }
+            .None => {}
+        }
+    }
+    if entries.len() > CLIPBOARD_LIMIT {
+        entries.truncate(CLIPBOARD_LIMIT)
+    }
+    entries
+}
+
+pub fn save_clipboard_to(
+    path: str, entries: Vec<ClipboardEntry>,
+) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lines: Vec<str> = ["version = 1", ""]
+    let take = if entries.len() > CLIPBOARD_LIMIT { CLIPBOARD_LIMIT } else { entries.len() }
+    for index in 0..take {
+        let entry = entries[index].clone()
+        lines.push("[[entries]]")
+        lines.push("text = ${pirsa.scope.toml_quote(entry.text)}")
+        lines.push("copied_at = ${entry.copied_at}")
+        lines.push("")
+    }
+    let body = std.text.join(lines, "\n")
+    body.push("\n")
+    ensure_parent(path)?
+    std.sys.write_text(path, body)?
+}
+
+pub fn load_calculator_from(path: str) -> Vec<pirsa.calc.CalcResult> needs { std.sys.Fs } {
+    let entries: Vec<pirsa.calc.CalcResult> = []
+    for item in load_history_entries(path) {
+        let expression = match item.clone().get_str("expression") {
+            .Some(expression) => expression,
+            .None => continue,
+        }
+        let result = match item.clone().get_str("result") {
+            .Some(result) => result,
+            .None => continue,
+        }
+        if expression.trim().is_empty() || result.trim().is_empty()
+            || expression.len() > CALC_EXPRESSION_MAX_BYTES
+            || result.len() > CALC_RESULT_MAX_BYTES {
+            continue
+        }
+        entries.push(pirsa.calc.CalcResult { expression: expression, primary: result })
+    }
+    if entries.len() > CALC_HISTORY_LIMIT {
+        entries.truncate(CALC_HISTORY_LIMIT)
+    }
+    entries
+}
+
+pub fn save_calculator_to(
+    path: str, entries: Vec<pirsa.calc.CalcResult>,
+) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lines: Vec<str> = ["version = 1", ""]
+    let take = if entries.len() > CALC_HISTORY_LIMIT { CALC_HISTORY_LIMIT } else { entries.len() }
+    for index in 0..take {
+        let entry = entries[index].clone()
+        lines.push("[[entries]]")
+        lines.push("expression = ${pirsa.scope.toml_quote(entry.expression)}")
+        lines.push("result = ${pirsa.scope.toml_quote(entry.primary)}")
+        lines.push("")
+    }
+    let body = std.text.join(lines, "\n")
+    body.push("\n")
+    ensure_parent(path)?
+    std.sys.write_text(path, body)?
+}
+
+priv fn ensure_parent(path: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cut: Option<u64> = .None
+    let i = path.len()
+    while i > 0 {
+        let b = path.byte(i - 1)
+        if b == '\\' || b == '/' {
+            cut = .Some(i - 1)
+            break
+        }
+        i -= 1
+    }
+    match cut {
+        .Some(end) => {
+            if end > 0 {
+                std.sys.Fs.make_dir_all(path[0..end].clone())?
+            }
+        }
+        .None => {}
+    }
+}
+
+priv fn maybe_save_clipboard(mut l: Launcher) needs { std.sys.Fs } {
+    match l.clipboard_path {
+        .Some(path) => {
+            match try save_clipboard_to(path, l.clipboard.entries) {
+                .Ok(_) => {}
+                .Err(_) => {
+                    l.notice = .Some("Could not save clipboard history.")
+                }
+            }
+        }
+        .None => {}
+    }
+}
+
+priv fn maybe_save_calculator(mut l: Launcher) needs { std.sys.Fs } {
+    match l.calculator_path {
+        .Some(path) => {
+            match try save_calculator_to(path, l.calculator.history) {
+                .Ok(_) => {}
+                .Err(_) => {
+                    l.notice = .Some("Could not save calculator history.")
+                }
+            }
+        }
+        .None => {}
+    }
+}
+
+/// Writes settings and scope to the configured path.
+pub fn Launcher.persist_settings(mut l: Launcher)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let path = match l.settings_path {
+        .Some(path) => path,
+        .None => pirsa.config.config_path(),
+    }
+    pirsa.config.save_all_to(path, l.settings, l.scope)?
+}
+
+// --- settings and scope actions -----------------------------------------
+
+pub fn Launcher.set_theme(mut l: Launcher, theme: pirsa.settings.ThemeChoice) {
+    l.settings.theme = theme
+}
+
+pub fn Launcher.set_font(mut l: Launcher, font: pirsa.settings.FontChoice) {
+    l.settings.font = font.clone()
+}
+
+pub fn Launcher.set_app_name_font(mut l: Launcher, font: pirsa.settings.FontChoice) {
+    l.settings.app_name_font = font.clone()
+}
+
+pub fn Launcher.set_category_font(mut l: Launcher, font: pirsa.settings.FontChoice) {
+    l.settings.category_font = font.clone()
+}
+
+pub fn Launcher.set_corner_radius(mut l: Launcher, radius: pirsa.settings.CornerRadius) {
+    l.settings.corner_radius = radius
+}
+
+pub fn Launcher.set_file_result_font_size(mut l: Launcher, size: u8) {
+    l.settings.set_file_result_font_size(size)
+}
+
+pub fn Launcher.set_animations(mut l: Launcher, enabled: bool) {
+    l.settings.animations = enabled
+}
+
+pub fn Launcher.set_clipboard_paused(mut l: Launcher, paused: bool) {
+    l.settings.clipboard_paused = paused
+}
+
+/// Assigns a chord, rejecting duplicates already used by another action.
+pub fn Launcher.set_binding(
+    mut l: Launcher, action: pirsa.keybind.BindingAction, chord: pirsa.keybind.KeyChord,
+) -> bool {
+    if l.settings.binding_conflicts(action, chord.clone()) {
+        return false
+    }
+    l.settings.set_binding(action, chord)
+}
+
+pub fn Launcher.clear_binding(mut l: Launcher, action: pirsa.keybind.BindingAction) {
+    l.settings.clear_binding(action)
+}
+
+/// Restores an action's built-in chord.
+pub fn Launcher.reset_binding(mut l: Launcher, action: pirsa.keybind.BindingAction) {
+    match action.default_chord() {
+        .Some(chord) => {
+            l.settings.clear_binding(action)
+            let _ = l.settings.set_binding(action, chord)
+        }
+        .None => {}
+    }
+}
+
+pub fn Launcher.add_root(mut l: Launcher, path: str) {
+    l.scope.add_include(path)
+    l.frecency = pirsa.rank.frecency_from_scope(l.scope.clone())
+}
+
+pub fn Launcher.remove_root(mut l: Launcher, path: str) {
+    l.scope.remove_include(path)
+    l.frecency = pirsa.rank.frecency_from_scope(l.scope.clone())
+}
+
+pub fn Launcher.add_exclude(mut l: Launcher, rule: str) -> bool {
+    l.scope.add_exclude(rule)
+}
+
+pub fn Launcher.remove_exclude(mut l: Launcher, rule: str) {
+    l.scope.remove_exclude(rule)
+}
+
+pub fn Launcher.set_depth(mut l: Launcher, depth: u64) {
+    l.scope.set_depth(depth)
+}
+
+pub fn Launcher.set_skip_dotfiles(mut l: Launcher, enabled: bool) {
+    l.scope.set_skip_dotfiles(enabled)
+}
+
+pub fn Launcher.add_dot_name(mut l: Launcher, name: str) -> bool {
+    l.scope.add_dot_name(name)
+}
+
+pub fn Launcher.remove_dot_name(mut l: Launcher, name: str) {
+    l.scope.remove_dot_name(name)
+}
+
+pub fn Launcher.clear_usage(mut l: Launcher) {
+    l.usage = Map.new()
+}
+
+/// The N most frecency-ranked usage rows: (raw, item_id, launches, last_used).
+pub fn top_usage_rows(
+    usage: Map<str, pirsa.rank.UsageStats>, config: pirsa.rank.FrecencyConfig,
+    limit: u64, now: i64,
+) -> Vec<(f64, str, u32, i64)> {
+    let rows: Vec<(f64, str, u32, i64)> = []
+    let ids = usage.keys()
+    for id in ids {
+        match usage.lookup_str(id) {
+            .Some(stats) => rows.push((
+                pirsa.rank.raw(stats, now, config), id.clone(), stats.launch_count, stats.last_used,
+            )),
+            .None => {}
+        }
+    }
+    rows.sort_by { left, right =>
+        match right.0.cmp(left.0) {
+            .Equal => left.1.cmp(right.1),
+            other => other,
+        }
+    }
+    if limit > 0 && rows.len() > limit {
+        rows.truncate(limit)
+    }
+    rows
+}
+
+pub fn Launcher.top_usage(l: Launcher, limit: u64) -> Vec<(f64, str, u32, i64)>
+    needs { std.sys.Clock } {
+    top_usage_rows(l.usage, l.frecency, limit, pirsa.util.now_secs())
+}
+
+// --- unicode mode -------------------------------------------------------
+
+pub fn Launcher.open_unicode(mut l: Launcher) needs { std.sys.Clock, std.sys.Fs } {
+    if !l.visible {
+        l.show()
+    }
+    enter_unicode(mut l)
+}
+
+priv fn enter_unicode(mut l: Launcher) needs { std.sys.Fs } {
+    remember_calc(mut l)
+    switch_mode(mut l, Mode.Unicode)
+    l.refilter_unicode()
+}
+
+/// Rebuilds the visible symbol rows from the current query.
+pub fn Launcher.refilter_unicode(mut l: Launcher) {
+    l.rows = []
+    l.unicode_matches = pirsa.unicode.search_symbols(l.symbols, l.query)
+    for index in 0..l.unicode_matches.len() {
+        l.rows.push(pirsa.core.ResultRow.Unicode { index: index })
+    }
+    l.clamp_selected()
+}
+
+/// Copies the matched symbol at `index` to the clipboard and hides.
+pub fn Launcher.copy_unicode(mut l: Launcher, index: u64) -> Activation
+    needs { std.sys.Clock, std.sys.Fs } {
+    if index >= l.unicode_matches.len() {
+        return Activation.None
+    }
+    let text = l.unicode_matches[index].text()
+    l.clipboard.own_write = .Some(text.clone())
+    l.clipboard.own_write_sequence = .None
+    l.hide()
+    Activation.Copy { text: text }
+}
+/// Executes an `Activation` against the operating system and returns a
+/// short user-facing status message (empty for `Activation.None`).
+pub fn Launcher.perform_activation(mut l: Launcher, a: Activation) -> str
+    needs { std.mem.Arena, pirsa.platform.win } {
+    match a {
+        Activation.LaunchApp { index } => {
+            let apps = l.apps()
+            if index < apps.len() {
+                let app = apps[index].clone()
+                let name = app.name()
+                match pirsa.platform.launch(app) {
+                    .None => "Launched ${name}",
+                    .Some(code) => "Could not start ${name} (code ${code})",
+                }
+            } else {
+                "Could not start app ${index} (missing)"
+            }
+        }
+        Activation.OpenFile { index, path } => {
+            let _ = index
+            match pirsa.platform.open_target(path.clone()) {
+                .None => "Opened ${path}",
+                .Some(code) => "Could not open ${path} (code ${code})",
+            }
+        }
+        Activation.Copy { text } => {
+            if pirsa.platform.clipboard_write_text(text.clone()) {
+                l.record_clipboard_own_write(pirsa.platform.clipboard_sequence())
+                "Copied ${text}"
+            } else {
+                "Could not write the clipboard"
+            }
+        }
+        Activation.None => "",
+    }
+}
+// --- tests --------------------------------------------------------------
+
+priv fn test_scope() -> pirsa.scope.SearchScope {
+    pirsa.scope.default_with_profile("C:\\Users\\me")
+}
+
+priv fn test_launcher() -> Launcher needs { std.sys.Fs } {
+    launcher_empty(pirsa.settings.default_settings(), test_scope())
+}
+
+priv fn test_app(name: str) -> pirsa.core.AppEntry {
+    pirsa.core.AppEntry.new(name, pirsa.core.LaunchTarget.Shell { target: "test:$name" })
+}
+
+priv fn test_apps3() -> Vec<pirsa.core.AppEntry> {
+    let apps: Vec<pirsa.core.AppEntry> = [
+        test_app("Alpha"), test_app("Bravo"), test_app("Charlie"),
+    ]
+    apps
+}
+
+priv fn test_file(name: str, path: str, mtime: i64, size: u64, is_dir: bool)
+    -> pirsa.store.EntryMeta {
+    pirsa.store.EntryMeta.from_info(path, is_dir, size, mtime, 0)
+}
+
+test "empty launcher starts in search mode" {
+    provide { std.sys.Host } {
+        let l = test_launcher()
+        assert l.visible()
+        assert l.mode() == Mode.Search
+        assert l.rows().is_empty()
+        assert l.query == ""
+        assert l.selected == 0
+    }
+}
+
+test "query filters and ranks apps" {
+    provide { std.sys.Host } {
+        let l = test_launcher()
+        l.set_apps(test_apps3(), .None)
+        assert l.rows().len() == 3
+        l.query_changed("alp")
+        assert l.rows().len() == 1
+        match l.rows()[0] {
+            pirsa.core.ResultRow.App { index } => {
+                assert l.apps()[index].search_key() == "alpha"
+            }
+            _ => assert false,
+        }
+        l.query_changed("zzz")
+        assert l.rows().is_empty()
+        l.query_changed("")
+        assert l.rows().len() == 3
+    }
+}
+
+test "navigation clamps selection" {
+    provide { std.sys.Host } {
+        let l = test_launcher()
+        l.set_apps(test_apps3(), .None)
+        assert l.selected() == 0
+        l.navigate(-5)
+        assert l.selected() == 0
+        l.navigate(1)
+        assert l.selected() == 1
+        l.navigate(99)
+        assert l.selected() == 2
+        l.navigate(-1)
+        assert l.selected() == 1
+        // Narrowing the result list pulls the selection into range.
+        l.navigate(1)
+        l.query_changed("alp")
+        assert l.rows().len() == 1
+        assert l.selected() == 0
+    }
+}
+
+test "activate records usage and hides" {
+    provide { std.sys.Host } {
+        let l = test_launcher()
+        l.set_apps(test_apps3(), .None)
+        match l.activate_selected() {
+            Activation.LaunchApp { index } => assert index == 0,
+            _ => assert false,
+        }
+        assert l.visible() == false
+        assert l.mode() == Mode.Search
+        assert l.query == ""
+        match l.usage.lookup_str(pirsa.rank.app_item_id("alpha")) {
+            .Some(stats) => {
+                assert stats.launch_count == 1
+            }
+            .None => assert false,
+        }
+    }
+}
+
+test "empty app scan sets an error that a later scan clears" {
+    provide { std.sys.Host } {
+        let l = test_launcher()
+        let none: Vec<pirsa.core.AppEntry> = []
+        l.set_apps(none, .None)
+        assert l.error() is .Some(_)
+        l.set_apps(test_apps3(), .None)
+        assert l.error() is .None
+    }
+}
+
+test "files mode searches filters and sorts" {
+    provide { std.sys.Host } {
+        let l = test_launcher()
+        let entries: Vec<pirsa.store.EntryMeta> = [
+            test_file("alpha.txt", "C:\\work\\alpha.txt", 10, 100, false),
+            test_file("bravo.pdf", "C:\\work\\bravo.pdf", 30, 300, false),
+            test_file("charlie.png", "C:\\work\\charlie.png", 20, 200, false),
+            test_file("projects", "C:\\work\\projects", 40, 0, true),
+        ]
+        l.set_file_entries(entries)
+        l.open_files()
+        assert l.mode() == Mode.Files
+        l.query_changed("")
+        assert l.rows().is_empty()
+
+        l.query_changed("a")
+        assert !l.rows().is_empty()
+        // Time sort descending: newest mtime first among matches.
+        let names = file_row_names(l)
+        for i in 1..names.len() {
+            assert names[i - 1].mtime >= names[i].mtime
+        }
+
+        // Filter to Images; only charlie.png matches.
+        l.set_file_filter(FileFilter.Images)
+        let filtered = file_row_names(l)
+        assert filtered.len() == 1
+        assert filtered[0].name == "charlie.png"
+
+        // Cycle filters wraps around.
+        l.set_file_filter(FileFilter.Exec)
+        l.cycle_file_filter(false)
+        assert l.file_filter() == FileFilter.All
+        l.cycle_file_filter(true)
+        assert l.file_filter() == FileFilter.Exec
+    }
+}
+
+priv fn file_row_names(l: Launcher) -> Vec<pirsa.store.EntryMeta> {
+    let out: Vec<pirsa.store.EntryMeta> = []
+    let entries = l.file_entries()
+    for row in l.rows() {
+        match row {
+            pirsa.core.ResultRow.File { index } => out.push(entries[index].clone()),
+            _ => {}
+        }
+    }
+    out
+}
+
+test "files mode sort by name starts ascending" {
+    provide { std.sys.Host } {
+        let l = test_launcher()
+        let entries: Vec<pirsa.store.EntryMeta> = [
+            test_file("beta.txt", "C:\\work\\beta.txt", 10, 100, false),
+            test_file("Alpha.txt", "C:\\work\\Alpha.txt", 30, 300, false),
+        ]
+        l.set_file_entries(entries)
+        l.open_files()
+        l.query_changed("t")
+        l.set_file_sort(FileSortKey.Name)
+        assert l.file_sort_key() == FileSortKey.Name
+        assert l.file_sort_descending() == false
+        let names = file_row_names(l)
+        assert names.len() == 2
+        assert names[0].name == "Alpha.txt"
+        assert names[1].name == "beta.txt"
+        // Clicking the active column flips direction.
+        l.set_file_sort(FileSortKey.Name)
+        assert l.file_sort_descending() == true
+        let names = file_row_names(l)
+        assert names[0].name == "beta.txt"
+    }
+}
+
+test "clipboard capture dedupes moves to front and caps" {
+    provide { std.sys.Host } {
+        let l = test_launcher()
+        l.record_clipboard_at("first", 1, 100)
+        l.record_clipboard_at("second", 2, 200)
+        assert l.clipboard_entries().len() == 2
+        assert l.clipboard_entries()[0].text == "second"
+        l.record_clipboard_at("first", 3, 300)
+        assert l.clipboard_entries()[0].text == "first"
+        assert l.clipboard_entries()[0].copied_at == 300
+        assert l.clipboard_entries().len() == 2
+        // Blank and oversized text are ignored.
+        l.record_clipboard_at("   ", 4, 400)
+        assert l.clipboard_entries().len() == 2
+    }
+}
+
+test "clipboard mode filters copies deletes and ignores own writes" {
+    provide { std.sys.Host } {
+        let l = test_launcher()
+        l.record_clipboard_at("hello world", 1, 100)
+        l.record_clipboard_at("goodbye", 2, 200)
+        l.open_clipboard()
+        assert l.mode() == Mode.Clipboard
+        assert l.rows().len() == 2
+        l.query_changed("hello")
+        assert l.rows().len() == 1
+
+        // Copying a history entry hides the launcher and marks own write.
+        l.query_changed("")
+        match l.activate_selected() {
+            Activation.Copy { text } => assert text == "goodbye",
+            _ => assert false,
+        }
+        assert l.visible() == false
+        assert l.mode() == Mode.Search
+
+        // The shell pairs the clipboard sequence; capturing it back is a no-op.
+        l.record_clipboard_own_write(9)
+        l.record_clipboard_at("goodbye", 9, 300)
+        assert l.clipboard_entries().len() == 2
+
+        // An external copy of the same text (new sequence) moves it to front.
+        l.record_clipboard_at("goodbye", 10, 400)
+        assert l.clipboard_entries()[0].copied_at == 400
+        assert l.clipboard_entries().len() == 2
+
+        // Delete the selected clipboard entry.
+        l.open_clipboard()
+        assert l.rows().len() == 2
+        l.delete_selected_clipboard()
+        assert l.clipboard_entries().len() == 1
+        l.clear_clipboard_history()
+        assert l.clipboard_entries().is_empty()
+    }
+}
+
+test "calculator mode evaluates and remembers history" {
+    provide { std.sys.Host } {
+        let l = test_launcher()
+        l.open_calculator()
+        assert l.mode() == Mode.Calculator
+        l.query_changed("2 + 2")
+        match l.calc_result() {
+            .Some(result) => {
+                assert result.expression == "2 + 2"
+                assert result.primary == "4"
+            }
+            .None => assert false,
+        }
+        match l.activate_selected() {
+            Activation.Copy { text } => assert text == "4",
+            _ => assert false,
+        }
+        assert l.calc_history().len() == 1
+        assert l.visible() == false
+        assert l.mode() == Mode.Search
+
+        // Re-enter calculator and evaluate a second expression.
+        l.open_calculator()
+        l.query_changed("6 * 7")
+        match l.calc_result() {
+            .Some(result) => assert result.primary == "42",
+            .None => assert false,
+        }
+        l.copy_calc()
+        assert l.calc_history().len() == 2
+        assert l.calc_history()[0].primary == "42"
+        assert l.calc_history()[1].primary == "4"
+
+        // History navigation walks from the live result into the list.
+        l.open_calculator()
+        l.navigate(-1)
+        assert l.calc_history_selected() == .None
+        l.navigate(1)
+        assert l.calc_history_selected() == .Some(0)
+        l.navigate(1)
+        assert l.calc_history_selected() == .Some(1)
+        l.navigate(1)
+        assert l.calc_history_selected() == .Some(1)
+        l.navigate(-1)
+        assert l.calc_history_selected() == .Some(0)
+        l.navigate(-1)
+        assert l.calc_history_selected() == .None
+    }
+}
+
+test "calculator reports errors and variables persist" {
+    provide { std.sys.Host } {
+        let l = test_launcher()
+        l.open_calculator()
+        l.query_changed("1 +")
+        assert l.calc_result() is .None
+        assert l.calc_error() is .Some(message) && message.len() > 0
+        l.query_changed("x = 5")
+        assert l.calc_result() is .Some(r) && r.primary == "5"
+        l.query_changed("x + 1")
+        assert l.calc_result() is .Some(r) && r.primary == "6"
+        l.query_changed("   ")
+        assert l.calc_result() is .None
+        assert l.calc_error() is .None
+    }
+}
+
+test "history files round trip through disk" {
+    provide { std.sys.Host } {
+        assert history_round_trip() ?? false
+    }
+}
+
+priv fn history_round_trip() -> bool needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.with_prefix("pirsa-history")?
+    defer std.test.TempDir.close_quiet(move dir)
+    let clip_path = std.path.join(dir.path(), "clipboard-history.toml")
+    let calc_path = std.path.join(dir.path(), "calculator-history.toml")
+
+    let entries: Vec<ClipboardEntry> = [
+        clipboard_entry_new("first \"quoted\" text\nsecond line", 42),
+        clipboard_entry_new("older", 7),
+    ]
+    save_clipboard_to(clip_path.clone(), entries)?
+    let loaded = load_clipboard_from(clip_path.clone())
+    assert loaded.len() == 2
+    assert loaded[0].text == "first \"quoted\" text\nsecond line"
+    assert loaded[0].copied_at == 42
+    assert loaded[1].text == "older"
+
+    let results: Vec<pirsa.calc.CalcResult> = [
+        pirsa.calc.CalcResult { expression: "2 + 2", primary: "4" },
+        pirsa.calc.CalcResult { expression: "1 inch to cm", primary: "2.54 cm" },
+    ]
+    save_calculator_to(calc_path.clone(), results)?
+    let loaded_results = load_calculator_from(calc_path.clone())
+    assert loaded_results.len() == 2
+    assert loaded_results[0].expression == "2 + 2"
+    assert loaded_results[1].primary == "2.54 cm"
+
+    // Corrupt history loads as empty instead of failing.
+    let corrupt = std.path.join(dir.path(), "corrupt.toml")
+    std.sys.write_text(corrupt.clone(), "not = [valid")?
+    assert load_clipboard_from(corrupt.clone()).is_empty()
+    assert load_calculator_from(corrupt).is_empty()
+    true
+}
+
+test "launcher persists history to explicit paths" {
+    provide { std.sys.Host } {
+        assert launcher_history_persist() ?? false
+    }
+}
+
+priv fn launcher_history_persist() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.with_prefix("pirsa-app")?
+    defer std.test.TempDir.close_quiet(move dir)
+    let clip_path = std.path.join(dir.path(), "clipboard-history.toml")
+    let calc_path = std.path.join(dir.path(), "calculator-history.toml")
+    let settings_path = std.path.join(dir.path(), "settings.toml")
+
+    let l = launcher_with_paths(
+        pirsa.settings.default_settings(), test_scope(),
+        .Some(clip_path.clone()), .Some(calc_path.clone()), .Some(settings_path),
+    )
+    l.record_clipboard_at("persisted text", 1, 100)
+    l.open_calculator()
+    l.query_changed("3 * 3")
+    l.copy_calc()
+
+    // Reopen and confirm both histories were saved.
+    let reloaded = launcher_with_paths(
+        pirsa.settings.default_settings(), test_scope(),
+        .Some(clip_path), .Some(calc_path), .None,
+    )
+    assert reloaded.clipboard_entries().len() == 1
+    assert reloaded.clipboard_entries()[0].text == "persisted text"
+    assert reloaded.calc_history().len() == 1
+    assert reloaded.calc_history()[0].primary == "9"
+    true
+}
+
+test "binding conflicts are rejected and reset restores defaults" {
+    provide { std.sys.Host } {
+        let l = test_launcher()
+        match l.settings.binding(pirsa.keybind.BindingAction.Calculator) {
+            .Some(chord) => {
+                assert !l.set_binding(pirsa.keybind.BindingAction.Settings, chord)
+            }
+            .None => assert false,
+        }
+        assert l.set_binding(
+            pirsa.keybind.BindingAction.Refresh, pirsa.keybind.KeyChord.new("K").with_ctrl(),
+        )
+        l.clear_binding(pirsa.keybind.BindingAction.Refresh)
+        assert l.settings.binding(pirsa.keybind.BindingAction.Refresh) is .None
+        l.reset_binding(pirsa.keybind.BindingAction.Refresh)
+        match l.settings.binding(pirsa.keybind.BindingAction.Refresh) {
+            .Some(chord) => assert chord.label() == "F5",
+            .None => assert false,
+        }
+    }
+}
+
+test "scope actions update roots and excludes" {
+    provide { std.sys.Host } {
+        let l = test_launcher()
+        l.add_root("D:\\Work")
+        assert l.scope.include.len() == 2
+        l.add_root("d:\\work\\")
+        assert l.scope.include.len() == 2
+        l.remove_root("D:\\WORK")
+        assert l.scope.include.len() == 1
+        assert l.add_exclude("*.bak")
+        assert !l.add_exclude("*.bak")
+        l.remove_exclude("*.bak")
+        assert !l.scope.exclude.contains("*.bak")
+        l.set_depth(0)
+        assert l.scope.depth == pirsa.scope.MIN_DEPTH
+    }
+}
+
+test "unicode mode searches and copies symbols" {
+    provide { std.sys.Host } {
+        let l = test_launcher()
+        let table = "002B\tPLUS SIGN\n2665\tBLACK HEART SUIT\n2192\tRIGHTWARDS ARROW\n2190\tLEFTWARDS ARROW\n"
+        l.set_symbols(pirsa.unicode.parse_symbols(table))
+        l.open_unicode()
+        assert l.mode() == Mode.Unicode
+        assert l.rows().len() == 4
+        assert l.unicode_matches().len() == 4
+
+        l.query_changed("arrow")
+        assert l.rows().len() == 2
+        // Sorted by codepoint: left arrow first, right arrow second.
+        l.navigate(1)
+        match l.activate_selected() {
+            Activation.Copy { text } => assert text == "\u{2192}",
+            _ => assert false,
+        }
+        assert l.visible() == false
+        assert l.mode() == Mode.Search
+
+        l.open_unicode()
+        l.query_changed("U+2665")
+        assert l.rows().len() == 1
+        match l.activate_selected() {
+            Activation.Copy { text } => assert text == "\u{2665}",
+            _ => assert false,
+        }
+
+        l.open_unicode()
+        l.query_changed("plus sign")
+        assert l.rows().len() == 1
+        assert l.unicode_matches()[0].code_label() == "U+002B"
+    }
+}

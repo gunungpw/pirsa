@@ -6,10 +6,10 @@
 <title>Pirsa — Windows layout mockup</title>
 <style>
   :root{
-    /* Default theme: Dark, Corner radius: Medium (window 10 / large 8 / control 6 / small 3) */
+    /* Default theme: Dark · Corner radius: Medium (window/card 8 / control 6 / small 3) */
     --bg:#18181b; --fg:#f4f4f5; --muted:#a1a1aa; --border:#3f3f46; --accent:#60a5fa;
-    --secondary:#27272a; --danger:#ef4444; --success:#10b981; --warning:#f59e0b;
-    --r-win:10px; --r-lg:8px; --r-md:6px; --r-sm:3px;
+    --surface:#27272a; --danger:#ef4444; --warning:#f59e0b; --success:#10b981;
+    --r-win:8px; --r-lg:8px; --r-md:6px; --r-sm:3px;
     --page:#0c0e11; --page-panel:#12151a; --page-line:#232830; --page-text:#d7dae0; --page-muted:#8b93a1;
     --font-mono:"Cascadia Mono",Consolas,"Courier New",monospace;
     --font-ui:"Segoe UI",system-ui,-apple-system,sans-serif;
@@ -28,20 +28,18 @@
     -webkit-font-smoothing:antialiased;
   }
   ::selection{background:rgba(96,165,250,.28);color:#fff}
-  .wrap{max-width:1400px;margin:0 auto}
+  .wrap{max-width:1620px;margin:0 auto}
 
-  /* ---------- page header ---------- */
   .page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;flex-wrap:wrap;margin-bottom:22px}
   .eyebrow{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--page-muted);font-weight:600;margin-bottom:8px}
   h1{font-size:28px;margin:0 0 8px;font-weight:650;letter-spacing:-.02em;color:#fff}
-  .sub{color:var(--page-muted);font-size:14px;max-width:900px;line-height:1.55;margin:0}
+  .sub{color:var(--page-muted);font-size:14px;max-width:1000px;line-height:1.55;margin:0}
   .sub code{font-family:var(--font-mono);font-size:12px;background:#1b1f26;border:1px solid var(--page-line);border-radius:5px;padding:1px 5px;color:var(--page-text)}
   .meta-badges{display:flex;gap:8px;flex-wrap:wrap;padding-top:4px}
   .badge{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--page-text);border:1px solid var(--page-line);
          background:var(--page-panel);border-radius:999px;padding:5px 11px;white-space:nowrap}
   .badge::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--accent);flex:none}
 
-  /* ---------- sticky toc ---------- */
   .toc-wrap{position:sticky;top:8px;z-index:20;margin:0 0 22px;padding:8px;
             background:rgba(18,21,26,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
             border:1px solid var(--page-line);border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
@@ -58,7 +56,6 @@
   .notes td,.notes th{border:1px solid var(--page-line);padding:6px 12px;text-align:left;font-weight:400}
   .notes th{color:var(--page-muted);font-size:11px;text-transform:uppercase;letter-spacing:.06em;background:rgba(255,255,255,.02)}
 
-  /* ---------- sections ---------- */
   section.mock{margin-top:60px;scroll-margin-top:96px}
   .mock-head{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px}
   .mock-head .num{width:26px;height:26px;border-radius:999px;background:var(--page-panel);border:1px solid var(--page-line);
@@ -68,7 +65,7 @@
   .spec{font-family:var(--font-mono);font-size:11px;color:var(--page-muted);border:1px solid var(--page-line);
         background:var(--page-panel);border-radius:999px;padding:3px 10px;white-space:nowrap}
   .spec.accent{color:var(--accent);border-color:rgba(96,165,250,.35);background:rgba(96,165,250,.08)}
-  .caption{color:var(--page-muted);font-size:13px;line-height:1.65;margin-top:12px;max-width:1000px}
+  .caption{color:var(--page-muted);font-size:13px;line-height:1.65;margin-top:12px;max-width:1100px}
   .caption code{font-family:var(--font-mono);font-size:12px;background:#1b1f26;border:1px solid var(--page-line);border-radius:5px;padding:1px 5px;color:var(--page-text)}
 
   .stage{
@@ -89,7 +86,7 @@
   .fit{position:relative;margin:0 auto}
   .fit>.win{position:absolute;top:0;left:0;transform-origin:0 0}
 
-  /* ---------- Pirsa windows (default font: Cascadia Mono) ---------- */
+  /* ---------- shared window chrome ---------- */
   .win{
     background:var(--bg);color:var(--fg);border-radius:var(--r-win);overflow:hidden;display:flex;flex-direction:column;
     font-family:var(--font-mono);font-size:14px;line-height:1.35;
@@ -101,189 +98,228 @@
   }
   .ic{flex:none;fill:currentColor;display:block}
   .muted{color:var(--muted)} .fg{color:var(--fg)}
-  .xs{font-size:12px} .sm{font-size:14px} .lg{font-size:18px} .semibold{font-weight:600}
-  .divider{height:1px;background:var(--border);flex:none;opacity:.8}
-  .searchrow + .divider{background:linear-gradient(90deg,transparent,rgba(63,63,70,.95),transparent);opacity:1}
+  .xs{font-size:12px} .sm{font-size:14px} .semibold{font-weight:600}
+  .divider{height:1px;background:var(--border);flex:none}
 
-  .kbd{display:inline-flex;align-items:center;justify-content:center;height:22px;min-width:22px;padding:0 6px;font-size:12px;
-       line-height:1;color:var(--fg);background:linear-gradient(180deg,#2f2f34,#242428);
-       border:1px solid rgba(161,161,170,.4);border-bottom-width:2px;border-radius:var(--r-md);
-       box-shadow:0 1px 2px rgba(0,0,0,.35),0 1px 0 rgba(255,255,255,.06) inset}
+  /* custom title bar (36px + divider = 37px) */
+  .titlebar{height:36px;flex:none;background:var(--surface);display:flex;align-items:center;padding-left:14px}
+  .title-drag{flex:1;min-width:0;display:flex;align-items:center;gap:6px}
+  .title-drag .mode{font-size:10px;font-weight:700;letter-spacing:.02em;color:var(--muted)}
+  .title-drag .arrow{width:12px;height:12px;color:var(--accent)}
+  .title-drag .name{font-size:12px;font-weight:700;color:var(--fg);white-space:nowrap}
+  .title-close{width:44px;height:36px;flex:none;display:flex;align-items:center;justify-content:center;color:var(--muted);cursor:pointer}
+  .title-close:hover{background:color-mix(in srgb,var(--surface) 82%,var(--danger));color:var(--fg)}
+
+  /* search row */
+  .searchrow{display:flex;align-items:center;gap:12px;padding:16px 20px;background:var(--bg);flex:none}
+  .searchrow>.mode-icon{width:20px;height:20px;color:var(--muted)}
+  .qinput{flex:1;min-width:0;height:28px;display:flex;align-items:center;font-size:20px;font-weight:600;white-space:nowrap;overflow:hidden;letter-spacing:-.01em;color:var(--fg);background:var(--bg)}
+  .qinput .ph{color:var(--muted);font-weight:600}
+  .caret{display:inline-block;width:2px;height:24px;background:var(--accent);margin-left:2px;flex:none;border-radius:1px}
+  .clearbtn{display:inline-flex;align-items:center;justify-content:center;padding:4px;border-radius:var(--r-md);color:var(--muted);cursor:pointer}
+  .clearbtn:hover{background:var(--surface);color:var(--fg)}
+
+  .kbd{display:inline-flex;align-items:center;justify-content:center;height:22px;min-width:22px;padding:0 6px;font-size:11px;
+       line-height:1;color:var(--fg);background:var(--surface);
+       border:1px solid color-mix(in srgb,var(--surface) 55%,var(--muted));border-radius:var(--r-md);
+       box-shadow:0 1px 2px rgba(0,0,0,.25),0 1px 0 rgba(255,255,255,.05) inset}
   .kbdcombo{display:inline-flex;gap:4px;align-items:center}
-  .iconbtn{display:inline-flex;padding:4px;border-radius:var(--r-sm);color:var(--muted);cursor:pointer;transition:background .12s,color .12s}
-  .iconbtn:hover{background:var(--secondary);color:var(--fg)}
+  .iconbtn{display:inline-flex;align-items:center;justify-content:center;padding:4px;border-radius:var(--r-sm);color:var(--muted);cursor:pointer}
+  .iconbtn:hover{background:var(--surface);color:var(--fg)}
 
-  /* launcher */
-  .searchrow{display:flex;align-items:center;gap:12px;padding:17px 20px;flex:none}
-  .qinput{flex:1;min-width:0;font-size:20px;font-weight:600;display:flex;align-items:center;white-space:nowrap;overflow:hidden;letter-spacing:-.01em}
-  .qinput .ph{color:var(--muted)}
-  .caret{display:inline-block;width:2px;height:24px;background:var(--accent);margin-left:2px;flex:none;border-radius:1px;animation:blink 1.1s steps(1) infinite}
-  @keyframes blink{50%{opacity:0}}
-  .clearbtn{display:inline-flex;padding:5px;border:0;background:transparent;color:var(--muted);border-radius:var(--r-md);cursor:pointer;font:inherit;transition:background .12s,color .12s}
-  .clearbtn:hover{background:var(--secondary);color:var(--fg)}
-  .bodycol{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:12px 0;position:relative}
-  .bodycol.flush{padding-top:0;gap:0}
-  .sectlabel{padding:6px 16px 2px;font-size:11px;color:var(--muted);flex:none;text-transform:uppercase;letter-spacing:.09em;font-weight:600}
-  .results{flex:1;min-height:0;overflow:hidden;position:relative}
+  /* body + result rows */
+  .bodycol{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:12px 0;position:relative;background:var(--bg)}
+  .bodycol.flush{padding:0;gap:0}
+  .sectlabel{padding:4px 16px;font-size:12px;color:var(--muted);flex:none}
+  .results-wrap{flex:1;min-height:0;display:flex;flex-direction:column}
+  .results{flex:1;min-height:0;overflow:hidden;position:relative;background:var(--bg)}
   .rrow{height:32px;padding:0 16px;display:flex;align-items:center;gap:12px;font-size:14px;color:var(--fg);
-        white-space:nowrap;position:relative;transition:background .1s}
-  .rrow.striped{background:rgba(39,39,42,.45)}
+        white-space:nowrap;position:relative;flex:none;background:var(--bg)}
+  .rrow.striped{background:color-mix(in srgb,var(--bg) 65%,var(--surface))}
   .rrow:hover{background:rgba(255,255,255,.045)}
-  .rrow.selected{background:linear-gradient(90deg,rgba(96,165,250,.13),var(--border) 60px);box-shadow:inset 3px 0 0 var(--accent)}
-  .rrow.selected:hover{background:linear-gradient(90deg,rgba(96,165,250,.18),#46464e 60px)}
+  .rrow.selected{background:var(--border);box-shadow:inset 3px 0 0 var(--accent)}
+  .rrow.selected:hover{background:color-mix(in srgb,var(--border) 90%,var(--fg))}
   .rrow .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
-  .rrow .kind{color:var(--muted);flex:none;font-size:12px;padding:2px 8px;border-radius:5px;
-              background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.05)}
-  .rrow .type{width:110px;flex:none;text-align:right;font-size:12px;color:var(--muted);
-              overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .rrow .path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--muted)}
+  .rrow .kind{flex:none;color:var(--muted);font-size:12px}
   .rrow .time{flex:none;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
-  .calcres .kind{color:var(--accent);background:rgba(96,165,250,.1);border-color:rgba(96,165,250,.18);font-weight:600}
-  .fade-b{position:absolute;left:0;right:0;bottom:0;height:16px;background:linear-gradient(to top,var(--bg),transparent);pointer-events:none}
-  .vscroll{position:absolute;top:6px;right:0;width:8px;bottom:6px}
-  .vscroll .thumb{width:8px;border-radius:999px;background:var(--border)}
-  .filterbar{display:flex;align-items:center;gap:4px;padding:0 16px 8px;flex:none}
-  .fchip{padding:5px 10px;font-size:12px;border-radius:var(--r-sm);color:var(--muted);cursor:pointer;
-         border:1px solid transparent;transition:background .12s,color .12s}
-  .fchip.sel{background:var(--fg);color:var(--bg);font-weight:600}
-  .fchip:not(.sel):hover{background:var(--secondary);color:var(--fg)}
-  .empty{height:320px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;padding:0 24px}
-  .empty-ic{width:56px;height:56px;border-radius:999px;background:var(--secondary);border:1px solid var(--border);
-            display:flex;align-items:center;justify-content:center;color:var(--muted);margin-bottom:6px}
-  .empty-ic svg{width:24px;height:24px}
-  .empty .t{font-size:18px;font-weight:600}
-  .empty .s{font-size:14px;color:var(--muted);max-width:320px;line-height:1.5}
-  .lfoot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 20px;font-size:12px;
-         color:var(--muted);flex:none;background:rgba(39,39,42,.2)}
-  .hints{display:flex;align-items:center;gap:10px}
-  .hint{display:inline-flex;align-items:center;gap:5px;padding:4px 6px;border-radius:var(--r-sm);cursor:pointer;transition:background .12s}
-  .hint:hover{background:var(--secondary)}
-  .hint .lab-fg{color:var(--fg)}
+
+  /* file rows */
+  .frow{padding:0 16px 0 13px;gap:12px}
+  .frow .fbar{position:absolute;left:0;top:0;width:3px;height:32px;background:transparent}
+  .frow.selected .fbar{background:var(--accent)}
+  .extwrap{width:46px;height:24px;flex:none;display:flex;align-items:center;justify-content:flex-end}
+  .ext{display:inline-flex;align-items:center;justify-content:center;padding:1px 6px;border-radius:var(--r-sm);
+       font-size:11px;font-weight:600;letter-spacing:.01em;border:1px solid;line-height:1.35}
+  .fname{width:420px;height:28px;flex:none;display:flex;align-items:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:14px;color:var(--fg)}
+  .fpath{flex:1;min-width:0;height:28px;display:flex;align-items:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12px;color:var(--muted)}
+  .fsize{width:74px;height:28px;flex:none;display:flex;align-items:center;justify-content:flex-end;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .fdate{width:96px;height:28px;flex:none;display:flex;align-items:center;justify-content:flex-end;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+
+  /* file filter bar */
+  .filterbar{flex:none;background:var(--bg);padding:4px 20px 0}
+  .filterinner{display:flex;align-items:center;justify-content:space-between;gap:14px}
+  .ftabs{display:flex;align-items:flex-end;gap:2px}
+  .fchip{height:34px;padding:0 18px;display:inline-flex;align-items:center;justify-content:center;
+         border-radius:6px 6px 0 0;border:1px solid transparent;border-bottom:0;
+         font-size:11.5px;font-weight:600;color:var(--muted);text-transform:uppercase;white-space:nowrap}
+  .fchip.sel{position:relative;z-index:2;background:color-mix(in srgb,var(--bg) 28%,var(--surface));
+             border-color:color-mix(in srgb,var(--border) 86%,var(--fg));color:var(--fg)}
+  .fchip.sel::after{content:"";position:absolute;left:-1px;right:-1px;bottom:-1px;height:1px;
+                     background:color-mix(in srgb,var(--bg) 28%,var(--surface))}
+  .fchip:not(.sel):hover{background:color-mix(in srgb,var(--bg) 58%,var(--surface));color:var(--fg)}
+  .sortctl{display:flex;align-items:center;gap:8px}
+  .sortctl .slabel{font-size:11px;font-weight:600;color:var(--muted)}
+  .sortbtn{height:auto;padding:3px 8px;border-radius:var(--r-sm);display:inline-flex;align-items:center;gap:5px;
+           font-size:11.5px;font-weight:600;color:var(--muted);border:1px solid transparent;background:transparent;white-space:nowrap}
+  .sortbtn.active{color:color-mix(in srgb,var(--accent) 70%,var(--fg));
+                  background:color-mix(in srgb,var(--bg) 88%,var(--accent));
+                  border-color:color-mix(in srgb,var(--bg) 64%,var(--accent))}
+  .sortbtn .tri{font-size:10px;color:color-mix(in srgb,var(--bg) 45%,var(--muted))}
+  .sortbtn.active .tri{color:color-mix(in srgb,var(--accent) 70%,var(--fg))}
+  .filter-hairline{height:1px;background:var(--border)}
 
   /* calculator */
-  .calcband{position:relative;flex:none;padding:20px;
-            background:linear-gradient(180deg,rgba(39,39,42,.45),rgba(39,39,42,.25));
-            border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px}
-  .calcband .vdiv{position:absolute;top:14px;bottom:14px;left:50%;width:1px;background:var(--border)}
-  .calcband .arrow{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
-                   width:34px;height:34px;border-radius:999px;display:flex;align-items:center;justify-content:center;
-                   font-size:18px;color:var(--accent);background:var(--bg);border:1px solid var(--border);
-                   box-shadow:0 2px 6px rgba(0,0,0,.3)}
-  .calclabels{display:flex;justify-content:space-between;font-size:11px;font-weight:600;letter-spacing:.08em}
-  .calcvals{display:flex;align-items:center;justify-content:space-between;gap:16px}
-  .calcvals .expr{flex:1;min-width:0;font-size:24px;font-weight:600;color:rgba(244,244,245,.75);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .calcvals .res{flex:1;min-width:0;font-size:24px;font-weight:600;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .calcvals .mid{width:44px;flex:none}
-  .histhead{padding:14px 20px 8px;font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.08em;text-transform:uppercase;flex:none}
+  .calcband{flex:none;padding:20px;display:flex;flex-direction:column;gap:8px;
+            background:linear-gradient(180deg,color-mix(in srgb,var(--bg) 55%,var(--surface)),color-mix(in srgb,var(--bg) 75%,var(--surface)))}
+  .calclabels{display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:600}
+  .calclabels .left{color:var(--muted)}
+  .calclabels .right{color:var(--accent)}
+  .calcvals{display:flex;align-items:center;gap:16px}
+  .calcvals .expr{flex:1;min-width:0;font-size:24px;font-weight:600;color:color-mix(in srgb,var(--bg) 25%,var(--fg));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .calcvals .res{flex:1;min-width:0;font-size:24px;font-weight:600;text-align:right;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .calcarrow{width:34px;height:34px;flex:none;border-radius:17px;background:var(--bg);border:1px solid var(--border);
+             display:flex;align-items:center;justify-content:center;color:var(--accent)}
+  .calcarrow .ic{width:18px;height:18px}
+  .histhead{flex:none;padding:14px 20px 8px;font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.03em}
+  .calc-history-wrap{flex:1;min-height:0;display:flex;flex-direction:column}
+  .hrow{height:40px;padding:0 16px 0 13px;gap:12px}
+  .hrow .hbar{position:absolute;left:0;top:0;width:3px;height:40px;background:transparent}
+  .hrow.selected .hbar{background:var(--accent)}
+  .hrow .hexpr{font-size:18px;color:var(--fg);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .hrow .hres{font-size:14px;font-weight:600;color:var(--accent);flex:none}
+
+  /* empty */
+  .empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;padding:24px}
+  .empty-ic{width:46px;height:46px;border-radius:28px;background:var(--surface);border:1px solid var(--border);
+            display:flex;align-items:center;justify-content:center;color:var(--muted);padding:12px}
+  .empty-ic .ic{width:20px;height:20px}
+  .empty .t{font-size:18px;font-weight:600;color:var(--fg)}
+  .empty .s{font-size:14px;color:var(--muted);max-width:360px;line-height:1.5}
+
+  /* footer */
+  .lfoot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 20px;background:var(--bg);flex:none}
+  .hints{display:flex;align-items:center;gap:12px}
+  .hint{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap}
+  .hint.bright{color:var(--fg)}
+  .foot-right{display:flex;align-items:center;gap:10px}
 
   /* settings shell */
-  .set-root{flex:1;display:flex;min-height:0}
-  .set-nav{width:230px;flex:none;display:flex;flex-direction:column;background:linear-gradient(180deg,var(--bg),#151518)}
-  .set-nav .rows{flex:1;padding:10px 8px;display:flex;flex-direction:column;gap:3px}
-  .navrow{display:flex;align-items:center;gap:12px;padding:9px 12px;border-radius:var(--r-md);font-size:14px;
-          color:var(--muted);cursor:pointer;position:relative;transition:background .12s,color .12s}
-  .navrow:hover{background:var(--secondary);color:var(--fg)}
+  .set-root{flex:1;min-height:0;display:flex;background:var(--bg)}
+  .set-nav{width:230px;flex:none;display:flex;flex-direction:column;background:var(--bg)}
+  .set-nav .rows{flex:1;padding:8px;display:flex;flex-direction:column;gap:4px}
+  .navrow{display:flex;align-items:center;gap:12px;padding:8px 12px;border-radius:var(--r-md);font-size:14px;color:var(--muted);cursor:pointer}
+  .navrow:hover{background:color-mix(in srgb,var(--bg) 90%,var(--fg))}
   .navrow.sel{background:var(--border);color:var(--fg)}
-  .navrow.sel::before{content:"";position:absolute;left:-8px;top:10px;bottom:10px;width:2px;border-radius:2px;background:var(--accent)}
-  .set-nav .ver{padding:12px;font-size:12px;color:var(--muted);border-top:1px solid var(--border)}
+  .set-nav .ver{padding:12px;font-size:12px;color:var(--muted)}
   .set-vdiv{width:1px;flex:none;background:var(--border)}
   .set-main{flex:1;min-width:0;display:flex;flex-direction:column}
   .set-head{height:56px;padding:0 20px;display:flex;align-items:center;gap:12px;flex:none}
-  .set-head .t{font-size:18px;font-weight:650}
-  .set-head .sub-title{font-size:13px;color:var(--muted);padding-top:2px}
+  .set-head .t{font-size:18px;color:var(--fg)}
+  .set-close{padding:8px;border-radius:var(--r-md);display:inline-flex;align-items:center;justify-content:center;color:var(--muted);cursor:pointer}
+  .set-close:hover{background:color-mix(in srgb,var(--bg) 90%,var(--fg))}
   .set-detail{flex:1;min-height:0;overflow-y:auto;padding:20px;position:relative}
-  .set-detail.fill{overflow:hidden;display:flex}
-  .sect{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-weight:600}
-  .card{border:1px solid var(--border);border-radius:var(--r-lg);background:var(--bg);box-shadow:0 1px 0 rgba(255,255,255,.03) inset}
-  .btn{height:32px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:14px;
-       border-radius:var(--r-md);border:1px solid var(--border);background:var(--secondary);color:var(--fg);
-       white-space:nowrap;cursor:pointer;font-family:inherit;transition:background .12s,border-color .12s,filter .12s}
-  .btn:hover{background:#303035;border-color:#52525b}
+  .detail-content{display:flex;flex-direction:column;gap:16px}
+  .sect{font-size:12px;color:var(--muted);letter-spacing:.03em}
+  .card{border:1px solid var(--border);border-radius:var(--r-lg);background:var(--bg)}
+
+  .btn{height:32px;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:14px;
+       border-radius:var(--r-md);border:1px solid var(--border);background:var(--surface);color:var(--fg);
+       white-space:nowrap;cursor:pointer;font-family:inherit}
+  .btn:hover{background:color-mix(in srgb,var(--surface) 90%,var(--fg));border-color:color-mix(in srgb,var(--border) 80%,var(--fg))}
   .btn.primary{background:var(--accent);color:var(--bg);border-color:var(--accent);font-weight:600}
-  .btn.primary:hover{filter:brightness(1.08);background:var(--accent)}
-  .btn.compact{min-width:32px;padding:0 8px}
+  .btn.primary:hover{background:color-mix(in srgb,var(--accent) 90%,#fff);border-color:var(--accent)}
   .btn.block{width:100%}
-  .field{height:32px;padding:0 10px;border-radius:var(--r-md);border:1px solid var(--border);background:var(--secondary);
-         display:flex;align-items:center;font-size:14px;font-weight:600;color:var(--fg);min-width:0}
-  .field .ph{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .select{width:320px;height:32px;padding:0 10px;border-radius:var(--r-md);border:1px solid var(--border);background:var(--secondary);
-          display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:14px;color:var(--fg);cursor:pointer;flex:none;
-          transition:border-color .12s}
-  .select:hover{border-color:#52525b}
-  .selwrap{position:relative;flex:none}
-  .selpopup{position:absolute;top:36px;left:0;width:320px;background:var(--bg);border:1px solid var(--border);border-radius:var(--r-md);
-            box-shadow:0 12px 32px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.04);z-index:6;overflow:hidden}
-  .selpopup .srch{height:32px;padding:0 10px;display:flex;align-items:center;border-bottom:1px solid var(--border);font-size:14px;color:var(--muted)}
-  .selopt{height:32px;display:flex;align-items:center;padding:0 10px;font-size:14px;color:var(--fg);cursor:pointer;transition:background .1s}
-  .selopt:hover{background:var(--secondary)}
-  .selopt.hl{background:var(--secondary)}
-  .selopt.sel{color:var(--accent)}
-  .srow{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:13px 16px}
-  .srow .txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
-  .srow .desc{font-size:12px;color:var(--muted)}
-  .sdiv{height:1px;background:var(--border)}
-
-  /* appearance */
-  .themebox{height:256px;overflow:hidden;position:relative;border:1px solid var(--border);border-radius:var(--r-lg);background:var(--bg)}
-  .themegrid{height:100%;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
-  .trow{display:flex;gap:8px}
-  .tcard{flex:1 1 0;min-width:0;padding:8px;border-radius:var(--r-md);border:1px solid;display:flex;flex-direction:column;gap:8px;
-         cursor:pointer;transition:transform .12s,box-shadow .12s,border-color .12s}
-  .tcard:hover{transform:translateY(-1px)}
-  .tcard .top{display:flex;align-items:center;gap:8px}
-  .tcard .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:500}
-  .tcard .dot{width:8px;height:8px;border-radius:999px;flex:none}
-  .swrow{display:flex;gap:4px}
-  .sw{width:14px;height:14px;border-radius:var(--r-sm);border:1px solid;flex:none}
-  .bars{display:flex;flex-direction:column;gap:4px}
-  .bar1{height:5px;border-radius:var(--r-sm)} .bar2{height:5px;width:56px;border-radius:var(--r-sm)}
-  .crrow{display:flex;gap:8px}
-  .cropt{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px;border-radius:var(--r-md);
-         border:1px solid var(--border);background:var(--bg);cursor:pointer;transition:border-color .12s,background .12s}
-  .cropt:hover{border-color:#52525b}
-  .cropt.sel{background:var(--secondary);border-color:var(--accent)}
-  .crsw{width:38px;height:24px;border:1px solid var(--border)}
-
-  /* keybindings */
-  .kbrow{display:flex;align-items:center;justify-content:space-between;padding:6px 10px;font-size:14px;border-radius:var(--r-sm);transition:background .1s}
-  .kbrow.alt{background:rgba(244,244,245,.06)}
-  .kbrow:hover{background:rgba(244,244,245,.04)}
-  .kbrow.alt:hover{background:rgba(244,244,245,.09)}
-  .kbrow .right{display:flex;align-items:center;gap:8px}
-  .mini{display:inline-flex;align-items:center;justify-content:center;padding:3px 8px;font-size:12px;border-radius:var(--r-sm);
-        background:var(--bg);border:1px solid var(--border);color:var(--fg);cursor:pointer;font-family:inherit;
-        transition:border-color .12s,background .12s}
-  .mini:hover{border-color:var(--accent);background:rgba(96,165,250,.06)}
+  .mini{height:auto;display:inline-flex;align-items:center;justify-content:center;padding:3px 8px;font-size:12px;
+        border-radius:var(--r-sm);background:var(--bg);border:1px solid var(--border);color:var(--fg);cursor:pointer;font-family:inherit}
   .mini.icon{padding:3px 8px}
 
-  /* file search page */
-  .fs-col{flex:1;min-height:0;display:flex;flex-direction:column;gap:14px;width:100%}
-  .fs-sect{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}
-  .fs-ctrl{display:flex;align-items:center;gap:8px}
-  .fs-table{flex:1;min-height:0;overflow:hidden;border:1px solid var(--border);border-radius:var(--r-md);background:var(--secondary);position:relative}
-  .fs-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;border-bottom:1px solid var(--border);
-          font-size:14px;transition:background .1s}
-  .fs-row:last-child{border-bottom:0}
-  .fs-row:hover{background:rgba(63,63,70,.45)}
-  .fs-row .lab{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-  .switch{width:30px;height:16px;border-radius:999px;border:1px solid var(--border);background:var(--accent);
-          display:inline-flex;align-items:center;justify-content:flex-end;padding:2px;flex:none;cursor:pointer;transition:filter .12s}
-  .switch:hover{filter:brightness(1.1)}
-  .switch .knob{width:12px;height:12px;border-radius:50%;background:var(--bg);box-shadow:0 1px 2px rgba(0,0,0,.3)}
-  .depthrow{display:flex;align-items:center;gap:8px;flex:none;padding-top:2px}
-  .depthval{width:24px;text-align:center;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+  /* settings · appearance */
+  .themebox{height:256px;border:1px solid var(--border);border-radius:var(--r-lg);background:var(--bg);overflow-y:auto}
+  .themegrid{padding:12px 16px;display:flex;flex-direction:column;gap:8px}
+  .trow{display:flex;gap:8px}
+  .tcard{flex:1 1 0;min-width:0;padding:8px;border-radius:var(--r-md);border:1px solid;display:flex;flex-direction:column;gap:8px;cursor:pointer}
+  .tcard .top{display:flex;align-items:center;gap:8px}
+  .tcard .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+  .tcard .dot{width:8px;height:8px;border-radius:999px;flex:none;border:1px solid}
+  .swrow{display:flex;gap:4px;align-items:center}
+  .sw{width:14px;height:14px;border-radius:var(--r-sm);border:1px solid;flex:none}
+  .bars{display:flex;flex-direction:column;gap:4px}
+  .bar1{height:5px;border-radius:var(--r-sm)}
+  .bar2{height:5px;width:56px;border-radius:var(--r-sm)}
 
-  /* maintenance */
-  .maint{display:flex;flex-direction:column;gap:16px}
+  .corner-card{border:1px solid var(--border);border-radius:var(--r-lg);background:var(--bg);padding:12px;display:flex;flex-direction:column;gap:8px}
+  .corner-row{display:flex;gap:8px}
+  .cropt{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px;border-radius:var(--r-md);
+         border:1px solid var(--border);background:var(--bg);cursor:pointer}
+  .cropt.sel{background:var(--surface);border-color:var(--accent)}
+  .cropt .crsw{width:38px;height:24px;border:1px solid var(--border)}
+  .cropt.sel .crsw{background:var(--accent)}
+  .cropt:not(.sel) .crsw{background:var(--surface)}
+  .cropt .lab{font-size:12px;color:var(--fg)}
+
+  .motion-card{border:1px solid var(--border);border-radius:var(--r-lg);background:var(--bg);padding:12px 16px;display:flex;align-items:center;gap:16px}
+  .motion-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+  .motion-txt .title{font-size:14px;color:var(--fg)}
+  .motion-txt .desc{font-size:12px;color:var(--muted)}
+  .switch{width:30px;height:16px;flex:none;border-radius:999px;border:1px solid var(--border);background:var(--accent);
+          display:inline-flex;align-items:center;justify-content:flex-end;padding:2px}
+  .switch .knob{width:12px;height:12px;border-radius:50%;background:var(--bg)}
+
+  .fonts-card{border:1px solid var(--border);border-radius:var(--r-lg);background:var(--bg)}
+  .font-select{display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+  .frow{width:100%;display:flex;align-items:center;gap:16px;padding:13px 16px}
+  .frow .txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+  .frow .title{font-size:14px;color:var(--fg)}
+  .frow .desc{font-size:12px;color:var(--muted)}
+  .fselect{width:320px;height:32px;flex:none;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);
+           padding:0 12px;display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:14px;color:var(--fg);cursor:pointer}
+  .fselect .chev{font-size:12px;color:var(--muted)}
+  .font-menu{width:320px;height:240px;overflow-y:auto;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);margin-right:16px}
+  .font-menu-list{padding:4px;display:flex;flex-direction:column;gap:1px}
+  .fopt{padding:5px 10px;border-radius:4px;font-size:14px;color:var(--fg);display:flex;align-items:center;cursor:pointer}
+  .fopt.current{background:var(--border)}
+  .fopt:hover{background:color-mix(in srgb,var(--surface) 92%,var(--fg))}
+  .size-stepper{display:flex;align-items:center;gap:8px}
+  .size-stepper .val{width:30px;height:32px;display:flex;align-items:center;justify-content:center;font-size:14px;color:var(--fg)}
+
+  /* settings · keybindings */
+  .kb-list{display:flex;flex-direction:column}
+  .kbrow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;font-size:14px;color:var(--fg)}
+  .kbrow.alt{background:color-mix(in srgb,var(--bg) 92%,var(--fg))}
+  .kbrow:hover{background:color-mix(in srgb,var(--bg) 92%,var(--fg))}
+  .kbrow .right{display:flex;align-items:center;gap:8px}
+  .kbrow .unassigned{font-size:14px;color:var(--muted)}
+
+  /* settings · file search */
+  .table{width:100%;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);overflow:hidden;display:flex;flex-direction:column}
+  .trow-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;font-size:14px;color:var(--fg)}
+  .trow-item .lab{flex:1;min-width:0;display:flex;align-items:center;gap:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .trow-item .del{display:inline-flex;align-items:center;justify-content:center;padding:4px;border-radius:var(--r-md);color:var(--muted);cursor:pointer}
+  .trow-item .del:hover{background:color-mix(in srgb,var(--surface) 90%,var(--fg))}
+  .fs-controls{display:flex;align-items:center;gap:8px}
+  .fs-field{flex:1;min-width:0;height:32px;display:flex;align-items:center;padding:0 10px;background:var(--bg);border:1px solid var(--border);border-radius:var(--r-md);font-size:14px;color:var(--fg)}
+  .fs-field .ph{color:var(--muted)}
+  .dot-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .dot-toggle{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+  .depth-row{display:flex;align-items:center;gap:8px}
+  .depth-row .val{width:20px;height:32px;display:flex;align-items:center;justify-content:center;font-size:14px;color:var(--fg)}
+  .muted-note{font-size:14px;color:var(--muted)}
+
+  /* settings · maintenance */
   .usage{display:flex;flex-direction:column;gap:4px}
-  .urow{display:flex;align-items:center;justify-content:space-between;padding:6px 10px;border-radius:var(--r-sm);
-        background:var(--secondary);font-size:14px}
-  .btnrow{display:flex;gap:8px;align-items:center}
+  .urow{display:flex;align-items:center;justify-content:space-between;padding:4px 8px;border-radius:var(--r-sm);background:var(--surface);font-size:14px;color:var(--fg)}
+  .btnrow{display:flex;align-items:center;gap:8px}
 
-  ::-webkit-scrollbar{width:10px;height:10px}
-  ::-webkit-scrollbar-thumb{background:#3a3f47;border-radius:6px;border:2px solid transparent;background-clip:content-box}
-  ::-webkit-scrollbar-thumb:hover{background:#4a5058;background-clip:content-box}
-  ::-webkit-scrollbar-track{background:transparent}
   @media print{body{background:#fff}.stage{break-inside:avoid}}
 </style>
 </head>
@@ -291,15 +327,17 @@
 <!-- Material icon sprite (same paths as assets/material/*.svg), colored via currentColor -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
-    <symbol id="i-search" viewBox="0 -960 960 960"><path d="M784-120 532-372q-30 24-69 38t-83 14q-109 0-184.5-75.5T120-580q0-109 75.5-184.5T380-840q109 0 184.5 75.5T640-580q0 44-14 83t-38 69l252 252-56 56ZM380-400q75 0 127.5-52.5T560-580q0-75-52.5-127.5T380-760q-75 0-127.5-52.5T200-580q0-75-52.5-127.5T380-400Z"/></symbol>
+    <symbol id="i-search" viewBox="0 -960 960 960"><path d="M784-120 532-372q-30 24-69 38t-83 14q-109 0-184.5-75.5T120-580q0-109 75.5-184.5T380-840q109 0 184.5 75.5T640-580q0 44-14 83t-38 69l252 252-56 56ZM380-400q75 0 127.5-52.5T560-580q0-75-52.5-127.5T380-760q-75 0-127.5 52.5T200-580q0 75 52.5 127.5T380-400Z"/></symbol>
     <symbol id="i-folder" viewBox="0 -960 960 960"><path d="M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h240l80 80h320q33 0 56.5 23.5T880-640v400q0 33-23.5 56.5T800-160H160Zm0-80h640v-400H447l-80-80H160v480Zm0 0v-480 480Z"/></symbol>
     <symbol id="i-calc" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 2h14a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm2 3h10v4H7V5Zm0 6.5h2v2H7v-2Zm4 0h2v2h-2v-2Zm4 0h2v2h-2v-2Zm-8 4h2v2H7v-2Zm4 0h2v2h-2v-2Zm4 0h2v2h-2v-2Z"/></symbol>
     <symbol id="i-clip" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2.5 0h5v3h-5V3Zm-1.5 7h8v2H8v-2Zm0 4h8v2H8v-2Zm0 4h5v2H8v-2Z"/></symbol>
+    <symbol id="i-unicode" viewBox="0 0 24 24"><path d="M4 4h7v7H4V4zm9 0h7v7h-7V4zM4 13h7v7H4v-7zm9 0h7v7h-7v-7zm1.5 1.5v4h4v-4h-4zM6 6v3h3V6H6zm9 0v3h3V6h-3zM6 15v3h3v-3H6z"/></symbol>
+    <symbol id="i-arrow" viewBox="0 -960 960 960"><path d="M686-450H160v-60h526L438-758l42-42 320 320-320 320-42-42 248-248Z"/></symbol>
     <symbol id="i-close" viewBox="0 -960 960 960"><path d="m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z"/></symbol>
-    <symbol id="i-gear" viewBox="0 -960 960 960"><path d="m370-80-16-128q-13-5-24.5-12T307-235l-119 50L78-375l103-78q-1-7-1-13.5v-27q0-6.5 1-13.5L78-585l110-190 119 50q11-8 23-15t24-12l16-128h220l16 128q13 5 24.5 12t22.5 15l119-50 110 190-103 78q1 7 1 13.5v27q0 6.5-2 13.5l103 78-110 190-118-50q-11 8-23 15t-24 12L590-80H370Zm70-80h79l14-106q31-8 57.5-23.5T639-327l99 41 39-68-86-65q5-14 7-29.5t2-31.5q0-16-2-31.5t-7-29.5l86-65-39-68-99 42q-22-23-48.5-38.5T533-694l-13-106h-79l-14 106q-31 8-57.5 23.5T321-633l-99-41-39 68 86 64q-5 15-7 30t-2 32q0 16 2 31t7 30l-86 65 39 68 99-42q22-23-48.5-38.5T427-266l13 106Zm42-180q58 0 99-41t41-99q0-58-41-99t-99-41q-59 0-99.5 41T342-480q0 58 40.5 99t99.5 41Zm-2-140Z"/></symbol>
+    <symbol id="i-gear" viewBox="0 -960 960 960"><path d="m370-80-16-128q-13-5-24.5-12T307-235l-119 50L78-375l103-78q-1-7-1-13.5v-27q0-6.5 1-13.5L78-585l110-190 119 50q11-8 23-15t24-12l16-128h220l16 128q13 5 24.5 12t22.5 15l119-50 110 190-103 78q1 7 1 13.5v27q0 6.5-2 13.5l103 78-110 190-118-50q-11 8-23 15t-24 12L590-80H370Zm70-80h79l14-106q31-8 57.5-23.5T639-327l99 41 39-68-86-65q5-14 7-29.5t2-31.5q0-16-2-31.5t-7-29.5l86-65-39-68-99 42q-22-23-48.5-38.5T533-694l-13-106h-79l-14 106q-31 8-57.5 23.5T321-633l-99-41-39 68 86 64q-5 15-7 30t-2 32q0 16 2 31t7 30l-86 65 39 68 99-42q22 23 48.5 38.5T427-266l13 106Zm42-180q58 0 99-41t41-99q0-58-41-99t-99-41q-59 0-99.5 41T342-480q0 58 40.5 99t99.5 41Zm-2-140Z"/></symbol>
     <symbol id="i-power" viewBox="0 -960 960 960"><path d="M480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-84 31.5-156.5T197-763l56 56q-44 44-68.5 102T160-480q0 134 93 227t227 93q134 0 227-93t93-227q0-67-24.5-125T707-707l56-56q54 54 85.5 126.5T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm-40-360v-440h80v440h-80Z"/></symbol>
     <symbol id="i-palette" viewBox="0 -960 960 960"><path d="M480-80q-82 0-155-31.5t-127.5-86Q143-252 111.5-325T80-480q0-83 32.5-156t88-127Q256-817 330-848.5T488-880q80 0 151 27.5t124.5 76q53.5 48.5 85 115T880-518q0 115-70 176.5T640-280h-74q-9 0-12.5 5t-3.5 11q0 12 15 34.5t15 51.5q0 50-27.5 74T480-80Zm0-400Zm-177 23q17-17 17-43t-17-43q-17-17-43-17t-43 17q-17 17-17 43t17 43q17 17 43 17t43-17Zm120-160q17-17 17-43t-17-43q-17-17-43-17t-43 17q-17 17-17 43t17 43q17 17 43 17t43-17Zm200 0q17-17 17-43t-17-43q-17-17-43-17t-43 17q-17 17-17 43t17 43q17 17 43 17t43-17Zm120 160q17-17 17-43t-17-43q-17-17-43-17t-43 17q-17 17-17 43t17 43q17 17 43 17t43-17ZM480-160q9 0 14.5-5t5.5-13q0-14-15-33t-15-57q0-42 29-67t71-25h70q66 0 113-38.5T800-518q0-121-92.5-201.5T488-800q-136 0-232 93t-96 227q0 133 93.5 226.5T480-160Z"/></symbol>
-    <symbol id="i-keys" viewBox="0 -960 960 960"><path d="M160-200q-33 0-56.5-23.5T80-280v-400q0-33 23.5-56.5T160-760h640q33 0 56.5 23.5T880-680v400q0 33-23.5 56.5T800-200H160Zm0-80h640v-400H160v400Zm160-40h320v-80H320v80ZM200-440h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80ZM200-560h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80ZM160-280v-400 400Z"/></symbol>
+    <symbol id="i-keys" viewBox="0 -960 960 960"><path d="M160-200q-33 0-56.5-23.5T80-280v-400q0-33 23.5-56.5T160-760h640q33 0 56.5 23.5T880-680v400q0 33-23.5 56.5T800-200H160Zm0-80h640v-400H160v400Zm160-40h320v-80H320v80ZM200-440h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80ZM200-560h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80Zm120 0h80v-80h-80v80ZM160-280v-400 400Z"/></symbol>
     <symbol id="i-build" viewBox="0 -960 960 960"><path d="M686-132 444-376q-20 8-40.5 12t-43.5 4q-100 0-170-70t-70-170q0-36 10-68.5t28-61.5l146 146 72-72-146-146q29-18 61.5-28t68.5-10q100 0 170 70t70 170q0 23-4 43.5T584-516l244 242q12 12 12 29t-12 29l-84 84q-12 12-29 12t-29-12Zm29-85 27-27-256-256q18-20 26-46.5t8-53.5q0-60-38.5-104.5T386-758l74 74q12 12 12 28t-12 28L332-500q-12 12-28 12t-28-12l-74-74q9 57 53.5 95.5T360-440q26 0 52-8t47-25l256 256ZM472-488Z"/></symbol>
     <symbol id="i-delete" viewBox="0 -960 960 960"><path d="M280-120q-33 0-56.5-23.5T200-200v-520h-40v-80h200v-40h240v40h200v80h-40v520q0 33-23.5 56.5T680-120H280Zm400-600H280v520h400v-520ZM360-280h80v-360h-80v360Zm160 0h80v-360h-80v360ZM280-720v520-520Z"/></symbol>
     <symbol id="i-reset" viewBox="0 -960 960 960"><path d="M440-122q-121-15-200.5-105.5T160-440q0-66 26-126.5T260-672l57 57q-38 34-57.5 79T240-440q0 88 56 155.5T440-202v80Zm80 0v-80q87-16 143.5-83T720-440q0-100-70-170t-170-70h-3l44 44-56 56-140-140 140-140 56 56-44 44h3q134 0 227 93t93 227q0 121-79.5 211.5T520-122Z"/></symbol>
@@ -311,10 +349,9 @@
     <div>
       <div class="eyebrow">Layout mockup · static HTML</div>
       <h1>Pirsa — all windows</h1>
-      <p class="sub">Static HTML recreation of every GPUI window layout from the current code
-         (<code>crates/gpui/src/{rows,calc_rows,footer}.rs</code> and
-         <code>crates/gpui/src/settings/*.rs</code>), at true logical pixel sizes.
-         Windows are borderless with a transparent titlebar and are not user-resizable; only the program resizes them per mode.</p>
+      <p class="sub">Static HTML recreation of every Pirsa window state from the current Blood GUI
+        (<code>src/gui.blood</code>), at true logical pixel sizes. Every window has the 36px custom title bar
+        (<code>MODE → …</code>) plus a 1px divider; only the program resizes windows per mode; users scroll result lists with the mouse wheel.</p>
     </div>
     <div class="meta-badges">
       <span class="badge">Dark theme</span>
@@ -327,41 +364,47 @@
     <nav class="toc">
       <a href="#launcher-apps">Launcher · Apps</a><a href="#launcher-empty">Launcher · Empty</a>
       <a href="#launcher-files">Launcher · Files</a><a href="#launcher-calc">Launcher · Calculator</a>
-      <a href="#launcher-clip">Launcher · Clipboard</a><a href="#settings-appearance">Settings · Appearance</a>
+      <a href="#launcher-clip">Launcher · Clipboard</a><a href="#launcher-unicode">Launcher · Unicode</a>
+      <a href="#settings-appearance">Settings · Appearance</a><a href="#settings-fonts">Settings · Fonts</a>
       <a href="#settings-keys">Settings · Keybindings</a><a href="#settings-files">Settings · File search</a>
       <a href="#settings-maint">Settings · Maintenance</a>
     </nav>
   </div>
 
   <div class="notes">
-    <div><strong>Defaults shown:</strong> Dark theme · Medium corner radius · Cascadia Mono · input text semibold (600) · placeholder muted.</div>
+    <div><strong>Defaults shown:</strong> Dark theme · Medium corner radius (window/card 8px, control 6px, small 3px) · Cascadia Mono · search input 20px semibold · body text 14px.</div>
     <table>
-      <tr><th>Window</th><th>Size (px)</th><th>Source</th></tr>
-      <tr><td>Launcher — Search / Clipboard</td><td>780 × 480</td><td><code>LAUNCHER_WINDOW_SIZE</code></td></tr>
-      <tr><td>Launcher — Files</td><td>1280 × 600</td><td><code>FILES_WINDOW_SIZE</code></td></tr>
-      <tr><td>Launcher — Calculator</td><td>780 × 560</td><td><code>CALCULATOR_WINDOW_SIZE</code></td></tr>
-      <tr><td>Settings (all 4 pages)</td><td>980 × 680</td><td><code>settings_options()</code></td></tr>
+      <tr><th>Window</th><th>Total size (px)</th><th>Content size</th><th>Source</th></tr>
+      <tr><td>Launcher — Search / Clipboard / Unicode</td><td>780 × 517</td><td>780 × 480 + 37 title bar</td><td><code>apply_window_size</code></td></tr>
+      <tr><td>Launcher — Files</td><td>1500 × 857</td><td>1500 × 820 + 37 title bar</td><td><code>apply_window_size</code></td></tr>
+      <tr><td>Launcher — Calculator</td><td>780 × 597</td><td>780 × 560 + 37 title bar</td><td><code>apply_window_size</code></td></tr>
+      <tr><td>Settings (all 4 pages)</td><td>980 × 717</td><td>980 × 680 + 37 title bar</td><td><code>apply_window_size</code></td></tr>
     </table>
-    <div style="margin-top:8px">Sample rows/counts are illustrative; spacing, heights, colors and labels follow the render code.
-    Native surfaces with no GPUI layout (tray menu, fatal-error message box) are not windows and are excluded.</div>
+    <div style="margin-top:8px">Sample rows/counts are illustrative; spacing, heights, colors and labels follow the current render code.
+      Title bar is 36px + 1px divider on every window. Settings detail panes and theme/font pickers scroll.</div>
   </div>
 
-  <!-- ============ LAUNCHER · APPS ============ -->
+  <!-- ============ 1 · LAUNCHER APPS ============ -->
   <section class="mock" id="launcher-apps">
     <div class="mock-head">
       <span class="num">1</span><h2>Launcher — Apps (Search mode)</h2>
-      <span class="spec accent">780 × 480</span><span class="spec">Alt+Space</span>
+      <span class="spec accent">780 × 517</span><span class="spec">Alt+Space</span>
     </div>
-    <div class="stage"><div class="fit" data-w="780" data-h="480"><div class="win" style="width:780px;height:480px">
+    <div class="stage"><div class="fit" data-w="780" data-h="517"><div class="win" style="width:780px;height:517px">
+      <div class="titlebar">
+        <div class="title-drag"><span class="mode">MODE</span><svg class="ic arrow"><use href="#i-arrow"/></svg><span class="name">LAUNCHER</span></div>
+        <div class="title-close"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></div>
+      </div>
+      <div class="divider"></div>
       <div class="searchrow">
-        <svg class="ic muted" style="width:20px;height:20px"><use href="#i-search"/></svg>
-        <div class="qinput"><span class="ph">Type to search…</span></div>
+        <svg class="ic mode-icon"><use href="#i-search"/></svg>
+        <div class="qinput"><span class="ph">Type to search.</span></div>
         <span class="kbdcombo"><span class="kbd">Esc</span></span>
       </div>
       <div class="divider"></div>
       <div class="bodycol">
         <div class="sectlabel">Applications (342)</div>
-        <div class="results">
+        <div class="results-wrap"><div class="results">
           <div class="rrow selected"><span class="grow">Visual Studio Code</span><span class="kind">Desktop app</span></div>
           <div class="rrow striped"><span class="grow">Calculator</span><span class="kind">Windows app</span></div>
           <div class="rrow"><span class="grow">Calendar</span><span class="kind">Windows app</span></div>
@@ -369,188 +412,228 @@
           <div class="rrow"><span class="grow">Clock</span><span class="kind">Windows app</span></div>
           <div class="rrow striped"><span class="grow">Command Prompt</span><span class="kind">Application</span></div>
           <div class="rrow"><span class="grow">Control Panel</span><span class="kind">Application</span></div>
-          <div class="rrow striped"><span class="grow">Excel</span><span class="kind">Desktop app</span></div>
+          <div class="rrow striped"><span class="grow">Excel</span><span class="kind">Application</span></div>
           <div class="rrow"><span class="grow">File Explorer</span><span class="kind">Windows app</span></div>
           <div class="rrow striped"><span class="grow">Firefox</span><span class="kind">Desktop app</span></div>
-          <div class="rrow"><span class="grow">Git Bash</span><span class="kind">Application</span></div>
-          <div class="fade-b"></div>
-        </div>
+        </div></div>
       </div>
       <div class="divider"></div>
       <div class="lfoot">
-        <div class="hints"><span class="hint"><span class="kbdcombo"><span class="kbd">↩</span></span><span class="lab-fg">Open</span></span></div>
-        <div class="hints">
-          <span class="iconbtn" title="Open settings (Alt+,)"><svg class="ic" style="width:14px;height:14px"><use href="#i-gear"/></svg></span>
-          <span class="iconbtn" title="Quit Pirsa (Ctrl+Q)"><svg class="ic" style="width:14px;height:14px"><use href="#i-power"/></svg></span>
+        <div class="hints"><span class="hint bright"><span class="kbd">↵</span><span>Open</span></span></div>
+        <div class="foot-right">
+          <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-gear"/></svg></span>
+          <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-power"/></svg></span>
         </div>
       </div>
     </div></div></div>
-    <p class="caption">Search row <code>py-4 px-5</code>, 20px mode icon, 20px semibold input (<code>text_xl</code>), Esc keycap at right;
-      clear × appears only with a non-empty query. Section label is <code>Applications (n)</code> when idle, <code>Results (n)</code> when filtering,
-      or <code>Indexing…</code> during the first scan. Rows are 32px; odd rows get the secondary stripe, the selected row gets the border
-      background with a 3px accent bar. Kinds: <code>Application</code> (shortcut), <code>Desktop app</code> (executable), <code>Windows app</code> (shell).</p>
+    <p class="caption">Title bar: <code>MODE → LAUNCHER</code> in 10px/12px bold, theme surface background, close button 44×36.
+      Search row: 20px mode icon, 28px field styled with theme background/foreground, 20px semibold text, Esc keycap on the right;
+      the clear button appears only when the query is non-empty. Section label is <code>Applications (n)</code> when idle and
+      <code>Results (n)</code> while filtering. Rows are 32px; odd rows use the secondary stripe, the selected row uses the border
+      background with a 3px accent bar. Kinds: <code>Application</code>, <code>Desktop app</code>, <code>Windows app</code>.</p>
   </section>
 
-  <!-- ============ LAUNCHER · EMPTY ============ -->
+  <!-- ============ 2 · LAUNCHER EMPTY ============ -->
   <section class="mock" id="launcher-empty">
     <div class="mock-head">
       <span class="num">2</span><h2>Launcher — Empty / no-match state</h2>
-      <span class="spec accent">780 × 480</span><span class="spec">variant of §1</span>
+      <span class="spec accent">780 × 517</span><span class="spec">variant of §1</span>
     </div>
-    <div class="stage"><div class="fit" data-w="780" data-h="480"><div class="win" style="width:780px;height:480px">
+    <div class="stage"><div class="fit" data-w="780" data-h="517"><div class="win" style="width:780px;height:517px">
+      <div class="titlebar">
+        <div class="title-drag"><span class="mode">MODE</span><svg class="ic arrow"><use href="#i-arrow"/></svg><span class="name">LAUNCHER</span></div>
+        <div class="title-close"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></div>
+      </div>
+      <div class="divider"></div>
       <div class="searchrow">
-        <svg class="ic muted" style="width:20px;height:20px"><use href="#i-search"/></svg>
-        <div class="qinput"><span>zzzz<span class="caret"></span></span></div>
+        <svg class="ic mode-icon"><use href="#i-search"/></svg>
+        <div class="qinput"><span>zzzz</span><span class="caret"></span></div>
         <span class="clearbtn"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
         <span class="kbdcombo"><span class="kbd">Esc</span></span>
       </div>
       <div class="divider"></div>
       <div class="bodycol">
         <div class="sectlabel">Results (0)</div>
-        <div class="results">
-          <div class="empty">
-            <div class="empty-ic"><svg class="ic" style="width:24px;height:24px"><use href="#i-search"/></svg></div>
-            <div class="t">No matches for “zzzz”</div>
-            <div class="s">Try a different name, or press Esc to close.</div>
-          </div>
+        <div class="empty">
+          <div class="empty-ic"><svg class="ic"><use href="#i-search"/></svg></div>
+          <div class="t">No matches for "zzzz"</div>
+          <div class="s">Try a different name, or press Esc to close.</div>
         </div>
       </div>
       <div class="divider"></div>
       <div class="lfoot">
-        <div class="hints"><span class="hint"><span class="kbdcombo"><span class="kbd">↩</span></span><span class="lab-fg">Open</span></span></div>
-        <div class="hints">
+        <div class="hints"><span class="hint bright"><span class="kbd">↵</span><span>Open</span></span></div>
+        <div class="foot-right">
           <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-gear"/></svg></span>
           <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-power"/></svg></span>
         </div>
       </div>
     </div></div></div>
-    <p class="caption">Section label still shows (<code>Results (0)</code>), then a centered 320px block, 18px title + 14px muted subtitle. Variants per mode —
-      Apps: “Indexing Start Menu…” / “No apps indexed” / “No matches for “q””;
-      Files: “Indexing files…” / “Search files and folders” / “No files match “q”” (blank for 250ms while typing);
-      Clipboard: “No clipboard history yet” / “No entries match “q””. Note the clear × next to Esc when the query is non-empty.</p>
+    <p class="caption">Empty state: 46px rounded icon tile (surface background, border, 20px muted icon), 18px semibold title,
+      14px muted subtitle. Per-mode copy: Apps “No matches for "q"” / “No apps indexed” / “Indexing Start Menu”;
+      Files “Search files and folders” / “No files match "q"”; Clipboard “No clipboard history yet” / “No entries match "q"”;
+      Unicode “No symbols loaded” / “No symbols match "q"”; Calculator “Type an expression” / “Try 2 + 2 or 1 inch to cm.”
+      The clear × sits next to Esc whenever the query is non-empty.</p>
   </section>
 
-  <!-- ============ LAUNCHER · FILES ============ -->
+  <!-- ============ 3 · LAUNCHER FILES ============ -->
   <section class="mock" id="launcher-files">
     <div class="mock-head">
       <span class="num">3</span><h2>Launcher — Files mode</h2>
-      <span class="spec accent">1280 × 600</span><span class="spec">Alt+L</span>
+      <span class="spec accent">1500 × 857</span><span class="spec">Alt+L</span>
     </div>
-    <div class="stage"><div class="fit" data-w="1280" data-h="600"><div class="win" style="width:1280px;height:600px">
+    <div class="stage"><div class="fit" data-w="1500" data-h="857"><div class="win" style="width:1500px;height:857px">
+      <div class="titlebar">
+        <div class="title-drag"><span class="mode">MODE</span><svg class="ic arrow"><use href="#i-arrow"/></svg><span class="name">FILES SEARCH</span></div>
+        <div class="title-close"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></div>
+      </div>
+      <div class="divider"></div>
       <div class="searchrow">
-        <svg class="ic muted" style="width:20px;height:20px"><use href="#i-folder"/></svg>
-        <div class="qinput"><span>budget<span class="caret"></span></span></div>
+        <svg class="ic mode-icon"><use href="#i-folder"/></svg>
+        <div class="qinput"><span>budget</span><span class="caret"></span></div>
         <span class="clearbtn"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
         <span class="kbdcombo"><span class="kbd">Esc</span></span>
       </div>
       <div class="divider"></div>
-      <div class="bodycol">
+      <div class="bodycol flush" style="padding-bottom:12px">
         <div class="filterbar">
-          <span class="fchip sel">All</span><span class="fchip">Folders</span><span class="fchip">Documents</span><span class="fchip">Images</span><span class="fchip">Code</span>
+          <div class="filterinner">
+            <div class="ftabs">
+              <span class="fchip sel">All</span><span class="fchip">Folders</span><span class="fchip">Documents</span><span class="fchip">Images</span><span class="fchip">Code</span><span class="fchip">Media</span><span class="fchip">Archives</span><span class="fchip">Exec</span>
+            </div>
+            <div class="sortctl">
+              <span class="slabel">SORT</span>
+              <span class="sortbtn active">Time<span class="tri">▾</span></span>
+              <span class="sortbtn">Size<span class="tri">▾</span></span>
+              <span class="sortbtn">Name<span class="tri">▴</span></span>
+            </div>
+          </div>
         </div>
-        <div class="results">
-          <div class="rrow selected"><span class="grow">budget-2026.xlsx</span><span class="path">~\Documents\Finance</span><span class="type">Spreadsheet</span></div>
-          <div class="rrow striped"><span class="grow">Budget 2026</span><span class="path">~\Documents</span><span class="type">Folder</span></div>
-          <div class="rrow"><span class="grow">budget-report-q1.pdf</span><span class="path">~\Documents\Finance</span><span class="type">PDF Document</span></div>
-          <div class="rrow striped"><span class="grow">household-budget.csv</span><span class="path">~\Downloads</span><span class="type">Spreadsheet</span></div>
-          <div class="rrow"><span class="grow">budget-planner.pptx</span><span class="path">~\Documents\Presentations</span><span class="type">Presentation</span></div>
-          <div class="rrow striped"><span class="grow">meeting-budget-notes.txt</span><span class="path">~\Documents\Notes</span><span class="type">Text File</span></div>
-          <div class="rrow"><span class="grow">budget-chart.png</span><span class="path">~\Pictures</span><span class="type">Image</span></div>
-          <div class="rrow striped"><span class="grow">budget-backup.zip</span><span class="path">~\Documents\Archive</span><span class="type">Archive</span></div>
-          <div class="rrow"><span class="grow">budget.py</span><span class="path">~\projects\finance</span><span class="type">Python</span></div>
-          <div class="rrow striped"><span class="grow">quarterly-budget-review.docx</span><span class="path">~\Documents\Finance</span><span class="type">Word Document</span></div>
-          <div class="rrow"><span class="grow">budget-2025.xlsx</span><span class="path">~\Documents\Finance\2025</span><span class="type">Spreadsheet</span></div>
-          <div class="rrow striped"><span class="grow">family-budget</span><span class="path">~\Documents</span><span class="type">Folder</span></div>
-          <div class="fade-b"></div>
-          <div class="vscroll"><div class="thumb" style="height:150px"></div></div>
-        </div>
+        <div class="filter-hairline"></div>
+        <div class="results-wrap"><div class="results">
+          <div class="rrow frow selected"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:color-mix(in srgb,var(--bg) 80%,var(--accent));border-color:color-mix(in srgb,var(--bg) 45%,var(--accent));color:var(--fg)">XLSX</span></span><span class="fname">budget-2026.xlsx</span><span class="fpath">~\Documents\Finance</span><span class="fsize">1.5 MB</span><span class="fdate">2026-03-14</span></div>
+          <div class="rrow frow striped"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:var(--surface);border-color:var(--border);color:var(--muted)">DIR</span></span><span class="fname">Budget 2026</span><span class="fpath">~\Documents</span><span class="fsize">—</span><span class="fdate">2026-03-12</span></div>
+          <div class="rrow frow"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:color-mix(in srgb,var(--bg) 88%,var(--accent));border-color:color-mix(in srgb,var(--bg) 64%,var(--accent));color:color-mix(in srgb,var(--accent) 75%,var(--fg))">PDF</span></span><span class="fname">budget-report-q1.pdf</span><span class="fpath">~\Documents\Finance</span><span class="fsize">840 KB</span><span class="fdate">2026-03-11</span></div>
+          <div class="rrow frow striped"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:color-mix(in srgb,var(--bg) 88%,var(--accent));border-color:color-mix(in srgb,var(--bg) 64%,var(--accent));color:color-mix(in srgb,var(--accent) 75%,var(--fg))">CSV</span></span><span class="fname">household-budget.csv</span><span class="fpath">~\Downloads</span><span class="fsize">42 KB</span><span class="fdate">2026-03-09</span></div>
+          <div class="rrow frow"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:color-mix(in srgb,var(--bg) 88%,var(--accent));border-color:color-mix(in srgb,var(--bg) 64%,var(--accent));color:color-mix(in srgb,var(--accent) 75%,var(--fg))">PPTX</span></span><span class="fname">budget-planner.pptx</span><span class="fpath">~\Documents\Presentations</span><span class="fsize">4.2 MB</span><span class="fdate">2026-03-08</span></div>
+          <div class="rrow frow striped"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:color-mix(in srgb,var(--bg) 88%,var(--accent));border-color:color-mix(in srgb,var(--bg) 64%,var(--accent));color:color-mix(in srgb,var(--accent) 75%,var(--fg))">TXT</span></span><span class="fname">meeting-budget-notes.txt</span><span class="fpath">~\Documents\Notes</span><span class="fsize">12 KB</span><span class="fdate">2026-03-06</span></div>
+          <div class="rrow frow"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:color-mix(in srgb,var(--bg) 88%,var(--accent));border-color:color-mix(in srgb,var(--bg) 64%,var(--accent));color:color-mix(in srgb,var(--accent) 75%,var(--fg))">PNG</span></span><span class="fname">budget-chart.png</span><span class="fpath">~\Pictures</span><span class="fsize">320 KB</span><span class="fdate">2026-03-05</span></div>
+          <div class="rrow frow striped"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:color-mix(in srgb,var(--bg) 88%,var(--accent));border-color:color-mix(in srgb,var(--bg) 64%,var(--accent));color:color-mix(in srgb,var(--accent) 75%,var(--fg))">ZIP</span></span><span class="fname">budget-backup.zip</span><span class="fpath">~\Documents\Archive</span><span class="fsize">18.4 MB</span><span class="fdate">2026-03-04</span></div>
+          <div class="rrow frow"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:color-mix(in srgb,var(--bg) 88%,var(--accent));border-color:color-mix(in srgb,var(--bg) 64%,var(--accent));color:color-mix(in srgb,var(--accent) 75%,var(--fg))">PY</span></span><span class="fname">budget.py</span><span class="fpath">~\projects\finance</span><span class="fsize">3 KB</span><span class="fdate">2026-03-03</span></div>
+          <div class="rrow frow striped"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:color-mix(in srgb,var(--bg) 88%,var(--accent));border-color:color-mix(in srgb,var(--bg) 64%,var(--accent));color:color-mix(in srgb,var(--accent) 75%,var(--fg))">DOCX</span></span><span class="fname">quarterly-budget-review.docx</span><span class="fpath">~\Documents\Finance</span><span class="fsize">96 KB</span><span class="fdate">2026-03-02</span></div>
+          <div class="rrow frow"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:color-mix(in srgb,var(--bg) 88%,var(--accent));border-color:color-mix(in srgb,var(--bg) 64%,var(--accent));color:color-mix(in srgb,var(--accent) 75%,var(--fg))">XLSX</span></span><span class="fname">budget-2025.xlsx</span><span class="fpath">~\Documents\Finance\2025</span><span class="fsize">1.1 MB</span><span class="fdate">2026-02-28</span></div>
+          <div class="rrow frow striped"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:var(--surface);border-color:var(--border);color:var(--muted)">DIR</span></span><span class="fname">family-budget</span><span class="fpath">~\Documents</span><span class="fsize">—</span><span class="fdate">2026-02-26</span></div>
+          <div class="rrow frow"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:color-mix(in srgb,var(--bg) 88%,var(--accent));border-color:color-mix(in srgb,var(--bg) 64%,var(--accent));color:color-mix(in srgb,var(--accent) 75%,var(--fg))">MD</span></span><span class="fname">budget-roadmap.md</span><span class="fpath">~\projects\finance\docs</span><span class="fsize">6 KB</span><span class="fdate">2026-02-24</span></div>
+          <div class="rrow frow striped"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:color-mix(in srgb,var(--bg) 88%,var(--accent));border-color:color-mix(in srgb,var(--bg) 64%,var(--accent));color:color-mix(in srgb,var(--accent) 75%,var(--fg))">PDF</span></span><span class="fname">budget-audit-2025.pdf</span><span class="fpath">~\Documents\Archive</span><span class="fsize">2.7 MB</span><span class="fdate">2026-02-21</span></div>
+          <div class="rrow frow"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:color-mix(in srgb,var(--bg) 88%,var(--accent));border-color:color-mix(in srgb,var(--bg) 64%,var(--accent));color:color-mix(in srgb,var(--accent) 75%,var(--fg))">SVG</span></span><span class="fname">budget-icons.svg</span><span class="fpath">~\projects\finance\assets</span><span class="fsize">48 KB</span><span class="fdate">2026-02-18</span></div>
+          <div class="rrow frow striped"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:color-mix(in srgb,var(--bg) 88%,var(--accent));border-color:color-mix(in srgb,var(--bg) 64%,var(--accent));color:color-mix(in srgb,var(--accent) 75%,var(--fg))">TXT</span></span><span class="fname">budget-vendors.txt</span><span class="fpath">~\Documents\Finance</span><span class="fsize">22 KB</span><span class="fdate">2026-02-16</span></div>
+          <div class="rrow frow"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:color-mix(in srgb,var(--bg) 88%,var(--accent));border-color:color-mix(in srgb,var(--bg) 64%,var(--accent));color:color-mix(in srgb,var(--accent) 75%,var(--fg))">JSON</span></span><span class="fname">budget-template.json</span><span class="fpath">~\projects\finance\templates</span><span class="fsize">4 KB</span><span class="fdate">2026-02-12</span></div>
+          <div class="rrow frow striped"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:var(--surface);border-color:var(--border);color:var(--muted)">DIR</span></span><span class="fname">budget-2026-drafts</span><span class="fpath">~\Documents\Finance</span><span class="fsize">—</span><span class="fdate">2026-02-08</span></div>
+          <div class="rrow frow"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:color-mix(in srgb,var(--bg) 88%,var(--accent));border-color:color-mix(in srgb,var(--bg) 64%,var(--accent));color:color-mix(in srgb,var(--accent) 75%,var(--fg))">PNG</span></span><span class="fname">budget-whiteboard.png</span><span class="fpath">~\Pictures\Work</span><span class="fsize">1.2 MB</span><span class="fdate">2026-02-04</span></div>
+          <div class="rrow frow striped"><span class="fbar"></span><span class="extwrap"><span class="ext" style="background:color-mix(in srgb,var(--bg) 88%,var(--accent));border-color:color-mix(in srgb,var(--bg) 64%,var(--accent));color:color-mix(in srgb,var(--accent) 75%,var(--fg))">XLSM</span></span><span class="fname">budget-model-macro.xlsm</span><span class="fpath">~\Documents\Finance\Models</span><span class="fsize">2.3 MB</span><span class="fdate">2026-01-30</span></div>
+        </div></div>
       </div>
       <div class="divider"></div>
       <div class="lfoot">
         <div class="hints">
-          <span class="hint"><span class="kbdcombo"><span class="kbd">↩</span></span><span class="lab-fg">Open</span></span>
-          <span class="hint"><span class="kbdcombo"><span class="kbd">Ctrl</span><span class="kbd">↩</span></span><span>Reveal</span></span>
+          <span class="hint bright"><span class="kbd">↵</span><span>Open</span></span>
           <span class="hint"><span class="kbdcombo"><span class="kbd">Ctrl</span><span class="kbd">W</span></span><span>Next filter</span></span>
           <span class="hint"><span class="kbdcombo"><span class="kbd">Ctrl</span><span class="kbd">E</span></span><span>Prev filter</span></span>
+          <span class="hint"><span class="kbdcombo"><span class="kbd">Ctrl</span><span class="kbd">S</span></span><span>Cycle / flip sort</span></span>
         </div>
-        <div class="hints">
+        <div class="foot-right">
           <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-gear"/></svg></span>
           <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-power"/></svg></span>
         </div>
       </div>
     </div></div></div>
-    <p class="caption">Wider/taller window. No section label — the filter bar (<code>All / Folders / Documents / Images / Code</code>,
-      selected = foreground pill) replaces it. Rows: name (½) · parent path with <code>~\</code> home shortening (½, 12px muted) ·
-      type right-aligned in a fixed 110px column. Footer is the longest: Open / Reveal / Next filter / Prev filter,
-      with the configured chords shown (hidden when unassigned). <code>Ctrl+Enter</code> reveals the item in Explorer.</p>
+    <p class="caption">Wider/taller window. No section label: browser-style tab strip <code>ALL / FOLDERS / DOCUMENTS / IMAGES / CODE / MEDIA / ARCHIVES / EXEC</code>
+      on the left (selected tab = top-rounded bordered tab with surface-tinted fill and an open, hairline-free bottom edge; inactive tabs are text-only and light up on hover),
+      and <code>SORT</code> controls on the right (<code>Time / Size / Name</code>; active chip uses accent tint + border and a triangle
+      showing sort direction). The 1px strip hairline resumes outside the selected tab and separates it from results.
+      Rows are 32px: 46px extension badge column (46×24 right aligned; DIR for folders, up to 5 uppercase extension chars otherwise),
+      420px font-sized filename (default 14px, truncated), flex path shortened with <code>~\</code>, right-aligned 74px size,
+      right-aligned 96px date (YYYY-MM-DD). Mouse wheel scrolls the viewport; footer hints: Open, Ctrl+W Next filter,
+      Ctrl+E Prev filter, Ctrl+S Cycle / flip sort.</p>
   </section>
 
-  <!-- ============ LAUNCHER · CALCULATOR ============ -->
+  <!-- ============ 4 · LAUNCHER CALCULATOR ============ -->
   <section class="mock" id="launcher-calc">
     <div class="mock-head">
       <span class="num">4</span><h2>Launcher — Calculator mode</h2>
-      <span class="spec accent">780 × 560</span><span class="spec">Alt+K</span>
+      <span class="spec accent">780 × 597</span><span class="spec">Alt+K</span>
     </div>
-    <div class="stage"><div class="fit" data-w="780" data-h="560"><div class="win" style="width:780px;height:560px">
+    <div class="stage"><div class="fit" data-w="780" data-h="597"><div class="win" style="width:780px;height:597px">
+      <div class="titlebar">
+        <div class="title-drag"><span class="mode">MODE</span><svg class="ic arrow"><use href="#i-arrow"/></svg><span class="name">CALCULATOR</span></div>
+        <div class="title-close"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></div>
+      </div>
+      <div class="divider"></div>
       <div class="searchrow">
-        <svg class="ic muted" style="width:20px;height:20px"><use href="#i-calc"/></svg>
-        <div class="qinput"><span>100 km/h to mph<span class="caret"></span></span></div>
+        <svg class="ic mode-icon"><use href="#i-calc"/></svg>
+        <div class="qinput"><span>100 km/h to mph</span><span class="caret"></span></div>
         <span class="clearbtn"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
         <span class="kbdcombo"><span class="kbd">Esc</span></span>
       </div>
       <div class="divider"></div>
       <div class="bodycol flush">
         <div class="calcband">
-          <div class="vdiv"></div>
-          <div class="calclabels"><span class="muted">EXPRESSION</span><span style="color:var(--accent)">RESULT</span></div>
+          <div class="calclabels"><span class="left">EXPRESSION</span><span class="right">RESULT</span></div>
           <div class="calcvals">
-            <div class="expr">100 km/h to mph</div><div class="mid"></div><div class="res">62.137 mph</div>
+            <div class="expr">100 km/h to mph</div>
+            <div class="calcarrow"><svg class="ic"><use href="#i-arrow"/></svg></div>
+            <div class="res">62.137 mph</div>
           </div>
-          <div class="arrow">→</div>
         </div>
-        <div class="histhead">History</div>
-        <div class="results calcres">
-          <div class="rrow"><span class="grow">2 + 2</span><span class="kind">4</span></div>
-          <div class="rrow striped"><span class="grow">sqrt(16)</span><span class="kind">4</span></div>
-          <div class="rrow"><span class="grow">1 inch to cm</span><span class="kind">2.54 cm</span></div>
-          <div class="rrow striped"><span class="grow">10 ÷ 2 + 1</span><span class="kind">6</span></div>
-          <div class="rrow"><span class="grow">1 GiB to MB</span><span class="kind">1024 MB</span></div>
-          <div class="rrow striped"><span class="grow">1 kg to lb</span><span class="kind">2.20462 lb</span></div>
-          <div class="rrow"><span class="grow">45 * 3 + 7</span><span class="kind">142</span></div>
-          <div class="rrow striped"><span class="grow">2 inch + 3 cm</span><span class="kind">8.08 cm</span></div>
-          <div class="fade-b"></div>
-        </div>
+        <div class="histhead">HISTORY</div>
+        <div class="calc-history-wrap"><div class="results">
+          <div class="rrow hrow"><span class="hbar"></span><span class="hexpr">2 + 2</span><span class="hres">4</span></div>
+          <div class="rrow hrow striped"><span class="hbar"></span><span class="hexpr">sqrt(16)</span><span class="hres">4</span></div>
+          <div class="rrow hrow"><span class="hbar"></span><span class="hexpr">1 inch to cm</span><span class="hres">2.54 cm</span></div>
+          <div class="rrow hrow striped"><span class="hbar"></span><span class="hexpr">10 ÷ 2 + 1</span><span class="hres">6</span></div>
+          <div class="rrow hrow"><span class="hbar"></span><span class="hexpr">1 GiB to MB</span><span class="hres">1024 MB</span></div>
+          <div class="rrow hrow striped"><span class="hbar"></span><span class="hexpr">1 kg to lb</span><span class="hres">2.20462 lb</span></div>
+          <div class="rrow hrow"><span class="hbar"></span><span class="hexpr">45 * 3 + 7</span><span class="hres">142</span></div>
+          <div class="rrow hrow striped"><span class="hbar"></span><span class="hexpr">2 inch + 3 cm</span><span class="hres">8.08 cm</span></div>
+        </div></div>
       </div>
       <div class="divider"></div>
       <div class="lfoot">
-        <div class="hints"><span class="hint"><span class="kbdcombo"><span class="kbd">↩</span></span><span class="lab-fg">Copy Answer</span></span></div>
-        <div class="hints">
+        <div class="hints"><span class="hint bright"><span class="kbd">↵</span><span>Copy Answer</span></span></div>
+        <div class="foot-right">
           <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-gear"/></svg></span>
           <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-power"/></svg></span>
         </div>
       </div>
     </div></div></div>
-    <p class="caption">No section label and no top padding above the band. Band: secondary@35% surface with bottom border, labels on one line
-      (<code>EXPRESSION</code> muted / <code>RESULT</code> accent, 12px semibold), values below at 24px semibold split by a full-height center hairline
-      with a centered <code>→</code> (44px middle column). Before typing, both halves show muted <code>...</code>. Division renders as <code>÷</code>.
-      Selecting a history row with ↑/↓ previews that entry in the band. Footer primary action becomes <code>Copy Answer</code>.</p>
+    <p class="caption">No section label and no body padding. Result band: 20px padding, subtle surface gradient, labels
+      <code>EXPRESSION</code> (muted) and <code>RESULT</code> (accent) at 11px semibold, values below at 24px semibold split by a
+      34px accent arrow badge. Before typing both halves show muted <code>...</code>; division renders as <code>÷</code> outside compound
+      units. Selecting a history row with ↑/↓ previews that entry in the band. <code>HISTORY</code> heading uses 14px top / 8px bottom
+      padding; history rows are 40px (bar 3px, expression 18px, result 14px accent semibold). Footer primary action becomes
+      <code>Copy Answer</code>.</p>
   </section>
 
-  <!-- ============ LAUNCHER · CLIPBOARD ============ -->
+  <!-- ============ 5 · LAUNCHER CLIPBOARD ============ -->
   <section class="mock" id="launcher-clip">
     <div class="mock-head">
       <span class="num">5</span><h2>Launcher — Clipboard mode</h2>
-      <span class="spec accent">780 × 480</span><span class="spec">Alt+J</span>
+      <span class="spec accent">780 × 517</span><span class="spec">Alt+J</span>
     </div>
-    <div class="stage"><div class="fit" data-w="780" data-h="480"><div class="win" style="width:780px;height:480px">
+    <div class="stage"><div class="fit" data-w="780" data-h="517"><div class="win" style="width:780px;height:517px">
+      <div class="titlebar">
+        <div class="title-drag"><span class="mode">MODE</span><svg class="ic arrow"><use href="#i-arrow"/></svg><span class="name">CLIPBOARD</span></div>
+        <div class="title-close"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></div>
+      </div>
+      <div class="divider"></div>
       <div class="searchrow">
-        <svg class="ic muted" style="width:20px;height:20px"><use href="#i-clip"/></svg>
-        <div class="qinput"><span class="ph">Type to search…</span></div>
+        <svg class="ic mode-icon"><use href="#i-clip"/></svg>
+        <div class="qinput"><span class="ph">Type to search.</span></div>
         <span class="kbdcombo"><span class="kbd">Esc</span></span>
       </div>
       <div class="divider"></div>
       <div class="bodycol">
-        <div class="results">
+        <div class="results-wrap"><div class="results">
           <div class="rrow selected"><span class="grow">https://github.com/gunungpw/pirsa/releases</span><span class="time">just now</span></div>
           <div class="rrow striped"><span class="grow">Meeting notes — Q4 planning, budget, roadmap</span><span class="time">5m ago</span></div>
           <div class="rrow"><span class="grow">C:\Users\you\Documents\budget-2026.xlsx</span><span class="time">12m ago</span></div>
@@ -560,33 +643,85 @@
           <div class="rrow"><span class="grow">192.168.1.1</span><span class="time">1d ago</span></div>
           <div class="rrow striped"><span class="grow">npm run build &amp;&amp; npm run test</span><span class="time">2d ago</span></div>
           <div class="rrow"><span class="grow">Meeting link: https://meet.example.com/abc-defg-hij</span><span class="time">4d ago</span></div>
-          <div class="fade-b"></div>
-        </div>
+          <div class="rrow striped"><span class="grow">git status --short</span><span class="time">6d ago</span></div>
+        </div></div>
       </div>
       <div class="divider"></div>
       <div class="lfoot">
         <div class="hints">
-          <span class="hint"><span class="kbdcombo"><span class="kbd">↩</span></span><span class="lab-fg">Copy</span></span>
-          <span class="hint"><span class="kbdcombo"><span class="kbd">Del</span></span><span>Delete</span></span>
+          <span class="hint bright"><span class="kbd">↵</span><span>Copy</span></span>
+          <span class="hint"><span class="kbd">Del</span><span>Delete</span></span>
         </div>
-        <div class="hints">
+        <div class="foot-right">
           <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-gear"/></svg></span>
           <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-power"/></svg></span>
         </div>
       </div>
     </div></div></div>
-    <p class="caption">Same 780×480 shell, but no section label. Rows: single-line preview (flex-1, truncated) + relative age at right
-      (<code>just now</code> · <code>Nm ago</code> · <code>Nh ago</code> · <code>Nd ago</code>). Type to filter; Enter/click copies the entry back;
-      <code>Delete</code> removes the selected entry (footer shows the hint). History holds the newest 50 text entries, captured while Pirsa runs.</p>
+    <p class="caption">Same 780×517 shell, no section label. Rows are 32px: single-line preview (flex-1, truncated) + relative age at right
+      (<code>just now</code>, <code>Nm ago</code>, <code>Nh ago</code>, <code>Nd ago</code>). Type to filter; Enter/click copies the entry back
+      and hides the window; <code>Delete</code> removes the selected entry. History holds the newest clipboard text entries captured while Pirsa runs.</p>
   </section>
 
-  <!-- ============ SETTINGS · APPEARANCE ============ -->
+  <!-- ============ 6 · LAUNCHER UNICODE ============ -->
+  <section class="mock" id="launcher-unicode">
+    <div class="mock-head">
+      <span class="num">6</span><h2>Launcher — Unicode mode</h2>
+      <span class="spec accent">780 × 517</span><span class="spec">Alt+U</span>
+    </div>
+    <div class="stage"><div class="fit" data-w="780" data-h="517"><div class="win" style="width:780px;height:517px">
+      <div class="titlebar">
+        <div class="title-drag"><span class="mode">MODE</span><svg class="ic arrow"><use href="#i-arrow"/></svg><span class="name">UNICODE</span></div>
+        <div class="title-close"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></div>
+      </div>
+      <div class="divider"></div>
+      <div class="searchrow">
+        <svg class="ic mode-icon"><use href="#i-unicode"/></svg>
+        <div class="qinput"><span class="ph">Type to search.</span></div>
+        <span class="kbdcombo"><span class="kbd">Esc</span></span>
+      </div>
+      <div class="divider"></div>
+      <div class="bodycol">
+        <div class="sectlabel">Unicode symbols (8852)</div>
+        <div class="results-wrap"><div class="results">
+          <div class="rrow selected"><span style="width:32px;height:28px;flex:none;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:600">$</span><span class="grow">Dollar sign</span><span class="time">U+0024</span></div>
+          <div class="rrow striped"><span style="width:32px;height:28px;flex:none;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:600">+</span><span class="grow">Plus sign</span><span class="time">U+002B</span></div>
+          <div class="rrow"><span style="width:32px;height:28px;flex:none;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:600">&lt;</span><span class="grow">Less-than sign</span><span class="time">U+003C</span></div>
+          <div class="rrow striped"><span style="width:32px;height:28px;flex:none;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:600">=</span><span class="grow">Equals sign</span><span class="time">U+003D</span></div>
+          <div class="rrow"><span style="width:32px;height:28px;flex:none;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:600">&gt;</span><span class="grow">Greater-than sign</span><span class="time">U+003E</span></div>
+          <div class="rrow striped"><span style="width:32px;height:28px;flex:none;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:600">^</span><span class="grow">Circumflex accent</span><span class="time">U+005E</span></div>
+          <div class="rrow"><span style="width:32px;height:28px;flex:none;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:600">`</span><span class="grow">Grave accent</span><span class="time">U+0060</span></div>
+          <div class="rrow striped"><span style="width:32px;height:28px;flex:none;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:600">|</span><span class="grow">Vertical line</span><span class="time">U+007C</span></div>
+          <div class="rrow"><span style="width:32px;height:28px;flex:none;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:600">~</span><span class="grow">Tilde</span><span class="time">U+007E</span></div>
+          <div class="rrow striped"><span style="width:32px;height:28px;flex:none;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:600">¢</span><span class="grow">Cent sign</span><span class="time">U+00A2</span></div>
+        </div></div>
+      </div>
+      <div class="divider"></div>
+      <div class="lfoot">
+        <div class="hints"><span class="hint bright"><span class="kbd">↵</span><span>Copy Symbol</span></span></div>
+        <div class="foot-right">
+          <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-gear"/></svg></span>
+          <span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-power"/></svg></span>
+        </div>
+      </div>
+    </div></div></div>
+    <p class="caption">Unicode mode uses the same 780×517 shell. Section label reads <code>Unicode symbols (n)</code>.
+      Rows are 32px: 32px glyph cell (18px semibold), sentence-cased symbol name (14px), right-aligned code label
+      (12px muted, <code>U+XXXX</code>). Type a symbol name or a code point to filter; Enter/click copies the symbol and closes the window.</p>
+  </section>
+
+  <!-- ============ 7 · SETTINGS APPEARANCE ============ -->
   <section class="mock" id="settings-appearance">
     <div class="mock-head">
-      <span class="num">6</span><h2>Settings — Appearance</h2>
-      <span class="spec accent">980 × 680</span><span class="spec">Alt+,</span>
+      <span class="num">7</span><h2>Settings — Appearance</h2>
+      <span class="spec accent">980 × 717</span><span class="spec">Alt+,</span>
     </div>
-    <div class="stage"><div class="fit" data-w="980" data-h="680"><div class="win" style="width:980px;height:680px">
+    <div class="stage"><div class="fit" data-w="980" data-h="717"><div class="win" style="width:980px;height:717px">
+      <div class="titlebar">
+        <div class="title-drag"><span class="mode">MODE</span><svg class="ic arrow"><use href="#i-arrow"/></svg><span class="name">SETTINGS</span></div>
+        <div class="title-close"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></div>
+      </div>
+      <div class="divider"></div>
       <div class="set-root">
         <div class="set-nav">
           <div class="rows">
@@ -601,53 +736,129 @@
         <div class="set-main">
           <div class="set-head">
             <span class="t">Appearance</span>
-            <span class="sub-title">Theme, corner radius, and fonts</span>
             <span style="flex:1"></span>
-            <span class="iconbtn" style="padding:8px"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
+            <span class="set-close"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
           </div>
           <div class="divider"></div>
           <div class="set-detail">
-            <div style="display:flex;flex-direction:column;gap:20px">
-              <div class="sect">Theme</div>
+            <div class="detail-content">
+              <div class="sect">THEME</div>
               <div class="themebox"><div class="themegrid" id="themeGrid"></div></div>
 
-              <div class="sect">Corner radius</div>
-              <div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px">
-                <div class="crrow">
-                  <div class="cropt"><div class="crsw" style="border-radius:0px;background:var(--secondary)"></div><span class="xs">Square</span></div>
-                  <div class="cropt"><div class="crsw" style="border-radius:4px;background:var(--secondary)"></div><span class="xs">S</span></div>
-                  <div class="cropt sel"><div class="crsw" style="border-radius:8px;background:var(--accent)"></div><span class="xs">M</span></div>
-                  <div class="cropt"><div class="crsw" style="border-radius:12px;background:var(--secondary)"></div><span class="xs">L</span></div>
-                  <div class="cropt"><div class="crsw" style="border-radius:16px;background:var(--secondary)"></div><span class="xs">XL</span></div>
+              <div class="sect">CORNER RADIUS</div>
+              <div class="corner-card">
+                <div class="corner-row">
+                  <div class="cropt"><div class="crsw" style="border-radius:0px"></div><span class="lab">Square</span></div>
+                  <div class="cropt"><div class="crsw" style="border-radius:4px"></div><span class="lab">S</span></div>
+                  <div class="cropt sel"><div class="crsw" style="border-radius:8px"></div><span class="lab">M</span></div>
+                  <div class="cropt"><div class="crsw" style="border-radius:12px"></div><span class="lab">L</span></div>
                 </div>
-                <div class="xs muted">Window, cards, and controls. Applies immediately.</div>
+                <div class="muted-note" style="font-size:12px">Cards, controls, and window corners. Applies immediately.</div>
               </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div></div>
+    <p class="caption">Every Settings window shares the custom <code>MODE → SETTINGS</code> title bar and the 230px nav column
+      (icon 16px + 14px label, selected row = border background; version pinned bottom-left; 1px vertical divider).
+      The main column has a 56px header with the 18px page title and × close button, followed by a divider and a 20px-padded
+      scrolling detail area. Appearance starts with <code>THEME</code>: a fixed 256px bordered box with a 3-column grid of all 44
+      theme preview cards rendered in each theme's own palette (title + selection dot, six 14px swatches, two fake text bars),
+      scrolling inside the box. Then <code>CORNER RADIUS</code>: card with four options Square/S/M/L (0/4/8/12px swatches),
+      selected M = accent border + surface background + accent swatch. The motion and fonts sections continue below the fold
+      (see next variant).</p>
+  </section>
 
-              <div class="sect">Fonts</div>
-              <div class="card">
-                <div class="srow">
-                  <div class="txt"><span class="sm">App font</span><span class="desc">Base font used for launcher text.</span></div>
-                  <div class="selwrap">
-                    <div class="select"><span>Cascadia Mono</span><span class="muted">▾</span></div>
-                    <div class="selpopup">
-                      <div class="srch">Search…</div>
-                      <div class="selopt">Segoe UI</div>
-                      <div class="selopt">Segoe UI Variable</div>
-                      <div class="selopt">Arial</div>
-                      <div class="selopt">Calibri</div>
-                      <div class="selopt hl sel">Cascadia Mono</div>
+  <!-- ============ 8 · SETTINGS APPEARANCE FONTS ============ -->
+  <section class="mock" id="settings-fonts">
+    <div class="mock-head">
+      <span class="num">8</span><h2>Settings — Appearance · fonts scrolled open</h2>
+      <span class="spec accent">980 × 717</span><span class="spec">variant of §7</span>
+    </div>
+    <div class="stage"><div class="fit" data-w="980" data-h="717"><div class="win" style="width:980px;height:717px">
+      <div class="titlebar">
+        <div class="title-drag"><span class="mode">MODE</span><svg class="ic arrow"><use href="#i-arrow"/></svg><span class="name">SETTINGS</span></div>
+        <div class="title-close"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></div>
+      </div>
+      <div class="divider"></div>
+      <div class="set-root">
+        <div class="set-nav">
+          <div class="rows">
+            <div class="navrow sel"><svg class="ic" style="width:16px;height:16px"><use href="#i-palette"/></svg><span>Appearance</span></div>
+            <div class="navrow"><svg class="ic" style="width:16px;height:16px"><use href="#i-keys"/></svg><span>Keybindings</span></div>
+            <div class="navrow"><svg class="ic" style="width:16px;height:16px"><use href="#i-folder"/></svg><span>File search</span></div>
+            <div class="navrow"><svg class="ic" style="width:16px;height:16px"><use href="#i-build"/></svg><span>Maintenance</span></div>
+          </div>
+          <div class="ver">Pirsa 0.21.0</div>
+        </div>
+        <div class="set-vdiv"></div>
+        <div class="set-main">
+          <div class="set-head">
+            <span class="t">Appearance</span>
+            <span style="flex:1"></span>
+            <span class="set-close"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
+          </div>
+          <div class="divider"></div>
+          <div class="set-detail">
+            <div class="detail-content" style="transform:translateY(-540px)">
+              <div class="sect">THEME</div>
+              <div class="themebox"><div class="themegrid"></div></div>
+              <div class="sect">CORNER RADIUS</div>
+              <div class="corner-card">
+                <div class="corner-row">
+                  <div class="cropt"><div class="crsw" style="border-radius:0px"></div><span class="lab">Square</span></div>
+                  <div class="cropt"><div class="crsw" style="border-radius:4px"></div><span class="lab">S</span></div>
+                  <div class="cropt sel"><div class="crsw" style="border-radius:8px"></div><span class="lab">M</span></div>
+                  <div class="cropt"><div class="crsw" style="border-radius:12px"></div><span class="lab">L</span></div>
+                </div>
+                <div class="muted-note" style="font-size:12px">Cards, controls, and window corners. Applies immediately.</div>
+              </div>
+              <div class="sect">MOTION</div>
+              <div class="motion-card">
+                <div class="motion-txt">
+                  <span class="title">Animations</span>
+                  <span class="desc">Enable transitions, hover fades, and scroll glides. Disable for instant changes.</span>
+                </div>
+                <span class="switch"><span class="knob"></span></span>
+              </div>
+              <div class="sect">FONTS</div>
+              <div class="fonts-card">
+                <div class="font-select">
+                  <div class="frow">
+                    <div class="txt"><span class="title">App font</span><span class="desc">Base font used for launcher text.</span></div>
+                    <div class="fselect"><span>Cascadia Mono</span><span class="chev">▾</span></div>
+                  </div>
+                  <div class="font-menu">
+                    <div class="font-menu-list">
+                      <div class="fopt">Arial</div>
+                      <div class="fopt">Calibri</div>
+                      <div class="fopt">Cambria</div>
+                      <div class="fopt">Cascadia Code</div>
+                      <div class="fopt current">Cascadia Mono</div>
+                      <div class="fopt">Consolas</div>
+                      <div class="fopt">Georgia</div>
+                      <div class="fopt">Segoe UI</div>
+                      <div class="fopt">Segoe UI Variable</div>
                     </div>
                   </div>
                 </div>
-                <div class="sdiv"></div>
-                <div class="srow">
-                  <div class="txt"><span class="sm">App name font</span><span class="desc">Font used for application names.</span></div>
-                  <div class="select"><span>Cascadia Mono</span><span class="muted">▾</span></div>
+                <div class="divider"></div>
+                <div class="frow">
+                  <div class="txt"><span class="title">App name font</span><span class="desc">Font used for application names.</span></div>
+                  <div class="fselect"><span>Cascadia Mono</span><span class="chev">▾</span></div>
                 </div>
-                <div class="sdiv"></div>
-                <div class="srow">
-                  <div class="txt"><span class="sm">Category font</span><span class="desc">Font used for section labels and categories.</span></div>
-                  <div class="select"><span>Cascadia Mono</span><span class="muted">▾</span></div>
+                <div class="divider"></div>
+                <div class="frow">
+                  <div class="txt"><span class="title">Category font</span><span class="desc">Font used for section labels and categories.</span></div>
+                  <div class="fselect"><span>Cascadia Mono</span><span class="chev">▾</span></div>
+                </div>
+                <div class="divider"></div>
+                <div class="frow">
+                  <div class="txt"><span class="title">File result font size</span><span class="desc">Font size (10-24 px) used in file search results.</span></div>
+                  <div class="size-stepper">
+                    <span class="btn">−</span><span class="val">14</span><span class="btn">+</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -655,21 +866,25 @@
         </div>
       </div>
     </div></div></div>
-    <p class="caption">Shell (shared by all Settings pages): 230px nav (icon + label rows, selected = border background, version pinned bottom-left),
-      56px header with page title and × close, 1px dividers, 20px page padding, whole page scrolls. Theme picker: fixed 256px box, 3-column grid of
-      preview cards rendered in each theme's own palette (label + selected dot, six 14px swatches, two fake text bars) — all 44 themes are generated above;
-      scroll inside the box. Corner-radius picker: 5 options, each swatch rounded by its own large radius (0/4/8/12/16px), selected = accent border + swatch.
-      Fonts card: three 320px searchable dropdowns (one shown open: search row, 32px options, selected in accent, highlighted on secondary). A red notice bar
-      (<code>danger@15%</code>, <code>mx-5 mb-4</code>) appears under the page when a settings error needs attention.</p>
+    <p class="caption">Same Appearance window scrolled down to the <code>MOTION</code> and <code>FONTS</code> sections.
+      Motion is a single card with an Animations toggle switch (on = accent). Fonts card: three selector rows (App font,
+      App name font, Category font) with 320×32 surface selectors, plus a File result font size stepper (− 14 +) for the
+      file-list font size (10–24px). The App font picker is shown open: a 320×240 scrolling surface menu with 1px separators,
+      current item highlighted with the border color. All system font families are offered in the dropdown and apply live.</p>
   </section>
 
-  <!-- ============ SETTINGS · KEYBINDINGS ============ -->
+  <!-- ============ 9 · SETTINGS KEYBINDINGS ============ -->
   <section class="mock" id="settings-keys">
     <div class="mock-head">
-      <span class="num">7</span><h2>Settings — Keybindings</h2>
-      <span class="spec accent">980 × 680</span>
+      <span class="num">9</span><h2>Settings — Keybindings</h2>
+      <span class="spec accent">980 × 717</span>
     </div>
-    <div class="stage"><div class="fit" data-w="980" data-h="680"><div class="win" style="width:980px;height:680px">
+    <div class="stage"><div class="fit" data-w="980" data-h="717"><div class="win" style="width:980px;height:717px">
+      <div class="titlebar">
+        <div class="title-drag"><span class="mode">MODE</span><svg class="ic arrow"><use href="#i-arrow"/></svg><span class="name">SETTINGS</span></div>
+        <div class="title-close"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></div>
+      </div>
+      <div class="divider"></div>
       <div class="set-root">
         <div class="set-nav">
           <div class="rows">
@@ -684,41 +899,48 @@
         <div class="set-main">
           <div class="set-head">
             <span class="t">Keybindings</span>
-            <span class="sub-title">Global hotkeys and in-app shortcuts</span>
             <span style="flex:1"></span>
-            <span class="iconbtn" style="padding:8px"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
+            <span class="set-close"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
           </div>
           <div class="divider"></div>
           <div class="set-detail">
-            <div>
-              <div class="kbrow"><span>Toggle launcher</span><span class="right"><span class="kbdcombo"><span class="kbd">Alt</span><span class="kbd">Space</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
-              <div class="kbrow alt"><span>Calculator</span><span class="right"><span class="muted sm">Press a combination…</span><span class="mini">Listening…</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
-              <div class="kbrow"><span>File search</span><span class="right"><span class="kbdcombo"><span class="kbd">Alt</span><span class="kbd">L</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
-              <div class="kbrow alt"><span>Clipboard</span><span class="right"><span class="kbdcombo"><span class="kbd">Alt</span><span class="kbd">J</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
-              <div class="kbrow"><span>Next file filter</span><span class="right"><span class="kbdcombo"><span class="kbd">Ctrl</span><span class="kbd">W</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
-              <div class="kbrow alt"><span>Previous file filter</span><span class="right"><span class="kbdcombo"><span class="kbd">Ctrl</span><span class="kbd">E</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
-              <div class="kbrow"><span>Settings</span><span class="right"><span class="kbdcombo"><span class="kbd">Alt</span><span class="kbd">,</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
-              <div class="kbrow alt"><span>Quit</span><span class="right"><span class="kbdcombo"><span class="kbd">Ctrl</span><span class="kbd">Q</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
-              <div class="kbrow"><span>Refresh index</span><span class="right"><span class="kbdcombo"><span class="kbd">F5</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+            <div class="detail-content">
+              <div class="kb-list">
+                <div class="kbrow"><span>Toggle launcher</span><span class="right"><span class="kbdcombo"><span class="kbd">Alt</span><span class="kbd">Space</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+                <div class="kbrow alt"><span>Calculator</span><span class="right"><span class="kbdcombo"><span class="kbd">Alt</span><span class="kbd">K</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+                <div class="kbrow"><span>File search</span><span class="right"><span class="kbdcombo"><span class="kbd">Alt</span><span class="kbd">L</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+                <div class="kbrow alt"><span>Clipboard</span><span class="right"><span class="kbdcombo"><span class="kbd">Alt</span><span class="kbd">J</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+                <div class="kbrow"><span>Unicode symbols</span><span class="right"><span class="kbdcombo"><span class="kbd">Alt</span><span class="kbd">U</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+                <div class="kbrow alt"><span>Next file filter</span><span class="right"><span class="kbdcombo"><span class="kbd">Ctrl</span><span class="kbd">W</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+                <div class="kbrow"><span>Previous file filter</span><span class="right"><span class="kbdcombo"><span class="kbd">Ctrl</span><span class="kbd">E</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+                <div class="kbrow alt"><span>Settings</span><span class="right"><span class="kbdcombo"><span class="kbd">Alt</span><span class="kbd">,</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+                <div class="kbrow"><span>Quit</span><span class="right"><span class="kbdcombo"><span class="kbd">Ctrl</span><span class="kbd">Q</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+                <div class="kbrow alt"><span>Refresh index</span><span class="right"><span class="kbdcombo"><span class="kbd">F5</span></span><span class="mini">Record</span><span class="mini icon muted"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg></span></span></div>
+              </div>
             </div>
           </div>
         </div>
       </div>
     </div></div></div>
-    <p class="caption">Borderless row list (no card), alternating row shading (<code>foreground@8%</code> on odd rows). Each row: action label left;
-      keycap combo (or <code>Unassigned</code> / <code>Press a combination…</code> while recording, shown on the Calculator row) + <code>Record</code> /
-      <code>Listening…</code> mini-button + reset-to-default icon button (muted while already at default, foreground when changed).
-      Defaults: Alt+Space, Alt+K, Alt+L, Alt+J, Ctrl+W, Ctrl+E, Alt+,, Ctrl+Q, F5. Esc cancels recording; Backspace clears a local binding;
-      the first four are global hotkeys, the rest apply while Pirsa is open.</p>
+    <p class="caption">Borderless full-width key list. Odd rows use a subtle foreground tint over the background. Each row:
+      action label on the left; on the right the keycap combo (each chord part split on <code>+</code>, 22px keycaps), a
+      <code>Record</code> mini button, and a 14px reset icon button inside a bordered surface chip. All ten actions are shown
+      with their defaults: Alt+Space, Alt+K, Alt+L, Alt+J, Alt+U, Ctrl+W, Ctrl+E, Alt+,, Ctrl+Q, F5. Reset-to-default is
+      muted while already default and foreground when changed. Unassigned bindings read <code>Unassigned</code>.</p>
   </section>
 
-  <!-- ============ SETTINGS · FILE SEARCH ============ -->
+  <!-- ============ 10 · SETTINGS FILE SEARCH ============ -->
   <section class="mock" id="settings-files">
     <div class="mock-head">
-      <span class="num">8</span><h2>Settings — File search</h2>
-      <span class="spec accent">980 × 680</span><span class="spec">fills height, no page scroll</span>
+      <span class="num">10</span><h2>Settings — File search</h2>
+      <span class="spec accent">980 × 717</span>
     </div>
-    <div class="stage"><div class="fit" data-w="980" data-h="680"><div class="win" style="width:980px;height:680px">
+    <div class="stage"><div class="fit" data-w="980" data-h="717"><div class="win" style="width:980px;height:717px">
+      <div class="titlebar">
+        <div class="title-drag"><span class="mode">MODE</span><svg class="ic arrow"><use href="#i-arrow"/></svg><span class="name">SETTINGS</span></div>
+        <div class="title-close"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></div>
+      </div>
+      <div class="divider"></div>
       <div class="set-root">
         <div class="set-nav">
           <div class="rows">
@@ -733,75 +955,84 @@
         <div class="set-main">
           <div class="set-head">
             <span class="t">File search</span>
-            <span class="sub-title">Folders, exclusions, and index depth</span>
             <span style="flex:1"></span>
-            <span class="iconbtn" style="padding:8px"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
+            <span class="set-close"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
           </div>
           <div class="divider"></div>
-          <div class="set-detail fill">
-            <div class="fs-col">
-              <div class="fs-sect">
-                <div class="sect">Included folders</div>
-                <div class="fs-ctrl"><span class="btn primary">+ Add folder…</span></div>
-                <div class="fs-table">
-                  <div class="fs-row"><span class="lab"><svg class="ic muted" style="width:14px;height:14px"><use href="#i-folder"/></svg>C:\Users\you</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+          <div class="set-detail">
+            <div class="detail-content">
+              <div class="sect">INCLUDED FOLDERS</div>
+              <div><span class="btn primary">+ Add folder.</span></div>
+              <div class="table">
+                <div class="trow-item">
+                  <span class="lab"><svg class="ic" style="width:14px;height:14px;color:var(--muted)"><use href="#i-folder"/></svg>C:\Users\you</span>
+                  <span class="del"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span>
                 </div>
               </div>
-              <div class="fs-sect">
-                <div class="sect">Excluded names</div>
-                <div class="fs-ctrl">
-                  <div class="field" style="flex:1"><span class="ph">Enter a file or folder name…</span></div>
-                  <span class="btn">Add</span>
-                </div>
-                <div class="fs-table">
-                  <div class="fs-row"><span class="lab">$recycle.bin</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
-                  <div class="fs-row"><span class="lab">.cargo</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
-                  <div class="fs-row"><span class="lab">.git</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
-                  <div class="fs-row"><span class="lab">.gradle</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
-                  <div class="fs-row"><span class="lab">.nuget</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
-                  <div class="fs-row"><span class="lab">node_modules</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
-                </div>
+
+              <div class="sect">EXCLUDED NAMES</div>
+              <div class="fs-controls">
+                <div class="fs-field"><span class="ph">Excluded name</span></div>
+                <span class="btn">Add</span>
               </div>
-              <div class="fs-sect">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-                  <span class="sect">Dot and tool artifacts</span>
-                  <span style="display:flex;align-items:center;gap:8px"><span class="xs muted">Skip listed names</span><span class="switch"><span class="knob"></span></span></span>
-                </div>
-                <div class="fs-ctrl">
-                  <div class="field" style="flex:1"><span class="ph">Enter an artifact name…</span></div>
-                  <span class="btn">Add</span>
-                </div>
-                <div class="fs-table">
-                  <div class="fs-row"><span class="lab">build</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
-                  <div class="fs-row"><span class="lab">bun</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
-                  <div class="fs-row"><span class="lab">cache</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
-                  <div class="fs-row"><span class="lab">cargo</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
-                  <div class="fs-row"><span class="lab">config</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
-                  <div class="fs-row"><span class="lab">coverage</span><span class="iconbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
-                </div>
+              <div class="table">
+                <div class="trow-item"><span class="lab">$recycle.bin</span><span class="del"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                <div class="trow-item"><span class="lab">.cargo</span><span class="del"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                <div class="trow-item"><span class="lab">.git</span><span class="del"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                <div class="trow-item"><span class="lab">.gradle</span><span class="del"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                <div class="trow-item"><span class="lab">.nuget</span><span class="del"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                <div class="trow-item"><span class="lab">node_modules</span><span class="del"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
               </div>
-              <div class="depthrow">
-                <span class="sm">Depth</span><span class="btn compact">−</span><span class="depthval">6</span><span class="btn compact">+</span>
+
+              <div class="dot-head">
+                <span class="sect">DOT AND TOOL ARTIFACTS</span>
+                <span class="dot-toggle">Skip listed names <span class="switch"><span class="knob"></span></span></span>
+              </div>
+              <div class="fs-controls">
+                <div class="fs-field"><span class="ph">Artifact name</span></div>
+                <span class="btn">Add</span>
+              </div>
+              <div class="table">
+                <div class="trow-item"><span class="lab">build</span><span class="del"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                <div class="trow-item"><span class="lab">bun</span><span class="del"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                <div class="trow-item"><span class="lab">cache</span><span class="del"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                <div class="trow-item"><span class="lab">cargo</span><span class="del"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                <div class="trow-item"><span class="lab">config</span><span class="del"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+                <div class="trow-item"><span class="lab">coverage</span><span class="del"><svg class="ic" style="width:14px;height:14px"><use href="#i-delete"/></svg></span></div>
+              </div>
+
+              <div class="depth-row">
+                <span style="font-size:14px">Depth</span>
+                <span class="btn">-</span>
+                <span class="val">6</span>
+                <span class="btn">+</span>
               </div>
             </div>
           </div>
         </div>
       </div>
     </div></div></div>
-    <p class="caption">The only page that does not scroll as a whole: three equal flex sections (title · controls · bordered secondary table) fill the height,
-      each table scrolling internally. Defaults shown: <code>C:\Users\&lt;you&gt;</code> as the sole included root (your profile on first run);
-      excluded names and dot/tool artifacts are the shipped sorted defaults (6 of 13 / 6 of 28 rows visible here, rest scrolls);
-      <code>Skip listed names</code> toggle on (30×16 accent pill); depth stepper <code>− 6 +</code> (clamped 1–12).
-      Row delete buttons are 14px trash icons with 4px padding. Empty tables read “No folders added.” / “No excluded names.” / “No artifact names.”</p>
+    <p class="caption">One whole-page scrolling detail view. Section <code>INCLUDED FOLDERS</code>: primary
+      <code>+ Add folder.</code> button and a bordered surface table with folder rows (folder icon + path left, trash icon
+      delete button right). <code>EXCLUDED NAMES</code>: theme-background field with label/placeholder “Excluded name” and
+      <code>Add</code> button, then the excluded-name table. <code>DOT AND TOOL ARTIFACTS</code> adds a trailing
+      <code>Skip listed names</code> toggle (enabled = accent pill), an artifact field, and artifact table. Footer row:
+      <code>Depth</code> with − / value / + stepper (clamped 1–12, default 6). Empty tables show muted
+      “No folders added.” / “No excluded names.” / “No artifact names.” Row height is 32px (12px/6px padding).</p>
   </section>
 
-  <!-- ============ SETTINGS · MAINTENANCE ============ -->
+  <!-- ============ 11 · SETTINGS MAINTENANCE ============ -->
   <section class="mock" id="settings-maint">
     <div class="mock-head">
-      <span class="num">9</span><h2>Settings — Maintenance</h2>
-      <span class="spec accent">980 × 680</span>
+      <span class="num">11</span><h2>Settings — Maintenance</h2>
+      <span class="spec accent">980 × 717</span>
     </div>
-    <div class="stage"><div class="fit" data-w="980" data-h="680"><div class="win" style="width:980px;height:680px">
+    <div class="stage"><div class="fit" data-w="980" data-h="717"><div class="win" style="width:980px;height:717px">
+      <div class="titlebar">
+        <div class="title-drag"><span class="mode">MODE</span><svg class="ic arrow"><use href="#i-arrow"/></svg><span class="name">SETTINGS</span></div>
+        <div class="title-close"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></div>
+      </div>
+      <div class="divider"></div>
       <div class="set-root">
         <div class="set-nav">
           <div class="rows">
@@ -816,30 +1047,29 @@
         <div class="set-main">
           <div class="set-head">
             <span class="t">Maintenance</span>
-            <span class="sub-title">Index status, usage, and history</span>
             <span style="flex:1"></span>
-            <span class="iconbtn" style="padding:8px"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
+            <span class="set-close"><svg class="ic" style="width:16px;height:16px"><use href="#i-close"/></svg></span>
           </div>
           <div class="divider"></div>
           <div class="set-detail">
-            <div class="maint">
-              <div class="sect">File index</div>
-              <div>12,480 entries</div>
+            <div class="detail-content">
+              <div class="sect">FILE INDEX</div>
+              <div style="font-size:14px">12,480 entries</div>
               <div class="btnrow"><span class="btn">Refresh usage</span><span class="btn">Rebuild index</span></div>
 
-              <div class="sect">Most used</div>
+              <div class="sect">MOST USED</div>
               <div class="usage">
                 <div class="urow"><span>Visual Studio Code</span><span>42 launches</span></div>
                 <div class="urow"><span>budget-2026.xlsx</span><span>17 launches</span></div>
                 <div class="urow"><span>Windows Terminal</span><span>9 launches</span></div>
                 <div class="urow"><span>Calculator</span><span>4 launches</span></div>
               </div>
-              <span class="btn block">Reset history…</span>
+              <span class="btn block">Reset history.</span>
 
-              <div class="sect">Calculator history</div>
+              <div class="sect">CALCULATOR HISTORY</div>
               <span class="btn block">Clear calculator history</span>
 
-              <div class="sect">Clipboard history</div>
+              <div class="sect">CLIPBOARD HISTORY</div>
               <span class="btn block">Clear clipboard history</span>
               <span class="btn block">Pause clipboard capture</span>
             </div>
@@ -847,17 +1077,19 @@
         </div>
       </div>
     </div></div></div>
-    <p class="caption">Card-less stacked sections with 16px gaps. File index status is plain text
-      (<code>Building…</code> / <code>N entries</code> / <code>Build failed</code> / <code>Not built</code>);
-      <code>Refresh usage</code> + <code>Rebuild index</code> sit side-by-side. Most-used rows are secondary tiles
-      (<code>label … N launches</code>, or muted “No usage yet.”). <code>Reset history…</code> swaps in-place for an inline
-      “Reset all launch history?” confirmation with Reset/Cancel buttons. The clipboard button toggles to
-      <code>Resume clipboard capture</code> while paused. Section buttons below the usage list stretch full width.</p>
+    <p class="caption">Card-less stacked sections with 16px gaps inside the scrolling detail pane. <code>FILE INDEX</code>:
+      plain 14px status (<code>Not built</code> or <code>N entries</code>) and side-by-side <code>Refresh usage</code> /
+      <code>Rebuild index</code> buttons. <code>MOST USED</code>: surface tiles (3px radius, 8×4 padding) listing label left
+      and “N launches” right, or muted “No usage yet.” when empty. <code>Reset history.</code> is a full-width button; its
+      confirmation swaps the row for “Reset all launch history?” with Reset / Cancel buttons. <code>CALCULATOR HISTORY</code>
+      and <code>CLIPBOARD HISTORY</code> each have full-width clear buttons; the clipboard section adds a full-width
+      Pause/Resume clipboard capture button.</p>
   </section>
 
-  <p class="caption" style="margin-top:36px">Generated from the Pirsa render code — window sizes from <code>shell.rs</code>/<code>lib.rs</code>,
-    layouts from <code>rows.rs</code>, <code>calc_rows.rs</code>, <code>footer.rs</code>, <code>settings/*.rs</code>;
-    palettes from <code>crates/config/src/settings/themes.rs</code> (Dark is the default); icons are the Material paths in <code>assets/material/</code>.</p>
+  <p class="caption" style="margin-top:36px">Generated from the Pirsa Blood GUI — window geometry and title bar from
+    <code>src/gui.blood</code> / <code>src/platform.blood</code>, item content from <code>src/app.blood</code> and
+    <code>src/settings.blood</code>, palettes from the 44 built-in themes, icons from <code>assets/material/*.svg</code>.
+    Default palette shown: Dark + Medium corner radius + Cascadia Mono.</p>
 </div>
 
 <script>
@@ -873,7 +1105,7 @@
   }
   window.addEventListener("resize",fitWindows);
 
-  // Theme preview cards: [label, bg, fg, muted, border, accent, secondary, danger, warning, success]
+  // Theme preview cards: [label, bg, fg, muted, border, accent, surface, danger, warning, success]
   var THEMES=[
     ["Light","FFFFFF","1F2937","6B7280","E5E7EB","2563EB","F3F4F6","DC2626","D97706","059669"],
     ["Dark","18181B","F4F4F5","A1A1AA","3F3F46","60A5FA","27272A","EF4444","F59E0B","10B981"],
@@ -883,12 +1115,12 @@
     ["Catppuccin Mocha","1E1E2E","CDD6F4","7C7F95","313244","CBA6F7","313244","F38BA8","F9E2AF","A6E3A1"],
     ["Tokyo Night","1A1B26","C0CAF5","6973A1","292E42","7AA2F7","24283B","F7768E","E0AF68","9ECE6A"],
     ["Solarized Light","FDF6E3","5D7279","748585","D3D7CF","268BD2","EEE8D5","DC322F","B58900","859900"],
-    ["Gruvbox Light","FBF1C7","3C3836","857668","D5C4A1","AF3A03","EBDDB2","CC241D","D79921","79740F"],
+    ["Gruvbox Light","FBF1C7","3C3836","857668","D5C4A1","AF3A03","EBDBB2","CC241D","D79921","79840F"],
     ["Catppuccin Latte","EFF1F5","4C4F69","7E8196","CCD0DA","8839EF","E6E9EF","D20F39","DF8E1D","40A02B"],
     ["Tokyo Night Light","EAEAF0","343B58","6F7692","C0C5D5","34548A","DCE0EE","C53B53","A4761C","408564"],
     ["One Dark Pro","282C34","ABB2BF","7B8493","3E4453","61AFEF","33373F","E06C75","D19A66","98C379"],
     ["Night Owl","011627","D6DEEB","657A7A","102A44","82AAFF","0E2C44","EF5350","FFCB8B","22DA6E"],
-    ["Material Theme","263238","EEEFFF","7E8E95","3A4750","89DDFF","1E272D","FF5370","FFCB6B","C3E88D"],
+    ["Material Theme","263238","EEFFFF","7E8E95","3A4750","89DDFF","1E272D","FF5370","FFCB6B","C3E88D"],
     ["Material Palenight","292D3E","A6ACCD","7D83A5","3B4055","C792EA","32374D","FF5370","FFCB6B","C3E88D"],
     ["Material Ocean","0F111A","B0BEC5","5A6F8C","2A3042","84FFFF","1A1E2E","FF5572","FFCB6B","C3E88D"],
     ["Ayu Dark","0F1419","BFBDB6","666C79","1F242C","FFB454","191F26","F07178","FFEE99","AAD94C"],
@@ -921,18 +1153,16 @@
     ["Rosé Pine Dawn","FAF4ED","575279","888297","E4DDD5","907AA9","F5EEE6","B4637A","EA9D34","286A7A"]
   ];
   (function(){
-    var grid=document.getElementById("themeGrid"); var html="";
+    var html="";
     for(var i=0;i<THEMES.length;i+=3){
       html+='<div class="trow">';
       var count=0;
       for(var j=i;j<Math.min(i+3,THEMES.length);j++){
         count++;
         var t=THEMES[j], sel=(t[0]==="Dark");
-        var sw=[5,9,8,7,3,2].map(function(k){return '<span class="sw" style="background:#'+t[k]+';border-color:#'+t[4]+'"></span>';}).join("");
-        var cls='tcard'+(sel?' sel':'');
-        var shadow=sel?';box-shadow:0 0 0 2px #'+t[5]+'66,0 6px 16px rgba(0,0,0,.35)':'';
-        html+='<div class="'+cls+'" style="background:#'+t[1]+';border-color:#'+(sel?t[5]:t[4])+';color:#'+t[2]+shadow+'">'
-          +'<div class="top"><span class="nm">'+t[0]+'</span><span class="dot" style="background:#'+(sel?t[5]:t[1])+';border:1px solid #'+t[4]+'"></span></div>'
+        var sw=[4,8,7,6,2,1].map(function(k){return '<span class="sw" style="background:#'+t[k]+';border-color:#'+t[4]+'"></span>';}).join("");
+        html+='<div class="tcard" style="background:#'+t[1]+';border-color:#'+(sel?t[5]:t[4])+';color:#'+t[2]+'">'
+          +'<div class="top"><span class="nm">'+t[0]+'</span><span class="dot" style="background:#'+(sel?t[5]:t[1])+';border-color:#'+t[4]+'"></span></div>'
           +'<div class="swrow">'+sw+'</div>'
           +'<div class="bars"><div class="bar1" style="background:#'+t[6]+'"></div><div class="bar2" style="background:#'+t[5]+'59"></div></div>'
           +'</div>';
@@ -940,7 +1170,7 @@
       for(var k=count;k<3;k++){ html+='<div style="flex:1 1 0"></div>'; }
       html+='</div>';
     }
-    grid.innerHTML=html;
+    document.querySelectorAll("#themeGrid, .themegrid").forEach(function(grid){ grid.innerHTML=html; });
   })();
   fitWindows();
 </script>

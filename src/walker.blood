@@ -1,0 +1,426 @@
+namespace pirsa.walker
+
+const SYSTEM_DIRECTORIES: [str; 8] = [
+    "windows", "program files", "program files (x86)", "programdata",
+    "$$recycle.bin", "system volume information", "recovery", "perflogs",
+]
+
+/// Outcome of a walk, used to decide whether the index may be marked complete.
+@derive(Copy)
+pub struct WalkReport {
+    /// Roots that existed and were handed to the walker.
+    pub roots_walked: u64
+    /// Whether any root or entry could not be read.
+    pub errors: bool
+}
+
+pub fn WalkReport.is_complete(r: WalkReport, configured_roots: u64) -> bool {
+    !r.errors && r.roots_walked == configured_roots
+}
+
+/// Trims trailing path separators.
+pub fn trim_separators(path: str) -> str {
+    let end = path.len()
+    while end > 0 {
+        let b = path.byte(end - 1)
+        if b == '\\' || b == '/' {
+            end -= 1
+        } else {
+            break
+        }
+    }
+    path[0..end].clone()
+}
+
+/// The parent directory of a path, or `.None` at a root.
+pub fn parent_path(path: str) -> Option<str> {
+    let trimmed = trim_separators(path)
+    let i = trimmed.len()
+    while i > 0 {
+        let b = trimmed.byte(i - 1)
+        if b == '\\' || b == '/' {
+            let parent = trimmed[0..i - 1].clone()
+            if parent.is_empty() || is_root_text(parent) {
+                return .None
+            }
+            return .Some(parent)
+        }
+        i -= 1
+    }
+    .None
+}
+
+priv fn is_root_text(text: str) -> bool {
+    if text.is_empty() {
+        return true
+    }
+    if text.len() == 2 && text.byte(1) == ':' {
+        return true
+    }
+    // All separators (POSIX root or bare UNC slashes).
+    let i = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b != '\\' && b != '/' {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+/// Whether `path` is a system directory at a drive root. Anchoring to the
+/// root keeps user folders that happen to share a system name searchable.
+pub fn is_system_directory(path: str) -> bool {
+    let name = match pirsa.util.file_name(path) {
+        .Some(name) => name,
+        .None => return false,
+    }
+    is_system_directory_named(path, name)
+}
+
+/// System-directory check when the final path component is already known.
+pub fn is_system_directory_named(path: str, name: str) -> bool {
+    let matched = false
+    for dir in SYSTEM_DIRECTORIES {
+        if std.text.eq_ignore_ascii_case(name, dir) {
+            matched = true
+            break
+        }
+    }
+    if !matched {
+        return false
+    }
+    // Parent of the entry must itself be a root (e.g. `C:\`).
+    let end = path.len()
+    while end > 0 {
+        let b = path.byte(end - 1)
+        if b == '\\' || b == '/' {
+            end -= 1
+        } else {
+            break
+        }
+    }
+    let i = end
+    while i > 0 {
+        let b = path.byte(i - 1)
+        if b == '\\' || b == '/' {
+            return is_root_text(path[0..i - 1])
+        }
+        i -= 1
+    }
+    false
+}
+
+/// Whether a path or any ancestor is a skipped dot/artifact name, excluded,
+/// or a system directory.
+pub fn is_excluded_tree(path: str, scope: pirsa.scope.CompiledScope) -> bool {
+    let current = trim_separators(path)
+    while !current.is_empty() {
+        match pirsa.util.file_name(current) {
+            .Some(name) => {
+                if scope.is_dot_name_skipped(name)
+                    || is_system_directory(current)
+                    || scope.is_excluded(current) {
+                    return true
+                }
+            }
+            .None => {}
+        }
+        current = match parent_path(current) {
+            .Some(parent) => parent,
+            .None => break,
+        }
+    }
+    false
+}
+
+/// Whether the entry's own name is skipped (parents were already pruned).
+pub fn is_self_excluded(path: str, scope: pirsa.scope.CompiledScope) -> bool {
+    let name = match pirsa.util.file_name(path) {
+        .Some(name) => name,
+        .None => return false,
+    };
+    is_self_excluded_named(path, name, scope)
+}
+
+/// Self-exclusion check when the directory listing already provided the name.
+pub fn is_self_excluded_named(
+    path: str, name: str, scope: pirsa.scope.CompiledScope,
+) -> bool {
+    scope.is_dot_name_skipped(name)
+        || is_system_directory_named(path, name)
+        || scope.is_excluded_named(path, name)
+}
+
+/// Walks every configured root iteratively, returning collected entries and
+/// a completeness report. Symlinks/junctions are not followed. Excluded
+/// directories are pruned before descent.
+pub fn walk(
+    roots: Vec<str>, scope: pirsa.scope.CompiledScope, now: i64,
+) -> (Vec<pirsa.store.EntryMeta>, WalkReport) needs { std.sys.Fs } {
+    let entries: Vec<pirsa.store.EntryMeta> = []
+    let report = WalkReport { roots_walked: 0, errors: false }
+
+    for root in roots {
+        let exists = std.sys.Fs.exists(root.clone()) ?? false
+        if !exists {
+            continue
+        }
+        report.roots_walked += 1
+        if is_excluded_tree(root.clone(), scope) {
+            continue
+        }
+        walk_tree(root, scope, now, mut entries, mut report)
+    }
+
+    (entries, report)
+}
+
+priv fn walk_tree(
+    root: str, scope: pirsa.scope.CompiledScope, now: i64,
+    mut entries: Vec<pirsa.store.EntryMeta>, mut report: WalkReport,
+) needs { std.sys.Fs } {
+    // Explicit stack of (directory, level). Level 1 is a direct child of
+    // the root; the walker descends while level <= depth + 1.
+    let max_level = scope.depth() + 1
+    let dirs: Vec<str> = [root.clone()]
+    let levels: Vec<u64> = [0]
+
+    while !dirs.is_empty() {
+        let last = dirs.len() - 1
+        let dir = dirs[last].clone()
+        let level = levels[last]
+        let _ = try dirs.pop()
+        let _ = try levels.pop()
+
+        let listing = match try std.sys.Fs.list(dir.clone()) {
+            .Ok(listing) => listing,
+            .Err(_) => {
+                report.errors = true
+                continue
+            }
+        }
+
+        let child_level = level + 1
+        for item in listing {
+            let full = std.path.join(dir, item.name)
+            if is_self_excluded_named(full, item.name, scope) {
+                continue
+            }
+            let kind = item.kind
+            if kind is std.sys.FileKind.Symlink {
+                continue
+            }
+            let stat = match try std.sys.Fs.stat(full.clone()) {
+                .Ok(stat) => stat,
+                .Err(_) => {
+                    report.errors = true
+                    continue
+                }
+            }
+            let is_dir = kind is std.sys.FileKind.Dir
+            if !is_dir && !(kind is std.sys.FileKind.File) {
+                continue
+            }
+            let mtime = if stat.modified.ns > 0 {
+                stat.modified.ns / 1_000_000_000
+            } else {
+                0
+            }
+            entries.push(pirsa.store.EntryMeta.from_info_named(
+                full, item.name, is_dir, stat.len, mtime, now,
+            ))
+            if is_dir && child_level < max_level {
+                dirs.push(full)
+                levels.push(child_level)
+            }
+        }
+    }
+}
+
+// --- tests --------------------------------------------------------------
+
+test "excluded ancestors are recognized" {
+    let scope = pirsa.scope.default_with_profile("C:\\Users\\me")
+    scope.skip_dotfiles = false
+    let compiled = pirsa.scope.CompiledScope.new(scope)
+
+    assert is_excluded_tree("C:\\Users\\me\\AppData\\Local\\cache.bin", compiled)
+    assert is_excluded_tree("C:\\Program Files\\App\\tool.exe", compiled)
+    assert !is_excluded_tree("C:\\Users\\me\\Documents\\notes.txt", compiled)
+    // System names below a drive root are ordinary user folders.
+    assert !is_excluded_tree("C:\\Users\\me\\projects\\windows\\notes.txt", compiled)
+    assert !is_excluded_tree("C:\\Users\\me\\recovery\\notes.txt", compiled)
+}
+
+test "system directory detection is root anchored" {
+    assert is_system_directory("C:\\Windows")
+    assert is_system_directory("C:\\Program Files")
+    assert is_system_directory("D:\\ProgramData\\")
+    assert !is_system_directory("C:\\Users\\me\\projects\\windows")
+    assert !is_system_directory("C:\\Users\\me\\recovery")
+}
+
+priv fn test_scope() -> pirsa.scope.CompiledScope {
+    let scope = pirsa.scope.default_with_profile("C:\\Users\\me")
+    let excludes: Vec<str> = ["node_modules"]
+    scope.exclude = excludes
+    scope.skip_dotfiles = false
+    scope.depth = 8
+    pirsa.scope.CompiledScope.new(scope)
+}
+
+priv fn write_file(path: str) needs { std.sys.Fs } {
+    let _ = try std.sys.write_text(path, "x")
+}
+
+test "walks files and directories but skips excluded names" {
+    provide { std.sys.Host } {
+        assert walk_test_basic()
+    }
+}
+
+priv fn walk_test_basic() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let dir = std.test.TempDir.with_prefix("pirsa-walk") ?? return false
+    defer std.test.TempDir.close_quiet(move dir)
+    let root = std.path.join(dir.path(), "root")
+    std.sys.Fs.make_dir_all(std.path.join(root.clone(), "reports")) ?? return false
+    std.sys.Fs.make_dir_all(std.path.join(root.clone(), "node_modules")) ?? return false
+    write_file(std.path.join(std.path.join(root.clone(), "reports"), "annual.txt"))
+    write_file(std.path.join(std.path.join(root.clone(), "node_modules"), "skip.txt"))
+
+    let roots: Vec<str> = [root]
+    let (found, report) = walk(roots, test_scope(), 0)
+
+    let has_annual = false
+    let has_reports = false
+    let has_skip = false
+    for entry in found {
+        if entry.name == "annual.txt" {
+            has_annual = true
+        }
+        if entry.name == "reports" {
+            has_reports = true
+        }
+        if entry.name == "skip.txt" {
+            has_skip = true
+        }
+    }
+    assert has_annual
+    assert has_reports
+    assert !has_skip
+    assert report.is_complete(1)
+    true
+}
+
+test "parallel walk collects every entry exactly once" {
+    provide { std.sys.Host } {
+        assert walk_test_every_entry()
+    }
+}
+
+priv fn walk_test_every_entry() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let dir = std.test.TempDir.with_prefix("pirsa-walk") ?? return false
+    defer std.test.TempDir.close_quiet(move dir)
+    let root = std.path.join(dir.path(), "root")
+
+    let expected: Vec<str> = []
+    for dir_index in 0..4 {
+        let sub = std.path.join(root, "dir${dir_index}")
+        std.sys.Fs.make_dir_all(sub.clone()) ?? return false
+        expected.push("dir${dir_index}")
+        for file_index in 0..50 {
+            let name = "file-${dir_index}-${file_index}.txt"
+            write_file(std.path.join(sub, name.clone()))
+            expected.push(name)
+        }
+    }
+
+    let roots: Vec<str> = [root]
+    let (found, report) = walk(roots, test_scope(), 0)
+    let names: Vec<str> = []
+    for entry in found {
+        names.push(entry.name.clone())
+    }
+    assert report.is_complete(1)
+    assert names.len() == expected.len()
+    names.sort()
+    expected.sort()
+    for i in 0..names.len() {
+        assert names[i] == expected[i]
+    }
+    true
+}
+
+test "excluded root yields nothing" {
+    provide { std.sys.Host } {
+        assert walk_test_excluded_root()
+    }
+}
+
+priv fn walk_test_excluded_root() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let dir = std.test.TempDir.with_prefix("pirsa-walk") ?? return false
+    defer std.test.TempDir.close_quiet(move dir)
+    let root = std.path.join(dir.path(), "node_modules")
+    std.sys.Fs.make_dir_all(root.clone()) ?? return false
+    write_file(std.path.join(root.clone(), "skip.txt"))
+
+    let roots: Vec<str> = [root]
+    let (found, report) = walk(roots, test_scope(), 0)
+    assert found.is_empty()
+    assert report.is_complete(1)
+    true
+}
+
+test "user folder named like a system directory is walked" {
+    provide { std.sys.Host } {
+        assert walk_test_user_windows()
+    }
+}
+
+priv fn walk_test_user_windows() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let dir = std.test.TempDir.with_prefix("pirsa-walk") ?? return false
+    defer std.test.TempDir.close_quiet(move dir)
+    let root = std.path.join(dir.path(), "root")
+    let sub = std.path.join(root.clone(), "windows")
+    std.sys.Fs.make_dir_all(sub.clone()) ?? return false
+    write_file(std.path.join(sub.clone(), "notes.txt"))
+
+    let roots: Vec<str> = [root]
+    let (found, report) = walk(roots, test_scope(), 0)
+    let has_notes = false
+    for entry in found {
+        if entry.name == "notes.txt" {
+            has_notes = true
+        }
+    }
+    assert has_notes
+    assert report.is_complete(1)
+    true
+}
+
+test "missing roots make the walk incomplete" {
+    provide { std.sys.Host } {
+        assert walk_test_missing_root()
+    }
+}
+
+priv fn walk_test_missing_root() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let dir = std.test.TempDir.with_prefix("pirsa-walk") ?? return false
+    defer std.test.TempDir.close_quiet(move dir)
+    let root = std.path.join(dir.path(), "root")
+    std.sys.Fs.make_dir_all(root.clone()) ?? return false
+    write_file(std.path.join(root.clone(), "notes.txt"))
+
+    let one: Vec<str> = [root.clone()]
+    let (_, complete) = walk(one, test_scope(), 0)
+    assert complete.is_complete(1)
+
+    let missing = std.path.join(root.clone(), "missing")
+    let both: Vec<str> = [root, missing]
+    let (_, report) = walk(both, test_scope(), 0)
+    assert report.roots_walked == 1
+    assert !report.is_complete(2)
+    true
+}

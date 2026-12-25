@@ -1,0 +1,15 @@
+Package {
+    name: "pirsa"
+    version: "0.1.0"
+    entry: "pirsa.main"
+    src: "src"
+    deps: [
+        Dep { name: "toml", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["pirsa_attach_console", "pirsa_open_utf8", "pirsa_scan_apps_folder", "pirsa_scan_apps_folder_len", "pirsa_clipboard_sequence", "pirsa_clipboard_read_utf8", "pirsa_clipboard_write_utf8", "pirsa_watch_add", "pirsa_watch_add_ex", "pirsa_watch_start", "pirsa_watch_poll", "pirsa_watch_stop", "pirsa_shell_start", "pirsa_shell_stop", "pirsa_shell_poll", "pirsa_focus_window", "pirsa_list_system_fonts", "pirsa_resize_window", "pirsa_set_window_corner", "pirsa_local_date", "pirsa_hotkey_register", "pirsa_hotkey_unregister", "pirsa_hotkey_unregister_all", "pirsa_set_key_record", "pirsa_single_instance_claim", "pirsa_pick_folder"]
+        windows: Link { c_sources: ["c/platform_win.c"], libs: ["gdi32", "shell32", "ole32", "user32", "uuid", "dwmapi"] }
+    }
+}

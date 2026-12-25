@@ -1,0 +1,211 @@
+namespace pirsa.unicode
+
+/// One searchable Unicode symbol.
+@derive(Eq)
+pub struct UnicodeSymbol {
+    /// Unicode scalar value (code point).
+    pub symbol: u32
+    pub codepoint: u32
+    pub name: str
+}
+
+/// `U+2192` style code point label.
+pub fn UnicodeSymbol.code_label(s: UnicodeSymbol) -> str {
+    "U+${std.text.fmt_hex_u64_upper(s.codepoint.to_u64(), 4)}"
+}
+
+/// The UTF-8 text of the symbol.
+pub fn UnicodeSymbol.text(s: UnicodeSymbol) -> str {
+    std.text.from_scalar(std.text.Char(s.symbol))
+}
+
+/// Parses the `HEX<TAB>OFFICIAL NAME` symbol table. Invalid lines are
+/// skipped.
+pub fn parse_symbols(table: str) -> Vec<UnicodeSymbol> {
+    let out: Vec<UnicodeSymbol> = []
+    for line in std.text.lines(table) {
+        let trimmed = line.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") {
+            continue
+        }
+        let tab = match try trimmed.find("\t") {
+            .Ok(index) => index,
+            .Err(_) => continue,
+        }
+        let hex = trimmed[0..tab].clone()
+        let name = trimmed[tab + 1..].trim().clone()
+        if name.is_empty() {
+            continue
+        }
+        let codepoint: Option<u64> = try std.num.parse_u64_radix(hex, 16)
+        match codepoint {
+            .Some(value) => {
+                if value > 0x10FFFF {
+                    continue
+                }
+                if value >= 0xD800 && value <= 0xDFFF {
+                    continue
+                }
+                out.push(UnicodeSymbol {
+                    symbol: value.to_u32(),
+                    codepoint: value.to_u32(),
+                    name: name,
+                })
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+priv fn ascii_upper(value: str) -> str {
+    std.text.ascii_upper_str(value)
+}
+
+/// Filters the symbol table: an empty query returns all symbols in table
+/// order; `U+XXXX`/`0xXXXX` matches one code point; otherwise every
+/// whitespace word must occur in the uppercase official name, with exact /
+/// prefix / word-prefix matches ranked first.
+pub fn search_symbols(all: Vec<UnicodeSymbol>, query: str) -> Vec<UnicodeSymbol> {
+    let trimmed = query.trim()
+    if trimmed.is_empty() {
+        return all.clone()
+    }
+
+    // Code point query: U+XXXX or 0xXXXX (case-insensitive prefix).
+    let lower_prefix = std.text.ascii_lower_str(trimmed)
+    if lower_prefix.starts_with("u+") || lower_prefix.starts_with("0x") {
+        let hex = trimmed[2..].clone()
+        let codepoint: Option<u64> = try std.num.parse_u64_radix(hex, 16)
+        match codepoint {
+            .Some(value) => {
+                let out: Vec<UnicodeSymbol> = []
+                for symbol in all {
+                    if symbol.codepoint.to_u64() == value {
+                        out.push(symbol.clone())
+                    }
+                }
+                return out
+            }
+            .None => {}
+        }
+    }
+
+    let upper = ascii_upper(trimmed)
+    let tokens = std.text.split_whitespace(upper)
+    let matches: Vec<(u64, u64, UnicodeSymbol)> = []
+    for symbol in all {
+        let contains_all = true
+        for token in tokens {
+            if !symbol.name.contains(token) {
+                contains_all = false
+                break
+            }
+        }
+        if !contains_all {
+            continue
+        }
+        let score: u64 = if symbol.name == upper {
+            0
+        } else if symbol.name.starts_with(upper) {
+            1
+        } else if any_word_prefix(symbol.name, upper) {
+            2
+        } else {
+            3
+        }
+        matches.push((score, symbol.codepoint.to_u64(), symbol.clone()))
+    }
+    matches.sort_by { left, right =>
+        match left.0.cmp(right.0) {
+            .Equal => left.1.cmp(right.1),
+            other => other,
+        }
+    }
+    let out: Vec<UnicodeSymbol> = []
+    for row in matches {
+        out.push(row.2.clone())
+    }
+    out
+}
+
+priv fn any_word_prefix(name: str, upper: str) -> bool {
+    let words = name.split(" ")
+    for word in words {
+        let parts = word.split("-")
+        for part in parts {
+            if part.starts_with(upper) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+const SAMPLE_TSV: str = "002B\tPLUS SIGN\n2665\tBLACK HEART SUIT\n2192\tRIGHTWARDS ARROW\n2190\tLEFTWARDS ARROW\n"
+
+test "parses symbol table and finds by codepoint" {
+    let all = parse_symbols(SAMPLE_TSV)
+    assert all.len() == 4
+    assert all[0].codepoint == 43
+    assert all[0].name == "PLUS SIGN"
+    assert all[2].code_label() == "U+2192"
+    assert all[2].text() == "\u{2192}"
+
+    let exact = search_symbols(all, "U+2192")
+    assert exact.len() == 1
+    assert exact[0].symbol == 0x2192
+    let lower = search_symbols(all, "0x2665")
+    assert lower.len() == 1
+    assert lower[0].name == "BLACK HEART SUIT"
+}
+
+test "searches by name words and ranks exact first" {
+    let all = parse_symbols(SAMPLE_TSV)
+    let arrows = search_symbols(all, "arrow")
+    assert arrows.len() == 2
+    assert arrows[0].codepoint == 0x2190
+    assert arrows[1].codepoint == 0x2192
+
+    let rightwards = search_symbols(all, "rightwards arrow")
+    assert rightwards.len() == 1
+    assert rightwards[0].symbol == 0x2192
+
+    let exact = search_symbols(all, "plus sign")
+    assert exact.len() == 1
+    assert exact[0].codepoint == 0x2B
+
+    let heart = search_symbols(all, "heart")
+    assert heart.len() == 1
+    assert heart[0].symbol == 0x2665
+
+    let none = search_symbols(all, "definitely-not-a-symbol-name")
+    assert none.is_empty()
+
+    let everything = search_symbols(all, "")
+    assert everything.len() == 4
+}
+
+test "full asset table parses and searches" {
+    provide { std.sys.Host } {
+        let direct: Option<str> = try std.sys.Fs.read_text("assets\\unicode-symbols.tsv")
+        let text = match direct {
+            .Some(text) => text,
+            .None => {
+                let fallback: Option<str> = try std.sys.Fs.read_text("assets/unicode-symbols.tsv")
+                match fallback {
+                    .Some(text) => text,
+                    .None => "",
+                }
+            }
+        }
+        assert !text.is_empty()
+        let all = parse_symbols(text)
+        assert all.len() > 8000
+        let right = search_symbols(all, "U+2192")
+        assert right.len() == 1
+        assert right[0].text() == "\u{2192}"
+        let hearts = search_symbols(all, "heart")
+        assert hearts.len() > 0
+    }
+}

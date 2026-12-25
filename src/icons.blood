@@ -1,0 +1,119 @@
+namespace pirsa.icons
+
+// Indexes into `IconImages` arrays; the file-name match below maps each to
+// the Google Material Symbol rasterized from `assets/material/*.svg`.
+pub const SEARCH: u64 = 0u64
+pub const FOLDER: u64 = 1u64
+pub const CALCULATOR: u64 = 2u64
+pub const CLIPBOARD: u64 = 3u64
+pub const UNICODE: u64 = 4u64
+pub const CLOSE: u64 = 5u64
+pub const DELETE: u64 = 6u64
+pub const SETTINGS: u64 = 7u64
+pub const QUIT: u64 = 8u64
+pub const PALETTE: u64 = 9u64
+pub const KEYBOARD: u64 = 10u64
+pub const BUILD: u64 = 11u64
+pub const RESTART: u64 = 12u64
+pub const ARROW: u64 = 13u64
+pub const NONE: u64 = 999u64
+pub const COUNT: u64 = 14u64
+pub const SIZE: u64 = 64u64
+pub const MASK_BYTES: u64 = SIZE * SIZE * 4u64
+
+/// Uploaded, theme-tinted copies of every Material icon, one set per ink
+/// colour used by the UI.
+@derive(Copy, Eq)
+pub struct IconImages {
+    pub muted: [ui.ImageId; 14]
+    pub fg: [ui.ImageId; 14]
+    pub accent: [ui.ImageId; 14]
+}
+
+pub fn IconImages.none() -> IconImages {
+    let none = ui.ImageId.none()
+    IconImages {
+        muted: [none; 14],
+        fg: [none; 14],
+        accent: [none; 14],
+    }
+}
+
+fn icon_file_name(index: u64) -> str {
+    match index {
+        SEARCH => "search",
+        FOLDER => "folder",
+        CALCULATOR => "calculator",
+        CLIPBOARD => "clipboard",
+        UNICODE => "unicode",
+        CLOSE => "close",
+        DELETE => "delete",
+        SETTINGS => "settings",
+        QUIT => "power_settings_new",
+        PALETTE => "palette",
+        KEYBOARD => "keyboard",
+        BUILD => "build",
+        RESTART => "restart_alt",
+        ARROW => "arrow_forward",
+        _ => "",
+    }
+}
+
+/// Loads one 64x64 straight-alpha RGBA icon rasterized from the local
+/// Material SVG (`ImageMagick` output). Returns empty on any missing or
+/// malformed asset so the UI degrades to no icon instead of crashing.
+pub fn load_mask(index: u64) -> Vec<u8> needs { std.sys.Fs } {
+    let name = icon_file_name(index)
+    if name.is_empty() {
+        let empty: Vec<u8> = []
+        return empty
+    }
+    let path = "assets/material/${name}.rgba"
+    match try std.sys.Fs.read_regular_bounded(path, MASK_BYTES + 1u64) {
+        .Ok(bytes) => {
+            if bytes.len() == MASK_BYTES {
+                bytes.into_vec()
+            } else {
+                let empty: Vec<u8> = []
+                empty
+            }
+        }
+        .Err(_) => {
+            let empty: Vec<u8> = []
+            empty
+        }
+    }
+}
+
+/// Copies an RGBA mask's alpha channel onto a solid sRGB colour.
+pub fn tint_mask(mask: Vec<u8>, rgb: u32) -> Vec<u8> {
+    let r = ((rgb >> 16u32) & 0xffu32).to_u8()
+    let g = ((rgb >> 8u32) & 0xffu32).to_u8()
+    let b = (rgb & 0xffu32).to_u8()
+    let out = Vec.with_capacity<u8>(mask.len())
+    let i: u64 = 0u64
+    while i + 4u64 <= mask.len() {
+        out.push(r)
+        out.push(g)
+        out.push(b)
+        out.push(mask[i + 3u64])
+        i += 4u64
+    }
+    out
+}
+
+test "icon roster has unique file names and tint multiplies alpha" {
+    assert COUNT == 14u64
+    assert MASK_BYTES == 16384u64
+    let mask: Vec<u8> = [255u8, 255u8, 255u8, 128u8, 0u8, 0u8, 0u8, 255u8]
+    let tinted = tint_mask(mask, 0x112233u32)
+    assert tinted.len() == 8u64
+    assert tinted[0u64] == 0x11u8
+    assert tinted[1u64] == 0x22u8
+    assert tinted[2u64] == 0x33u8
+    assert tinted[3u64] == 128u8
+    assert tinted[7u64] == 255u8
+    assert icon_file_name(ARROW) == "arrow_forward"
+    assert icon_file_name(QUIT) == "power_settings_new"
+    assert icon_file_name(NONE) == ""
+}

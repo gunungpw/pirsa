@@ -1,0 +1,1237 @@
+namespace pirsa.store
+
+/// Bumped when the entry record layout changes (v4 added file size).
+pub const SCHEMA_VERSION: u64 = 4
+
+/// Metadata keys persisted in the store file.
+pub const META_SCHEMA_VERSION: str = "schema_version"
+pub const META_INDEX_COMPLETE: str = "index_complete"
+pub const META_FINGERPRINT: str = "fingerprint"
+
+/// One indexed file or directory.
+@derive(Eq, std.Json)
+pub struct EntryMeta {
+    pub item_id: str
+    pub display: str
+    pub name: str
+    pub is_dir: bool
+    /// File size in bytes; 0 for directories.
+    pub size: u64
+    pub mtime: i64
+    pub indexed_at: i64
+}
+
+/// Builds file metadata from an explicit path, stat fields, and timestamp.
+pub fn EntryMeta.from_info(
+    path: str, is_dir: bool, size: u64, mtime: i64, now: i64,
+) -> EntryMeta {
+    let name = match pirsa.util.file_name(path) {
+        .Some(name) => name,
+        .None => path.clone(),
+    }
+    EntryMeta.from_info_named(path, name, is_dir, size, mtime, now)
+}
+
+/// Like `from_info`, when the caller already extracted the final path
+/// component from its directory listing (avoids a second path scan).
+pub fn EntryMeta.from_info_named(
+    path: str, name: str, is_dir: bool, size: u64, mtime: i64, now: i64,
+) -> EntryMeta {
+    EntryMeta {
+        item_id: pirsa.rank.file_item_id_from_display(path),
+        display: path.clone(),
+        name: name.clone(),
+        is_dir: is_dir,
+        size: if is_dir { 0 } else { size },
+        mtime: mtime,
+        indexed_at: now,
+    }
+}
+
+/// Builds file metadata from a filesystem path using the host Fs service.
+pub fn EntryMeta.from_path(path: str, now: i64) -> EntryMeta needs { std.sys.Fs }
+    fails { std.sys.IoError } {
+    let st = std.sys.Fs.stat(path)?
+    let is_dir = st.kind is std.sys.FileKind.Dir
+    let mtime: i64 = 0
+    if st.modified.ns > 0 {
+        mtime = st.modified.ns / 1_000_000_000
+    }
+    EntryMeta.from_info(path, is_dir, st.len, mtime, now)
+}
+
+/// Normalized path key, derived from the stable item id.
+pub fn EntryMeta.path_key(e: EntryMeta) -> str {
+    if e.item_id.starts_with("file:") {
+        e.item_id[5..].clone()
+    } else {
+        e.item_id.clone()
+    }
+}
+
+/// The file extension (without the dot), when the name has one.
+pub fn EntryMeta.extension(e: EntryMeta) -> Option<str> {
+    pirsa.util.extension_of(e.name)
+}
+
+/// The filter bucket this entry belongs to.
+pub fn EntryMeta.category(e: EntryMeta) -> pirsa.core.FileCategory {
+    pirsa.core.file_category(e.is_dir, e.extension())
+}
+
+/// A short human-readable type for the file list.
+pub fn EntryMeta.kind_label(e: EntryMeta) -> str {
+    pirsa.core.file_kind_label(e.is_dir, e.extension())
+}
+
+/// One row of the usage table as persisted.
+@derive(std.Json)
+pub struct UsageRow {
+    pub item_id: str
+    pub stats: pirsa.rank.UsageStats
+}
+
+/// One metadata key/value pair as persisted.
+@derive(std.Json)
+pub struct MetaRow {
+    pub key: str
+    pub value: str
+}
+
+/// The on-disk snapshot document.
+@derive(std.Json)
+struct StoreFile {
+    generation: u64
+    entries: Vec<EntryMeta>
+    usage: Vec<UsageRow>
+    meta: Vec<MetaRow>
+}
+
+/// Usage-only overlay written by `store_usage`/`clear_usage` so launch
+/// updates don't rewrite the full entry snapshot or Rust generation files.
+@derive(std.Json)
+struct UsageFile {
+    rows: Vec<UsageRow>
+}
+
+/// An open store with its in-memory state.
+///
+/// The Blood port keeps the original's semantics (generation-numbered
+/// atomic snapshot per commit, schema gate, entry/usage separation) with a
+/// single JSON snapshot written atomically through `std.sys.write_text`.
+/// The append-only journal and deduplicated generation files of the Rust
+/// implementation are not reproduced.
+pub struct Database {
+    directory: str
+    generation: u64
+    entries: Map<str, EntryMeta>
+    usage: Map<str, pirsa.rank.UsageStats>
+    meta: Map<str, str>
+}
+
+/// Turns `C:\data\index` into `C:\data\index.store`.
+pub fn store_directory(path: str) -> str {
+    let cut: Option<u64> = .None
+    let i = path.len()
+    while i > 0 {
+        let b = path.byte(i - 1)
+        if b == '\\' || b == '/' {
+            break
+        }
+        if b == '.' {
+            cut = .Some(i - 1)
+        }
+        i -= 1
+    }
+    match cut {
+        .Some(at) => "${path[0..at]}.store",
+        .None => "${path}.store",
+    }
+}
+
+fn store_file_path(directory: str) -> str {
+    std.path.join(directory, "store.json")
+}
+
+fn fresh_store(directory: str) -> Database {
+    let meta: Map<str, str> = Map.new()
+    meta.insert(META_SCHEMA_VERSION.clone(), "${SCHEMA_VERSION}")
+    meta.insert(META_INDEX_COMPLETE.clone(), "0")
+    Database {
+        directory: directory.clone(),
+        generation: 0,
+        entries: Map.new(),
+        usage: Map.new(),
+        meta: meta,
+    }
+}
+
+priv fn read_bytes_opt(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    match try std.sys.Fs.read(path) {
+        .Ok(bytes) => .Some(bytes),
+        .Err(_) => .None,
+    }
+}
+
+priv fn is_rust_magic(bytes: Vec<u8>, at: u64) -> bool {
+    if at + 4 > bytes.len() {
+        return false
+    }
+    bytes[at] == 80 && bytes[at + 1] == 82 && bytes[at + 2] == 83 && bytes[at + 3] == 65
+}
+
+priv fn push_rust_magic(mut w: pirsa.bincode.Writer) {
+    w.push_u8(80)
+    w.push_u8(82)
+    w.push_u8(83)
+    w.push_u8(65)
+}
+
+priv fn read_le_u32(bytes: Vec<u8>, at: u64) -> u32 {
+    if at + 4 > bytes.len() {
+        return 0
+    }
+    bytes[at].to_u32()
+        | (bytes[at + 1].to_u32() << 8)
+        | (bytes[at + 2].to_u32() << 16)
+        | (bytes[at + 3].to_u32() << 24)
+}
+
+priv fn encode_entry(mut w: pirsa.bincode.Writer, e: EntryMeta) {
+    w.push_str(e.item_id)
+    w.push_str(e.display)
+    w.push_str(e.name)
+    w.push_bool(e.is_dir)
+    w.push_var_u64(e.size)
+    w.push_var_i64(e.mtime)
+    w.push_var_i64(e.indexed_at)
+}
+
+priv fn decode_entry(mut r: pirsa.bincode.Reader) -> Option<EntryMeta> {
+    let item_id = r.read_str()?
+    let display = r.read_str()?
+    let name = r.read_str()?
+    let is_dir = r.read_bool()?
+    let size = r.read_var_u64()?
+    let mtime = r.read_var_i64()?
+    let indexed_at = r.read_var_i64()?
+    .Some(EntryMeta {
+        item_id: item_id,
+        display: display,
+        name: name,
+        is_dir: is_dir,
+        size: size,
+        mtime: mtime,
+        indexed_at: indexed_at,
+    })
+}
+
+priv fn encode_usage(mut w: pirsa.bincode.Writer, stats: pirsa.rank.UsageStats) {
+    w.push_var_u64(stats.launch_count.to_u64())
+    w.push_var_i64(stats.first_seen)
+    w.push_var_i64(stats.last_used)
+}
+
+priv fn decode_usage(mut r: pirsa.bincode.Reader) -> Option<pirsa.rank.UsageStats> {
+    let launch_count = r.read_var_u64()?
+    let first_seen = r.read_var_i64()?
+    let last_used = r.read_var_i64()?
+    .Some(pirsa.rank.UsageStats {
+        launch_count: launch_count.to_u32(),
+        first_seen: first_seen,
+        last_used: last_used,
+    })
+}
+
+priv fn decode_rust_entries(bytes: Vec<u8>, generation: u64) -> Option<Vec<EntryMeta>> {
+    if !is_rust_magic(bytes, 0) {
+        return .None
+    }
+    let r = pirsa.bincode.reader_new(bytes)
+    for _ in 0..4 {
+        let _ = r.read_u8()?
+    }
+    if r.read_var_u64()? != 4 {
+        return .None
+    }
+    if r.read_var_u64()? != generation {
+        return .None
+    }
+    let count = r.read_var_u64()?
+    let out: Vec<EntryMeta> = []
+    for _ in 0..count {
+        out.push(decode_entry(mut r)?)
+    }
+    .Some(out)
+}
+
+priv fn decode_rust_usage(bytes: Vec<u8>, generation: u64) -> Option<Vec<(str, pirsa.rank.UsageStats)>> {
+    if !is_rust_magic(bytes, 0) {
+        return .None
+    }
+    let r = pirsa.bincode.reader_new(bytes)
+    for _ in 0..4 {
+        let _ = r.read_u8()?
+    }
+    if r.read_var_u64()? != 4 {
+        return .None
+    }
+    if r.read_var_u64()? != generation {
+        return .None
+    }
+    let count = r.read_var_u64()?
+    let out: Vec<(str, pirsa.rank.UsageStats)> = []
+    for _ in 0..count {
+        let id = r.read_str()?
+        let stats = decode_usage(mut r)?
+        out.push((id, stats))
+    }
+    .Some(out)
+}
+
+priv fn decode_rust_meta(bytes: Vec<u8>) -> Option<(u64, Vec<(str, str)>)> {
+    if !is_rust_magic(bytes, 0) {
+        return .None
+    }
+    let r = pirsa.bincode.reader_new(bytes)
+    for _ in 0..4 {
+        let _ = r.read_u8()?
+    }
+    if r.read_var_u64()? != 4 {
+        return .None
+    }
+    let generation = r.read_var_u64()?
+    let count = r.read_var_u64()?
+    let out: Vec<(str, str)> = []
+    for _ in 0..count {
+        let key = r.read_str()?
+        let value = r.read_str()?
+        out.push((key, value))
+    }
+    .Some((generation, out))
+}
+
+enum RustRecord {
+    Insert { entries: Vec<EntryMeta> }
+    Remove { ids: Vec<str> }
+    Usage { rows: Vec<(str, pirsa.rank.UsageStats)> }
+    RemoveUsage { ids: Vec<str> }
+    ClearUsage
+    Meta { key: str, value: str }
+}
+
+priv fn decode_rust_record(payload: Vec<u8>) -> Option<RustRecord> {
+    let r = pirsa.bincode.reader_new(payload)
+    let tag = r.read_var_u64()?
+    if tag == 0 {
+        let count = r.read_var_u64()?
+        let entries: Vec<EntryMeta> = []
+        for _ in 0..count {
+            entries.push(decode_entry(mut r)?)
+        }
+        return .Some(RustRecord.Insert { entries: entries })
+    }
+    if tag == 1 || tag == 3 {
+        let count = r.read_var_u64()?
+        let ids: Vec<str> = []
+        for _ in 0..count {
+            ids.push(r.read_str()?)
+        }
+        if tag == 1 {
+            return .Some(RustRecord.Remove { ids: ids })
+        }
+        return .Some(RustRecord.RemoveUsage { ids: ids })
+    }
+    if tag == 2 {
+        let count = r.read_var_u64()?
+        let rows: Vec<(str, pirsa.rank.UsageStats)> = []
+        for _ in 0..count {
+            let id = r.read_str()?
+            let stats = decode_usage(mut r)?
+            rows.push((id, stats))
+        }
+        return .Some(RustRecord.Usage { rows: rows })
+    }
+    if tag == 4 {
+        return .Some(RustRecord.ClearUsage)
+    }
+    if tag == 5 {
+        let key = r.read_str()?
+        let value = r.read_str()?
+        return .Some(RustRecord.Meta { key: key, value: value })
+    }
+    .None
+}
+
+priv fn apply_rust_record(mut db: Database, record: RustRecord) {
+    match record {
+        RustRecord.Insert { entries } => {
+            for entry in entries {
+                db.entries.insert(entry.item_id.clone(), entry.clone())
+            }
+        }
+        RustRecord.Remove { ids } => {
+            for id in ids {
+                let _ = db.entries.remove(id.clone())
+            }
+        }
+        RustRecord.Usage { rows } => {
+            for row in rows {
+                db.usage.insert(row.0.clone(), row.1)
+            }
+        }
+        RustRecord.RemoveUsage { ids } => {
+            for id in ids {
+                let _ = db.usage.remove(id.clone())
+            }
+        }
+        RustRecord.ClearUsage => {
+            db.usage = Map.new()
+        }
+        RustRecord.Meta { key, value } => {
+            db.meta.insert(key.clone(), value.clone())
+        }
+    }
+}
+
+/// Replays checksum-valid journal frames from the beginning; a torn or
+/// corrupt tail stops replay. Returns the valid byte length.
+priv fn apply_rust_journal(bytes: Vec<u8>, mut db: Database) -> u64 {
+    let pos: u64 = 0
+    while pos + 8 <= bytes.len() {
+        let len = read_le_u32(bytes, pos).to_u64()
+        let crc = read_le_u32(bytes, pos + 4)
+        let start = pos + 8
+        if start + len > bytes.len() {
+            break
+        }
+        let payload = bytes.slice(start, start + len)
+        if pirsa.bincode.checksum(payload.clone()) != crc {
+            break
+        }
+        match decode_rust_record(payload) {
+            .Some(record) => {
+                apply_rust_record(mut db, record)
+                pos = start + len
+            }
+            .None => break,
+        }
+    }
+    pos
+}
+
+/// Loads a Rust Pirsa `.store` directory (bincode v2 snapshots + journal).
+priv fn load_rust_store(directory: str) -> Option<Database> needs { std.sys.Fs } {
+    let meta_bytes = read_bytes_opt(std.path.join(directory.clone(), "meta.bin"))?
+    let meta_info = decode_rust_meta(meta_bytes)?
+    let generation = meta_info.0
+    let meta: Map<str, str> = Map.new()
+    for row in meta_info.1 {
+        meta.insert(row.0.clone(), row.1.clone())
+    }
+
+    let entries: Map<str, EntryMeta> = Map.new()
+    let entries_valid = true
+    let entries_path = std.path.join(directory.clone(), "entries-${generation}.bin")
+    match read_bytes_opt(entries_path) {
+        .Some(bytes) => match decode_rust_entries(bytes, generation) {
+            .Some(list) => {
+                for entry in list {
+                    entries.insert(entry.item_id.clone(), entry.clone())
+                }
+            }
+            .None => entries_valid = false,
+        },
+        .None => entries_valid = false,
+    }
+    if !entries_valid {
+        meta.insert(META_INDEX_COMPLETE.clone(), "0")
+    }
+
+    let usage: Map<str, pirsa.rank.UsageStats> = Map.new()
+    let usage_path = std.path.join(directory.clone(), "usage-${generation}.bin")
+    match read_bytes_opt(usage_path) {
+        .Some(bytes) => match decode_rust_usage(bytes, generation) {
+            .Some(rows) => {
+                for row in rows {
+                    usage.insert(row.0.clone(), row.1)
+                }
+            }
+            .None => {}
+        },
+        .None => {}
+    }
+
+    let db = Database {
+        directory: directory.clone(),
+        generation: generation,
+        entries: entries,
+        usage: usage,
+        meta: meta,
+    }
+
+    let journal_path = std.path.join(directory, "journal-${generation}.bin")
+    match read_bytes_opt(journal_path) {
+        .Some(bytes) => {
+            let _ = apply_rust_journal(bytes, mut db)
+        }
+        .None => {}
+    }
+    .Some(db)
+}
+
+priv fn write_rust_generation(db: Database, generation: u64)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entry_ids = db.entries.keys()
+    entry_ids.sort()
+    let ew = pirsa.bincode.writer_new()
+    push_rust_magic(mut ew)
+    ew.push_var_u64(4)
+    ew.push_var_u64(generation)
+    ew.push_var_u64(entry_ids.len())
+    for id in entry_ids {
+        match db.entries.lookup(id.clone()) {
+            .Some(entry) => encode_entry(mut ew, entry),
+            .None => {}
+        }
+    }
+    std.sys.Fs.write(
+        std.path.join(db.directory.clone(), "entries-${generation}.bin"), ew.out,
+    )?
+
+    let usage_ids = db.usage.keys()
+    usage_ids.sort()
+    let uw = pirsa.bincode.writer_new()
+    push_rust_magic(mut uw)
+    uw.push_var_u64(4)
+    uw.push_var_u64(generation)
+    uw.push_var_u64(usage_ids.len())
+    for id in usage_ids {
+        match db.usage.lookup(id.clone()) {
+            .Some(stats) => {
+                uw.push_str(id.clone())
+                encode_usage(mut uw, stats)
+            }
+            .None => {}
+        }
+    }
+    std.sys.Fs.write(
+        std.path.join(db.directory.clone(), "usage-${generation}.bin"), uw.out,
+    )?
+
+    let meta_keys = db.meta.keys()
+    meta_keys.sort()
+    let mw = pirsa.bincode.writer_new()
+    push_rust_magic(mut mw)
+    mw.push_var_u64(4)
+    mw.push_var_u64(generation)
+    mw.push_var_u64(meta_keys.len())
+    for key in meta_keys {
+        match db.meta.lookup(key.clone()) {
+            .Some(value) => {
+                mw.push_str(key.clone())
+                mw.push_str(value)
+            }
+            .None => {}
+        }
+    }
+    std.sys.Fs.write(std.path.join(db.directory.clone(), "meta.bin"), mw.out)?
+
+    let empty: Vec<u8> = []
+    std.sys.Fs.write(
+        std.path.join(db.directory.clone(), "journal-${generation}.bin"), empty,
+    )?
+
+    let old = db.generation
+    if old != 0 && old != generation {
+        let _ = try std.sys.Fs.remove(std.path.join(db.directory.clone(), "entries-${old}.bin"))
+        let _ = try std.sys.Fs.remove(std.path.join(db.directory.clone(), "usage-${old}.bin"))
+        let _ = try std.sys.Fs.remove(std.path.join(db.directory.clone(), "journal-${old}.bin"))
+    }
+}
+
+priv fn persist(mut db: Database) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let next = db.generation + 1
+
+    // Entries sorted by item id keep the snapshot deterministic.
+    let entry_ids = db.entries.keys()
+    entry_ids.sort()
+    let entries: Vec<EntryMeta> = []
+    for id in entry_ids {
+        match db.entries.lookup(id.clone()) {
+            .Some(entry) => entries.push(entry),
+            .None => {}
+        }
+    }
+
+    let usage_ids = db.usage.keys()
+    usage_ids.sort()
+    let usage: Vec<UsageRow> = []
+    for id in usage_ids {
+        match db.usage.lookup(id.clone()) {
+            .Some(stats) => usage.push(UsageRow { item_id: id.clone(), stats: stats }),
+            .None => {}
+        }
+    }
+
+    let meta_keys = db.meta.keys()
+    meta_keys.sort()
+    let meta: Vec<MetaRow> = []
+    for key in meta_keys {
+        match db.meta.lookup(key.clone()) {
+            .Some(value) => meta.push(MetaRow { key: key.clone(), value: value }),
+            .None => {}
+        }
+    }
+
+    let file = StoreFile {
+        generation: next,
+        entries: entries,
+        usage: usage,
+        meta: meta,
+    }
+    let text = std.json.encode(file)
+    std.sys.write_text(store_file_path(db.directory), text)?
+    write_rust_generation(db, next)?
+    db.generation = next
+    // The full snapshot now carries the current usage; the overlay is stale.
+    let usage_path = std.path.join(db.directory, "usage.json")
+    match try std.sys.Fs.remove(usage_path) {
+        .Ok(_) => {}
+        .Err(_) => {}
+    }
+}
+
+/// Opens or creates the store directory derived from `path`.
+///
+/// Reads the Blood JSON snapshot first; if it is absent or corrupt, a Rust
+/// Pirsa bincode store (`meta.bin`, `entries-N.bin`, `usage-N.bin`, and the
+/// journal) in the same directory is imported. Every commit writes both the
+/// JSON snapshot and the Rust generation files, so the store is readable by
+/// either implementation.
+pub fn open(path: str) -> Database needs { std.sys.Fs } fails { std.sys.IoError } {
+    let directory = store_directory(path)
+    std.sys.Fs.make_dir_all(directory.clone())?
+
+    let db = fresh_store(directory.clone())
+    let loaded = false
+    let file_path = store_file_path(directory.clone())
+    if std.sys.Fs.exists(file_path.clone())? {
+        let read: Option<str> = try std.sys.Fs.read_text(file_path)
+        let text = match read {
+            .Some(text) => text,
+            .None => "",
+        }
+        if !text.is_empty() {
+            match try std.json.decode<StoreFile>(text) {
+                .Ok(file) => {
+                    db.generation = file.generation
+                    db.entries = Map.new()
+                    for entry in file.entries {
+                        db.entries.insert(entry.item_id.clone(), entry.clone())
+                    }
+                    db.usage = Map.new()
+                    for row in file.usage {
+                        db.usage.insert(row.item_id.clone(), row.stats)
+                    }
+                    db.meta = Map.new()
+                    for row in file.meta {
+                        db.meta.insert(row.key.clone(), row.value.clone())
+                    }
+                    loaded = true
+                }
+                .Err(_) => {}
+            }
+        }
+    }
+    if !loaded {
+        match load_rust_store(directory.clone()) {
+            .Some(rust_db) => {
+                db = rust_db
+            }
+            .None => {}
+        }
+    }
+
+    // Apply the latest usage-only overlay if present.
+    let usage_path = std.path.join(directory.clone(), "usage.json")
+    if std.sys.Fs.exists(usage_path.clone()) ?? false {
+        let read: Option<str> = try std.sys.Fs.read_text(usage_path)
+        match read {
+            .Some(text) => if !text.is_empty() {
+                match try std.json.decode<UsageFile>(text) {
+                    .Ok(file) => {
+                        let restored: Map<str, pirsa.rank.UsageStats> = Map.new()
+                        for row in file.rows {
+                            restored.insert(row.item_id.clone(), row.stats)
+                        }
+                        db.usage = restored
+                    }
+                    .Err(_) => {}
+                }
+            }
+            .None => {}
+        }
+    }
+
+    if db.generation == 0 {
+        persist(mut db)?
+    }
+    db
+}
+
+/// Initializes the schema version and clears entries if it changed.
+pub fn ensure_schema(mut db: Database) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let current = match db.meta.lookup(META_SCHEMA_VERSION) {
+        .Some(value) => value,
+        .None => "",
+    }
+    if current == "${SCHEMA_VERSION}" {
+        return
+    }
+    db.entries = Map.new()
+    db.meta.insert(META_SCHEMA_VERSION.clone(), "${SCHEMA_VERSION}")
+    db.meta.insert(META_INDEX_COMPLETE.clone(), "0")
+    persist(mut db)?
+}
+
+priv fn get_meta(db: Database, key: str) -> Option<str> {
+    db.meta.lookup_str(key)
+}
+
+priv fn set_meta(mut db: Database, key: str, value: str) needs { std.sys.Fs }
+    fails { std.sys.IoError } {
+    db.meta.insert(key.clone(), value.clone())
+    persist(mut db)?
+}
+
+/// Loads every file entry, sorted by item id.
+pub fn load_entries(db: Database) -> Vec<EntryMeta> {
+    let ids = db.entries.keys()
+    ids.sort()
+    let out: Vec<EntryMeta> = []
+    for id in ids {
+        match db.entries.lookup(id.clone()) {
+            .Some(entry) => out.push(entry),
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn load_usage(db: Database) -> Map<str, pirsa.rank.UsageStats> {
+    let copy: Map<str, pirsa.rank.UsageStats> = Map.new()
+    let ids = db.usage.keys()
+    for id in ids {
+        match db.usage.lookup(id.clone()) {
+            .Some(stats) => copy.insert(id.clone(), stats),
+            .None => {}
+        }
+    }
+    copy
+}
+
+/// Writes only the usage map to `usage.json`, sorted for determinism.
+priv fn persist_usage(db: Database) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let usage_ids = db.usage.keys()
+    usage_ids.sort()
+    let rows: Vec<UsageRow> = []
+    for id in usage_ids {
+        match db.usage.lookup(id.clone()) {
+            .Some(stats) => rows.push(UsageRow { item_id: id.clone(), stats: stats }),
+            .None => {}
+        }
+    }
+    let file = UsageFile { rows: rows }
+    let text = std.json.encode(file)
+    std.sys.write_text(std.path.join(db.directory, "usage.json"), text)?
+}
+
+/// Writes a batch of usage rows without rewriting the full entry snapshot.
+pub fn store_usage(
+    mut db: Database, rows: Vec<UsageRow>,
+) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    if rows.is_empty() {
+        return
+    }
+    for row in rows {
+        db.usage.insert(row.item_id.clone(), row.stats)
+    }
+    persist_usage(db)?
+}
+
+/// Removes every usage row in one commit.
+pub fn clear_usage(mut db: Database) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    db.usage = Map.new()
+    persist_usage(db)?
+}
+
+/// Removes usage rows in one commit.
+pub fn remove_usage(
+    mut db: Database, item_ids: Vec<str>,
+) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    if item_ids.is_empty() {
+        return
+    }
+    for item_id in item_ids {
+        let _ = db.usage.remove(item_id.clone())
+    }
+    persist_usage(db)?
+}
+
+/// Removes several paths and all their descendants.
+priv fn remove_paths(
+    mut db: Database, roots: Vec<str>,
+) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let removed: Vec<str> = []
+    if roots.is_empty() {
+        return removed
+    }
+    let ids = db.entries.keys()
+    for id in ids {
+        let hit = false
+        for root in roots {
+            if id == root || id.starts_with("${root}\\") {
+                hit = true
+                break
+            }
+        }
+        if hit {
+            removed.push(id.clone())
+        }
+    }
+    if removed.is_empty() {
+        return removed
+    }
+    for id in removed {
+        let _ = db.entries.remove(id.clone())
+    }
+    persist(mut db)?
+    removed
+}
+
+/// Atomically replaces the whole entry index and its metadata.
+pub fn replace_entries(
+    mut db: Database, entries: Vec<EntryMeta>, fingerprint: str, complete: bool,
+) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = replace_entries_diff(mut db, entries, fingerprint, complete)?
+}
+
+/// Result of comparing a new scan with the stored entries.
+pub struct ReplaceDiff {
+    /// Entries or metadata differed and the snapshot was persisted.
+    pub changed: bool
+    /// Too many entries changed for a cheap incremental update; the caller
+    /// should rebuild its in-memory search snapshot from the full list.
+    pub full: bool
+    pub removed: Vec<str>
+    pub upserts: Vec<EntryMeta>
+}
+
+const INCREMENTAL_DIFF_LIMIT: u64 = 512u64
+
+/// Replaces the index only when entries or metadata actually changed and
+/// returns the entry-level diff for incremental search-index updates.
+pub fn replace_entries_diff(
+    mut db: Database, entries: Vec<EntryMeta>, fingerprint: str, complete: bool,
+) -> ReplaceDiff needs { std.sys.Fs } fails { std.sys.IoError } {
+    let empty_removed: Vec<str> = []
+    let empty_upserts: Vec<EntryMeta> = []
+    let complete_text = if complete { "1" } else { "0" }
+    let meta_changed = db.meta.lookup_str(META_INDEX_COMPLETE) != .Some(complete_text.clone())
+        || db.meta.lookup_str(META_FINGERPRINT) != .Some(fingerprint.clone())
+    let changed = meta_changed
+    let seen = 0u64
+    for entry in entries {
+        seen += 1
+        match db.entries.lookup_str(entry.item_id) {
+            .Some(previous) => {
+                if previous != entry {
+                    changed = true
+                }
+            }
+            .None => changed = true,
+        }
+    }
+    if seen != db.entries.len() {
+        changed = true
+    }
+    if !changed {
+        return ReplaceDiff {
+            changed: false, full: false, removed: empty_removed, upserts: empty_upserts,
+        }
+    }
+
+    let removed: Vec<str> = []
+    let upserts: Vec<EntryMeta> = []
+    let next: Map<str, EntryMeta> = Map.with_capacity(entries.len())
+    let counted = 0u64
+    let too_many = false
+    for entry in entries {
+        match db.entries.lookup_str(entry.item_id) {
+            .Some(previous) => {
+                if previous != entry {
+                    counted += 1
+                    if counted <= INCREMENTAL_DIFF_LIMIT {
+                        upserts.push(entry.clone())
+                    } else {
+                        too_many = true
+                    }
+                }
+            }
+            .None => {
+                counted += 1
+                if counted <= INCREMENTAL_DIFF_LIMIT {
+                    upserts.push(entry.clone())
+                } else {
+                    too_many = true
+                }
+            }
+        }
+        next.insert(entry.item_id.clone(), entry.clone())
+    }
+    if !too_many {
+        let old_keys = db.entries.keys()
+        for id in old_keys {
+            if !next.contains_str(id) {
+                counted += 1
+                if counted <= INCREMENTAL_DIFF_LIMIT {
+                    removed.push(id.clone())
+                } else {
+                    too_many = true
+                    break
+                }
+            }
+        }
+    }
+    let full = too_many || counted > INCREMENTAL_DIFF_LIMIT
+    if full {
+        removed.clear()
+        upserts.clear()
+    }
+    let previous_entries = std.mem.replace(mut db.entries, next)
+    let previous_complete = db.meta.lookup_str(META_INDEX_COMPLETE)
+    let previous_fingerprint = db.meta.lookup_str(META_FINGERPRINT)
+
+    db.meta.insert(META_INDEX_COMPLETE.clone(), complete_text)
+    db.meta.insert(META_FINGERPRINT.clone(), fingerprint.clone())
+
+    match try persist(mut db) {
+        .Ok(_) => {}
+        .Err(e) => {
+            // Roll memory back so it matches the snapshot on disk.
+            db.entries = previous_entries
+            restore_meta(mut db.meta, META_INDEX_COMPLETE, previous_complete)
+            restore_meta(mut db.meta, META_FINGERPRINT, previous_fingerprint)
+            fail e
+        }
+    }
+    ReplaceDiff {
+        changed: true,
+        full: full,
+        removed: removed,
+        upserts: upserts,
+    }
+}
+
+priv fn restore_meta(mut meta: Map<str, str>, key: str, previous: Option<str>) {
+    match previous {
+        .Some(value) => {
+            let _ = meta.insert(key.clone(), value.clone())
+        }
+        .None => {
+            let _ = meta.remove(key)
+        }
+    }
+}
+
+/// Inserts entries in one commit.
+pub fn insert_entries(
+    mut db: Database, entries: Vec<EntryMeta>,
+) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    if entries.is_empty() {
+        return
+    }
+    for entry in entries {
+        db.entries.insert(entry.item_id.clone(), entry.clone())
+    }
+    persist(mut db)?
+}
+
+/// Current Unix time in seconds.
+pub fn now_secs() -> i64 needs { std.sys.Clock } {
+    pirsa.util.now_secs()
+}
+
+test "store persists entries usage and metadata" {
+    provide { std.sys.Host } {
+        assert store_roundtrip() ?? false
+    }
+}
+
+test "usage writes use an overlay until the next full snapshot commit" {
+    provide { std.sys.Host } {
+        assert usage_overlay_test() ?? false
+    }
+}
+
+priv fn usage_overlay_test() -> bool needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.with_prefix("pirsa-usage-overlay")?
+    defer std.test.TempDir.close_quiet(move dir)
+    let base = std.path.join(dir.path(), "index")
+    let db = open(base.clone())?
+    ensure_schema(mut db)?
+    let entries: Vec<EntryMeta> = [
+        EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 5),
+    ]
+    replace_entries(mut db, entries, "fp-overlay", true)?
+
+    let store_path = std.path.join(db.directory.clone(), "store.json")
+    let usage_path = std.path.join(db.directory.clone(), "usage.json")
+    let before_read: Option<str> = try std.sys.Fs.read_text(store_path.clone())
+    let before = match before_read {
+        .Some(text) => text,
+        .None => "",
+    }
+    let rows: Vec<UsageRow> = [
+        UsageRow {
+            item_id: "file:c:\\work\\alpha.txt",
+            stats: pirsa.rank.UsageStats { launch_count: 1, first_seen: 10, last_used: 20 },
+        },
+    ]
+    store_usage(mut db, rows.clone())?
+    assert (std.sys.Fs.exists(usage_path.clone()) ?? false)
+    let after_read: Option<str> = try std.sys.Fs.read_text(store_path.clone())
+    let after = match after_read {
+        .Some(text) => text,
+        .None => "",
+    }
+    assert before == after
+
+    let reopened = open(base.clone())?
+    match load_usage(reopened).lookup_str("file:c:\\work\\alpha.txt") {
+        .Some(stats) => assert stats.launch_count == 1,
+        .None => assert false,
+    }
+
+    clear_usage(mut db)?
+    let cleared = open(base.clone())?
+    assert load_usage(cleared).is_empty()
+
+    store_usage(mut db, rows)?
+    set_meta(mut db, "touch", "1")?
+    assert !(std.sys.Fs.exists(usage_path.clone()) ?? true)
+    let folded = open(base.clone())?
+    match load_usage(folded).lookup_str("file:c:\\work\\alpha.txt") {
+        .Some(stats) => assert stats.launch_count == 1,
+        .None => assert false,
+    }
+    true
+}
+
+priv fn store_roundtrip() -> bool needs { std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError } {
+    let dir = std.test.TempDir.with_prefix("pirsa-store")?
+    defer std.test.TempDir.close_quiet(move dir)
+    let base = "${dir.path()}\\index"
+
+    let db = open(base)?
+    ensure_schema(mut db)?
+    assert get_meta(db, META_SCHEMA_VERSION) == .Some("4")
+
+    let entries: Vec<EntryMeta> = [
+        EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 5),
+        EntryMeta.from_info("C:\\work\\bravo.txt", false, 20, 200, 5),
+    ]
+    replace_entries(mut db, entries, "fp-1", true)?
+    assert get_meta(db, META_FINGERPRINT) == .Some("fp-1")
+    assert get_meta(db, META_INDEX_COMPLETE) == .Some("1")
+
+    let rows: Vec<UsageRow> = [
+        UsageRow {
+            item_id: "file:c:\\work\\alpha.txt",
+            stats: pirsa.rank.UsageStats { launch_count: 3, first_seen: 10, last_used: 20 },
+        },
+    ]
+    store_usage(mut db, rows)?
+
+    let roots: Vec<str> = ["file:c:\\work\\bravo.txt"]
+    let removed = remove_paths(mut db, roots)?
+    assert removed == ["file:c:\\work\\bravo.txt"]
+
+    // Reopen from disk and confirm durability.
+    let db2 = open(base)?
+    let loaded = load_entries(db2)
+    assert loaded.len() == 1
+    assert loaded[0].name == "alpha.txt"
+    assert loaded[0].path_key() == "c:\\work\\alpha.txt"
+    let usage = load_usage(db2)
+    match usage.lookup_str("file:c:\\work\\alpha.txt") {
+        .Some(stats) => assert stats.launch_count == 3,
+        .None => assert false,
+    }
+
+    // Schema bump clears entries but keeps usage.
+    set_meta(mut db2, META_SCHEMA_VERSION, "3")?
+    ensure_schema(mut db2)?
+    assert load_entries(db2).is_empty()
+    match load_usage(db2).lookup_str("file:c:\\work\\alpha.txt") {
+        .Some(stats) => assert stats.launch_count == 3,
+        .None => assert false,
+    }
+    clear_usage(mut db2)?
+    assert load_usage(db2).is_empty()
+    true
+}
+
+test "entry metadata derives label category and extension" {
+    let entry = EntryMeta.from_info("C:\\work\\report.pdf", false, 100, 0, 0)
+    assert entry.extension() == .Some("pdf")
+    assert entry.category() == pirsa.core.FileCategory.Document
+    assert entry.kind_label() == "PDF Document"
+    assert entry.path_key() == "c:\\work\\report.pdf"
+
+    let folder = EntryMeta.from_info("C:\\work\\Projects", true, 4096, 0, 0)
+    assert folder.size == 0
+    assert folder.category() == pirsa.core.FileCategory.Folder
+    assert folder.kind_label() == "Folder"
+    assert folder.extension() == .None
+}
+
+test "store directory replaces the extension" {
+    assert store_directory("C:\\data\\index") == "C:\\data\\index.store"
+    assert store_directory("C:\\data\\index.db") == "C:\\data\\index.store"
+}
+
+// --- Rust bincode store compatibility tests -----------------------------
+
+priv fn push_test_magic(mut w: pirsa.bincode.Writer) {
+    push_rust_magic(mut w)
+}
+
+priv fn test_frame(payload: Vec<u8>) -> Vec<u8> {
+    let len = payload.len().to_u32()
+    let out: Vec<u8> = [
+        (len & 0xff).to_u8(),
+        ((len >> 8) & 0xff).to_u8(),
+        ((len >> 16) & 0xff).to_u8(),
+        ((len >> 24) & 0xff).to_u8(),
+    ]
+    let crc = pirsa.bincode.checksum(payload.clone())
+    out.push((crc & 0xff).to_u8())
+    out.push(((crc >> 8) & 0xff).to_u8())
+    out.push(((crc >> 16) & 0xff).to_u8())
+    out.push(((crc >> 24) & 0xff).to_u8())
+    for b in payload {
+        out.push(b)
+    }
+    out
+}
+
+priv fn rust_store_compat() -> bool needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.with_prefix("pirsa-rust-store")?
+    defer std.test.TempDir.close_quiet(move dir)
+    let base = std.path.join(dir.path(), "index")
+    let store_dir = std.path.join(dir.path(), "index.store")
+    std.sys.Fs.make_dir_all(store_dir.clone())?
+
+    // meta.bin: generation 1 with schema_version, index_complete, fingerprint.
+    let mw = pirsa.bincode.writer_new()
+    push_test_magic(mut mw)
+    mw.push_var_u64(4)
+    mw.push_var_u64(1)
+    mw.push_var_u64(3)
+    mw.push_str("schema_version")
+    mw.push_str("4")
+    mw.push_str("index_complete")
+    mw.push_str("1")
+    mw.push_str("fingerprint")
+    mw.push_str("fp-rust")
+    std.sys.Fs.write(std.path.join(store_dir.clone(), "meta.bin"), mw.out)?
+
+    // entries-1.bin: two entries.
+    let ew = pirsa.bincode.writer_new()
+    push_test_magic(mut ew)
+    ew.push_var_u64(4)
+    ew.push_var_u64(1)
+    ew.push_var_u64(2)
+    encode_entry(mut ew, EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 5))
+    encode_entry(mut ew, EntryMeta.from_info("C:\\work\\bravo.txt", false, 20, 200, 5))
+    std.sys.Fs.write(std.path.join(store_dir.clone(), "entries-1.bin"), ew.out)?
+
+    // usage-1.bin: one usage row.
+    let uw = pirsa.bincode.writer_new()
+    push_test_magic(mut uw)
+    uw.push_var_u64(4)
+    uw.push_var_u64(1)
+    uw.push_var_u64(1)
+    uw.push_str("file:c:\\work\\alpha.txt")
+    encode_usage(mut uw, pirsa.rank.UsageStats { launch_count: 4, first_seen: 10, last_used: 20 })
+    std.sys.Fs.write(std.path.join(store_dir.clone(), "usage-1.bin"), uw.out)?
+
+    // journal-1.bin: a valid Meta frame followed by a torn tail.
+    let jw = pirsa.bincode.writer_new()
+    jw.push_var_u64(5)
+    jw.push_str("journal")
+    jw.push_str("replayed")
+    let journal = test_frame(jw.out)
+    journal.push(9)
+    journal.push(9)
+    std.sys.Fs.write(std.path.join(store_dir.clone(), "journal-1.bin"), journal)?
+
+    // open() imports the Rust store because no JSON snapshot exists yet.
+    let db = open(base)?
+    let loaded = load_entries(db)
+    assert loaded.len() == 2
+    assert loaded[0].item_id == "file:c:\\work\\alpha.txt"
+    assert loaded[1].item_id == "file:c:\\work\\bravo.txt"
+    assert get_meta(db, "fingerprint") == .Some("fp-rust")
+    assert get_meta(db, "journal") == .Some("replayed")
+    let usage = load_usage(db)
+    match usage.lookup_str("file:c:\\work\\alpha.txt") {
+        .Some(stats) => {
+            assert stats.launch_count == 4
+            assert stats.first_seen == 10
+            assert stats.last_used == 20
+        }
+        .None => assert false,
+    }
+
+    // A commit writes generation 2 in both formats and retires generation 1.
+    set_meta(mut db, "touch", "1")?
+    assert !(std.sys.Fs.exists(std.path.join(store_dir.clone(), "entries-1.bin")) ?? true)
+    let next_bytes = read_bytes_opt(std.path.join(store_dir.clone(), "entries-2.bin")) ?? unreachable_bytes()
+    match decode_rust_entries(next_bytes, 2) {
+        .Some(list) => assert list.len() == 2,
+        .None => assert false,
+    }
+    let meta_bytes = read_bytes_opt(std.path.join(store_dir.clone(), "meta.bin")) ?? unreachable_bytes()
+    match decode_rust_meta(meta_bytes) {
+        .Some(info) => {
+            assert info.0 == 2
+            let touched = false
+            for row in info.1 {
+                if row.0 == "touch" && row.1 == "1" {
+                    touched = true
+                }
+            }
+            assert touched
+        }
+        .None => assert false,
+    }
+    assert (std.sys.Fs.exists(std.path.join(store_dir.clone(), "usage-2.bin")) ?? false)
+    assert (std.sys.Fs.exists(std.path.join(store_dir.clone(), "journal-2.bin")) ?? false)
+    assert (std.sys.Fs.exists(std.path.join(store_dir.clone(), "store.json")) ?? false)
+    true
+}
+
+priv fn unreachable_bytes() -> Vec<u8> {
+    let empty: Vec<u8> = []
+    empty
+}
+
+test "loads rust bincode store and replays journal" {
+    provide { std.sys.Host } {
+        assert rust_store_compat() ?? false
+    }
+}

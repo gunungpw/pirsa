@@ -1,0 +1,1140 @@
+namespace pirsa.cli
+
+pub const VERSION: str = "0.21.0-blood"
+
+/// Whether the current process arguments select a headless CLI command.
+pub fn should_run_cli() -> bool needs { std.sys.Env } {
+    let args = std.os.args()
+    if args.len() == 0 {
+        return false
+    }
+    is_cli_command(args[0])
+}
+
+/// Runs the headless CLI command selected by process arguments.
+pub fn run_command_line() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.mem.Arena, pirsa.platform.win, pirsa.platform.win_scan, std.tasks.Tasks } {
+    let args = std.os.args()
+    if args.len() == 0 {
+        print_help()
+        return 0
+    }
+    let command = args[0].clone()
+
+    if command == "--help" || command == "-h" {
+        print_help()
+        return 0
+    }
+    if command == "--version" {
+        print_line("pirsa ${VERSION}")
+        return 0
+    }
+    if command == "--reindex" {
+        return cmd_reindex()
+    }
+    if command == "--find" {
+        if args.len() < 2 {
+            eprintln("pirsa: --find needs a search term")
+            return 1
+        }
+        return cmd_find(args[1].clone())
+    }
+    if command == "--calc" {
+        if args.len() < 2 {
+            eprintln("pirsa: --calc needs an expression")
+            return 1
+        }
+        return cmd_calc(args[1].clone())
+    }
+    if command == "--top-usage" {
+        let limit: u64 = if args.len() >= 2 {
+            let parsed: Option<u64> = try std.num.parse_u64(args[1])
+            match parsed {
+                .Some(value) => value,
+                .None => 20,
+            }
+        } else {
+            20
+        }
+        return cmd_top_usage(limit)
+    }
+    if command == "--reset-usage" {
+        let confirmed = false
+        for arg in args {
+            if arg == "--yes" {
+                confirmed = true
+            }
+        }
+        return cmd_reset_usage(confirmed)
+    }
+    if command == "--add-root" {
+        if args.len() < 2 {
+            eprintln("pirsa: --add-root needs a path")
+            return 1
+        }
+        return cmd_add_root(args[1].clone())
+    }
+    if command == "--remove-root" {
+        if args.len() < 2 {
+            eprintln("pirsa: --remove-root needs a path")
+            return 1
+        }
+        return cmd_remove_root(args[1].clone())
+    }
+    if command == "--list-roots" {
+        return cmd_list_roots()
+    }
+    if command == "--watch" {
+        let seconds: u64 = if args.len() >= 2 {
+            match parse_u64_arg(args[1].clone()) {
+                .Some(value) => value,
+                .None => 5,
+            }
+        } else {
+            5
+        }
+        return cmd_watch(seconds)
+    }
+    if command == "--local-fonts" {
+        return cmd_local_fonts()
+    }
+    if command == "--session" {
+        return cmd_session()
+    }
+    if command == "--scan-apps" {
+        return cmd_scan_apps()
+    }
+    if command == "--launch" {
+        if args.len() < 2 {
+            eprintln("pirsa: --launch needs an application name")
+            return 1
+        }
+        return cmd_launch(args[1].clone())
+    }
+    if command == "--clipboard-get" {
+        return cmd_clipboard_get()
+    }
+    if command == "--clipboard-set" {
+        if args.len() < 2 {
+            eprintln("pirsa: --clipboard-set needs text")
+            return 1
+        }
+        return cmd_clipboard_set(args[1].clone())
+    }
+    if command == "--open" {
+        if args.len() < 2 {
+            eprintln("pirsa: --open needs a path or shell target")
+            return 1
+        }
+        return cmd_open(args[1].clone())
+    }
+    if command == "--symbol" {
+        if args.len() < 2 {
+            eprintln("pirsa: --symbol needs a query")
+            return 1
+        }
+        return cmd_symbol(args[1].clone())
+    }
+
+    eprintln("pirsa: unknown command ${command}")
+    print_help()
+    1
+}
+
+priv fn print_line(text: str) needs { std.sys.Stdio } {
+    let buf = std.bytes.Bytes.new()
+    buf.push_str(text)
+    buf.push_str("\n")
+    match try std.sys.Stdio.write_out(buf.view_of()) {
+        .Ok(_) => {}
+        .Err(_) => {}
+    }
+}
+
+priv fn eprintln(text: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
+}
+
+priv fn print_help() needs { std.sys.Stdio } {
+    print_line("pirsa.exe <command>")
+    print_line("")
+    print_line("  --reindex             rebuild the file index (Pirsa must be closed)")
+    print_line("  --find <TERM>         search the file index")
+    print_line("  --calc <EXPR>         evaluate one calculator expression")
+    print_line("  --top-usage [N]       show the N most frecency-ranked items")
+    print_line("  --reset-usage [--yes] clear all launch history")
+    print_line("  --add-root <PATH>     add an extra search root")
+    print_line("  --remove-root <PATH>  remove an extra search root")
+    print_line("  --list-roots          show the effective roots")
+    print_line("  --scan-apps           list Start Menu shortcut applications")
+    print_line("  --symbol <QUERY>      search the Unicode symbol table")
+    print_line("  --launch <APP>        launch a scanned Start Menu application")
+    print_line("  --open <PATH>         open a file, folder, or shell target")
+    print_line("  --clipboard-get       print the current clipboard text")
+    print_line("  --clipboard-set TEXT  replace the clipboard text")
+    print_line("  --watch [SECONDS]     run the background index worker and watcher")
+    print_line("  --local-fonts         list user local font families")
+    print_line("  --session             drive the launcher headlessly from stdin")
+    print_line("  --help, -h            show this help")
+    print_line("  --version             show the port version")
+    print_line("")
+    print_line("The same maintenance actions are available in Settings.")
+}
+
+priv fn data_dir_or_fail() -> Option<str> needs { std.sys.Env, std.sys.Stdio } {
+    match pirsa.util.data_directory() {
+        .Some(directory) => .Some(directory),
+        .None => {
+            eprintln("pirsa: LOCALAPPDATA is not set; the Pirsa data directory is unknown")
+            .None
+        }
+    }
+}
+
+priv fn db_path() -> Option<str> needs { std.sys.Env, std.sys.Stdio } {
+    match data_dir_or_fail() {
+        .Some(directory) => .Some(std.path.join(directory, "index")),
+        .None => .None,
+    }
+}
+
+fn cmd_reindex() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let path = match db_path() {
+        .Some(path) => path,
+        .None => return 1,
+    }
+    let (_settings, scope) = pirsa.config.load_settings_and_scope()
+    let config = pirsa.index.IndexConfig.from_scope(scope)
+    match try pirsa.index.reindex(path, config) {
+        .Ok(outcome) => {
+            if outcome.complete {
+                print_line("Index rebuilt: ${outcome.entries} entries (complete).")
+            } else {
+                print_line("Index rebuilt: ${outcome.entries} entries (incomplete: a root was unavailable).")
+            }
+            0
+        }
+        .Err(_) => {
+            eprintln("pirsa: rebuilding the index failed; close Pirsa first if it is running")
+            1
+        }
+    }
+}
+
+fn cmd_find(term: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let path = match db_path() {
+        .Some(path) => path,
+        .None => return 1,
+    }
+    let scope = pirsa.config.load_scope()
+    let frecency = pirsa.rank.frecency_from_scope(scope)
+
+    let db = match try pirsa.store.open(path) {
+        .Ok(db) => db,
+        .Err(_) => {
+            eprintln("pirsa: could not open the file index")
+            return 1
+        }
+    }
+    match try pirsa.store.ensure_schema(mut db) {
+        .Ok(_) => {}
+        .Err(_) => {
+            eprintln("pirsa: could not prepare the file index")
+            return 1
+        }
+    }
+    let usage = pirsa.store.load_usage(db)
+    let snapshot = pirsa.index.Snapshot.from_entries(pirsa.store.load_entries(db))
+    if snapshot.is_empty() {
+        print_line("No files indexed. Run --reindex first.")
+        return 0
+    }
+
+    let now = pirsa.util.now_secs()
+    let hits = snapshot.search_at(term, 50, usage, frecency, now)
+    if hits.is_empty() {
+        print_line("No files match.")
+        return 0
+    }
+    for hit in hits {
+        print_line("${hit.display}  (${hit.kind_label()})")
+    }
+    0
+}
+
+fn cmd_calc(expression: str) -> u8 needs { std.sys.Stdio } {
+    let calc = pirsa.calc.Calculator.new()
+    match calc.evaluate(expression) {
+        pirsa.calc.CalcOutcome.Result { result } => {
+            print_line(result.primary)
+            0
+        }
+        pirsa.calc.CalcOutcome.Error { message } => {
+            eprintln("pirsa: ${message}")
+            1
+        }
+        pirsa.calc.CalcOutcome.Empty => {
+            print_line("")
+            0
+        }
+    }
+}
+
+fn cmd_top_usage(limit: u64) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let path = match db_path() {
+        .Some(path) => path,
+        .None => return 1,
+    }
+    let db = match try pirsa.store.open(path) {
+        .Ok(db) => db,
+        .Err(_) => {
+            eprintln("pirsa: could not open the index; close Pirsa first if it is running")
+            return 1
+        }
+    }
+    let scope = pirsa.config.load_scope()
+    let config = pirsa.rank.frecency_from_scope(scope)
+    let usage = pirsa.store.load_usage(db)
+    let entries = pirsa.store.load_entries(db)
+
+    let names: Map<str, str> = Map.new()
+    for entry in entries {
+        names.insert(entry.item_id.clone(), entry.display.clone())
+    }
+
+    let now = pirsa.util.now_secs()
+    let rows = pirsa.app.top_usage_rows(usage, config, limit, now)
+    if rows.is_empty() {
+        print_line("No usage recorded.")
+        return 0
+    }
+    for row in rows {
+        let raw_text = ""
+        std.text.push_f64_trimmed(mut raw_text, row.0, 3)
+        let label = names.lookup_str(row.1) ?? row.1
+        print_line("${raw_text}  ${row.2}  ${row.3}  ${label}")
+    }
+    0
+}
+
+fn cmd_reset_usage(confirmed: bool) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if !confirmed {
+        eprintln("Clear all launch history? Re-run with --yes in a non-interactive session.")
+        return 0
+    }
+    let path = match db_path() {
+        .Some(path) => path,
+        .None => return 1,
+    }
+    let db = match try pirsa.store.open(path) {
+        .Ok(db) => db,
+        .Err(_) => {
+            eprintln("pirsa: could not open the index; close Pirsa first if it is running")
+            return 1
+        }
+    }
+    match try pirsa.store.clear_usage(mut db) {
+        .Ok(_) => {
+            print_line("Launch history cleared.")
+            0
+        }
+        .Err(_) => {
+            eprintln("pirsa: could not clear launch history")
+            1
+        }
+    }
+}
+
+fn cmd_add_root(path: str) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let scope = pirsa.config.load_scope()
+    scope.add_include(path.clone())
+    match try pirsa.config.save_scope_to(pirsa.config.config_path(), scope) {
+        .Ok(_) => {
+            print_line("Added ${path}. Restart Pirsa to rebuild the file index.")
+            0
+        }
+        .Err(_) => {
+            eprintln("pirsa: could not save settings.toml")
+            1
+        }
+    }
+}
+
+fn cmd_remove_root(path: str) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let scope = pirsa.config.load_scope()
+    scope.remove_include(path.clone())
+    match try pirsa.config.save_scope_to(pirsa.config.config_path(), scope) {
+        .Ok(_) => {
+            print_line("Removed ${path}. Restart Pirsa to rebuild the file index.")
+            0
+        }
+        .Err(_) => {
+            eprintln("pirsa: could not save settings.toml")
+            1
+        }
+    }
+}
+
+fn cmd_list_roots() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let scope = pirsa.config.load_scope()
+    for root in scope.roots() {
+        print_line(root)
+    }
+    0
+}
+
+priv fn load_unicode_asset() -> str needs { std.sys.Env, std.sys.Fs } {
+    let path = std.sys.Env.var_non_empty("PIRSA_UNICODE_TSV") ?? "assets/unicode-symbols.tsv"
+    let read: Option<str> = try std.sys.Fs.read_text(path)
+    match read {
+        .Some(text) => text,
+        .None => "",
+    }
+}
+
+fn cmd_scan_apps() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.mem.Arena, pirsa.platform.win, pirsa.platform.win_scan } {
+    let result = pirsa.platform.scan()
+    if result.apps.is_empty() {
+        print_line("No Start Menu applications were found.")
+    } else {
+        for app in result.apps {
+            print_line("${app.name()}\t${app.target()}")
+        }
+    }
+    match result.warning {
+        .Some(message) => eprintln("pirsa: ${message}"),
+        .None => {}
+    }
+    0
+}
+
+fn cmd_symbol(query: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    let text = load_unicode_asset()
+    if text.is_empty() {
+        eprintln("pirsa: Unicode symbol table not found (set PIRSA_UNICODE_TSV or run from the project directory)")
+        return 1
+    }
+    let all = pirsa.unicode.parse_symbols(text)
+    let matches = pirsa.unicode.search_symbols(all, query)
+    if matches.is_empty() {
+        print_line("No symbols match.")
+        return 0
+    }
+    let limit = if matches.len() > 20 { 20 } else { matches.len() }
+    for index in 0..limit {
+        let symbol = matches[index].clone()
+        print_line("${symbol.code_label()}  ${symbol.text()}  ${symbol.name}")
+    }
+    0
+}
+
+fn cmd_launch(query: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.mem.Arena, pirsa.platform.win, pirsa.platform.win_scan } {
+    let result = pirsa.platform.scan()
+    let wanted = pirsa.util.normalize_name(query.clone())
+    let chosen: Option<pirsa.core.AppEntry> = .None
+    // Exact search-key match first.
+    for app in result.apps {
+        if chosen is .Some(_) {
+            break
+        }
+        if app.search_key() == wanted {
+            chosen = .Some(app.clone())
+        }
+    }
+    if chosen is .None {
+        for app in result.apps {
+            if chosen is .Some(_) {
+                break
+            }
+            if app.search_key().starts_with(wanted) {
+                chosen = .Some(app.clone())
+            }
+        }
+    }
+    match chosen {
+        .None => {
+            eprintln("pirsa: no Start Menu application matches `${query}`")
+            1
+        }
+        .Some(app) => {
+            let name = app.name()
+            match pirsa.platform.launch(app) {
+                .None => {
+                    print_line("Launched ${name}")
+                    0
+                }
+                .Some(code) => {
+                    eprintln("pirsa: Windows could not start ${name} (code ${code})")
+                    1
+                }
+            }
+        }
+    }
+}
+
+fn cmd_open(target: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.mem.Arena, pirsa.platform.win } {
+    match pirsa.platform.open_target(target.clone()) {
+        .None => {
+            print_line("Opened ${target}")
+            0
+        }
+        .Some(code) => {
+            eprintln("pirsa: Windows could not open ${target} (code ${code})")
+            1
+        }
+    }
+}
+fn cmd_clipboard_get() -> u8
+    needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.mem.Arena, pirsa.platform.win } {
+    match pirsa.platform.clipboard_read_text() {
+        .Some(text) => {
+            print_line(text)
+            0
+        }
+        .None => {
+            print_line("Clipboard is empty.")
+            0
+        }
+    }
+}
+
+fn cmd_clipboard_set(text: str) -> u8
+    needs { std.sys.Stdio, std.mem.Arena, pirsa.platform.win } {
+    if pirsa.platform.clipboard_write_text(text) {
+        print_line("Clipboard updated.")
+        0
+    } else {
+        eprintln("pirsa: could not write the clipboard")
+        1
+    }
+}
+priv fn parse_u64_arg(text: str) -> Option<u64> {
+    parse_u64_opt(text)
+}
+
+fn cmd_local_fonts() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let fonts = pirsa.fonts.local_fonts()
+    print_line("files=${fonts.files.len()} families=${fonts.families.len()}")
+    for family in fonts.families {
+        print_line(family)
+    }
+    0
+}
+
+fn cmd_watch(seconds: u64) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.mem.Arena, pirsa.platform.win, pirsa.platform.win_scan, std.tasks.Tasks } {
+    let directory = match data_dir_or_fail() {
+        .Some(directory) => directory,
+        .None => return 1,
+    }
+    let db_path = std.path.join(directory, "index")
+    let (_settings, scope) = pirsa.config.load_settings_and_scope()
+    let config = pirsa.index.IndexConfig.from_scope(scope.clone())
+    let roots = scope.roots()
+    let exit_code: u8 = 0
+
+    scope {
+        let cmd_ch = std.sync.Channel.unbounded<pirsa.worker.Cmd>()
+        let event_ch = std.sync.Channel.unbounded<pirsa.worker.Event>()
+        let task = fork {
+            try pirsa.worker.worker_main(db_path, cmd_ch, event_ch)
+        }
+
+        let generation: u64 = 1
+        let _ = cmd_ch.try_send(pirsa.worker.Cmd.Scan {
+            generation: generation, config: config.clone(),
+        })
+        match pirsa.worker.wait_scan(event_ch) {
+            pirsa.worker.Event.ScanDone { entries, complete, .. } => {
+                if complete {
+                    print_line("Watching ${roots.len()} root(s): ${entries.len()} entries")
+                } else {
+                    print_line("Initial scan incomplete: ${entries.len()} entries")
+                }
+            }
+            _ => {}
+        }
+
+        let started = pirsa.platform.watch_start(roots.clone())
+        if !started {
+            print_line("Watcher could not start.")
+            exit_code = 1
+        } else {
+            print_line("Watching for ${seconds}s...")
+            let ticks = seconds * 5
+            let tick: u64 = 0
+            while tick < ticks {
+                match try std.tasks.sleep(std.time.millis(200)) {
+                    .Ok(_) => {}
+                    .Err(_) => {}
+                }
+                if pirsa.platform.watch_poll() {
+                    // Drain coalesced notifications.
+                    while pirsa.platform.watch_poll() {}
+                    let _ = cmd_ch.try_send(pirsa.worker.Cmd.Scan {
+                        generation: generation + tick + 2, config: config.clone(),
+                    })
+                    match pirsa.worker.wait_scan(event_ch) {
+                        pirsa.worker.Event.ScanDone { entries, .. } => {
+                            print_line("Change detected: ${entries.len()} entries")
+                        }
+                        _ => {}
+                    }
+                }
+                tick += 1
+            }
+            pirsa.platform.watch_stop()
+        }
+
+        let _ = cmd_ch.try_send(pirsa.worker.Cmd.Stop)
+        match std.tasks.Task.join_ok(move task) {
+            .Ok(_) => {}
+            .Err(_) => exit_code = 1,
+        }
+        std.sync.Channel.release(move cmd_ch)
+        std.sync.Channel.release(move event_ch)
+    }
+    exit_code
+}
+// --- headless session ---------------------------------------------------
+
+fn split_command(line: str) -> (str, str) {
+    let trimmed = line.trim().clone()
+    match try trimmed.find(" ") {
+        .Ok(index) => {
+            let cmd = trimmed[0..index].clone()
+            let tail = trimmed[index + 1..].clone()
+            (cmd, std.text.trim(tail))
+        }
+        .Err(_) => (trimmed.clone(), ""),
+    }
+}
+
+priv fn flag_from(rest: str) -> bool {
+    let lower = std.text.lower(rest)
+    lower == "on" || lower == "true" || lower == "1" || lower == "yes"
+}
+
+priv fn parse_u64_opt(rest: str) -> Option<u64> {
+    let value: Option<u64> = try std.num.parse_u64(rest.trim())
+    value
+}
+
+priv fn parse_i64_opt(rest: str) -> Option<i64> {
+    let value: Option<i64> = try std.num.parse_i64(rest.trim())
+    value
+}
+
+/// Carries out an activation against the operating system.
+priv fn perform_activation(mut l: pirsa.app.Launcher, a: pirsa.app.Activation)
+    needs { std.sys.Stdio, pirsa.platform.win, std.mem.Arena } {
+    let message = l.perform_activation(a)
+    if message.is_empty() {
+        return
+    }
+    if message.starts_with("Could not") {
+        eprintln("pirsa: ${message}")
+    } else {
+        print_line(message)
+    }
+}
+priv fn file_filter_from(name: str) -> Option<pirsa.app.FileFilter> {
+    let lower = std.text.lower(name.trim())
+    if lower == "all" { return .Some(pirsa.app.FileFilter.All) }
+    if lower == "folders" { return .Some(pirsa.app.FileFilter.Folders) }
+    if lower == "documents" { return .Some(pirsa.app.FileFilter.Documents) }
+    if lower == "images" { return .Some(pirsa.app.FileFilter.Images) }
+    if lower == "code" { return .Some(pirsa.app.FileFilter.Code) }
+    if lower == "media" { return .Some(pirsa.app.FileFilter.Media) }
+    if lower == "archives" { return .Some(pirsa.app.FileFilter.Archives) }
+    if lower == "exec" { return .Some(pirsa.app.FileFilter.Exec) }
+    .None
+}
+
+priv fn file_sort_from(name: str) -> Option<pirsa.app.FileSortKey> {
+    let lower = std.text.lower(name.trim())
+    if lower == "time" { return .Some(pirsa.app.FileSortKey.Time) }
+    if lower == "size" { return .Some(pirsa.app.FileSortKey.Size) }
+    if lower == "name" { return .Some(pirsa.app.FileSortKey.Name) }
+    .None
+}
+
+priv fn mode_name(mode: pirsa.app.Mode) -> str {
+    match mode {
+        pirsa.app.Mode.Search => "search",
+        pirsa.app.Mode.Files => "files",
+        pirsa.app.Mode.Calculator => "calculator",
+        pirsa.app.Mode.Clipboard => "clipboard",
+        pirsa.app.Mode.Unicode => "unicode",
+    }
+}
+
+priv fn print_state(l: pirsa.app.Launcher) needs { std.sys.Stdio } {
+    let query = l.query.clone()
+    let visible = if l.visible() { "yes" } else { "no" }
+    print_line("mode=${mode_name(l.mode())} visible=${visible} rows=${l.rows().len()} selected=${l.selected()} query=${query}")
+    match l.error() {
+        .Some(message) => print_line("error=${message}"),
+        .None => {}
+    }
+    match l.warning() {
+        .Some(message) => print_line("warning=${message}"),
+        .None => {}
+    }
+    if l.indexing() {
+        print_line("indexing=yes")
+    }
+    match l.calc_result() {
+        .Some(result) => print_line("calc=${result.primary}"),
+        .None => {}
+    }
+    match l.calc_error() {
+        .Some(message) => print_line("calc-error=${message}"),
+        .None => {}
+    }
+    let history = l.calc_history()
+    if !history.is_empty() {
+        let selected = match l.calc_history_selected() {
+            .Some(index) => "${index}",
+            .None => "live",
+        }
+        print_line("calc-history=${history.len()} selected=${selected}")
+    }
+    let clipboard = l.clipboard_entries()
+    if !clipboard.is_empty() {
+        print_line("clipboard=${clipboard.len()}")
+    }
+    let files = l.file_entries()
+    if l.mode() == pirsa.app.Mode.Files {
+        let descending = if l.file_sort_descending() { "desc" } else { "asc" }
+        print_line("files=${files.len()} filter=${l.file_filter().label()} sort=${l.file_sort_key().key()}:${descending}")
+    }
+    if l.mode() == pirsa.app.Mode.Unicode {
+        print_line("unicode=${l.unicode_matches().len()}")
+    }
+    let apps = l.apps()
+    if !apps.is_empty() {
+        print_line("apps=${apps.len()}")
+    }
+}
+
+priv fn print_rows(l: pirsa.app.Launcher) needs { std.sys.Stdio } {
+    let rows = l.rows()
+    let apps = l.apps()
+    let files = l.file_entries()
+    let clipboard = l.clipboard_entries()
+    for position in 0..rows.len() {
+        match rows[position] {
+            pirsa.core.ResultRow.App { index } => {
+                if index < apps.len() {
+                    print_line("${position}: app ${apps[index].name()}")
+                }
+            }
+            pirsa.core.ResultRow.File { index } => {
+                if index < files.len() {
+                    print_line("${position}: file ${files[index].display}")
+                }
+            }
+            pirsa.core.ResultRow.Clipboard { index } => {
+                if index < clipboard.len() {
+                    print_line("${position}: clipboard ${clipboard[index].preview()}")
+                }
+            }
+            pirsa.core.ResultRow.Unicode { index } => {
+                let matches = l.unicode_matches()
+                if index < matches.len() {
+                    let symbol = matches[index].clone()
+                    print_line("${position}: unicode ${symbol.code_label()} ${symbol.text()} ${symbol.name}")
+                }
+            }
+        }
+    }
+}
+
+fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.mem.Arena, pirsa.platform.win, pirsa.platform.win_scan } {
+    let (settings, scope) = pirsa.config.load_settings_and_scope()
+    let l = pirsa.app.launcher_with_history(settings, scope)
+
+    let bytes = std.bytes.Bytes.new()
+    loop {
+        match try std.sys.Stdio.read_in(mut bytes) {
+            .Ok(count) => {
+                if count == 0 {
+                    break
+                }
+            }
+            .Err(_) => break,
+        }
+    }
+    let text = match try bytes.to_str() {
+        .Ok(text) => text,
+        .Err(_) => return 1,
+    }
+
+    let sequence: u32 = 1
+    for line in std.text.lines(text) {
+        let trimmed = line.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") {
+            continue
+        }
+        let (command, rest) = split_command(trimmed)
+        if command == "quit" {
+            break
+        }
+        if command == "app" {
+            let apps = l.apps()
+            apps.push(pirsa.core.AppEntry.new(
+                rest.clone(), pirsa.core.LaunchTarget.Shell { target: "session:${rest}" },
+            ))
+            l.set_apps(apps, .None)
+        } else if command == "query" {
+            l.query_changed(rest.clone())
+        } else if command == "clear" {
+            l.clear_query()
+        } else if command == "nav" {
+            let delta = parse_i64_opt(rest) ?? 0
+            l.navigate(delta)
+        } else if command == "enter" {
+            perform_activation(mut l, l.activate_selected())
+        } else if command == "enter-num" {
+            let number = parse_u64_opt(rest) ?? 0
+            perform_activation(mut l, l.activate_number(number))
+        } else if command == "activate" {
+            perform_activation(mut l, l.activate(rest.clone()))
+        } else if command == "mode" {
+            match std.text.lower(rest.clone()) {
+                "search" => {
+                    l.switch_mode(pirsa.app.Mode.Search)
+                    l.recompute()
+                }
+                "files" => l.open_files(),
+                "calculator" => l.open_calculator(),
+                "clipboard" => l.open_clipboard(),
+                other => eprintln("pirsa: unknown mode ${other}"),
+            }
+        } else if command == "open-files" {
+            l.open_files()
+        } else if command == "open-calc" {
+            l.open_calculator()
+        } else if command == "open-clipboard" {
+            l.open_clipboard()
+        } else if command == "toggle-calc" {
+            l.toggle_calculator()
+        } else if command == "toggle-clipboard" {
+            l.toggle_clipboard()
+        } else if command == "toggle" {
+            l.toggle()
+        } else if command == "show" {
+            l.show()
+        } else if command == "hide" {
+            l.hide()
+        } else if command == "calc" {
+            if l.mode() != pirsa.app.Mode.Calculator {
+                l.open_calculator()
+            }
+            l.query_changed(rest.clone())
+        } else if command == "copy-calc" {
+            perform_activation(mut l, l.copy_calc())
+        } else if command == "copy-calc-history" {
+            let index = parse_u64_opt(rest) ?? 0
+            perform_activation(mut l, l.copy_calc_history(index))
+        } else if command == "calc-clear" {
+            l.clear_calculator_history()
+        } else if command == "files-find" {
+            if l.mode() != pirsa.app.Mode.Files {
+                l.open_files()
+            }
+            l.query_changed(rest.clone())
+        } else if command == "files-filter" {
+            match file_filter_from(rest) {
+                .Some(filter) => l.set_file_filter(filter),
+                .None => eprintln("pirsa: unknown filter ${rest}"),
+            }
+        } else if command == "files-filter-next" {
+            l.cycle_file_filter(false)
+        } else if command == "files-filter-prev" {
+            l.cycle_file_filter(true)
+        } else if command == "files-sort" {
+            match file_sort_from(rest) {
+                .Some(key) => l.set_file_sort(key),
+                .None => eprintln("pirsa: unknown sort key ${rest}"),
+            }
+        } else if command == "files-sort-next" {
+            l.cycle_file_sort(false)
+        } else if command == "files-sort-flip" {
+            l.cycle_file_sort(true)
+        } else if command == "files-set-entries" {
+            // `files-set-entries C:\path\a.txt;C:\path\b.pdf`
+            let entries: Vec<pirsa.store.EntryMeta> = []
+            for part in rest.split(";") {
+                let path = part.trim()
+                if path.is_empty() {
+                    continue
+                }
+                entries.push(pirsa.store.EntryMeta.from_info(path, false, 0, 0, 0))
+            }
+            l.set_file_entries(entries)
+        } else if command == "index-load" {
+            let path = match db_path() {
+                .Some(path) => path,
+                .None => continue,
+            }
+            match try pirsa.index.load_snapshot(path) {
+                .Ok(snapshot) => {
+                    let count = snapshot.len()
+                    l.set_index_snapshot(snapshot)
+                    print_line("indexed=${count}")
+                }
+                .Err(_) => eprintln("pirsa: could not load the file index"),
+            }
+        } else if command == "clipboard-poll" {
+            match pirsa.platform.clipboard_read_text() {
+                .Some(text) => {
+                    let sequence = pirsa.platform.clipboard_sequence()
+                    l.record_clipboard(text.clone(), sequence)
+                    print_line("captured ${text}")
+                }
+                .None => print_line("clipboard empty"),
+            }
+        } else if command == "clipboard-set" {
+            // `clipboard-set <text>` records an external copy with a fresh sequence.
+            l.record_clipboard(rest.clone(), sequence)
+            sequence += 1
+        } else if command == "clipboard-copy" {
+            let index = parse_u64_opt(rest) ?? 0
+            perform_activation(mut l, l.copy_clipboard_entry(index))
+        } else if command == "clipboard-delete" {
+            l.delete_selected_clipboard()
+        } else if command == "clipboard-clear" {
+            l.clear_clipboard_history()
+        } else if command == "clipboard-own" {
+            l.record_clipboard_own_write(sequence)
+        } else if command == "usage-clear" {
+            l.clear_usage()
+        } else if command == "usage-top" {
+            let limit = match parse_u64_opt(rest) {
+                .Some(value) => value,
+                .None => 10,
+            }
+            for row in l.top_usage(limit) {
+                let raw_text = ""
+                std.text.push_f64_trimmed(mut raw_text, row.0, 3)
+                print_line("${raw_text} ${row.2} ${row.3} ${row.1}")
+            }
+        } else if command == "theme" {
+            match pirsa.settings.theme_from_key(rest) {
+                .Some(theme) => l.set_theme(theme),
+                .None => eprintln("pirsa: unknown theme ${rest}"),
+            }
+        } else if command == "font" {
+            match pirsa.settings.font_from_key(rest) {
+                .Some(font) => l.set_font(font),
+                .None => eprintln("pirsa: unknown font ${rest}"),
+            }
+        } else if command == "app-font" {
+            match pirsa.settings.font_from_key(rest) {
+                .Some(font) => l.set_app_name_font(font),
+                .None => eprintln("pirsa: unknown font ${rest}"),
+            }
+        } else if command == "category-font" {
+            match pirsa.settings.font_from_key(rest) {
+                .Some(font) => l.set_category_font(font),
+                .None => eprintln("pirsa: unknown font ${rest}"),
+            }
+        } else if command == "radius" {
+            match pirsa.settings.corner_from_key(rest) {
+                .Some(radius) => l.set_corner_radius(radius),
+                .None => eprintln("pirsa: unknown corner radius ${rest}"),
+            }
+        } else if command == "font-size" {
+            let size = parse_u64_opt(rest) ?? 14
+            l.set_file_result_font_size(size.to_u8())
+        } else if command == "animations" {
+            l.set_animations(flag_from(rest))
+        } else if command == "clipboard-paused" {
+            l.set_clipboard_paused(flag_from(rest))
+        } else if command == "bind" {
+            let (action_name, chord_text) = split_command(rest.clone())
+            match pirsa.keybind.action_from_key(action_name) {
+                .Some(action) => match pirsa.keybind.parse_chord(chord_text.clone()) {
+                    .Some(chord) => {
+                        if l.set_binding(action, chord) {
+                            print_line("bound ${action_name} ${chord_text}")
+                        } else {
+                            print_line("conflict")
+                        }
+                    }
+                    .None => eprintln("pirsa: invalid chord ${chord_text}"),
+                },
+                .None => eprintln("pirsa: unknown action ${action_name}"),
+            }
+        } else if command == "clear-bind" {
+            match pirsa.keybind.action_from_key(rest) {
+                .Some(action) => l.clear_binding(action),
+                .None => eprintln("pirsa: unknown action ${rest}"),
+            }
+        } else if command == "reset-bind" {
+            match pirsa.keybind.action_from_key(rest) {
+                .Some(action) => l.reset_binding(action),
+                .None => eprintln("pirsa: unknown action ${rest}"),
+            }
+        } else if command == "depth" {
+            let depth = parse_u64_opt(rest) ?? 6
+            l.set_depth(depth)
+        } else if command == "add-root" {
+            l.add_root(rest.clone())
+        } else if command == "remove-root" {
+            l.remove_root(rest.clone())
+        } else if command == "add-exclude" {
+            if l.add_exclude(rest.clone()) {
+                print_line("excluded ${rest}")
+            }
+        } else if command == "remove-exclude" {
+            l.remove_exclude(rest.clone())
+        } else if command == "skip-dotfiles" {
+            l.set_skip_dotfiles(flag_from(rest))
+        } else if command == "add-dot" {
+            if l.add_dot_name(rest.clone()) {
+                print_line("dot ${rest}")
+            }
+        } else if command == "remove-dot" {
+            l.remove_dot_name(rest.clone())
+        } else if command == "save-settings" {
+            match try l.persist_settings() {
+                .Ok(_) => print_line("settings saved"),
+                .Err(_) => eprintln("pirsa: could not save settings"),
+            }
+        } else if command == "scan-apps" {
+            let result = pirsa.platform.scan()
+            let count = result.apps.len()
+            l.set_apps(result.apps, result.warning)
+            print_line("scanned=${count}")
+        } else if command == "unicode-load" {
+            let read: Option<str> = try std.sys.Fs.read_text(rest.clone())
+            match read {
+                .Some(text) => {
+                    let symbols = pirsa.unicode.parse_symbols(text)
+                    let count = symbols.len()
+                    l.set_symbols(symbols)
+                    print_line("symbols=${count}")
+                }
+                .None => eprintln("pirsa: could not read ${rest}"),
+            }
+        } else if command == "open-unicode" {
+            l.open_unicode()
+        } else if command == "usage-save" {
+            let path = match db_path() {
+                .Some(path) => path,
+                .None => continue,
+            }
+            match try pirsa.store.open(path) {
+                .Ok(db) => {
+                    match try pirsa.store.ensure_schema(mut db) {
+                        .Ok(_) => {}
+                        .Err(_) => {
+                            eprintln("pirsa: could not prepare the index")
+                            continue
+                        }
+                    }
+                    let ids = l.usage.keys()
+                    let rows: Vec<pirsa.store.UsageRow> = []
+                    for id in ids {
+                        match l.usage.lookup_str(id.clone()) {
+                            .Some(stats) => rows.push(pirsa.store.UsageRow {
+                                item_id: id.clone(), stats: stats,
+                            }),
+                            .None => {}
+                        }
+                    }
+                    let count = rows.len()
+                    match try pirsa.store.store_usage(mut db, rows) {
+                        .Ok(_) => print_line("usage-saved=${count}"),
+                        .Err(_) => eprintln("pirsa: could not save usage"),
+                    }
+                }
+                .Err(_) => eprintln("pirsa: could not open the index"),
+            }
+        } else if command == "bindings" {
+            for action in pirsa.keybind.all_actions() {
+                let kind = if pirsa.keybind.BindingAction.is_global(action) { "global" } else { "local" }
+                match l.settings.binding(action) {
+                    .Some(chord) => print_line("${action.key()} ${action.label()} ${chord.label()} ${kind}"),
+                    .None => print_line("${action.key()} ${action.label()} unbound ${kind}"),
+                }
+            }
+        } else if command == "fonts" {
+            for font in pirsa.settings.all_fonts() {
+                print_line("${font.key()} ${font.name()}")
+            }
+        } else if command == "fonts-prune" {
+            let changed = l.settings.use_available_fonts(pirsa.settings.all_fonts())
+            if changed {
+                print_line("fonts changed")
+            } else {
+                print_line("fonts ok")
+            }
+        } else if command == "themes" {
+            for theme in pirsa.settings.all_themes() {
+                let kind = if theme.dark() { "dark" } else { "light" }
+                print_line("${theme.key()} ${theme.label()} ${kind}")
+            }
+        } else if command == "radii" {
+            for radius in pirsa.settings.all_corner_radii() {
+                print_line("${radius.key()} ${radius.radius().to_f64()} ${radius.radius_lg().to_f64()}")
+            }
+        } else if command == "scope" {
+            let compiled = pirsa.scope.CompiledScope.new(l.scope)
+            let skip = if compiled.skip_dotfiles() { "yes" } else { "no" }
+            let dot_skipped = if l.scope.is_dot_name_skipped(".local") { "yes" } else { "no" }
+            print_line("scope depth=${compiled.depth()} skip-dotfiles=${skip} dot-skipped=${dot_skipped} roots=${l.scope.roots().len()}")
+        } else if command == "frecency" {
+            let config = pirsa.rank.default_frecency_config()
+            print_line("frecency half-life=${config.half_life_secs} saturation=${config.saturation} boost=${config.freq_boost} empty-top=${config.empty_query_top_n}")
+        } else if command == "state" {
+            print_state(l)
+            print_rows(l)
+        } else if command == "rows" {
+            print_rows(l)
+        } else {
+            eprintln("pirsa: unknown session command ${command}")
+        }
+    }
+    0
+}
+
+test "recognizes only maintenance commands" {
+    assert is_cli_command("--reindex")
+    assert is_cli_command("--top-usage")
+    assert is_cli_command("--reset-usage")
+    assert is_cli_command("--add-root")
+    assert is_cli_command("--remove-root")
+    assert is_cli_command("--list-roots")
+    assert is_cli_command("--help")
+    assert is_cli_command("--find")
+    assert is_cli_command("--calc")
+    assert is_cli_command("--watch")
+    assert is_cli_command("--local-fonts")
+    assert is_cli_command("--session")
+    assert is_cli_command("--scan-apps")
+    assert is_cli_command("--launch")
+    assert is_cli_command("--clipboard-get")
+    assert is_cli_command("--clipboard-set")
+    assert is_cli_command("--open")
+    assert is_cli_command("--symbol")
+    assert is_cli_command("--version")
+    assert !is_cli_command("--show")
+    assert !is_cli_command("--unknown")
+}
+
+/// Whether a command is one of the maintenance commands.
+priv fn is_cli_command(command: str) -> bool {
+    command == "--reindex" || command == "--top-usage" || command == "--reset-usage"
+        || command == "--add-root" || command == "--remove-root" || command == "--list-roots"
+        || command == "--help" || command == "-h" || command == "--find" || command == "--calc"
+        || command == "--version" || command == "--watch" || command == "--local-fonts"
+        || command == "--session" || command == "--scan-apps" || command == "--launch"
+        || command == "--clipboard-get" || command == "--clipboard-set" || command == "--open"
+        || command == "--symbol"
+}

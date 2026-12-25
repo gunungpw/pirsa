@@ -1,0 +1,1905 @@
+namespace pirsa.calc
+
+/// Inputs longer than this are rejected without evaluating.
+pub const MAX_INPUT_BYTES: u64 = 512
+/// Message used when an evaluation exceeds the work budget.
+pub const TOO_LONG_MESSAGE: str = "That calculation took too long and was stopped."
+
+@derive(Copy, Eq)
+pub struct Dims {
+    len: i64
+    mass: i64
+    time: i64
+    data: i64
+    temp: i64
+    angle: i64
+}
+
+fn zero_dims() -> Dims {
+    Dims { len: 0, mass: 0, time: 0, data: 0, temp: 0, angle: 0 }
+}
+
+fn dims_add(a: Dims, b: Dims) -> Dims {
+    Dims {
+        len: a.len + b.len,
+        mass: a.mass + b.mass,
+        time: a.time + b.time,
+        data: a.data + b.data,
+        temp: a.temp + b.temp,
+        angle: a.angle + b.angle,
+    }
+}
+
+fn dims_sub(a: Dims, b: Dims) -> Dims {
+    Dims {
+        len: a.len - b.len,
+        mass: a.mass - b.mass,
+        time: a.time - b.time,
+        data: a.data - b.data,
+        temp: a.temp - b.temp,
+        angle: a.angle - b.angle,
+    }
+}
+
+fn dims_scale(a: Dims, e: i64) -> Dims {
+    Dims {
+        len: a.len * e,
+        mass: a.mass * e,
+        time: a.time * e,
+        data: a.data * e,
+        temp: a.temp * e,
+        angle: a.angle * e,
+    }
+}
+
+struct UnitDef {
+    factor: f64
+    dims: Dims
+    symbol: str
+    plural: str
+    percent: bool
+}
+
+fn unit(factor: f64, dims: Dims, symbol: str, plural: str) -> UnitDef {
+    UnitDef { factor: factor, dims: dims, symbol: symbol.clone(), plural: plural.clone(), percent: false }
+}
+
+fn length_dims() -> Dims {
+    Dims { len: 1, mass: 0, time: 0, data: 0, temp: 0, angle: 0 }
+}
+
+fn mass_dims() -> Dims {
+    Dims { len: 0, mass: 1, time: 0, data: 0, temp: 0, angle: 0 }
+}
+
+fn time_dims() -> Dims {
+    Dims { len: 0, mass: 0, time: 1, data: 0, temp: 0, angle: 0 }
+}
+
+fn data_dims() -> Dims {
+    Dims { len: 0, mass: 0, time: 0, data: 1, temp: 0, angle: 0 }
+}
+
+fn temp_dims() -> Dims {
+    Dims { len: 0, mass: 0, time: 0, data: 0, temp: 1, angle: 0 }
+}
+
+fn angle_dims() -> Dims {
+    Dims { len: 0, mass: 0, time: 0, data: 0, temp: 0, angle: 1 }
+}
+
+fn volume_dims() -> Dims {
+    Dims { len: 3, mass: 0, time: 0, data: 0, temp: 0, angle: 0 }
+}
+
+fn speed_dims() -> Dims {
+    Dims { len: 1, mass: 0, time: -1, data: 0, temp: 0, angle: 0 }
+}
+
+fn energy_dims() -> Dims {
+    Dims { len: 2, mass: 1, time: -2, data: 0, temp: 0, angle: 0 }
+}
+
+fn power_dims() -> Dims {
+    Dims { len: 2, mass: 1, time: -3, data: 0, temp: 0, angle: 0 }
+}
+
+fn pressure_dims() -> Dims {
+    Dims { len: -1, mass: 1, time: -2, data: 0, temp: 0, angle: 0 }
+}
+
+/// Looks up a unit alias (case-insensitive) with its SI factor and display
+/// names.
+fn lookup_unit(name: str) -> Option<UnitDef> {
+    let alias = std.text.lower(name)
+
+    if alias == "m" || alias == "meter" || alias == "meters" || alias == "metre" || alias == "metres" {
+        return .Some(unit(1.0, length_dims(), "m", "m"))
+    }
+    if alias == "km" { return .Some(unit(1000.0, length_dims(), "km", "km")) }
+    if alias == "cm" { return .Some(unit(0.01, length_dims(), "cm", "cm")) }
+    if alias == "mm" { return .Some(unit(0.001, length_dims(), "mm", "mm")) }
+    if alias == "um" { return .Some(unit(0.000001, length_dims(), "um", "um")) }
+    if alias == "nm" { return .Some(unit(0.000000001, length_dims(), "nm", "nm")) }
+    if alias == "mi" || alias == "mile" || alias == "miles" {
+        return .Some(unit(1609.344, length_dims(), "mi", "mi"))
+    }
+    if alias == "yd" || alias == "yard" || alias == "yards" {
+        return .Some(unit(0.9144, length_dims(), "yd", "yd"))
+    }
+    if alias == "ft" || alias == "foot" || alias == "feet" {
+        return .Some(unit(0.3048, length_dims(), "ft", "ft"))
+    }
+    if alias == "inch" || alias == "inches" {
+        return .Some(unit(0.0254, length_dims(), "inch", "inches"))
+    }
+    if alias == "ly" { return .Some(unit(9460730472580800.0, length_dims(), "ly", "ly")) }
+    if alias == "lightyear" || alias == "lightyears" {
+        return .Some(unit(9460730472580800.0, length_dims(), "lightyear", "lightyears"))
+    }
+    if alias == "ha" || alias == "hectare" || alias == "hectares" {
+        return .Some(unit(10000.0, Dims { len: 2, mass: 0, time: 0, data: 0, temp: 0, angle: 0 }, "ha", "ha"))
+    }
+    if alias == "acre" || alias == "acres" {
+        return .Some(unit(4046.8564224, Dims { len: 2, mass: 0, time: 0, data: 0, temp: 0, angle: 0 }, "acre", "acres"))
+    }
+
+    if alias == "kg" { return .Some(unit(1.0, mass_dims(), "kg", "kg")) }
+    if alias == "g" || alias == "gram" || alias == "grams" { return .Some(unit(0.001, mass_dims(), "g", "g")) }
+    if alias == "mg" { return .Some(unit(0.000001, mass_dims(), "mg", "mg")) }
+    if alias == "lb" || alias == "lbs" || alias == "pound" || alias == "pounds" {
+        return .Some(unit(0.45359237, mass_dims(), "lb", "lbs"))
+    }
+    if alias == "oz" || alias == "ounce" || alias == "ounces" {
+        return .Some(unit(0.028349523125, mass_dims(), "oz", "oz"))
+    }
+    if alias == "t" || alias == "tonne" || alias == "tonnes" {
+        return .Some(unit(1000.0, mass_dims(), "t", "t"))
+    }
+
+    if alias == "s" || alias == "sec" || alias == "second" || alias == "seconds" {
+        return .Some(unit(1.0, time_dims(), "s", "s"))
+    }
+    if alias == "ms" { return .Some(unit(0.001, time_dims(), "ms", "ms")) }
+    if alias == "us" { return .Some(unit(0.000001, time_dims(), "us", "us")) }
+    if alias == "ns" { return .Some(unit(0.000000001, time_dims(), "ns", "ns")) }
+    if alias == "min" || alias == "minute" || alias == "minutes" {
+        return .Some(unit(60.0, time_dims(), "min", "min"))
+    }
+    if alias == "h" || alias == "hr" || alias == "hour" || alias == "hours" {
+        return .Some(unit(3600.0, time_dims(), "h", "h"))
+    }
+    if alias == "day" || alias == "days" { return .Some(unit(86400.0, time_dims(), "day", "day")) }
+    if alias == "week" || alias == "weeks" { return .Some(unit(604800.0, time_dims(), "week", "week")) }
+    if alias == "year" || alias == "years" { return .Some(unit(31557600.0, time_dims(), "year", "year")) }
+
+    if alias == "byte" || alias == "bytes" {
+        return .Some(unit(1.0, data_dims(), "byte", "bytes"))
+    }
+    if alias == "b" { return .Some(unit(1.0, data_dims(), "B", "B")) }
+    if alias == "bit" || alias == "bits" {
+        return .Some(unit(0.125, data_dims(), "bit", "bits"))
+    }
+    if alias == "kb" { return .Some(unit(1000.0, data_dims(), "KB", "KB")) }
+    if alias == "mb" { return .Some(unit(1000000.0, data_dims(), "MB", "MB")) }
+    if alias == "gb" { return .Some(unit(1000000000.0, data_dims(), "GB", "GB")) }
+    if alias == "tb" { return .Some(unit(1000000000000.0, data_dims(), "TB", "TB")) }
+    if alias == "kib" { return .Some(unit(1024.0, data_dims(), "KiB", "KiB")) }
+    if alias == "mib" { return .Some(unit(1048576.0, data_dims(), "MiB", "MiB")) }
+    if alias == "gib" { return .Some(unit(1073741824.0, data_dims(), "GiB", "GiB")) }
+    if alias == "tib" { return .Some(unit(1099511627776.0, data_dims(), "TiB", "TiB")) }
+
+    if alias == "l" || alias == "liter" || alias == "liters" || alias == "litre" || alias == "litres" {
+        return .Some(unit(0.001, volume_dims(), "L", "L"))
+    }
+    if alias == "ml" || alias == "milliliter" || alias == "milliliters" {
+        return .Some(unit(0.000001, volume_dims(), "ml", "ml"))
+    }
+    if alias == "cup" || alias == "cups" {
+        return .Some(unit(0.0002365882365, volume_dims(), "cup", "cups"))
+    }
+    if alias == "gallon" || alias == "gallons" {
+        return .Some(unit(0.003785411784, volume_dims(), "gal", "gal"))
+    }
+    if alias == "pint" || alias == "pints" {
+        return .Some(unit(0.000473176473, volume_dims(), "pt", "pt"))
+    }
+    if alias == "quart" || alias == "quarts" {
+        return .Some(unit(0.000946352946, volume_dims(), "qt", "qt"))
+    }
+    if alias == "tbsp" { return .Some(unit(0.00001478676478125, volume_dims(), "tbsp", "tbsp")) }
+    if alias == "tsp" { return .Some(unit(0.00000492892159375, volume_dims(), "tsp", "tsp")) }
+
+    if alias == "mph" { return .Some(unit(0.44704, speed_dims(), "mph", "mph")) }
+    if alias == "kph" { return .Some(unit(0.2777777777777778, speed_dims(), "kph", "kph")) }
+    if alias == "knot" || alias == "knots" {
+        return .Some(unit(0.5144444444444445, speed_dims(), "kn", "kn"))
+    }
+
+    if alias == "j" || alias == "joule" || alias == "joules" {
+        return .Some(unit(1.0, energy_dims(), "J", "J"))
+    }
+    if alias == "kj" { return .Some(unit(1000.0, energy_dims(), "kJ", "kJ")) }
+    if alias == "cal" { return .Some(unit(4.184, energy_dims(), "cal", "cal")) }
+    if alias == "kcal" { return .Some(unit(4184.0, energy_dims(), "kcal", "kcal")) }
+    if alias == "wh" { return .Some(unit(3600.0, energy_dims(), "Wh", "Wh")) }
+    if alias == "kwh" { return .Some(unit(3600000.0, energy_dims(), "kWh", "kWh")) }
+
+    if alias == "w" || alias == "watt" || alias == "watts" {
+        return .Some(unit(1.0, power_dims(), "W", "W"))
+    }
+    if alias == "kw" { return .Some(unit(1000.0, power_dims(), "kW", "kW")) }
+    if alias == "hp" { return .Some(unit(745.6998715822702, power_dims(), "hp", "hp")) }
+
+    if alias == "pa" || alias == "pascal" || alias == "pascals" {
+        return .Some(unit(1.0, pressure_dims(), "Pa", "Pa"))
+    }
+    if alias == "kpa" { return .Some(unit(1000.0, pressure_dims(), "kPa", "kPa")) }
+    if alias == "bar" { return .Some(unit(100000.0, pressure_dims(), "bar", "bar")) }
+    if alias == "atm" { return .Some(unit(101325.0, pressure_dims(), "atm", "atm")) }
+    if alias == "psi" { return .Some(unit(6894.757293168, pressure_dims(), "psi", "psi")) }
+
+    if alias == "k" || alias == "kelvin" || alias == "kelvins" {
+        return .Some(unit(1.0, temp_dims(), "K", "K"))
+    }
+    if alias == "rad" || alias == "radian" || alias == "radians" {
+        return .Some(unit(1.0, angle_dims(), "rad", "rad"))
+    }
+    if alias == "deg" || alias == "degree" || alias == "degrees" {
+        return .Some(unit(3.141592653589793 / 180.0, angle_dims(), "deg", "deg"))
+    }
+    if alias == "turn" || alias == "turns" {
+        return .Some(unit(6.283185307179586, angle_dims(), "turn", "turn"))
+    }
+
+    if alias == "nauticalmile" || alias == "nauticalmiles" || alias == "nmi" || alias == "nmile" {
+        return .Some(unit(1852.0, length_dims(), "NM", "NM"))
+    }
+    if alias == "au" || alias == "astronomicalunit" || alias == "astronomicalunits" {
+        return .Some(unit(149597870700.0, length_dims(), "AU", "AU"))
+    }
+    if alias == "pc" || alias == "parsec" || alias == "parsecs" {
+        return .Some(unit(3.0856775814913673e16, length_dims(), "pc", "pc"))
+    }
+    if alias == "angstrom" || alias == "angstroms" {
+        return .Some(unit(1e-10, length_dims(), "angstrom", "angstroms"))
+    }
+    if alias == "furlong" || alias == "furlongs" {
+        return .Some(unit(201.168, length_dims(), "furlong", "furlongs"))
+    }
+    if alias == "fathom" || alias == "fathoms" {
+        return .Some(unit(1.8288, length_dims(), "fathom", "fathoms"))
+    }
+    if alias == "chain" || alias == "chains" {
+        return .Some(unit(20.1168, length_dims(), "chain", "chains"))
+    }
+    if alias == "stone" || alias == "stones" {
+        return .Some(unit(6.35029318, mass_dims(), "stone", "stone"))
+    }
+    if alias == "grain" || alias == "grains" {
+        return .Some(unit(0.00006479891, mass_dims(), "grain", "grains"))
+    }
+    if alias == "ton" || alias == "tons" || alias == "shortton" {
+        return .Some(unit(907.18474, mass_dims(), "ton", "tons"))
+    }
+    if alias == "fortnight" || alias == "fortnights" {
+        return .Some(unit(1209600.0, time_dims(), "fortnight", "fortnights"))
+    }
+    if alias == "hz" || alias == "hertz" {
+        return .Some(unit(1.0, Dims { len: 0, mass: 0, time: -1, data: 0, temp: 0, angle: 0 }, "Hz", "Hz"))
+    }
+    if alias == "sqm" || alias == "squaremeter" || alias == "squaremeters" {
+        return .Some(unit(1.0, Dims { len: 2, mass: 0, time: 0, data: 0, temp: 0, angle: 0 }, "m^2", "m^2"))
+    }
+    if alias == "sqft" || alias == "squarefoot" || alias == "squarefeet" {
+        return .Some(unit(0.09290304, Dims { len: 2, mass: 0, time: 0, data: 0, temp: 0, angle: 0 }, "ft^2", "ft^2"))
+    }
+    if alias == "sqin" || alias == "squareinch" || alias == "squareinches" {
+        return .Some(unit(0.00064516, Dims { len: 2, mass: 0, time: 0, data: 0, temp: 0, angle: 0 }, "in^2", "in^2"))
+    }
+    if alias == "mps" {
+        return .Some(unit(1.0, speed_dims(), "m/s", "m/s"))
+    }
+    if alias == "fps" {
+        return .Some(unit(0.3048, speed_dims(), "ft/s", "ft/s"))
+    }
+    if alias == "ev" || alias == "electronvolt" || alias == "electronvolts" {
+        return .Some(unit(1.602176634e-19, energy_dims(), "eV", "eV"))
+    }
+    if alias == "btu" || alias == "btus" {
+        return .Some(unit(1055.05585262, energy_dims(), "BTU", "BTU"))
+    }
+    if alias == "erg" || alias == "ergs" {
+        return .Some(unit(1e-7, energy_dims(), "erg", "ergs"))
+    }
+    if alias == "torr" {
+        return .Some(unit(133.32236842105263, pressure_dims(), "torr", "torr"))
+    }
+    if alias == "mmhg" {
+        return .Some(unit(133.322387415, pressure_dims(), "mmHg", "mmHg"))
+    }
+    if alias == "grad" || alias == "gradian" || alias == "gradians" {
+        return .Some(unit(0.015707963267948967, angle_dims(), "grad", "grad"))
+    }
+    if alias == "arcmin" || alias == "arcminute" || alias == "arcminutes" {
+        return .Some(unit(0.0002908882086657216, angle_dims(), "arcmin", "arcmin"))
+    }
+    if alias == "arcsec" || alias == "arcsecond" || alias == "arcseconds" {
+        return .Some(unit(0.00000484813681109536, angle_dims(), "arcsec", "arcsec"))
+    }
+
+    if alias == "%" {
+        return .Some(UnitDef {
+            factor: 0.01,
+            dims: zero_dims(),
+            symbol: "%",
+            plural: "%",
+            percent: true,
+        })
+    }
+    prefixed_unit(alias)
+}
+
+priv fn prefixed_unit(alias: str) -> Option<UnitDef> {
+    let prefixes: [(str, f64, str); 22] = [
+        ("quetta", 1e30, "Q"), ("ronna", 1e27, "R"), ("yotta", 1e24, "Y"),
+        ("zetta", 1e21, "Z"), ("exa", 1e18, "E"), ("peta", 1e15, "P"),
+        ("tera", 1e12, "T"), ("giga", 1e9, "G"), ("mega", 1e6, "M"),
+        ("kilo", 1e3, "k"), ("hecto", 1e2, "h"), ("deca", 1e1, "da"),
+        ("deci", 1e-1, "d"), ("centi", 1e-2, "c"), ("milli", 1e-3, "m"),
+        ("micro", 1e-6, "u"), ("nano", 1e-9, "n"), ("pico", 1e-12, "p"),
+        ("femto", 1e-15, "f"), ("atto", 1e-18, "a"), ("zepto", 1e-21, "z"),
+        ("yocto", 1e-24, "y"),
+    ]
+    let binary: [(str, f64, str); 8] = [
+        ("kibi", 1024.0, "Ki"), ("mebi", 1048576.0, "Mi"), ("gibi", 1073741824.0, "Gi"),
+        ("tebi", 1099511627776.0, "Ti"), ("pebi", 1125899906842624.0, "Pi"),
+        ("exbi", 1152921504606846976.0, "Ei"), ("zebi", 1180591620717411303424.0, "Zi"),
+        ("yobi", 1208925819614629174706176.0, "Yi"),
+    ]
+    let short: [(str, f64, str); 10] = [
+        ("k", 1e3, "k"), ("m", 1e-3, "m"), ("u", 1e-6, "u"), ("n", 1e-9, "n"),
+        ("c", 1e-2, "c"), ("d", 1e-1, "d"), ("g", 1e9, "G"), ("t", 1e12, "T"),
+        ("p", 1e-12, "p"), ("f", 1e-15, "f"),
+    ]
+    for entry in prefixes {
+        if alias.len() > entry.0.len() && alias.starts_with(entry.0) {
+            let rest = alias[entry.0.len()..].clone()
+            match lookup_unit(rest) {
+                .Some(base) => {
+                    if base.percent {
+                        return .None
+                    }
+                    return .Some(unit(
+                        entry.1 * base.factor, base.dims,
+                        "${entry.2}${base.symbol}", "${entry.2}${base.symbol}",
+                    ))
+                }
+                .None => {}
+            }
+        }
+    }
+    for entry in binary {
+        if alias.len() > entry.0.len() && alias.starts_with(entry.0) {
+            let rest = alias[entry.0.len()..].clone()
+            match lookup_unit(rest) {
+                .Some(base) => {
+                    if base.dims.data == 0 {
+                        return .None
+                    }
+                    return .Some(unit(
+                        entry.1 * base.factor, base.dims,
+                        "${entry.2}${base.symbol}", "${entry.2}${base.symbol}",
+                    ))
+                }
+                .None => {}
+            }
+        }
+    }
+    for entry in short {
+        if alias.len() > entry.0.len() && alias.starts_with(entry.0) {
+            let rest = alias[entry.0.len()..].clone()
+            match lookup_unit(rest) {
+                .Some(base) => {
+                    if base.percent {
+                        return .None
+                    }
+                    return .Some(unit(
+                        entry.1 * base.factor, base.dims,
+                        "${entry.2}${base.symbol}", "${entry.2}${base.symbol}",
+                    ))
+                }
+                .None => {}
+            }
+        }
+    }
+    .None
+}
+
+@derive(Eq)
+pub struct Quantity {
+    /// Value in base SI units (m, kg, s, bytes, K, rad).
+    value: f64
+    dims: Dims
+    /// Display units as (lowercase alias, exponent) pairs.
+    display: Vec<(str, i64)>
+    /// Output base (`0` = decimal, otherwise 2/8/16 or custom 3..36).
+    base: u8
+}
+
+fn scalar_quantity(value: f64) -> Quantity {
+    Quantity { value: value, dims: zero_dims(), display: [], base: 0 }
+}
+
+fn unit_quantity(d: UnitDef, alias: str) -> Quantity {
+    Quantity { value: d.factor, dims: d.dims, display: [(std.text.lower(alias), 1)], base: 0 }
+}
+
+@derive(Copy)
+struct TokKind {
+    num: bool
+    ident: bool
+    sym: bool
+}
+
+struct Tok {
+    kind: TokKind
+    num: f64
+    text: str
+    ch: u8
+    base: u8
+}
+
+fn num_tok(value: f64) -> Tok {
+    Tok { kind: TokKind { num: true, ident: false, sym: false }, num: value, text: "", ch: 0, base: 0 }
+}
+
+fn num_base_tok(value: f64, base: u8) -> Tok {
+    Tok { kind: TokKind { num: true, ident: false, sym: false }, num: value, text: "", ch: 0, base: base }
+}
+
+fn ident_tok(text: str) -> Tok {
+    Tok { kind: TokKind { num: false, ident: true, sym: false }, num: 0.0, text: text.clone(), ch: 0, base: 0 }
+}
+
+fn sym_tok(ch: u8) -> Tok {
+    Tok { kind: TokKind { num: false, ident: false, sym: true }, num: 0.0, text: "", ch: ch, base: 0 }
+}
+
+fn tok_is_sym(t: Tok, ch: u8) -> bool {
+    t.kind.sym && t.ch == ch
+}
+
+fn tok_is_ident(t: Tok, name: str) -> bool {
+    t.kind.ident && std.text.eq_ignore_ascii_case(t.text, name)
+}
+
+priv fn is_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+priv fn is_ident_start(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+priv fn is_ident_char(b: u8) -> bool {
+    is_ident_start(b) || is_digit(b)
+}
+
+priv fn digit_value(b: u8) -> Option<u32> {
+    if b >= '0' && b <= '9' {
+        return .Some((b - '0').to_u32())
+    }
+    if b >= 'a' && b <= 'z' {
+        return .Some((b - 'a' + 10).to_u32())
+    }
+    if b >= 'A' && b <= 'Z' {
+        return .Some((b - 'A' + 10).to_u32())
+    }
+    .None
+}
+
+priv fn parse_number_token(input: str, start: u64) -> Option<(f64, u8, u64)> {
+    let i = start
+    let n = input.len()
+    let base: u8 = 10
+    let out_base: u8 = 0
+    let custom_base = false
+    if is_digit(input.byte(i)) {
+        let j = i
+        while j < n && is_digit(input.byte(j)) {
+            j += 1
+        }
+        if j < n && input.byte(j) == '#' {
+            let text = input[i..j].clone()
+            let parsed: Option<u64> = try std.num.parse_u64(text)
+            match parsed {
+                .Some(v) => {
+                    if v < 2 || v > 36 {
+                        return .None
+                    }
+                    base = v.to_u8()
+                    out_base = base
+                    i = j + 1
+                    custom_base = true
+                }
+                .None => return .None,
+            }
+        }
+    }
+    if !custom_base && input.byte(i) == '0' && i + 1 < n {
+        let c = input.byte(i + 1)
+        if c == 'x' || c == 'X' {
+            base = 16
+            out_base = 16
+            i += 2
+        } else if c == 'b' || c == 'B' {
+            base = 2
+            out_base = 2
+            i += 2
+        } else if c == 'o' || c == 'O' {
+            base = 8
+            out_base = 8
+            i += 2
+        }
+    }
+    let leading_dot = i < n && input.byte(i) == '.'
+    let value: f64 = 0.0
+    let digits: u64 = 0
+    while !leading_dot && i < n {
+        let b = input.byte(i)
+        if b == '_' {
+            if digits == 0 {
+                return .None
+            }
+            i += 1
+            continue
+        }
+        match digit_value(b) {
+            .Some(d) => {
+                if d < base.to_u32() {
+                    value = value * base.to_f64() + d.to_f64()
+                    digits += 1
+                    i += 1
+                } else {
+                    break
+                }
+            }
+            .None => break,
+        }
+    }
+    if digits == 0 && !leading_dot {
+        return .None
+    }
+    if i + 1 < n && input.byte(i) == '.' {
+        let next_d = match digit_value(input.byte(i + 1)) {
+            .Some(d) => d < base.to_u32(),
+            .None => false,
+        }
+        if next_d {
+            i += 1
+            let scale: f64 = 1.0 / base.to_f64()
+            while i < n {
+                let b = input.byte(i)
+                if b == '_' {
+                    i += 1
+                    continue
+                }
+                match digit_value(b) {
+                    .Some(d) => {
+                        if d < base.to_u32() {
+                            value += d.to_f64() * scale
+                            scale = scale / base.to_f64()
+                            i += 1
+                        } else {
+                            break
+                        }
+                    }
+                    .None => break,
+                }
+            }
+        }
+    }
+    if i < n && (input.byte(i) == 'e' || input.byte(i) == 'E') {
+        let j = i + 1
+        let negative = false
+        if j < n && (input.byte(j) == '+' || input.byte(j) == '-') {
+            if input.byte(j) == '-' {
+                negative = true
+            }
+            j += 1
+        }
+        if j < n && is_digit(input.byte(j)) {
+            let exponent: f64 = 0.0
+            while j < n && is_digit(input.byte(j)) {
+                exponent = exponent * 10.0 + (input.byte(j) - '0').to_f64()
+                if exponent > 100000.0 {
+                    return .None
+                }
+                j += 1
+            }
+            if negative {
+                exponent = -exponent
+            }
+            value = value * 10.0f64.pow(exponent)
+            i = j
+        }
+    }
+    .Some((value, out_base, i))
+}
+
+priv fn normalize_input(input: str) -> str {
+    let out = std.text.replace(input, "×", "*")
+    out = std.text.replace(out, "÷", "/")
+    out = std.text.replace(out, "−", "-")
+    out = std.text.replace(out, "π", "pi")
+    out = std.text.replace(out, "τ", "tau")
+    out = std.text.replace(out, "°C", "celsius")
+    out = std.text.replace(out, "°F", "fahrenheit")
+    out = std.text.replace(out, "°", "deg")
+    out = std.text.replace(out, "√", "sqrt")
+    out
+}
+
+pub fn tokenize(input: str) -> Option<Vec<Tok>> {
+    let toks: Vec<Tok> = []
+    let i: u64 = 0
+    let n = input.len()
+    while i < n {
+        let b = input.byte(i)
+        if b == ' ' || b == '\t' {
+            i += 1
+            continue
+        }
+        if is_digit(b) || (b == '.' && i + 1 < n && is_digit(input.byte(i + 1))) {
+            match parse_number_token(input, i) {
+                .Some((value, base, next)) => {
+                    toks.push(num_base_tok(value, base))
+                    i = next
+                }
+                .None => return .None,
+            }
+        } else if is_ident_start(b) {
+            let start = i
+            while i < n && is_ident_char(input.byte(i)) {
+                i += 1
+            }
+            toks.push(ident_tok(input[start..i].clone()))
+        } else if b == '<' && i + 1 < n && input.byte(i + 1) == '<' {
+            toks.push(sym_tok(200))
+            i += 2
+        } else if b == '>' && i + 1 < n && input.byte(i + 1) == '>' {
+            toks.push(sym_tok(201))
+            i += 2
+        } else if b == '=' && i + 1 < n && input.byte(i + 1) == '=' {
+            toks.push(sym_tok(203))
+            i += 2
+        } else if b == '!' && i + 1 < n && input.byte(i + 1) == '=' {
+            toks.push(sym_tok(202))
+            i += 2
+        } else if b == '+' || b == '-' || b == '*' || b == '/' || b == '^'
+            || b == '(' || b == ')' || b == ',' || b == '=' || b == '%'
+            || b == '!' || b == '&' || b == '|' || b == '~' {
+            toks.push(sym_tok(b))
+            i += 1
+        } else {
+            return .None
+        }
+    }
+    .Some(toks)
+}
+
+fn paren_is_num(toks: Vec<Tok>, i: u64) -> bool {
+    if i >= toks.len() {
+        return false
+    }
+    toks[i].kind.num
+}
+
+fn paren_is_ident(toks: Vec<Tok>, i: u64) -> bool {
+    if i >= toks.len() {
+        return false
+    }
+    toks[i].kind.ident
+}
+
+fn paren_is_sym(toks: Vec<Tok>, i: u64, ch: u8) -> bool {
+    if i >= toks.len() {
+        return false
+    }
+    toks[i].kind.sym && toks[i].ch == ch
+}
+
+/// Matches a denominator quantity at `start`: a number followed by one or
+/// more unit groups (`ident` with optional `^[-]num` exponent). Returns the
+/// token index just past the quantity.
+fn paren_rhs_quantity(toks: Vec<Tok>, start: u64) -> Option<u64> {
+    if !paren_is_num(toks, start) {
+        return .None
+    }
+    let i = start + 1
+    let groups: u64 = 0
+    while paren_is_ident(toks, i) {
+        i += 1
+        groups += 1
+        if paren_is_sym(toks, i, '^') {
+            i += 1
+            if paren_is_sym(toks, i, '-') {
+                i += 1
+            }
+            if paren_is_num(toks, i) {
+                i += 1
+            } else {
+                return .None
+            }
+        }
+    }
+    if groups >= 1 { .Some(i) } else { .None }
+}
+
+/// Whether the tokens before `end` (exclusive) end with a quantity: a
+/// number followed by one or more unit groups.
+fn paren_ends_with_quantity(toks: Vec<Tok>, end: u64) -> bool {
+    let i = end
+    let groups: u64 = 0
+    while i > 0 {
+        // Optional exponent suffix, consumed backward: `^[-]num`.
+        let j = i
+        if paren_is_num(toks, j - 1) && j >= 3 && paren_is_sym(toks, j - 2, '-')
+            && paren_is_sym(toks, j - 3, '^') {
+            j -= 3
+        } else if paren_is_num(toks, j - 1) && j >= 2 && paren_is_sym(toks, j - 2, '^') {
+            j -= 2
+        }
+        if j >= 1 && paren_is_ident(toks, j - 1) {
+            j -= 1
+            groups += 1
+            i = j
+            if i >= 1 && paren_is_num(toks, i - 1) {
+                return true
+            }
+            continue
+        }
+        break
+    }
+    groups >= 1 && i >= 1 && paren_is_num(toks, i - 1)
+}
+
+/// Whether the expression before the `/` at `slash` ends with a quantity,
+/// bare (`2 inch`) or parenthesized (`(1ly * 2ly)`).
+fn paren_lhs_ends_with_quantity(toks: Vec<Tok>, slash: u64) -> bool {
+    if slash == 0 {
+        return false
+    }
+    if paren_is_sym(toks, slash - 1, ')') {
+        let depth: u64 = 0
+        let i = slash - 1
+        loop {
+            if paren_is_sym(toks, i, ')') {
+                depth += 1
+            } else if paren_is_sym(toks, i, '(') {
+                depth -= 1
+                if depth == 0 {
+                    return paren_ends_with_quantity(toks, slash - 1)
+                }
+            }
+            if i == 0 {
+                return false
+            }
+            i -= 1
+        }
+    }
+    paren_ends_with_quantity(toks, slash)
+}
+
+/// Port of fend's denominator fix: parenthesizes a denominator quantity
+/// after `/` when the left side already ends in a quantity, so
+/// `2 inch / 7 inch` becomes `2 inch / (7 inch)`.
+pub fn parenthesize_divisions(toks: Vec<Tok>) -> Vec<Tok> {
+    let n = toks.len()
+    let opens: Vec<u64> = []
+    let closes: Vec<u64> = []
+    for i in 0..(n + 1) {
+        opens.push(0)
+        closes.push(0)
+    }
+
+    for idx in 0..n {
+        if !paren_is_sym(toks, idx, '/') {
+            continue
+        }
+        if !paren_lhs_ends_with_quantity(toks, idx) {
+            continue
+        }
+        let rhs_end = match paren_rhs_quantity(toks, idx + 1) {
+            .Some(end) => end,
+            .None => continue,
+        }
+        // A following `*`/`/` into a bare unit keeps fend's
+        // whole-expression unit binding for this division.
+        let followed_by_bare_unit = rhs_end < n
+            && (paren_is_sym(toks, rhs_end, '/') || paren_is_sym(toks, rhs_end, '*'))
+            && paren_is_ident(toks, rhs_end + 1)
+        if followed_by_bare_unit {
+            continue
+        }
+        let span_start = idx + 1
+        opens[span_start] += 1
+        closes[rhs_end] += 1
+    }
+
+    let out: Vec<Tok> = []
+    for i in 0..(n + 1) {
+        let ci = closes[i]
+        for _ in 0..ci {
+            out.push(sym_tok(')'))
+        }
+        let oi = opens[i]
+        for _ in 0..oi {
+            out.push(sym_tok('('))
+        }
+        if i < n {
+            out.push(toks[i].clone())
+        }
+    }
+    out
+}
+
+struct Parser {
+    toks: Vec<Tok>
+    pos: u64
+    limit: u64
+    vars: Map<str, Quantity>
+    error: str
+}
+
+fn parser_at(toks: Vec<Tok>, start: u64, limit: u64, vars: Map<str, Quantity>) -> Parser {
+    Parser { toks: toks.clone(), pos: start, limit: limit, vars: vars.clone(), error: "" }
+}
+
+priv fn at_end(p: Parser) -> bool {
+    p.pos >= p.limit
+}
+
+priv fn peek(p: Parser) -> Option<Tok> {
+    if p.pos < p.limit {
+        .Some(p.toks[p.pos].clone())
+    } else {
+        .None
+    }
+}
+
+priv fn set_error(mut p: Parser, message: str) -> Option<Quantity> {
+    p.error = message.clone()
+    .None
+}
+
+fn parse_expr(mut p: Parser) -> Option<Quantity> {
+    let left = parse_term(mut p)?
+    while p.pos < p.limit {
+        let tok = p.toks[p.pos].clone()
+        if !tok.kind.sym {
+            break
+        }
+        if tok.ch != '+' && tok.ch != '-' {
+            break
+        }
+        p.pos += 1
+        let right = parse_term(mut p)?
+        if left.dims != right.dims {
+            return set_error(mut p, "cannot add or subtract different units")
+        }
+        let value = if tok.ch == '+' {
+            left.value + right.value
+        } else {
+            left.value - right.value
+        }
+        let display = if left.display.is_empty() { right.display } else { left.display }
+        left = Quantity { value: value, dims: left.dims, display: display, base: left.base }
+    }
+    .Some(left)
+}
+
+fn starts_value(tok: Tok) -> bool {
+    tok.kind.num || tok.kind.ident || (tok.kind.sym && tok.ch == '(')
+}
+
+fn parse_term(mut p: Parser) -> Option<Quantity> {
+    let left = parse_unary(mut p)?
+    while p.pos < p.limit {
+        let tok = p.toks[p.pos].clone()
+        if tok.kind.sym && (tok.ch == '*' || tok.ch == '/') {
+            p.pos += 1
+            let right = parse_unary(mut p)?
+            left = combine_mul(left, right, tok.ch == '/', mut p)?
+        } else if tok.kind.ident && std.text.eq_ignore_ascii_case(tok.text, "mod") {
+            p.pos += 1
+            let right = parse_unary(mut p)?
+            if !dims_are_zero(left.dims) || !dims_are_zero(right.dims) {
+                return set_error(mut p, "mod needs plain numbers")
+            }
+            if right.value == 0.0 {
+                return set_error(mut p, "division by zero")
+            }
+            left = scalar_quantity(left.value % right.value)
+        } else if tok.kind.ident && std.text.eq_ignore_ascii_case(tok.text, "of") {
+            p.pos += 1
+            let right = parse_unary(mut p)?
+            let value = left.value * right.value
+            let display = right.display
+            let dims = right.dims
+            left = Quantity { value: value, dims: dims, display: display, base: 0 }
+        } else if starts_value(tok) {
+            if tok.kind.num {
+                if left.display.is_empty() {
+                    return set_error(mut p, "unexpected number")
+                }
+                let right = parse_term(mut p)?
+                if left.dims != right.dims || dims_are_zero(left.dims) {
+                    return set_error(mut p, "cannot add these quantities")
+                }
+                left = Quantity {
+                    value: left.value + right.value,
+                    dims: left.dims,
+                    display: left.display,
+                    base: 0,
+                }
+            } else {
+                let right = parse_unary(mut p)?
+                left = combine_mul(left, right, false, mut p)?
+            }
+        } else {
+            break
+        }
+    }
+    .Some(left)
+}
+
+/// Removes display units that vanished from the result's dimension.
+fn cleanup_display(terms: Vec<(str, i64)>, dims: Dims) -> Vec<(str, i64)> {
+    let has_non_percent = has_real_unit(terms)
+    let out: Vec<(str, i64)> = []
+    for term in terms {
+        if term.1 == 0 {
+            continue
+        }
+        let def = match lookup_unit(term.0) {
+            .Some(def) => def,
+            .None => continue,
+        }
+        if def.percent {
+            if !has_non_percent && dims_are_zero(dims) {
+                out.push((term.0.clone(), term.1))
+            }
+            continue
+        }
+        let vanished = false
+        if def.dims.len != 0 && dims.len == 0 { vanished = true }
+        if def.dims.mass != 0 && dims.mass == 0 { vanished = true }
+        if def.dims.time != 0 && dims.time == 0 { vanished = true }
+        if def.dims.data != 0 && dims.data == 0 { vanished = true }
+        if def.dims.temp != 0 && dims.temp == 0 { vanished = true }
+        if def.dims.angle != 0 && dims.angle == 0 { vanished = true }
+        if !vanished {
+            out.push((term.0.clone(), term.1))
+        }
+    }
+    out
+}
+
+priv fn has_real_unit(terms: Vec<(str, i64)>) -> bool {
+    for term in terms {
+        if term.1 == 0 {
+            continue
+        }
+        match lookup_unit(term.0) {
+            .Some(def) => {
+                if !def.percent {
+                    return true
+                }
+            }
+            .None => {}
+        }
+    }
+    false
+}
+
+priv fn dims_are_zero(d: Dims) -> bool {
+    d.len == 0 && d.mass == 0 && d.time == 0 && d.data == 0 && d.temp == 0 && d.angle == 0
+}
+
+fn merge_display(left: Vec<(str, i64)>, right: Vec<(str, i64)>, divide: bool) -> Vec<(str, i64)> {
+    let merged: Vec<(str, i64)> = []
+    for term in left {
+        push_term(mut merged, term.0, term.1)
+    }
+    for term in right {
+        let exp = if divide { -term.1 } else { term.1 }
+        push_term(mut merged, term.0, exp)
+    }
+    merged
+}
+
+priv fn push_term(mut terms: Vec<(str, i64)>, unit_name: str, exp: i64) {
+    for i in 0..terms.len() {
+        if terms[i].0 == unit_name {
+            terms[i].1 = terms[i].1 + exp
+            return
+        }
+    }
+    terms.push((unit_name.clone(), exp))
+}
+
+fn combine_mul(
+    left: Quantity, right: Quantity, divide: bool, mut p: Parser,
+) -> Option<Quantity> {
+    let value = if divide {
+        if right.value == 0.0 {
+            return set_error(mut p, "division by zero")
+        }
+        left.value / right.value
+    } else {
+        left.value * right.value
+    }
+    let dims = if divide {
+        dims_sub(left.dims, right.dims)
+    } else {
+        dims_add(left.dims, right.dims)
+    }
+    let merged = merge_display(left.display, right.display, divide)
+    let display = cleanup_display(merged, dims)
+    let base = if left.base != 0 { left.base } else { right.base }
+    .Some(Quantity { value: value, dims: dims, display: display, base: base })
+}
+
+fn parse_unary(mut p: Parser) -> Option<Quantity> {
+    if p.pos < p.limit {
+        let tok = p.toks[p.pos].clone()
+        if tok.kind.sym && tok.ch == '-' {
+            p.pos += 1
+            let inner = parse_unary(mut p)?
+            return .Some(Quantity { value: -inner.value, dims: inner.dims, display: inner.display, base: inner.base })
+        }
+        if tok.kind.sym && tok.ch == '+' {
+            p.pos += 1
+            return parse_unary(mut p)
+        }
+    }
+    parse_power(mut p)
+}
+
+fn parse_power(mut p: Parser) -> Option<Quantity> {
+    let base = parse_postfix(mut p)?
+    if p.pos < p.limit && tok_is_sym(p.toks[p.pos].clone(), '^') {
+        p.pos += 1
+        let exponent = parse_unary(mut p)?
+        if !dims_are_zero(exponent.dims) {
+            return set_error(mut p, "exponent must be a plain number")
+        }
+        let e = exponent.value
+        if e.abs() > 1000.0 && base.value.abs() > 1.0 {
+            return set_error(mut p, TOO_LONG_MESSAGE)
+        }
+        let value = base.value.pow(e)
+        if value.is_infinite() || value.is_nan() {
+            return set_error(mut p, TOO_LONG_MESSAGE)
+        }
+        let ei = e.to_i64()
+        let dims = if dims_are_zero(base.dims) {
+            base.dims
+        } else {
+            dims_scale(base.dims, ei)
+        }
+        let scaled: Vec<(str, i64)> = []
+        for term in base.display {
+            scaled.push((term.0.clone(), term.1 * ei))
+        }
+        let display = cleanup_display(scaled, dims)
+        return .Some(Quantity { value: value, dims: dims, display: display, base: base.base })
+    }
+    .Some(base)
+}
+
+fn parse_postfix(mut p: Parser) -> Option<Quantity> {
+    let q = parse_primary(mut p)?
+    while p.pos < p.limit {
+        let tok = p.toks[p.pos].clone()
+        if tok_is_sym(tok, '%') {
+            p.pos += 1
+            let def = match lookup_unit("%") {
+                .Some(def) => def,
+                .None => return set_error(mut p, "internal: percent unit missing"),
+            }
+            let value = q.value * def.factor
+            let display: Vec<(str, i64)> = [("%", 1)]
+            q = Quantity { value: value, dims: q.dims, display: display, base: 0 }
+        } else if tok_is_sym(tok, '!') {
+            p.pos += 1
+            if !dims_are_zero(q.dims) {
+                return set_error(mut p, "factorial needs a plain number")
+            }
+            if q.value < 0.0 || q.value != q.value.trunc() || q.value > 170.0 {
+                return set_error(mut p, "factorial needs a non-negative integer")
+            }
+            let n = q.value.to_u64()
+            let value: f64 = 1.0
+            let i: u64 = 2
+            while i <= n {
+                value = value * i.to_f64()
+                i += 1
+            }
+            q = scalar_quantity(value)
+        } else {
+            break
+        }
+    }
+    .Some(q)
+}
+
+fn parse_primary(mut p: Parser) -> Option<Quantity> {
+    if at_end(p) {
+        return set_error(mut p, "unexpected end of expression")
+    }
+    let tok = p.toks[p.pos].clone()
+    if tok.kind.num {
+        p.pos += 1
+        let q = scalar_quantity(tok.num)
+        q.base = tok.base
+        return .Some(q)
+    }
+    if tok.kind.sym && tok.ch == '(' {
+        p.pos += 1
+        let inner = parse_expr(mut p)?
+        if at_end(p) || !tok_is_sym(p.toks[p.pos].clone(), ')') {
+            return set_error(mut p, "missing closing parenthesis")
+        }
+        p.pos += 1
+        return .Some(inner)
+    }
+    if tok.kind.ident {
+        p.pos += 1
+        // Function call?
+        if p.pos < p.limit && tok_is_sym(p.toks[p.pos].clone(), '(') {
+            p.pos += 1
+            let args: Vec<Quantity> = []
+            if p.pos < p.limit && tok_is_sym(p.toks[p.pos].clone(), ')') {
+                p.pos += 1
+            } else {
+                let arg = parse_expr(mut p)?
+                args.push(arg)
+                while p.pos < p.limit && tok_is_sym(p.toks[p.pos].clone(), ',') {
+                    p.pos += 1
+                    args.push(parse_expr(mut p)?)
+                }
+                if at_end(p) || !tok_is_sym(p.toks[p.pos].clone(), ')') {
+                    return set_error(mut p, "missing closing parenthesis")
+                }
+                p.pos += 1
+            }
+            return apply_function(mut p, tok.text, args)
+        }
+        let name = std.text.lower(tok.text)
+        // Variables take precedence over constants and units.
+        match p.vars.lookup_str(name) {
+            .Some(value) => return .Some(value),
+            .None => {}
+        }
+        if name == "pi" { return .Some(scalar_quantity(3.141592653589793)) }
+        if name == "e" { return .Some(scalar_quantity(2.718281828459045)) }
+        if name == "tau" { return .Some(scalar_quantity(6.283185307179586)) }
+        if name == "phi" { return .Some(scalar_quantity(1.618033988749895)) }
+        match lookup_unit(name.clone()) {
+            .Some(def) => return .Some(unit_quantity(def, name)),
+            .None => {}
+        }
+        return set_error(mut p, "unknown identifier `$name`")
+    }
+    set_error(mut p, "unexpected token")
+}
+
+fn require_dimensionless(mut p: Parser, q: Quantity, function: str) -> Option<Quantity> {
+    if !dims_are_zero(q.dims) {
+        return set_error(mut p, "$function needs a plain number")
+    }
+    .Some(q.clone())
+}
+
+fn apply_function(mut p: Parser, name: str, args: Vec<Quantity>) -> Option<Quantity> {
+    let fname = std.text.lower(name)
+    if fname == "pow" {
+        if args.len() != 2 {
+            return set_error(mut p, "pow expects two arguments")
+        }
+        let base = args[0].clone()
+        let exponent = args[1].clone()
+        if !dims_are_zero(exponent.dims) {
+            return set_error(mut p, "exponent must be a plain number")
+        }
+        if exponent.value.abs() > 1000.0 && base.value.abs() > 1.0 {
+            return set_error(mut p, TOO_LONG_MESSAGE)
+        }
+        return .Some(scalar_quantity(base.value.pow(exponent.value)))
+    }
+    if fname == "log" && args.len() == 2 {
+        let x = require_dimensionless(mut p, args[0].clone(), fname)?.value
+        let b = require_dimensionless(mut p, args[1].clone(), fname)?.value
+        if x <= 0.0 || b <= 0.0 || b == 1.0 {
+            return set_error(mut p, "math error in log")
+        }
+        let result = x.ln() / b.ln()
+        if result.is_nan() || result.is_infinite() {
+            return set_error(mut p, "math error in log")
+        }
+        return .Some(scalar_quantity(result))
+    }
+    if fname == "mod" {
+        if args.len() != 2 {
+            return set_error(mut p, "mod expects two arguments")
+        }
+        let a = require_dimensionless(mut p, args[0].clone(), fname)?.value
+        let b = require_dimensionless(mut p, args[1].clone(), fname)?.value
+        if b == 0.0 {
+            return set_error(mut p, "division by zero")
+        }
+        return .Some(scalar_quantity(a % b))
+    }
+    if args.len() != 1 {
+        return set_error(mut p, "unknown function `$fname`")
+    }
+    if fname == "fibonacci" || fname == "fib" {
+        let arg = require_dimensionless(mut p, args[0].clone(), fname)?;
+        if arg.value < 0.0 || arg.value != arg.value.trunc() || arg.value > 90.0 {
+            return set_error(mut p, "fibonacci needs a non-negative integer")
+        }
+        let n = arg.value.to_u64()
+        let a: u64 = 0
+        let b: u64 = 1
+        let i: u64 = 0
+        while i < n {
+            let next = a + b
+            a = b
+            b = next
+            i += 1
+        }
+        return .Some(scalar_quantity(a.to_f64()))
+    }
+    if fname == "factorial" {
+        let arg = require_dimensionless(mut p, args[0].clone(), fname)?;
+        if arg.value < 0.0 || arg.value != arg.value.trunc() || arg.value > 170.0 {
+            return set_error(mut p, "factorial needs a non-negative integer")
+        }
+        let n = arg.value.to_u64()
+        let value: f64 = 1.0
+        let i: u64 = 2
+        while i <= n {
+            value = value * i.to_f64()
+            i += 1
+        }
+        return .Some(scalar_quantity(value))
+    }
+    if fname == "real" || fname == "conjugate" || fname == "arg" || fname == "imag" {
+        let arg = require_dimensionless(mut p, args[0].clone(), fname)?;
+        if fname == "imag" || fname == "arg" {
+            return .Some(scalar_quantity(0.0))
+        }
+        return .Some(arg)
+    }
+    let arg = require_dimensionless(mut p, args[0].clone(), fname)?
+    let x = arg.value
+    let result = if fname == "sqrt" {
+        if x < 0.0 {
+            return set_error(mut p, "square root of a negative number")
+        }
+        x.sqrt()
+    } else if fname == "cbrt" {
+        x.cbrt()
+    } else if fname == "sin" {
+        x.sin()
+    } else if fname == "cos" {
+        x.cos()
+    } else if fname == "tan" {
+        x.tan()
+    } else if fname == "asin" {
+        x.asin()
+    } else if fname == "acos" {
+        x.acos()
+    } else if fname == "atan" {
+        x.atan()
+    } else if fname == "sinh" {
+        x.sinh()
+    } else if fname == "cosh" {
+        x.cosh()
+    } else if fname == "tanh" {
+        x.tanh()
+    } else if fname == "asinh" {
+        (x + (x * x + 1.0).sqrt()).ln()
+    } else if fname == "acosh" {
+        if x < 1.0 {
+            return set_error(mut p, "math error in acosh")
+        }
+        (x + (x * x - 1.0).sqrt()).ln()
+    } else if fname == "atanh" {
+        if x <= -1.0 || x >= 1.0 {
+            return set_error(mut p, "math error in atanh")
+        }
+        0.5 * ((1.0 + x) / (1.0 - x)).ln()
+    } else if fname == "log" {
+        if x <= 0.0 {
+            return set_error(mut p, "math error in log")
+        }
+        x.log10()
+    } else if fname == "log10" {
+        if x <= 0.0 {
+            return set_error(mut p, "math error in log10")
+        }
+        x.log10()
+    } else if fname == "ln" {
+        if x <= 0.0 {
+            return set_error(mut p, "math error in ln")
+        }
+        x.ln()
+    } else if fname == "log2" {
+        if x <= 0.0 {
+            return set_error(mut p, "math error in log2")
+        }
+        x.log2()
+    } else if fname == "exp" {
+        x.exp()
+    } else if fname == "abs" {
+        x.abs()
+    } else if fname == "floor" {
+        x.floor()
+    } else if fname == "ceil" {
+        x.ceil()
+    } else if fname == "round" {
+        x.round()
+    } else if fname == "sgn" || fname == "sign" {
+        if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }
+    } else {
+        return set_error(mut p, "unknown function `$fname`")
+    }
+    if result.is_nan() || result.is_infinite() {
+        return set_error(mut p, "math error in $fname")
+    }
+    .Some(scalar_quantity(result))
+}
+
+priv fn format_in_base(x: f64, base: u8) -> Option<str> {
+    if base < 2 || base > 36 || x.is_nan() || x.is_infinite() {
+        return .None
+    }
+    if x != x.trunc() || x.abs() > 9007199254740992.0 {
+        return .None
+    }
+    let negative = x < 0.0
+    let n = x.abs().to_u64()
+    let b = base.to_u64()
+    let rev = ""
+    if n == 0 {
+        rev.push("0")
+    }
+    while n > 0 {
+        let d = n % b
+        let code = if d < 10u64 { 48u64 + d } else { 87u64 + d }
+        rev.push(std.text.from_scalar(code.to_u32()))
+        n = n / b
+    }
+    let digits = ""
+    let k = rev.len()
+    while k > 0 {
+        k -= 1
+        digits.push(rev[k..k + 1].clone())
+    }
+    let out = if negative { "-" } else { "" }
+    if base == 16 {
+        out.push("0x")
+    } else if base == 2 {
+        out.push("0b")
+    } else if base == 8 {
+        out.push("0o")
+    } else {
+        out.push("${base}#")
+    }
+    out.push(digits)
+    .Some(out)
+}
+
+priv fn format_fraction(x: f64) -> str {
+    if x.is_nan() || x.is_infinite() {
+        return format_number(x)
+    }
+    if x == x.trunc() {
+        return format_number(x)
+    }
+    let negative = x < 0.0
+    let value = x.abs()
+    let p0: i64 = 0
+    let q0: i64 = 1
+    let p1: i64 = 1
+    let q1: i64 = 0
+    let v = value
+    let iter: u64 = 0
+    while iter < 32 {
+        let a = v.floor()
+        if a > 9.0e15 {
+            break
+        }
+        let ai = a.to_i64()
+        let p2 = ai.saturating_mul(p1).saturating_add(p0)
+        let q2 = ai.saturating_mul(q1).saturating_add(q0)
+        if q2 <= 0 || q2 > 1_000_000_000 {
+            break
+        }
+        p0 = p1
+        q0 = q1
+        p1 = p2
+        q1 = q2
+        let frac = v - a
+        if frac.abs() < 1e-12 {
+            break
+        }
+        v = 1.0 / frac
+        iter += 1
+    }
+    if q1 <= 0 {
+        return format_number(x)
+    }
+    if negative {
+        "-${p1}/${q1}"
+    } else {
+        "${p1}/${q1}"
+    }
+}
+
+/// Formats a number the way fend does: up to ten decimal places with
+/// trailing zeros trimmed, and values below the display precision as `0`.
+pub fn format_number(x: f64) -> str {
+    if x.is_nan() {
+        return "NaN"
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { "infinity" } else { "-infinity" }
+    }
+    let out = ""
+    std.text.push_f64_trimmed(mut out, x, 10)
+    if out == "-0" {
+        return "0"
+    }
+    out
+}
+
+/// Formats a quantity with its display units.
+pub fn format_quantity(q: Quantity) -> str {
+    let factor: f64 = 1.0
+    let has_percent = false
+    let pos: Vec<(str, i64)> = []
+    let neg: Vec<(str, i64)> = []
+
+    for term in q.display {
+        let def = match lookup_unit(term.0) {
+            .Some(def) => def,
+            .None => continue,
+        }
+        factor = factor * def.factor.pow(term.1.to_f64())
+        if def.percent {
+            has_percent = true
+            continue
+        }
+        if term.1 > 0 {
+            pos.push((term.0.clone(), term.1))
+        } else if term.1 < 0 {
+            neg.push((term.0.clone(), -term.1))
+        }
+    }
+
+    let shown = q.value / factor
+    let out = if q.base >= 2 && !has_percent {
+        match format_in_base(shown, q.base) {
+            .Some(text) => text,
+            .None => format_number(shown),
+        }
+    } else {
+        format_number(shown)
+    }
+    if has_percent {
+        // The displayed value already includes the 0.01 display factor.
+        out.push("%")
+        return out
+    }
+    if pos.is_empty() && neg.is_empty() {
+        return out
+    }
+
+    let plural = shown != 1.0
+    let pos_texts: Vec<str> = []
+    for term in pos {
+        let def = match lookup_unit(term.0) {
+            .Some(def) => def,
+            .None => continue,
+        }
+        let text = if plural && !def.plural.is_empty() {
+            def.plural
+        } else {
+            def.symbol
+        }
+        if term.1 != 1 {
+            text.push("^${term.1}")
+        }
+        pos_texts.push(text)
+    }
+    let neg_texts: Vec<str> = []
+    for term in neg {
+        let def = match lookup_unit(term.0) {
+            .Some(def) => def,
+            .None => continue,
+        }
+        let text = def.symbol.clone()
+        text.push("^-${term.1}")
+        neg_texts.push(text)
+    }
+
+    if pos_texts.is_empty() {
+        out.push(" ")
+        out.push(std.text.join(neg_texts, " "))
+    } else if neg_texts.is_empty() {
+        out.push(" ")
+        out.push(std.text.join(pos_texts, " "))
+    } else {
+        out.push(" ")
+        out.push(std.text.join(pos_texts, " "))
+        out.push(" / ")
+        let slash_texts: Vec<str> = []
+        for term in neg {
+            let def = match lookup_unit(term.0) {
+                .Some(def) => def,
+                .None => continue,
+            }
+            let text = def.symbol
+            if term.1 != 1 {
+                text.push("^${term.1}")
+            }
+            slash_texts.push(text)
+        }
+        out.push(std.text.join(slash_texts, " "))
+    }
+    out
+}
+
+/// One successful calculator result. `primary` is both shown and copied.
+@derive(Eq)
+pub struct CalcResult {
+    /// The expression as typed.
+    pub expression: str
+    pub primary: str
+}
+
+/// The outcome of one evaluation.
+@derive(Eq)
+pub enum CalcOutcome {
+    /// Empty input, or a statement with no display value.
+    Empty
+    Result { result: CalcResult }
+    Error { message: str }
+}
+
+/// A stateful calculator. The variable map is kept across evaluations.
+pub struct Calculator {
+    vars: Map<str, Quantity>
+}
+
+pub fn Calculator.new() -> Calculator {
+    Calculator { vars: Map.new() }
+}
+
+priv fn base_keyword(name: str) -> Option<u8> {
+    if name == "dec" || name == "decimal" || name == "float" {
+        return .Some(0)
+    }
+    if name == "hex" || name == "hexadecimal" {
+        return .Some(16)
+    }
+    if name == "bin" || name == "binary" {
+        return .Some(2)
+    }
+    if name == "oct" || name == "octal" {
+        return .Some(8)
+    }
+    if name == "ternary" || name == "trinary" {
+        return .Some(3)
+    }
+    if name == "senary" || name == "seximal" {
+        return .Some(6)
+    }
+    if name == "duodecimal" {
+        return .Some(12)
+    }
+    if name == "sexagesimal" {
+        return .Some(60)
+    }
+    .None
+}
+
+/// Evaluates one calculator expression.
+pub fn Calculator.evaluate(mut c: Calculator, input: str) -> CalcOutcome {
+    let trimmed = input.trim().clone()
+    if trimmed.is_empty() {
+        return CalcOutcome.Empty
+    }
+    if trimmed.len() > MAX_INPUT_BYTES {
+        return CalcOutcome.Error { message: TOO_LONG_MESSAGE }
+    }
+    let normalized = normalize_input(trimmed.clone())
+    let toks = match tokenize(normalized) {
+        .Some(toks) => parenthesize_divisions(toks),
+        .None => return CalcOutcome.Error { message: "syntax error" },
+    }
+    if toks.is_empty() {
+        return CalcOutcome.Empty
+    }
+
+    // Assignment: `name = expression`.
+    if toks.len() >= 3 && toks[0].kind.ident && tok_is_sym(toks[1].clone(), '=') {
+        let name = std.text.lower(toks[0].text.clone())
+        let parser = parser_at(toks, 2, toks.len(), c.vars.clone())
+        let parsed = parse_expr(mut parser)
+        if parsed is .None {
+            return CalcOutcome.Error { message: parser.error }
+        }
+        let q = parsed ?? scalar_quantity(0.0)
+        c.vars.insert(name, q.clone())
+        return CalcOutcome.Result {
+            result: CalcResult { expression: trimmed, primary: format_quantity(q) },
+        }
+    }
+
+    // Conversion: split on a top-level `to` or `in` keyword.
+    let convert_at: Option<u64> = .None
+    let depth: i64 = 0
+    for i in 0..toks.len() {
+        let tok = toks[i].clone()
+        if tok.kind.sym && tok.ch == '(' {
+            depth += 1
+        } else if tok.kind.sym && tok.ch == ')' {
+            depth -= 1
+        } else if depth == 0 && i > 0 && (tok_is_ident(tok.clone(), "to") || tok_is_ident(tok, "in")) {
+            convert_at = .Some(i)
+            break
+        }
+    }
+
+    match convert_at {
+        .Some(index) => {
+            if index + 1 >= toks.len() {
+                return CalcOutcome.Error { message: "missing unit after conversion" }
+            }
+            let lhs_parser = parser_at(toks.clone(), 0, index, c.vars.clone())
+            let lhs = match parse_expr(mut lhs_parser) {
+                .Some(q) => q,
+                .None => return CalcOutcome.Error { message: lhs_parser.error },
+            }
+            let rhs_len = toks.len() - index - 1
+            if rhs_len == 1 && toks[index + 1].kind.ident {
+                let bname = std.text.lower(toks[index + 1].text.clone())
+                if bname == "fraction" {
+                    return CalcOutcome.Result {
+                        result: CalcResult { expression: trimmed, primary: format_fraction(lhs.value) },
+                    }
+                }
+                match base_keyword(bname) {
+                    .Some(base) => {
+                        let converted = Quantity {
+                            value: lhs.value,
+                            dims: lhs.dims,
+                            display: lhs.display,
+                            base: base,
+                        }
+                        return CalcOutcome.Result {
+                            result: CalcResult { expression: trimmed, primary: format_quantity(converted) },
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            if rhs_len == 2 && tok_is_ident(toks[index + 1].clone(), "base")
+                && toks[index + 2].kind.num {
+                let n = toks[index + 2].num
+                if n < 2.0 || n > 36.0 || n != n.trunc() {
+                    return CalcOutcome.Error { message: "base must be between 2 and 36" }
+                }
+                let converted = Quantity {
+                    value: lhs.value,
+                    dims: lhs.dims,
+                    display: lhs.display,
+                    base: n.to_u8(),
+                }
+                return CalcOutcome.Result {
+                    result: CalcResult { expression: trimmed, primary: format_quantity(converted) },
+                }
+            }
+            let rhs_parser = parser_at(toks.clone(), index + 1, toks.len(), c.vars.clone())
+            let rhs = match parse_expr(mut rhs_parser) {
+                .Some(q) => q,
+                .None => return CalcOutcome.Error { message: rhs_parser.error },
+            }
+            if lhs.dims != rhs.dims || dims_are_zero(rhs.dims) {
+                return CalcOutcome.Error { message: "cannot convert between these units" }
+            }
+            if rhs.value == 0.0 {
+                return CalcOutcome.Error { message: "division by zero" }
+            }
+            let converted = Quantity {
+                value: lhs.value,
+                dims: lhs.dims,
+                display: rhs.display,
+                base: lhs.base,
+            }
+            CalcOutcome.Result {
+                result: CalcResult { expression: trimmed, primary: format_quantity(converted) },
+            }
+        }
+        .None => {
+            let parser = parser_at(toks.clone(), 0, toks.len(), c.vars.clone())
+            match parse_expr(mut parser) {
+                .Some(q) => CalcOutcome.Result {
+                    result: CalcResult { expression: trimmed, primary: format_quantity(q) },
+                },
+                .None => CalcOutcome.Error { message: parser.error },
+            }
+        }
+    }
+}
+
+// --- tests --------------------------------------------------------------
+
+priv fn value_of(mut c: Calculator, input: str) -> str {
+    match c.evaluate(input) {
+        CalcOutcome.Result { result } => result.primary.clone(),
+        CalcOutcome.Error { message } => "ERR:$message",
+        CalcOutcome.Empty => "EMPTY",
+    }
+}
+
+test "fend core features: bases, factorial, functions, prefixes" {
+    let c = Calculator.new()
+    assert value_of(mut c, "0xff") == "0xff"
+    assert value_of(mut c, "0b1010") == "0b1010"
+    assert value_of(mut c, "10#04") == "10#4"
+    assert value_of(mut c, "255 to hex") == "0xff"
+    assert value_of(mut c, "255 in base 16") == "0xff"
+    assert value_of(mut c, "10 in bin") == "0b1010"
+    assert value_of(mut c, "5!") == "120"
+    assert value_of(mut c, "fibonacci(10)") == "55"
+    assert value_of(mut c, "sinh(0)") == "0"
+    assert value_of(mut c, "asinh(0)") == "0"
+    assert value_of(mut c, "log(8, 2)") == "3"
+    assert value_of(mut c, "7 mod 4") == "3"
+    assert value_of(mut c, "30% of 80") == "24"
+    assert value_of(mut c, "3/2 to fraction") == "3/2"
+    assert value_of(mut c, "2.5 to fraction") == "5/2"
+    assert value_of(mut c, "2 km") == "2 km"
+    assert value_of(mut c, "1 GB") == "1 GB"
+}
+
+test "evaluates arithmetic functions and constants" {
+    let c = Calculator.new()
+    assert value_of(mut c, "2 + 2") == "4"
+    assert value_of(mut c, "sqrt(16)") == "4"
+    assert value_of(mut c, "log(100)") == "2"
+    assert value_of(mut c, "sin(pi)") == "0"
+    assert value_of(mut c, "2^3") == "8"
+    assert value_of(mut c, "2^64") == "18446744073709551616"
+    assert value_of(mut c, "50%") == "50%"
+}
+
+test "evaluates units and conversions" {
+    let c = Calculator.new()
+    assert value_of(mut c, "1 inch") == "1 inch"
+    assert value_of(mut c, "1 inch to cm") == "2.54 cm"
+    assert value_of(mut c, "1 m + 2 ft") == "1.6096 m"
+    assert value_of(mut c, "100 km/h to mph") == "62.1371192237 mph"
+    assert value_of(mut c, "1 GiB to MB") == "1073.741824 MB"
+    assert value_of(mut c, "1 kg to lb") == "2.2046226218 lbs"
+    assert value_of(mut c, "1 cup to ml") == "236.5882365 ml"
+    assert value_of(mut c, "1 lightyear") == "1 lightyear"
+    assert value_of(mut c, "4K") == "4 K"
+}
+
+test "keeps state between evaluations" {
+    let c = Calculator.new()
+    let _ = c.evaluate("x = 5")
+    assert value_of(mut c, "x + 1") == "6"
+    assert value_of(mut c, "answer = 42") == "42"
+    assert value_of(mut c, "answer") == "42"
+}
+
+test "reports errors" {
+    let c = Calculator.new()
+    match c.evaluate("2 / 0") {
+        CalcOutcome.Error { message } => assert message.contains("division by zero"),
+        _ => assert false,
+    }
+    match c.evaluate("1 +") {
+        CalcOutcome.Error { message } => assert message.len() > 0,
+        _ => assert false,
+    }
+    match c.evaluate("1 inch to bananas") {
+        CalcOutcome.Error { message } => assert message.contains("bananas"),
+        _ => assert false,
+    }
+    match c.evaluate("10^10^10") {
+        CalcOutcome.Error { message } => assert message.contains("too long"),
+        _ => assert false,
+    }
+    assert value_of(mut c, "2 + 2") == "4"
+}
+
+test "blank input produces nothing" {
+    let c = Calculator.new()
+    assert c.evaluate("   ") == CalcOutcome.Empty
+}
+
+test "result fields carry expression and primary" {
+    let c = Calculator.new()
+    match c.evaluate("2 + 2") {
+        CalcOutcome.Result { result } => {
+            assert result.expression == "2 + 2"
+            assert result.primary == "4"
+        }
+        _ => assert false,
+    }
+    match c.evaluate("1 m") {
+        CalcOutcome.Result { result } => assert result.primary == "1 m",
+        _ => assert false,
+    }
+}
+
+test "approx prefix never appears" {
+    let c = Calculator.new()
+    match c.evaluate("sin(1)") {
+        CalcOutcome.Result { result } => {
+            assert !result.primary.starts_with("approx.")
+            assert result.primary.len() > 0
+        }
+        _ => assert false,
+    }
+}
+
+test "overlong input is rejected without evaluating" {
+    let c = Calculator.new()
+    let long = ""
+    for i in 0..300 {
+        long.push("1+")
+    }
+    match c.evaluate(long) {
+        CalcOutcome.Error { message } => assert message.contains("too long"),
+        _ => assert false,
+    }
+    assert value_of(mut c, "2 + 2") == "4"
+}
+
+test "division of quantities cancels units" {
+    let c = Calculator.new()
+    assert value_of(mut c, "2 inch / 7 inch") == "0.2857142857"
+    assert value_of(mut c, "6 m / 2 m") == "3"
+    assert value_of(mut c, "(2 inch) / 7 inch") == "0.2857142857"
+    assert value_of(mut c, "(1ly * 2ly) / 1ly") == "2 ly"
+    assert value_of(mut c, "1ly * 2ly / 1ly") == "2 ly"
+    assert value_of(mut c, "8 inch / 2 inch / 2 inch") == "2 inch^-1"
+    assert value_of(mut c, "2 inch / 7 inch / 2") == "0.1428571429"
+    assert value_of(mut c, "2 inch / 3 kg m") == "0.0169333333 kg^-1"
+    assert value_of(mut c, "2 inch^2 / 7 inch^2") == "0.2857142857"
+    assert value_of(mut c, "2 inch / 7 inch^2") == "0.2857142857 inch^-1"
+    assert value_of(mut c, "10 km / 2 h") == "5 km / h"
+    assert value_of(mut c, "2 inch / 7") == "0.2857142857 inches"
+    assert value_of(mut c, "2 / 7 inch") == "0.2857142857 inches"
+}
+
+test "volume and speed conversions" {
+    let c = Calculator.new()
+    assert value_of(mut c, "1 L to ml") == "1000 ml"
+    assert value_of(mut c, "1 mi to km") == "1.609344 km"
+    assert value_of(mut c, "60 mph to km/h") == "96.56064 km / h"
+    assert value_of(mut c, "1 kWh to J") == "3600000 J"
+    assert value_of(mut c, "1 bar to psi") == "14.503773773 psi"
+    assert value_of(mut c, "1 GiB to MiB") == "1024 MiB"
+}

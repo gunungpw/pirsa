@@ -1,0 +1,349 @@
+namespace pirsa.rank
+
+
+/// The maximum number of ranking points a fully saturated item can earn.
+pub const MAX_BOOST_POINTS: f64 = 10_000.0
+
+/// Persistent usage for one app or file.
+@derive(Copy, Eq, Default, std.Json)
+pub struct UsageStats {
+    /// Successful launches, saturating at u32 MAX.
+    pub launch_count: u32
+    /// Unix seconds when the item was first launched.
+    pub first_seen: i64
+    /// Unix seconds of the most recent launch.
+    pub last_used: i64
+}
+
+/// Ranking tunables for frecency.
+@derive(Copy)
+pub struct FrecencyConfig {
+    /// Time for the recency factor to fall to one half.
+    pub half_life_secs: f64
+    /// Raw score at which the normalized boost saturates.
+    pub saturation: f64
+    /// Scale for the additive ranking boost, between 0 and 1.
+    pub freq_boost: f64
+    /// Number of items shown for an empty query.
+    pub empty_query_top_n: u64
+}
+
+pub fn default_frecency_config() -> FrecencyConfig {
+    FrecencyConfig {
+        half_life_secs: 30.0 * 86_400.0,
+        saturation: 5.0,
+        freq_boost: 0.5,
+        empty_query_top_n: 20,
+    }
+}
+
+/// Reads the frecency tunables from the persisted search scope.
+pub fn frecency_from_scope(scope: pirsa.scope.SearchScope) -> FrecencyConfig {
+    FrecencyConfig {
+        half_life_secs: std.num.max(scope.frecency_half_life_days, 0.01) * 86_400.0,
+        saturation: 5.0,
+        freq_boost: std.num.max(scope.frecency_boost, 0.0),
+        empty_query_top_n: std.num.max(scope.empty_query_top_n, 1),
+    }
+}
+
+/// Raw frecency: log-scaled launch count with exponential recency decay.
+pub fn raw(stats: UsageStats, now: i64, config: FrecencyConfig) -> f64 {
+    if stats.launch_count == 0 {
+        return 0.0
+    }
+
+    let age_secs = std.num.max(now - stats.last_used, 0).to_f64()
+    let decay = if config.half_life_secs > 0.0 {
+        0.5_f64.pow(age_secs / config.half_life_secs)
+    } else {
+        0.0
+    }
+
+    (1.0 + stats.launch_count.to_f64()).ln() * decay
+}
+
+/// Raw frecency clamped to [0, 1] by the saturation constant.
+pub fn normalized(stats: UsageStats, now: i64, config: FrecencyConfig) -> f64 {
+    if config.saturation <= 0.0 {
+        return 0.0
+    }
+
+    std.num.clamp(raw(stats, now, config) / config.saturation, 0.0, 1.0)
+}
+
+/// Additive ranking points for a normalized frecency.
+pub fn boost_points(norm: f64, config: FrecencyConfig) -> u32 {
+    let points = std.num.clamp(norm, 0.0, 1.0) * std.num.max(config.freq_boost, 0.0) * MAX_BOOST_POINTS
+    std.num.clamp(points, 0.0, MAX_BOOST_POINTS).to_u32()
+}
+
+/// Updates one usage row for a launch at now.
+pub fn record(mut stats: UsageStats, now: i64) {
+    if stats.first_seen == 0 {
+        stats.first_seen = now
+    }
+    stats.launch_count = stats.launch_count.saturating_add(1)
+    stats.last_used = now
+}
+
+/// Combined ranking score: match tier dominates, then capped text score,
+/// then bounded frecency boost.
+pub fn combined_score(tier: u32, text_score: u32, boost: u32) -> u32 {
+    let scaled = text_score.saturating_mul(10_000)
+    let text = if scaled > 999_999 { 999_999 } else { scaled }
+    tier.saturating_mul(1_000_000).saturating_add(text).saturating_add(boost)
+}
+
+/// Match strength tier for an already-lowercased name. Higher is better.
+pub fn match_tier(name: str, needle: str) -> u32 {
+    if name == needle {
+        5
+    } else if name.starts_with(needle) {
+        4
+    } else if any_word_starts_with(name, needle) {
+        3
+    } else if name.contains(needle) {
+        2
+    } else {
+        1
+    }
+}
+
+/// Case-insensitive match tier that avoids allocating a lowercased copy for
+/// ASCII names (the common case in file search).
+pub fn match_tier_ci(name: str, needle: str) -> u32 {
+    if !(name.is_ascii() && needle.is_ascii()) {
+        return match_tier(std.text.lower(name), needle)
+    }
+    if name.len() == needle.len() && ascii_eq_ci(name, needle) {
+        5
+    } else if ascii_prefix_ci(name, needle) {
+        4
+    } else if any_word_starts_with_ci(name, needle) {
+        3
+    } else if ascii_contains_ci(name, needle) {
+        2
+    } else {
+        1
+    }
+}
+
+priv fn ascii_fold(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' { b + 32u8 } else { b }
+}
+
+priv fn ascii_eq_ci(a: str, b: str) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    let i: u64 = 0
+    while i < a.len() {
+        if ascii_fold(a.byte(i)) != ascii_fold(b.byte(i)) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+priv fn ascii_prefix_ci(name: str, needle: str) -> bool {
+    if needle.len() > name.len() {
+        return false
+    }
+    let i: u64 = 0
+    while i < needle.len() {
+        if ascii_fold(name.byte(i)) != ascii_fold(needle.byte(i)) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+priv fn ascii_contains_ci(hay: str, needle: str) -> bool {
+    if needle.is_empty() {
+        return true
+    }
+    if needle.len() > hay.len() {
+        return false
+    }
+    let limit = hay.len() - needle.len()
+    let start: u64 = 0
+    while start <= limit {
+        let ok = true
+        let j: u64 = 0
+        while j < needle.len() {
+            if ascii_fold(hay.byte(start + j)) != ascii_fold(needle.byte(j)) {
+                ok = false
+                break
+            }
+            j += 1
+        }
+        if ok {
+            return true
+        }
+        start += 1
+    }
+    false
+}
+
+priv fn any_word_starts_with_ci(name: str, needle: str) -> bool {
+    if needle.is_empty() {
+        return true
+    }
+    let i: u64 = 0
+    let n = name.len()
+    while i < n {
+        while i < n && !std.text.is_ascii_alnum(name.byte(i)) {
+            i += 1
+        }
+        if i >= n {
+            break
+        }
+        if needle.len() <= n - i {
+            let ok = true
+            let j: u64 = 0
+            while j < needle.len() {
+                if ascii_fold(name.byte(i + j)) != ascii_fold(needle.byte(j)) {
+                    ok = false
+                    break
+                }
+                j += 1
+            }
+            if ok {
+                return true
+            }
+        }
+        while i < n && std.text.is_ascii_alnum(name.byte(i)) {
+            i += 1
+        }
+    }
+    false
+}
+
+priv fn any_word_starts_with(name: str, needle: str) -> bool {
+    for part in pirsa.search.split_words(name) {
+        if part.starts_with(needle) {
+            return true
+        }
+    }
+    false
+}
+
+/// Stable usage id for an application.
+pub fn app_item_id(key: str) -> str {
+    "app:$key"
+}
+
+/// Stable usage id for a file, built from a normalized path key.
+pub fn file_item_id(path_key: str) -> str {
+    "file:$path_key"
+}
+
+/// Stable usage id for a file, built directly from a display path.
+pub fn file_item_id_from_display(display: str) -> str {
+    file_item_id(pirsa.util.path_key_text(display))
+}
+
+/// Normalized path key: lower case, backslash separators, no trailing slash.
+priv fn path_key(path: str) -> str {
+    pirsa.util.path_key(path)
+}
+
+test "older launches rank lower" {
+    let config = default_frecency_config()
+    let now = 10_000_000
+    let fresh = UsageStats { launch_count: 5, first_seen: now, last_used: now }
+    let old_at = now - 30 * 86_400
+    let old = UsageStats { launch_count: 5, first_seen: old_at, last_used: old_at }
+
+    assert raw(fresh, now, config) > raw(old, now, config)
+}
+
+test "more launches rank higher at the same age" {
+    let config = default_frecency_config()
+    let now = 10_000_000
+    let many = UsageStats { launch_count: 20, first_seen: now, last_used: now }
+    let few = UsageStats { launch_count: 2, first_seen: now, last_used: now }
+
+    assert raw(many, now, config) > raw(few, now, config)
+}
+
+test "half life halves the decay" {
+    let config = default_frecency_config()
+    let now = 10_000_000
+    let fresh = UsageStats { launch_count: 8, first_seen: now, last_used: now }
+    let old_at = now - 30 * 86_400
+    let half_old = UsageStats { launch_count: 8, first_seen: old_at, last_used: old_at }
+
+    let ratio = raw(half_old, now, config) / raw(fresh, now, config)
+    assert (ratio - 0.5_f64).abs() < 1e-9
+}
+
+test "never launched is always zero" {
+    let config = default_frecency_config()
+    let zero = UsageStats { launch_count: 0, first_seen: 0, last_used: 0 }
+
+    assert raw(zero, 10_000_000, config) == 0.0
+    assert normalized(zero, 10_000_000, config) == 0.0
+}
+
+test "normalization saturates" {
+    let config = default_frecency_config()
+    let now = 10_000_000
+    let huge = UsageStats { launch_count: 1_000_000, first_seen: now, last_used: now }
+    let zero = UsageStats { launch_count: 0, first_seen: 0, last_used: 0 }
+
+    assert normalized(huge, now, config) == 1.0
+    assert normalized(zero, now, config) == 0.0
+}
+
+test "boost is bounded" {
+    let config = default_frecency_config()
+    assert boost_points(1.0, config) == 5_000
+    assert boost_points(0.0, config) == 0
+    assert boost_points(2.0, config) == 5_000
+}
+
+test "recording sets first seen once" {
+    let usage = UsageStats { launch_count: 0, first_seen: 0, last_used: 0 }
+    record(mut usage, 100)
+    record(mut usage, 200)
+
+    assert usage.launch_count == 2
+    assert usage.first_seen == 100
+    assert usage.last_used == 200
+}
+
+test "exact match beats prefix and partial matches" {
+    assert match_tier("reports", "reports") == 5
+    assert match_tier("reports 2025", "reports") == 4
+    assert match_tier("my reports", "reports") == 3
+    assert match_tier("xreport", "report") == 2
+    assert match_tier("unrelated", "report") == 1
+}
+
+test "combined score keeps tiers dominant" {
+    let weak_exact = combined_score(5, 0, 0)
+    let strong_prefix = combined_score(4, 50, 10_000)
+    assert weak_exact > strong_prefix
+    assert combined_score(0, 1, 500) == 10_500
+}
+
+test "case-insensitive tier matches lowercased tier for ascii and unicode" {
+    assert match_tier_ci("Reports", "reports") == 5u32
+    assert match_tier_ci("Reports 2025", "reports") == 4u32
+    assert match_tier_ci("My Reports", "reports") == 3u32
+    assert match_tier_ci("xreport", "report") == 2u32
+    assert match_tier_ci("unrelated", "report") == 1u32
+    assert match_tier_ci("Caf\u{e9}", "caf\u{e9}") == 5u32
+}
+
+test "ids are stable across case and separators" {
+    let key = path_key("C:/Work/Reports/")
+    assert key == "c:\\work\\reports"
+    assert file_item_id(key) == "file:c:\\work\\reports"
+    assert app_item_id("Notepad") == "app:Notepad"
+    assert file_item_id_from_display("C:/Work/Reports/") == "file:c:\\work\\reports"
+}

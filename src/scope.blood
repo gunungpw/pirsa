@@ -1,0 +1,779 @@
+namespace pirsa.scope
+
+/// Minimum search depth.
+pub const MIN_DEPTH: u64 = 1
+/// Maximum search depth.
+pub const MAX_DEPTH: u64 = 12
+/// Default search depth.
+pub const DEFAULT_DEPTH: u64 = 6
+
+/// A configured file-search scope.
+pub struct SearchScope {
+    /// Only these explicitly added roots are searched.
+    pub include: Vec<str>
+    /// Name globs (`node_modules`, `temp*`) and path suffixes (`*\bin`).
+    pub exclude: Vec<str>
+    pub depth: u64
+    /// Skip the dot/tool artifact names below when enabled.
+    pub skip_dotfiles: bool
+    /// Dot-prefixed tool and artifact names to skip when dotfiles are skipped.
+    pub dot_names: Vec<str>
+    /// Frecency half-life in days. Ranking-only; changing it does not rebuild.
+    pub frecency_half_life_days: f64
+    /// Scale for the additive frecency boost.
+    pub frecency_boost: f64
+    /// Items shown for an empty file query.
+    pub empty_query_top_n: u64
+}
+
+/// The user profile, used as the default single explicit search root.
+pub fn profile_dir() -> str needs { std.sys.Env } {
+    match pirsa.util.home_dir() {
+        .Some(home) => home,
+        .None => ".",
+    }
+}
+
+/// Default dot/tool/build artifact names shipped with Pirsa.
+pub fn default_dot_names() -> Vec<str> {
+    let names: Vec<str> = [
+        "local", "bun", "git", "cargo", "rustup", "nuget", "gradle", "idea",
+        "vscode", "venv", "next", "nuxt", "turbo", "cache", "config", "vs",
+        "sass-cache", "pytest_cache", "mypy_cache", "tox", "terraform",
+        "stack-work", "parcel-cache", "yarn", "pnpm-store", "build", "dist",
+        "coverage",
+    ]
+    names.sort()
+    names
+}
+
+pub fn default_excludes() -> Vec<str> {
+    let excludes: Vec<str> = [
+        "node_modules", ".git", "target", ".cargo", ".rustup", ".nuget",
+        ".gradle", "appdata", "application data", "local settings",
+        "onedrivetemp", "$$recycle.bin", "system volume information",
+    ]
+    excludes.sort()
+    excludes
+}
+
+/// Builds the default scope rooted at an explicit profile directory.
+pub fn default_with_profile(profile: str) -> SearchScope {
+    SearchScope {
+        include: [profile.clone()],
+        exclude: default_excludes(),
+        depth: DEFAULT_DEPTH,
+        skip_dotfiles: true,
+        dot_names: default_dot_names(),
+        frecency_half_life_days: 30.0,
+        frecency_boost: 0.5,
+        empty_query_top_n: 20,
+    }
+}
+
+/// The default scope: the user profile, six levels deep, with development
+/// and shell noise excluded.
+pub fn default_scope() -> SearchScope needs { std.sys.Env } {
+    default_with_profile(profile_dir())
+}
+
+pub fn SearchScope.set_depth(mut s: SearchScope, depth: u64) {
+    s.depth = std.num.clamp(depth, MIN_DEPTH, MAX_DEPTH)
+}
+
+pub fn SearchScope.add_include(mut s: SearchScope, path: str) {
+    if path.is_empty() {
+        return
+    }
+    let key = pirsa.util.path_key(path)
+    for existing in s.include {
+        if pirsa.util.path_key(existing) == key {
+            return
+        }
+    }
+    s.include.push(path.clone())
+    sort_by_path_key(mut s.include)
+}
+
+priv fn sort_by_path_key(mut paths: Vec<str>) {
+    // Insertion sort keeps this simple and deterministic.
+    let n = paths.len()
+    for i in 1..n {
+        let value = paths[i].clone()
+        let key = pirsa.util.path_key(value)
+        let j = i
+        while j > 0 && pirsa.util.path_key(paths[j - 1]) > key {
+            paths[j] = paths[j - 1].clone()
+            j -= 1
+        }
+        paths[j] = value
+    }
+}
+
+pub fn SearchScope.remove_include(mut s: SearchScope, path: str) {
+    let key = pirsa.util.path_key(path)
+    let kept: Vec<str> = []
+    for existing in s.include {
+        if pirsa.util.path_key(existing) != key {
+            kept.push(existing.clone())
+        }
+    }
+    s.include = kept
+}
+
+/// Adds one exclusion rule. Returns whether it was new.
+pub fn SearchScope.add_exclude(mut s: SearchScope, rule: str) -> bool {
+    let normalized = std.text.lower(rule.trim())
+    if normalized.is_empty() || s.exclude.contains(normalized) {
+        return false
+    }
+    s.exclude.push(normalized)
+    s.exclude.sort()
+    true
+}
+
+pub fn SearchScope.remove_exclude(mut s: SearchScope, rule: str) {
+    let kept: Vec<str> = []
+    for existing in s.exclude {
+        if existing != rule {
+            kept.push(existing.clone())
+        }
+    }
+    s.exclude = kept
+}
+
+/// Whether a dot/tool artifact name should be skipped.
+pub fn SearchScope.is_dot_name_skipped(s: SearchScope, name: str) -> bool {
+    let key = trim_leading_dots(name)
+    if !s.skip_dotfiles {
+        return false
+    }
+    for dot in s.dot_names {
+        if std.text.eq_ignore_ascii_case(trim_leading_dots(dot), key) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn SearchScope.set_skip_dotfiles(mut s: SearchScope, enabled: bool) {
+    s.skip_dotfiles = enabled
+}
+
+/// Adds a dot/artifact name; returns false if it was already present.
+pub fn SearchScope.add_dot_name(mut s: SearchScope, name: str) -> bool {
+    let normalized = std.text.ascii_lower_str(name.trim())
+    let key = trim_leading_dots(normalized)
+    if key.is_empty() {
+        return false
+    }
+    for dot in s.dot_names {
+        if std.text.eq_ignore_ascii_case(trim_leading_dots(dot), key) {
+            return false
+        }
+    }
+    s.dot_names.push(normalized)
+    s.dot_names.sort()
+    true
+}
+
+pub fn SearchScope.remove_dot_name(mut s: SearchScope, name: str) {
+    let key = trim_leading_dots(name)
+    let kept: Vec<str> = []
+    for dot in s.dot_names {
+        if !std.text.eq_ignore_ascii_case(trim_leading_dots(dot), key) {
+            kept.push(dot.clone())
+        }
+    }
+    s.dot_names = kept
+}
+
+/// Returns the explicit roots, dropping nested duplicates and keeping order.
+pub fn SearchScope.roots(s: SearchScope) -> Vec<str> {
+    dedupe_roots(s.include)
+}
+
+/// Stable hash of everything that changes what the index contains.
+pub fn SearchScope.fingerprint(s: SearchScope) -> u64 {
+    let hash: u64 = 0xcbf2_9ce4_8422_2325
+
+    hash = feed_hash(hash, "scope-v2")
+    hash = feed_hash(hash, "${s.depth}")
+    hash = feed_hash(hash, if s.skip_dotfiles { "dotfiles" } else { "all" })
+    for path in s.include {
+        hash = feed_hash(hash, pirsa.util.path_key(path))
+    }
+    for rule in s.exclude {
+        hash = feed_hash(hash, rule)
+    }
+    for name in s.dot_names {
+        hash = feed_hash(hash, name)
+    }
+    hash
+}
+
+priv fn feed_hash(hash: u64, text: str) -> u64 {
+    let prime: u64 = 0x0000_0100_0000_01b3
+    let h = hash
+    for i in 0..text.len() {
+        h = (h ^ text.byte(i).to_u64()).wrapping_mul(prime)
+    }
+    (h ^ 0xff).wrapping_mul(prime)
+}
+
+fn dedupe_roots(roots: Vec<str>) -> Vec<str> {
+    let keys: Vec<str> = []
+    for path in roots {
+        keys.push(pirsa.util.path_key(path))
+    }
+
+    let kept: Vec<str> = []
+    let kept_keys: Vec<str> = []
+    for i in 0..keys.len() {
+        let key = keys[i].clone()
+        if key.is_empty() {
+            continue
+        }
+        let covered = false
+        for parent in kept_keys {
+            if is_within(parent, key) {
+                covered = true
+                break
+            }
+        }
+        if covered {
+            continue
+        }
+        let next_kept: Vec<str> = []
+        let next_keys: Vec<str> = []
+        for j in 0..kept.len() {
+            if !is_within(key, kept_keys[j]) {
+                next_kept.push(kept[j].clone())
+                next_keys.push(kept_keys[j].clone())
+            }
+        }
+        next_kept.push(roots[i].clone())
+        next_keys.push(key)
+        kept = next_kept
+        kept_keys = next_keys
+    }
+    kept
+}
+
+/// Component-aware containment check so `C:\work` does not swallow `C:\workshop`.
+fn is_within(parent: str, child: str) -> bool {
+    if parent.is_empty() {
+        return false
+    }
+    if child == parent {
+        return true
+    }
+    if parent.ends_with("\\") {
+        return child.starts_with(parent)
+    }
+    if !child.starts_with(parent) {
+        return false
+    }
+    if child.len() <= parent.len() {
+        return false
+    }
+    child.byte(parent.len()) == '\\'
+}
+
+pub fn trim_leading_dots(text: str) -> str {
+    let start: u64 = 0
+    while start < text.len() && text.byte(start) == '.' {
+        start += 1
+    }
+    text[start..].clone()
+}
+
+/// One compiled exclusion rule.
+enum CompiledRule {
+    Name { text: str }
+    Suffix { text: str }
+    Glob { pattern: str }
+}
+
+/// A file-search scope compiled once for repeated path checks.
+pub struct CompiledScope {
+    skip_dotfiles: bool
+    dot_names: Vec<str>
+    depth: u64
+    rules: Vec<CompiledRule>
+}
+
+pub fn CompiledScope.new(scope: SearchScope) -> CompiledScope {
+    let rules: Vec<CompiledRule> = []
+    for rule in scope.exclude {
+        if rule.starts_with("*\\") {
+            rules.push(CompiledRule.Suffix { text: std.text.ascii_lower_str(rule[2..].clone()) })
+        } else if rule.contains("*") {
+            rules.push(CompiledRule.Glob { pattern: std.text.ascii_lower_str(rule.clone()) })
+        } else {
+            rules.push(CompiledRule.Name { text: std.text.ascii_lower_str(rule.clone()) })
+        }
+    }
+    let dot_names: Vec<str> = []
+    for name in scope.dot_names {
+        dot_names.push(std.text.ascii_lower_str(trim_leading_dots(name)))
+    }
+    CompiledScope {
+        skip_dotfiles: scope.skip_dotfiles,
+        dot_names: dot_names,
+        depth: scope.depth,
+        rules: rules,
+    }
+}
+
+pub fn CompiledScope.skip_dotfiles(c: CompiledScope) -> bool {
+    c.skip_dotfiles
+}
+
+pub fn CompiledScope.depth(c: CompiledScope) -> u64 {
+    c.depth
+}
+
+pub fn CompiledScope.is_dot_name_skipped(c: CompiledScope, name: str) -> bool {
+    if !c.skip_dotfiles || c.dot_names.is_empty() {
+        return false
+    }
+    let start: u64 = 0
+    while start < name.len() && name.byte(start) == '.' {
+        start += 1
+    }
+    let key = name[start..]
+    for dot in c.dot_names {
+        if std.text.eq_ignore_ascii_case(dot, key) {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether path is excluded by one of the precompiled rules.
+pub fn CompiledScope.is_excluded(c: CompiledScope, path: str) -> bool {
+    if c.rules.is_empty() {
+        return false
+    }
+    let name = match pirsa.util.file_name(path) {
+        .Some(name) => name,
+        .None => return false,
+    }
+    c.is_excluded_named(path, name)
+}
+
+/// Exclusion check when the caller already extracted the path's file name.
+pub fn CompiledScope.is_excluded_named(c: CompiledScope, path: str, name: str) -> bool {
+    if c.rules.is_empty() {
+        return false
+    }
+    for rule in c.rules {
+        match rule {
+            CompiledRule.Name { text } => {
+                if std.text.eq_ignore_ascii_case(name, text) {
+                    return true
+                }
+            }
+            CompiledRule.Suffix { text } => {
+                let needed = text.len() + 1
+                if path.len() >= needed
+                    && path.byte(path.len() - needed) == '\\'
+                    && path.is_char_boundary(path.len() - text.len())
+                    && std.text.eq_ignore_ascii_case(path[path.len() - text.len()..], text) {
+                    return true
+                }
+            }
+            CompiledRule.Glob { pattern } => {
+                if glob_match_ascii(pattern, name) {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Wildcard matcher over ASCII bytes. `pattern` is already lowercase;
+/// `text` bytes compare case-insensitively.
+pub fn glob_match_ascii(pattern: str, text: str) -> bool {
+    let pattern_index: u64 = 0
+    let text_index: u64 = 0
+    let has_star = false
+    let star_index: u64 = 0
+    let star_text: u64 = 0
+
+    while text_index < text.len() {
+        if pattern_index < pattern.len()
+            && bytes_eq_fold(pattern.byte(pattern_index), text.byte(text_index)) {
+            pattern_index += 1
+            text_index += 1
+        } else if pattern_index < pattern.len() && pattern.byte(pattern_index) == '*' {
+            has_star = true
+            star_index = pattern_index
+            star_text = text_index
+            pattern_index += 1
+        } else if has_star {
+            pattern_index = star_index + 1
+            star_text += 1
+            text_index = star_text
+        } else {
+            return false
+        }
+    }
+
+    while pattern_index < pattern.len() && pattern.byte(pattern_index) == '*' {
+        pattern_index += 1
+    }
+    pattern_index == pattern.len()
+}
+
+priv fn bytes_eq_fold(a: u8, b: u8) -> bool {
+    std.text.ascii_lower(a) == std.text.ascii_lower(b)
+}
+
+// --- TOML reading and writing -------------------------------------------
+
+/// Reads the scope from the `[file-search]` table of a parsed TOML document.
+pub fn from_value_with_profile(
+    table: toml.Value, profile: str,
+) -> SearchScope {
+    let scope = default_with_profile(profile)
+    scope.exclude = []
+    let saw_exclude = false
+    let saw_dot_names = false
+    let saw_include = false
+    let legacy_drives = false
+
+    match table.get_table("file-search") {
+        .Some(search) => {
+            legacy_drives = search.clone().select(["drives"]) is .Some(_)
+
+            match search.get_array("include") {
+                .Some(values) => {
+                    saw_include = true
+                    scope.include = []
+                    for value in values {
+                        match value {
+                            toml.Value.Str { v } => {
+                                if !v.is_empty() {
+                                    scope.include.push(v.clone())
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                .None => {}
+            }
+
+            match search.get_array("exclude") {
+                .Some(values) => {
+                    saw_exclude = true
+                    for value in values {
+                        match value {
+                            toml.Value.Str { v } => {
+                                let rule = std.text.lower(v.trim())
+                                if !rule.is_empty() && !scope.exclude.contains(rule) {
+                                    scope.exclude.push(rule)
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                .None => {}
+            }
+
+            match search.get_int("depth") {
+                .Some(depth) => {
+                    if depth >= 0 {
+                        scope.set_depth(depth.to_u64())
+                    }
+                }
+                .None => {}
+            }
+
+            match search.get_bool("skip-dotfiles") {
+                .Some(enabled) => scope.skip_dotfiles = enabled,
+                .None => {}
+            }
+
+            match search.get_array("dot-names") {
+                .Some(values) => {
+                    saw_dot_names = true
+                    scope.dot_names = []
+                    for value in values {
+                        match value {
+                            toml.Value.Str { v } => {
+                                scope.add_dot_name(v)
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                .None => {}
+            }
+
+            match float_field(search, "frecency-half-life-days") {
+                .Some(days) => {
+                    if days > 0.0 {
+                        scope.frecency_half_life_days = std.num.clamp(days, 0.01, 3650.0)
+                    }
+                }
+                .None => {}
+            }
+
+            match float_field(search, "frecency-boost") {
+                .Some(boost) => {
+                    if boost >= 0.0 {
+                        scope.frecency_boost = std.num.clamp(boost, 0.0, 10.0)
+                    }
+                }
+                .None => {}
+            }
+
+            match search.get_int("empty-query-top-n") {
+                .Some(count) => {
+                    if count >= 0 {
+                        scope.empty_query_top_n = std.num.clamp(count.to_u64(), 1, 500)
+                    }
+                }
+                .None => {}
+            }
+        }
+        .None => {}
+    }
+
+    if !saw_exclude {
+        scope.exclude = default_excludes()
+    }
+    if !saw_dot_names {
+        scope.dot_names = default_dot_names()
+    }
+    if legacy_drives || !saw_include {
+        scope.include = [profile.clone()]
+    } else if scope.include.is_empty() {
+        scope.include = [profile.clone()]
+    }
+
+    sort_by_path_key(mut scope.include)
+    scope.exclude.sort()
+    scope.dot_names.sort()
+    scope
+}
+
+pub fn from_value(table: toml.Value) -> SearchScope needs { std.sys.Env } {
+    from_value_with_profile(table, profile_dir())
+}
+
+priv fn float_field(table: toml.Value, key: str) -> Option<f64> {
+    match table.clone().get_float(key) {
+        .Some(v) => .Some(v),
+        .None => match table.get_int(key) {
+            .Some(v) => .Some(v.to_f64()),
+            .None => .None,
+        },
+    }
+}
+
+/// Appends the `[file-search]` TOML section lines to `lines`.
+pub fn append_toml(s: SearchScope, mut lines: Vec<str>) {
+    let skip = if s.skip_dotfiles { "true" } else { "false" }
+    lines.push("[file-search]")
+    lines.push("include = ${toml_string_array(s.include)}")
+    lines.push("exclude = ${toml_string_array(s.exclude)}")
+    lines.push("depth = ${s.depth}")
+    lines.push("skip-dotfiles = $skip")
+    lines.push("dot-names = ${toml_string_array(s.dot_names)}")
+    lines.push("frecency-half-life-days = ${toml_float(s.frecency_half_life_days)}")
+    lines.push("frecency-boost = ${toml_float(s.frecency_boost)}")
+    lines.push("empty-query-top-n = ${s.empty_query_top_n}")
+    lines.push("")
+}
+
+pub fn toml_float(value: f64) -> str {
+    let out = ""
+    std.text.push_f64_shortest(mut out, value)
+    if !out.contains(".") && !out.contains("e") && !out.contains("E") && !out.contains("n")
+        && !out.contains("i") {
+        out.push(".0")
+    }
+    out
+}
+
+pub fn toml_string_array(values: Vec<str>) -> str {
+    let out = "["
+    for i in 0..values.len() {
+        if i > 0 {
+            out.push(", ")
+        }
+        out.push(toml_quote(values[i]))
+    }
+    out.push("]")
+    out
+}
+
+pub fn toml_quote(value: str) -> str {
+    let out = "\""
+    for c in value.chars() {
+        let cp: u32 = c
+        if cp == 34 {
+            out.push("\\\"")
+        } else if cp == 92 {
+            out.push("\\\\")
+        } else if cp == 10 {
+            out.push("\\n")
+        } else if cp == 13 {
+            out.push("\\r")
+        } else if cp == 9 {
+            out.push("\\t")
+        } else {
+            out.push(std.text.from_scalar(c))
+        }
+    }
+    out.push("\"")
+    out
+}
+
+priv fn has_rule(compiled: CompiledScope, text: str) -> bool {
+    compiled.is_excluded(text)
+}
+
+test "compiled scope exclusion rules" {
+    let scope = default_with_profile("C:\\Users\\me")
+    scope.exclude = ["node_modules", "*\\temp", "*.tmp"]
+    scope.skip_dotfiles = false
+    scope.depth = 8
+    let compiled = CompiledScope.new(scope)
+
+    assert has_rule(compiled, "C:\\work\\node_modules")
+    assert !has_rule(compiled, "C:\\work\\node_modules\\a.txt")
+    assert has_rule(compiled, "C:\\work\\temp")
+    assert !has_rule(compiled, "C:\\work\\sub\\temp\\a.txt")
+    assert has_rule(compiled, "C:\\work\\a.tmp")
+    assert !has_rule(compiled, "C:\\work\\notes.txt")
+    assert has_rule(compiled, "C:\\work\\FILE.TMP")
+    assert has_rule(compiled, "C:\\work\\Temp")
+
+    assert compiled.depth() == 8
+    assert !compiled.skip_dotfiles()
+}
+
+test "default scope seeds profile only" {
+    let scope = default_with_profile("C:\\Users\\me")
+    assert scope.depth == DEFAULT_DEPTH
+    let compiled = CompiledScope.new(scope)
+    assert has_rule(compiled, "C:\\Users\\me\\node_modules")
+    assert !has_rule(compiled, "C:\\Users\\me\\my.git")
+}
+
+test "only explicit roots are searched" {
+    let scope = default_with_profile("C:\\Users\\me")
+    scope.include = ["D:\\Work", "E:\\Projects"]
+    assert scope.roots() == ["D:\\Work", "E:\\Projects"]
+}
+
+test "nested roots are deduplicated" {
+    let scope = default_with_profile("C:\\Users\\me")
+    scope.include = ["D:\\Work", "d:\\work\\projects"]
+    assert scope.roots() == ["D:\\Work"]
+}
+
+test "include add ignores duplicates" {
+    let scope = default_with_profile("C:\\Users\\me")
+    scope.include = []
+    scope.add_include("D:\\Work")
+    scope.add_include("d:\\work\\")
+    assert scope.include.len() == 1
+    scope.remove_include("D:\\WORK")
+    assert scope.include.is_empty()
+}
+
+test "exclusion rules cover names globs and suffixes" {
+    let scope = default_with_profile("C:\\Users\\me")
+    scope.exclude = []
+    assert scope.add_exclude("node_modules")
+    assert scope.add_exclude("temp*")
+    assert scope.add_exclude("*\\bin")
+    let compiled = CompiledScope.new(scope)
+
+    assert has_rule(compiled, "C:\\work\\node_modules")
+    assert has_rule(compiled, "C:\\work\\temporary")
+    assert has_rule(compiled, "D:\\repo\\bin")
+    assert !has_rule(compiled, "D:\\repo\\binary")
+    assert !has_rule(compiled, "D:\\repo\\src")
+}
+
+test "dot names are toggleable and editable" {
+    let scope = default_with_profile("C:\\Users\\me")
+    assert scope.is_dot_name_skipped(".local")
+    assert scope.is_dot_name_skipped(".bun")
+    assert scope.add_dot_name(".cache-custom")
+    assert scope.dot_names.contains(".cache-custom")
+    assert !scope.add_dot_name("cache-custom")
+    assert scope.is_dot_name_skipped(".cache-custom")
+    scope.remove_dot_name("cache-custom")
+    assert !scope.is_dot_name_skipped(".cache-custom")
+    scope.set_skip_dotfiles(false)
+    assert !scope.is_dot_name_skipped(".local")
+    assert !CompiledScope.new(scope).is_dot_name_skipped(".local")
+}
+
+test "depth is clamped" {
+    let scope = default_with_profile("C:\\Users\\me")
+    scope.set_depth(0)
+    assert scope.depth == MIN_DEPTH
+    scope.set_depth(999)
+    assert scope.depth == MAX_DEPTH
+}
+
+test "fingerprint changes with the scope" {
+    let base = default_with_profile("C:\\Users\\me")
+    let deeper = default_with_profile("C:\\Users\\me")
+    deeper.set_depth(base.depth + 1)
+    let excluded = default_with_profile("C:\\Users\\me")
+    excluded.add_exclude("scratch")
+    let dotless = default_with_profile("C:\\Users\\me")
+    dotless.set_skip_dotfiles(false)
+
+    assert base.fingerprint() != deeper.fingerprint()
+    assert base.fingerprint() != excluded.fingerprint()
+    assert base.fingerprint() != dotless.fingerprint()
+    assert base.fingerprint() == default_with_profile("C:\\Users\\me").fingerprint()
+}
+
+test "glob matching handles stars" {
+    assert glob_match_ascii("temp*", "temporary")
+    assert glob_match_ascii("*cache*", "mycacheold")
+    assert glob_match_ascii("a*b*c", "axxbyyc")
+    assert !glob_match_ascii("temp*", "attempt")
+    assert !glob_match_ascii("a*b", "abx")
+}
+
+test "scope value round trips through toml" {
+    let scope = default_with_profile("C:\\Users\\me")
+    scope.include.push("D:\\Work")
+    scope.add_exclude("*.bak")
+    scope.set_depth(9)
+    scope.set_skip_dotfiles(false)
+    scope.add_dot_name("scratch")
+    scope.frecency_half_life_days = 45.0
+    scope.frecency_boost = 0.75
+    scope.empty_query_top_n = 30
+
+    let lines: Vec<str> = []
+    pirsa.scope.append_toml(scope, mut lines)
+    let text = std.text.join(lines, "\n")
+    let parsed = toml.parse(text) ?? toml.Value.Table { entries: [] }
+    let back = from_value_with_profile(parsed, "C:\\Users\\me")
+
+    assert back.include == scope.include
+    assert back.exclude == scope.exclude
+    assert back.depth == scope.depth
+    assert back.skip_dotfiles == scope.skip_dotfiles
+    assert back.dot_names == scope.dot_names
+    assert back.frecency_half_life_days == scope.frecency_half_life_days
+    assert back.frecency_boost == scope.frecency_boost
+    assert back.empty_query_top_n == scope.empty_query_top_n
+}

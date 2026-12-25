@@ -1,0 +1,830 @@
+namespace pirsa.search
+
+/// Splits text on any non-alphanumeric character, dropping empty pieces.
+/// Callers lowercase before indexing.
+pub fn words(text: str) -> Vec<str> {
+    split_words(text)
+}
+
+/// Splits text on any non-alphanumeric character into owned pieces.
+pub fn split_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    let has_start = false
+    let i: u64 = 0
+    while i < text.len() {
+        let decoded = std.text.decode_char(text, i)
+        if std.text.is_alphanumeric(decoded.c) {
+            if !has_start {
+                start = i
+                has_start = true
+            }
+        } else if has_start {
+            out.push(text[start..i].clone())
+            has_start = false
+        }
+        i += decoded.len
+    }
+    if has_start {
+        out.push(text[start..i].clone())
+    }
+    out
+}
+
+/// One matching item and its text score.
+@derive(Copy, Eq)
+pub struct Candidate {
+    pub slot: u32
+    pub score: u32
+}
+
+fn trigram_key(a: u32, b: u32, c: u32) -> u64 {
+    (a.to_u64() << 42) | (b.to_u64() << 21) | c.to_u64()
+}
+
+/// An inverted index over item names or paths.
+pub struct TextIndex {
+    tokens: Vec<str>
+    token_ids: Map<str, u64>
+    postings: Vec<Vec<(u32, u32)>>
+    trigrams: Map<u64, Vec<u64>>
+    /// Slot presence bits keep removal/version checks O(1) without storing
+    /// each item's token id list (which search never reads).
+    present: Vec<bool>
+    generations: Vec<u32>
+    live: u64
+}
+
+pub fn TextIndex.new() -> TextIndex {
+    TextIndex {
+        tokens: [],
+        token_ids: Map.new(),
+        postings: [],
+        trigrams: Map.new(),
+        present: [],
+        generations: [],
+        live: 0,
+    }
+}
+
+priv fn TextIndex.live_len(t: TextIndex) -> u64 {
+    t.live
+}
+
+pub fn TextIndex.is_empty(t: TextIndex) -> bool {
+    t.live == 0
+}
+
+priv fn ensure_slot(mut t: TextIndex, slot: u32) {
+    let needed = slot.to_u64() + 1
+    while t.present.len() < needed {
+        t.present.push(false)
+        t.generations.push(0)
+    }
+}
+
+priv fn generation(t: TextIndex, slot: u32) -> u32 {
+    if slot.to_u64() < t.generations.len() {
+        t.generations[slot.to_u64()]
+    } else {
+        0
+    }
+}
+
+/// Returns the id for `word`, registering the token (and its trigrams) on
+/// first sight.
+priv fn token_id(mut t: TextIndex, word: str) -> u64 {
+    match t.token_ids.lookup_str(word) {
+        .Some(id) => return id,
+        .None => {}
+    }
+
+    let id = t.tokens.len()
+    t.tokens.push(word.clone())
+    t.token_ids.insert(word.clone(), id)
+    let empty: Vec<(u32, u32)> = []
+    t.postings.push(empty)
+
+    let chars: Vec<u32> = []
+    for c in word.chars() {
+        let raw: u32 = c
+        chars.push(raw)
+    }
+    if chars.len() >= 3 {
+        let seen: Vec<u64> = []
+        for i in 0..(chars.len() - 2) {
+            let key = trigram_key(chars[i], chars[i + 1], chars[i + 2])
+            if !seen.contains(key) {
+                seen.push(key)
+                match t.trigrams.lookup(key) {
+                    .Some(existing) => {
+                        existing.push(id)
+                        t.trigrams.insert(key, existing)
+                    }
+                    .None => {
+                        let list: Vec<u64> = [id]
+                        t.trigrams.insert(key, list)
+                    }
+                }
+            }
+        }
+    }
+
+    id
+}
+
+/// Indexes one item. Replacing an existing slot removes its old tokens.
+priv fn TextIndex.insert(mut t: TextIndex, slot: u32, text: str) {
+    let lowered = std.text.lower(text)
+    insert_inner(mut t, slot, lowered, text)
+}
+
+/// Indexes one item whose text is already lowercase.
+pub fn TextIndex.insert_lowercased(mut t: TextIndex, slot: u32, text: str) {
+    insert_inner(mut t, slot, text.clone(), text)
+}
+
+/// Like `insert`, but takes the lowercase form the caller already computed.
+pub fn TextIndex.insert_with_lowercase(
+    mut t: TextIndex, slot: u32, text: str, lowered_text: str,
+) {
+    insert_inner(mut t, slot, lowered_text, text)
+}
+
+priv fn insert_inner(mut t: TextIndex, slot: u32, lowered: str, acronym_text: str) {
+    ensure_slot(mut t, slot)
+
+    if t.present[slot.to_u64()] {
+        t.remove(slot)
+    }
+
+    let ids: Vec<u64> = []
+    for word in split_words(lowered) {
+        let id = token_id(mut t, word)
+        if !ids.contains(id) {
+            ids.push(id)
+        }
+    }
+
+    // Acronym token: the first letter of each word, so "Visual Studio Code"
+    // also matches the query "vsc".
+    let acronym = ""
+    let acronym_chars: u64 = 0
+    for word in split_words(acronym_text) {
+        if !word.is_empty() {
+            let first = std.text.decode_char(word, 0).c
+            let lower = std.text.lower_char(first)
+            acronym.push(std.text.from_scalar(lower))
+            acronym_chars += 1
+        }
+    }
+
+    if acronym_chars >= 2 {
+        let existing = false
+        for id in ids {
+            if t.tokens[id] == acronym {
+                existing = true
+                break
+            }
+        }
+        if !existing {
+            let id = token_id(mut t, acronym)
+            if !ids.contains(id) {
+                ids.push(id)
+            }
+        }
+    }
+
+    let gen = generation(t, slot)
+    for id in ids {
+        t.postings[id].push((slot, gen))
+    }
+
+    t.present[slot.to_u64()] = true
+    t.live += 1
+}
+
+/// Removes one item from the index (lazily, by bumping its generation).
+pub fn TextIndex.remove(mut t: TextIndex, slot: u32) {
+    let pos = slot.to_u64()
+    let was_present = false
+    if pos < t.present.len() {
+        if t.present[pos] {
+            was_present = true
+        }
+    }
+    if !was_present {
+        return
+    }
+
+    t.present[pos] = false
+    if pos < t.generations.len() {
+        t.generations[pos] = t.generations[pos].wrapping_add(1)
+    }
+    if t.live > 0 {
+        t.live -= 1
+    }
+}
+
+priv fn is_live(t: TextIndex, slot: u32, gen: u32) -> bool {
+    let pos = slot.to_u64()
+    if pos >= t.present.len() || pos >= t.generations.len() {
+        return false
+    }
+    t.generations[pos] == gen && t.present[pos]
+}
+
+/// Finds items where every query word matches. A word matches an exact
+/// token, a token prefix, a token containing it, or a token within one edit.
+pub fn TextIndex.search(t: TextIndex, needle: str, max_candidates: u64) -> Vec<Candidate> {
+    t.search_with_cancel(needle, max_candidates, false)
+}
+
+pub fn TextIndex.search_with_cancel(
+    t: TextIndex, needle: str, max_candidates: u64, cancel: bool,
+) -> Vec<Candidate> {
+    if cancel {
+        return []
+    }
+    let lowered = std.text.lower(needle)
+    let query_words = words(lowered)
+
+    if query_words.is_empty() || max_candidates == 0 {
+        return []
+    }
+
+    let accumulated: Option<Map<u32, u32>> = .None
+    let single_word = query_words.len() == 1
+
+    for word in query_words {
+        if cancel {
+            return []
+        }
+
+        let scores: Map<u32, u32> = Map.new()
+        if score_exact(t, word, mut scores, max_candidates, cancel)
+            || score_prefix(t, word, mut scores, max_candidates, cancel) {
+            return []
+        }
+
+        let saturated = single_word && scores.len() >= max_candidates
+        if !saturated
+            && (score_substring(t, word, mut scores, max_candidates, cancel)
+                || score_fuzzy(t, word, mut scores, cancel)) {
+            return []
+        }
+
+        if scores.is_empty() {
+            return []
+        }
+
+        match accumulated {
+            .None => accumulated = .Some(scores),
+            .Some(existing) => {
+                let merged: Map<u32, u32> = Map.new()
+                let existing_keys = existing.keys()
+                for slot in existing_keys {
+                    match scores.lookup(slot) {
+                        .Some(score) => match existing.lookup(slot) {
+                            .Some(total) => merged.insert(slot, total.saturating_add(score)),
+                            .None => {}
+                        },
+                        .None => {}
+                    }
+                }
+                accumulated = .Some(merged)
+            }
+        }
+
+        match accumulated {
+            .Some(map) if map.is_empty() => return [],
+            _ => {}
+        }
+    }
+
+    let candidates: Vec<Candidate> = []
+    match accumulated {
+        .Some(map) => {
+            let slots = map.keys()
+            for slot in slots {
+                match map.lookup(slot) {
+                    .Some(score) => candidates.push(Candidate { slot: slot, score: score }),
+                    .None => {}
+                }
+            }
+        }
+        .None => {}
+    }
+
+    candidates.sort_by { left, right =>
+        match right.score.cmp(left.score) {
+            .Equal => left.slot.cmp(right.slot),
+            other => other,
+        }
+    }
+    if candidates.len() > max_candidates {
+        candidates.truncate(max_candidates)
+    }
+    candidates
+}
+
+/// Raises a score to at least `at_least`, inserting when absent.
+priv fn bump_score(mut scores: Map<u32, u32>, slot: u32, at_least: u32) {
+    match scores.lookup(slot) {
+        .Some(current) => {
+            if current < at_least {
+                scores.insert(slot, at_least)
+            }
+        }
+        .None => scores.insert(slot, at_least),
+    }
+}
+
+/// Raises a score only when present.
+priv fn raise_existing(mut scores: Map<u32, u32>, slot: u32, at_least: u32) {
+    match scores.lookup(slot) {
+        .Some(current) => {
+            if current < at_least {
+                scores.insert(slot, at_least)
+            }
+        }
+        .None => {}
+    }
+}
+
+/// Scores exact matches. Returns true when the search was cancelled.
+priv fn score_exact(
+    t: TextIndex, word: str, mut scores: Map<u32, u32>, limit: u64, cancel: bool,
+) -> bool {
+    let id = match t.token_ids.lookup_str(word) {
+        .Some(id) => id,
+        .None => return false,
+    }
+    let postings = t.postings[id]
+    for position in 0..postings.len() {
+        if position % 1024 == 0 && cancel {
+            return true
+        }
+        let (slot, gen) = postings[position]
+        if is_live(t, slot, gen) {
+            bump_score(mut scores, slot, 3)
+            if scores.len() >= limit {
+                break
+            }
+        }
+    }
+    false
+}
+
+/// Scores prefix matches. Returns true when the search was cancelled.
+priv fn score_prefix(
+    t: TextIndex, word: str, mut scores: Map<u32, u32>, limit: u64, cancel: bool,
+) -> bool {
+    for id in 0..t.tokens.len() {
+        let token = t.tokens[id]
+        if !token.starts_with(word) {
+            continue
+        }
+        if cancel {
+            return true
+        }
+        let postings = t.postings[id]
+        for p in 0..postings.len() {
+            let (slot, gen) = postings[p]
+            if is_live(t, slot, gen) {
+                bump_score(mut scores, slot, 2)
+            }
+        }
+        if scores.len() >= limit {
+            break
+        }
+    }
+    false
+}
+
+/// Scores tokens that contain the word without starting with it.
+priv fn score_substring(
+    t: TextIndex, word: str, mut scores: Map<u32, u32>, limit: u64, cancel: bool,
+) -> bool {
+    let word_chars: Vec<u32> = []
+    for c in word.chars() {
+        let raw: u32 = c
+        word_chars.push(raw)
+    }
+    if word_chars.len() < 2 {
+        return false
+    }
+
+    if word_chars.len() >= 3 {
+        let rarest: Option<Vec<u64>> = .None
+        for i in 0..(word_chars.len() - 2) {
+            let key = trigram_key(word_chars[i], word_chars[i + 1], word_chars[i + 2])
+            match t.trigrams.lookup(key) {
+                .Some(ids) => match rarest {
+                    .None => rarest = .Some(ids.clone()),
+                    .Some(current) => {
+                        if ids.len() < current.len() {
+                            rarest = .Some(ids.clone())
+                        }
+                    }
+                }
+                .None => {}
+            }
+        }
+
+        let ids = match rarest {
+            .Some(ids) => ids,
+            .None => return false,
+        }
+
+        for position in 0..ids.len() {
+            if position % 1024 == 0 && cancel {
+                return true
+            }
+            let id = ids[position]
+            let token = t.tokens[id]
+            if token.starts_with(word) || !token.contains(word) {
+                continue
+            }
+            let postings = t.postings[id]
+            for p in 0..postings.len() {
+                let (slot, gen) = postings[p]
+                if is_live(t, slot, gen) {
+                    match scores.lookup(slot) {
+                        .None => scores.insert(slot, 1),
+                        .Some(current) => {
+                            if current < 1 {
+                                scores.insert(slot, 1)
+                            }
+                        }
+                    }
+                }
+            }
+            if scores.len() >= limit {
+                break
+            }
+        }
+        return false
+    }
+
+    for id in 0..t.tokens.len() {
+        if id % 1024 == 0 && cancel {
+            return true
+        }
+        let token = t.tokens[id]
+        if token.starts_with(word) || !token.contains(word) {
+            continue
+        }
+        let postings = t.postings[id]
+        for p in 0..postings.len() {
+            let (slot, gen) = postings[p]
+            if is_live(t, slot, gen) {
+                match scores.lookup(slot) {
+                    .None => scores.insert(slot, 1),
+                    .Some(current) => {
+                        if current < 1 {
+                            scores.insert(slot, 1)
+                        }
+                    }
+                }
+            }
+        }
+        if scores.len() >= limit {
+            break
+        }
+    }
+    false
+}
+
+/// Scores one fuzzy token variant, skipping duplicate token ids.
+priv fn fuzzy_lookup(
+    t: TextIndex, variant: str, mut scores: Map<u32, u32>, mut seen_ids: Set<u64>,
+) {
+    match t.token_ids.lookup_str(variant) {
+        .Some(id) => {
+            if seen_ids.insert(id) {
+                let postings = t.postings[id]
+                for p in 0..postings.len() {
+                    let (slot, gen) = postings[p]
+                    if is_live(t, slot, gen) {
+                        match scores.lookup(slot) {
+                            .Some(current) => {
+                                if current < 1 {
+                                    scores.insert(slot, 1)
+                                }
+                            }
+                            .None => scores.insert(slot, 1),
+                        }
+                    }
+                }
+            }
+        }
+        .None => {}
+    }
+}
+
+/// Scores one-edit matches. Returns true when the search was cancelled.
+priv fn score_fuzzy(t: TextIndex, word: str, mut scores: Map<u32, u32>, cancel: bool) -> bool {
+    if word.is_ascii() {
+        if word.len() > 32 {
+            return false
+        }
+        let seen_ids: Set<u64> = Set.new()
+        for index in 0..word.len() {
+            if cancel {
+                return true
+            }
+            // Deletion.
+            fuzzy_lookup(t, splice_bytes(word, index, index + 1, ""), mut scores, mut seen_ids)
+
+            // Adjacent transposition.
+            if index + 1 < word.len() {
+                let swapped = word[0..index].clone()
+                swapped.push(word[index + 1..index + 2].clone())
+                swapped.push(word[index..index + 1].clone())
+                swapped.push(word[index + 2..].clone())
+                fuzzy_lookup(t, swapped, mut scores, mut seen_ids)
+            }
+        }
+        for extra in EXTRA_BYTES {
+            let extra_str = std.text.from_scalar(extra.to_u32())
+            for index in 0..word.len() {
+                if cancel {
+                    return true
+                }
+                // Substitution with a different character.
+                if extra != word.byte(index) {
+                    fuzzy_lookup(
+                        t, splice_bytes(word, index, index + 1, extra_str),
+                        mut scores, mut seen_ids,
+                    )
+                }
+                // Insertion before this character.
+                fuzzy_lookup(
+                    t, splice_bytes(word, index, index, extra_str),
+                    mut scores, mut seen_ids,
+                )
+            }
+            let appended = word.clone()
+            appended.push(extra_str)
+            fuzzy_lookup(t, appended, mut scores, mut seen_ids)
+        }
+        return false
+    }
+
+    let query: Vec<u32> = []
+    for c in word.chars() {
+        let raw: u32 = c
+        query.push(raw)
+    }
+    for id in 0..t.tokens.len() {
+        if cancel {
+            return true
+        }
+        let token = t.tokens[id]
+        if !within_one_edit(query, token) {
+            continue
+        }
+        let postings = t.postings[id]
+        for p in 0..postings.len() {
+            let (slot, gen) = postings[p]
+            if is_live(t, slot, gen) {
+                match scores.lookup(slot) {
+                    .Some(current) => {
+                        if current < 1 {
+                            scores.insert(slot, 1)
+                        }
+                    }
+                    .None => scores.insert(slot, 1),
+                }
+            }
+        }
+    }
+    false
+}
+
+priv const EXTRA_BYTES: [u8; 36] = [
+    'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm',
+    'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+]
+
+/// Every one-edit variant of an ASCII word is probed directly by
+/// `score_fuzzy` without materializing a variant vector.
+priv fn splice_bytes(word: str, from: u64, to: u64, insert: str) -> str {
+    let out = word[0..from].clone()
+    out.push(insert.clone())
+    out.push(word[to..].clone())
+    out
+}
+
+priv fn within_one_edit(query: Vec<u32>, token: str) -> bool {
+    let token_chars: Vec<u32> = []
+    for c in token.chars() {
+        let raw: u32 = c
+        token_chars.push(raw)
+    }
+    let query_len = query.len()
+    let token_len = token_chars.len()
+
+    if query_len == token_len {
+        let first_mismatch: Option<u64> = .None
+        let mismatches: u64 = 0
+        for index in 0..query_len {
+            if query[index] == token_chars[index] {
+                continue
+            }
+            mismatches += 1
+            match first_mismatch {
+                .None => first_mismatch = .Some(index),
+                .Some(first) => {
+                    if mismatches == 2 {
+                        return first + 1 == index
+                            && query[first] == token_chars[index]
+                            && query[index] == token_chars[first]
+                    }
+                    return false
+                }
+            }
+        }
+        true
+    } else if query_len > token_len {
+        if query_len != token_len + 1 {
+            return false
+        }
+        equal_with_one_insertion(query, token_chars)
+    } else {
+        if token_len != query_len + 1 {
+            return false
+        }
+        equal_with_one_insertion(token_chars, query)
+    }
+}
+
+/// Whether removing one character from the longer sequence yields the shorter.
+priv fn equal_with_one_insertion(longer: Vec<u32>, shorter: Vec<u32>) -> bool {
+    let li: u64 = 0
+    let si: u64 = 0
+    let skipped = false
+
+    while li < longer.len() && si < shorter.len() {
+        if longer[li] == shorter[si] {
+            li += 1
+            si += 1
+        } else if skipped {
+            return false
+        } else {
+            skipped = true
+            li += 1
+        }
+    }
+    true
+}
+
+priv fn has_slot(hits: Vec<Candidate>, slot: u32) -> bool {
+    for candidate in hits {
+        if candidate.slot == slot {
+            return true
+        }
+    }
+    false
+}
+
+priv fn all_scores_at_least(hits: Vec<Candidate>, minimum: u32) -> bool {
+    for candidate in hits {
+        if candidate.score < minimum {
+            return false
+        }
+    }
+    true
+}
+
+test "splits like the default tokenizer" {
+    assert words("watcher-probe.txt") == ["watcher", "probe", "txt"]
+    assert words("  OpenCode (Rune) ") == ["OpenCode", "Rune"]
+    assert words("---").is_empty()
+}
+
+test "exact prefix and fuzzy match" {
+    let index = TextIndex.new()
+    index.insert(0, "reports 2025")
+    index.insert(1, "alpha.txt")
+    index.insert(2, "bravo.txt")
+
+    let exact = index.search("reports", 10)
+    assert exact[0].slot == 0
+
+    let prefix = index.search("rep", 10)
+    assert has_slot(prefix, 0)
+
+    let fuzzy = index.search("reprts", 10)
+    assert has_slot(fuzzy, 0)
+}
+
+test "non ascii fuzzy match handles transposition" {
+    let index = TextIndex.new()
+    index.insert(0, "caf\u{e9}")
+
+    let hits = index.search("ca\u{e9}f", 10)
+    assert has_slot(hits, 0)
+}
+
+test "non ascii fuzzy match ignores byte length" {
+    let index = TextIndex.new()
+    index.insert(0, "r\u{e9}sum\u{e9}")
+
+    let hits = index.search("rsum\u{e9}", 10)
+    assert has_slot(hits, 0)
+}
+
+test "substring matches inside a token" {
+    let index = TextIndex.new()
+    index.insert(0, "TaskSlinger")
+    index.insert(1, "Calculator")
+
+    assert has_slot(index.search("slinger", 10), 0)
+    assert has_slot(index.search("linger", 10), 0)
+    assert has_slot(index.search("task slinger", 10), 0)
+}
+
+test "two character substring still matches" {
+    let index = TextIndex.new()
+    index.insert(0, "TaskSlinger")
+    index.insert(1, "Calculator")
+
+    assert has_slot(index.search("li", 10), 0)
+}
+
+test "substring lookup ignores removed and absent" {
+    let index = TextIndex.new()
+    index.insert(0, "TaskSlinger")
+    index.remove(0)
+
+    assert index.search("slinger", 10).is_empty()
+    assert index.search("zzzz", 10).is_empty()
+}
+
+test "saturated single word keeps only exact and prefix hits" {
+    let index = TextIndex.new()
+    index.insert(0, "alpha one")
+    index.insert(1, "alpha two")
+    index.insert(2, "xalpha three")
+
+    let hits = index.search("alpha", 2)
+    assert hits.len() == 2
+    assert all_scores_at_least(hits, 3)
+    assert !has_slot(index.search("alpha", 2), 2)
+
+    let hits = index.search("alpha", 10)
+    assert has_slot(hits, 2)
+}
+
+test "acronym token matches initials" {
+    let index = TextIndex.new()
+    index.insert(0, "Visual Studio Code")
+    index.insert(1, "Calculator")
+
+    assert has_slot(index.search("vsc", 10), 0)
+}
+
+test "insert with lowercase matches insert" {
+    let index = TextIndex.new()
+    index.insert_with_lowercase(0, "Visual Studio Code", "visual studio code")
+
+    assert has_slot(index.search("vsc", 10), 0)
+    assert has_slot(index.search("visual", 10), 0)
+}
+
+test "all words must match" {
+    let index = TextIndex.new()
+    index.insert(0, "annual report")
+    index.insert(1, "annual summary")
+
+    assert index.search("annual report", 10).len() == 1
+    assert index.search("annual missing", 10).is_empty()
+}
+
+test "removal stops matches" {
+    let index = TextIndex.new()
+    index.insert(0, "notes.txt")
+    index.remove(0)
+    assert index.search("notes", 10).is_empty()
+    assert index.live_len() == 0
+}
+
+test "cancelled search returns no candidates" {
+    let index = TextIndex.new()
+    index.insert(0, "reports 2025")
+
+    assert index.search_with_cancel("reports", 10, true).is_empty()
+    assert !index.search("reports", 10).is_empty()
+}
+
+test "replacing a slot updates tokens" {
+    let index = TextIndex.new()
+    index.insert(0, "alpha.txt")
+    index.insert(0, "beta.txt")
+    assert index.search("alpha", 10).is_empty()
+    assert index.search("beta", 10)[0].slot == 0
+    assert index.live_len() == 1
+}

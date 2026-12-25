@@ -1,0 +1,520 @@
+namespace pirsa.core
+
+/// Where an application should be launched from.
+@derive(Eq)
+pub enum LaunchTarget {
+    /// A `.lnk` or `.url` file in a Start Menu folder.
+    Shortcut { path: str }
+    /// An executable path.
+    Executable { path: str }
+    /// A shell target, such as an AppUserModelID or `shell:` path.
+    Shell { target: str }
+}
+
+/// A searchable application.
+pub struct AppEntry {
+    name: str
+    target: LaunchTarget
+    item_id: str
+    name_lower: str
+    search_key: str
+}
+
+pub fn AppEntry.new(name: str, target: LaunchTarget) -> AppEntry {
+    let normalized = pirsa.util.normalize_name(name)
+    AppEntry {
+        name: name.clone(),
+        target: target.clone(),
+        item_id: pirsa.rank.app_item_id(normalized),
+        name_lower: std.text.lower(name),
+        search_key: normalized,
+    }
+}
+
+pub fn AppEntry.name(a: AppEntry) -> str {
+    a.name.clone()
+}
+
+pub fn AppEntry.target(a: AppEntry) -> str {
+    match a.target {
+        LaunchTarget.Shortcut { path } => path.clone(),
+        LaunchTarget.Executable { path } => path.clone(),
+        LaunchTarget.Shell { target } => target.clone(),
+    }
+}
+
+pub fn AppEntry.item_id(a: AppEntry) -> str {
+    a.item_id.clone()
+}
+
+pub fn AppEntry.name_lower(a: AppEntry) -> str {
+    a.name_lower.clone()
+}
+
+pub fn AppEntry.search_key(a: AppEntry) -> str {
+    a.search_key.clone()
+}
+
+/// Display category for an application row ("Application" for shortcuts,
+/// "Desktop app" for executables, "Windows app" for shell targets).
+pub fn AppEntry.kind_label(a: AppEntry) -> str {
+    match a.target {
+        LaunchTarget.Shortcut { .. } => "Application",
+        LaunchTarget.Executable { .. } => "Desktop app",
+        LaunchTarget.Shell { .. } => "Windows app",
+    }
+}
+
+/// The broad category used by the file-search filters.
+@derive(Copy, Eq)
+pub enum FileCategory {
+    Folder
+    Document
+    Image
+    Code
+    Other
+}
+
+/// A short human-readable type label for an entry described by its
+/// directory flag and file extension.
+pub fn file_kind_label(is_dir: bool, extension: Option<str>) -> str {
+    if is_dir {
+        return "Folder"
+    }
+    let ext = match extension {
+        .Some(ext) => ext,
+        .None => return "File",
+    }
+
+    // First match wins.
+    if eq_ext(ext, "pdf") { return "PDF Document" }
+    if eq_ext(ext, "doc") || eq_ext(ext, "docx") { return "Word Document" }
+    if eq_ext(ext, "xls") || eq_ext(ext, "xlsx") || eq_ext(ext, "csv") { return "Spreadsheet" }
+    if eq_ext(ext, "ppt") || eq_ext(ext, "pptx") { return "Presentation" }
+    if eq_ext(ext, "md") || eq_ext(ext, "markdown") { return "Markdown" }
+    if eq_ext(ext, "txt") || eq_ext(ext, "log") { return "Text File" }
+    if eq_ext(ext, "png") || eq_ext(ext, "jpg") || eq_ext(ext, "jpeg") || eq_ext(ext, "gif")
+        || eq_ext(ext, "webp") || eq_ext(ext, "svg") || eq_ext(ext, "bmp") || eq_ext(ext, "ico")
+        || eq_ext(ext, "tif") || eq_ext(ext, "tiff") || eq_ext(ext, "heic") || eq_ext(ext, "avif") {
+        return "Image"
+    }
+    if eq_ext(ext, "mp4") || eq_ext(ext, "mkv") || eq_ext(ext, "avi")
+        || eq_ext(ext, "mov") || eq_ext(ext, "webm") {
+        return "Video"
+    }
+    if eq_ext(ext, "mp3") || eq_ext(ext, "wav") || eq_ext(ext, "flac")
+        || eq_ext(ext, "ogg") || eq_ext(ext, "m4a") {
+        return "Audio"
+    }
+    if eq_ext(ext, "zip") || eq_ext(ext, "7z") || eq_ext(ext, "rar") || eq_ext(ext, "tar")
+        || eq_ext(ext, "gz") || eq_ext(ext, "bz2") || eq_ext(ext, "xz") {
+        return "Archive"
+    }
+    if eq_ext(ext, "json") || eq_ext(ext, "jsonc") { return "JSON File" }
+    if eq_ext(ext, "toml") { return "TOML File" }
+    if eq_ext(ext, "yaml") || eq_ext(ext, "yml") { return "YAML File" }
+    if eq_ext(ext, "xml") { return "XML File" }
+    if eq_ext(ext, "html") || eq_ext(ext, "htm") { return "HTML File" }
+    if eq_ext(ext, "css") || eq_ext(ext, "scss") || eq_ext(ext, "sass") || eq_ext(ext, "less") {
+        return "Stylesheet"
+    }
+    if eq_ext(ext, "rs") { return "Rust Source" }
+    if eq_ext(ext, "ts") || eq_ext(ext, "tsx") { return "TypeScript" }
+    if eq_ext(ext, "js") || eq_ext(ext, "jsx") { return "JavaScript" }
+    if eq_ext(ext, "py") { return "Python" }
+    if eq_ext(ext, "go") { return "Go Source" }
+    if eq_ext(ext, "java") || eq_ext(ext, "kt") || eq_ext(ext, "kts") { return "Java Source" }
+    if eq_ext(ext, "c") || eq_ext(ext, "h") { return "C Source" }
+    if eq_ext(ext, "cpp") || eq_ext(ext, "hpp") || eq_ext(ext, "cc") || eq_ext(ext, "hh") {
+        return "C++ Source"
+    }
+    if eq_ext(ext, "cs") { return "C# Source" }
+    if eq_ext(ext, "rb") { return "Ruby" }
+    if eq_ext(ext, "php") { return "PHP" }
+    if eq_ext(ext, "sh") || eq_ext(ext, "bash") { return "Shell Script" }
+    if eq_ext(ext, "ps1") { return "PowerShell Script" }
+    if eq_ext(ext, "bat") || eq_ext(ext, "cmd") { return "Batch File" }
+    if eq_ext(ext, "exe") { return "Application" }
+    "File"
+}
+
+pub fn file_category(is_dir: bool, extension: Option<str>) -> FileCategory {
+    if is_dir {
+        return FileCategory.Folder
+    }
+    let ext = match extension {
+        .Some(ext) => ext,
+        .None => return FileCategory.Other,
+    }
+
+    if ext_in_documents(ext) {
+        FileCategory.Document
+    } else if ext_in_images(ext) {
+        FileCategory.Image
+    } else if ext_in_code(ext) {
+        FileCategory.Code
+    } else {
+        FileCategory.Other
+    }
+}
+
+priv fn eq_ext(ext: str, candidate: str) -> bool {
+    std.text.eq_ignore_ascii_case(ext, candidate)
+}
+
+priv fn ext_any(ext: str, candidates: [str]) -> bool {
+    for candidate in candidates {
+        if eq_ext(ext, candidate) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn ext_in_documents(ext: str) -> bool {
+    ext_any(ext, [
+        "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "markdown", "log", "csv",
+        "xls", "xlsx", "ppt", "pptx",
+    ])
+}
+
+priv fn ext_in_images(ext: str) -> bool {
+    ext_any(ext, [
+        "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "tif", "tiff",
+        "heic", "avif",
+    ])
+}
+
+priv fn ext_in_code(ext: str) -> bool {
+    ext_any(ext, [
+        "rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "c", "h", "cpp", "hpp",
+        "cc", "hh", "cs", "rb", "php", "sh", "bash", "ps1", "bat", "cmd", "json",
+        "jsonc", "toml", "yaml", "yml", "xml", "html", "htm", "css", "scss", "sass",
+        "less", "sql", "kt", "kts", "swift", "lua", "r", "dart", "vue", "svelte",
+    ])
+}
+
+/// Result of an application scan (Start Menu plus `shell:AppsFolder`).
+pub struct ScanResult {
+    pub apps: Vec<AppEntry>
+    pub warning: Option<str>
+}
+
+/// Whether the global hotkey could be installed.
+@derive(Copy, Eq)
+pub enum HotkeyStatus {
+    Pending
+    Ready
+    Unavailable
+}
+
+priv fn HotkeyStatus.available(s: HotkeyStatus) -> bool {
+    s == HotkeyStatus.Ready
+}
+
+priv fn hotkey_status_from_u8(value: u8) -> Option<HotkeyStatus> {
+    if value == 0 {
+        .Some(HotkeyStatus.Pending)
+    } else if value == 1 {
+        .Some(HotkeyStatus.Ready)
+    } else if value == 2 {
+        .Some(HotkeyStatus.Unavailable)
+    } else {
+        .None
+    }
+}
+
+/// One row of the launcher's result list.
+@derive(Copy, Eq)
+pub enum ResultRow {
+    App { index: u64 }
+    File { index: u64 }
+    Clipboard { index: u64 }
+    Unicode { index: u64 }
+}
+
+/// One ranked application.
+@derive(Copy)
+pub struct AppHit {
+    /// Position of the app in the ranked slice.
+    pub index: u64
+    /// Final combined score.
+    pub score: u32
+    /// Normalized frecency in [0, 1].
+    pub frecency: f64
+}
+
+/// An in-memory text index over one app list, built once per scan.
+pub struct AppIndex {
+    index: pirsa.search.TextIndex
+}
+
+pub fn AppIndex.new(apps: Vec<AppEntry>) -> AppIndex {
+    let index = pirsa.search.TextIndex.new()
+    for position in 0..apps.len() {
+        let app = apps[position]
+        index.insert_with_lowercase(position.to_u32(), app.name(), app.name_lower())
+    }
+    AppIndex { index: index }
+}
+
+/// Apps whose alphanumeric name contains the query's alphanumeric
+/// characters as a subsequence ("letters in order"), at the lowest score.
+fn subsequence_candidates(apps: Vec<AppEntry>, needle: str) -> Vec<pirsa.search.Candidate> {
+    let wanted: Vec<u32> = []
+    for c in needle.chars() {
+        if std.text.is_alphanumeric(c) {
+            let raw: u32 = c
+            wanted.push(raw)
+        }
+    }
+    if wanted.is_empty() {
+        return []
+    }
+
+    let out: Vec<pirsa.search.Candidate> = []
+    for position in 0..apps.len() {
+        let lower = apps[position].name_lower()
+        if is_subsequence(wanted, lower) {
+            out.push(pirsa.search.Candidate { slot: position.to_u32(), score: 1 })
+        }
+    }
+    out
+}
+
+priv fn is_subsequence(needle: Vec<u32>, haystack: str) -> bool {
+    let wanted_index: u64 = 0
+    for c in haystack.chars() {
+        if wanted_index >= needle.len() {
+            break
+        }
+        if std.text.is_alphanumeric(c) {
+            let raw: u32 = c
+            if raw == needle[wanted_index] {
+                wanted_index += 1
+            }
+        }
+    }
+    wanted_index == needle.len()
+}
+
+/// Ranks applications for a query at an explicit "now" timestamp.
+pub fn rank_apps_at(
+    apps: Vec<AppEntry>,
+    app_index: AppIndex,
+    query_text: str,
+    usage: Map<str, pirsa.rank.UsageStats>,
+    config: pirsa.rank.FrecencyConfig,
+    limit: u64,
+    now: i64,
+) -> Vec<AppHit> {
+    if apps.is_empty() {
+        return []
+    }
+
+    let term = query_text.trim().clone()
+    let limit = if limit < 1 { 1 } else { limit }
+
+    if term.is_empty() {
+        let cap = if limit < config.empty_query_top_n { limit } else { config.empty_query_top_n }
+        let rows: Vec<(f64, f64, u64)> = []
+        for position in 0..apps.len() {
+            let stats = usage.lookup_str(apps[position].item_id())
+                ?? pirsa.rank.UsageStats { launch_count: 0, first_seen: 0, last_used: 0 }
+            rows.push((
+                pirsa.rank.raw(stats, now, config),
+                pirsa.rank.normalized(stats, now, config),
+                position,
+            ))
+        }
+        rows.sort_by { left, right =>
+            match right.0.cmp(left.0) {
+                .Equal => left.2.cmp(right.2),
+                other => other,
+            }
+        }
+        if rows.len() > cap {
+            rows.truncate(cap)
+        }
+        let hits: Vec<AppHit> = []
+        for row in rows {
+            hits.push(AppHit {
+                index: row.2,
+                score: pirsa.rank.boost_points(row.1, config),
+                frecency: row.1,
+            })
+        }
+        return hits
+    }
+
+    let needle = std.text.lower(term)
+
+    let candidates = app_index.index.search(needle, 4_000)
+    let found = candidates
+    if found.is_empty() {
+        found = subsequence_candidates(apps, needle)
+    }
+
+    let hits: Vec<AppHit> = []
+    for candidate in found {
+        let position = candidate.slot.to_u64()
+        if position >= apps.len() {
+            continue
+        }
+        let app = apps[position]
+        let stats = usage.lookup_str(app.item_id())
+            ?? pirsa.rank.UsageStats { launch_count: 0, first_seen: 0, last_used: 0 }
+        let frecency_norm = pirsa.rank.normalized(stats, now, config)
+        let combined = pirsa.rank.combined_score(
+            pirsa.rank.match_tier(app.name_lower(), needle),
+            candidate.score,
+            pirsa.rank.boost_points(frecency_norm, config),
+        )
+        hits.push(AppHit { index: position, score: combined, frecency: frecency_norm })
+    }
+
+    hits.sort_by { left, right =>
+        match right.score.cmp(left.score) {
+            .Equal => apps[left.index].search_key().cmp(apps[right.index].search_key()),
+            other => other,
+        }
+    }
+    if hits.len() > limit {
+        hits.truncate(limit)
+    }
+    hits
+}
+
+/// Ranks applications for a query using the current clock.
+pub fn rank_apps(
+    apps: Vec<AppEntry>,
+    app_index: AppIndex,
+    query_text: str,
+    usage: Map<str, pirsa.rank.UsageStats>,
+    config: pirsa.rank.FrecencyConfig,
+    limit: u64,
+) -> Vec<AppHit> needs { std.sys.Clock } {
+    rank_apps_at(apps, app_index, query_text, usage, config, limit, pirsa.util.now_secs())
+}
+
+// --- tests --------------------------------------------------------------
+
+priv fn test_app(name: str) -> AppEntry {
+    AppEntry.new(name, LaunchTarget.Shell { target: "test:$name" })
+}
+
+priv fn test_apps2(a: str, b: str) -> Vec<AppEntry> {
+    let out: Vec<AppEntry> = [test_app(a), test_app(b)]
+    out
+}
+
+priv fn test_apps3(a: str, b: str, c: str) -> Vec<AppEntry> {
+    let out: Vec<AppEntry> = [test_app(a), test_app(b), test_app(c)]
+    out
+}
+
+priv fn test_usage(count: u32, last_used: i64) -> pirsa.rank.UsageStats {
+    pirsa.rank.UsageStats { launch_count: count, first_seen: last_used, last_used: last_used }
+}
+
+priv fn hit_key(apps: Vec<AppEntry>, hit: AppHit) -> str {
+    apps[hit.index].search_key()
+}
+
+test "file categories and labels" {
+    assert file_category(true, .None) == FileCategory.Folder
+    assert file_category(false, .Some("pdf")) == FileCategory.Document
+    assert file_category(false, .Some("png")) == FileCategory.Image
+    assert file_category(false, .Some("rs")) == FileCategory.Code
+    assert file_category(false, .Some("bin")) == FileCategory.Other
+    assert file_kind_label(false, .Some("pdf")) == "PDF Document"
+    assert file_kind_label(false, .Some("rs")) == "Rust Source"
+    assert file_kind_label(true, .None) == "Folder"
+    assert file_category(false, .Some("PNG")) == FileCategory.Image
+    assert file_kind_label(false, .Some("RS")) == "Rust Source"
+    assert file_kind_label(false, .None) == "File"
+}
+
+test "hotkey status parsing" {
+    assert hotkey_status_from_u8(0) is .Some(s) && s == HotkeyStatus.Pending
+    assert hotkey_status_from_u8(1) is .Some(s) && s.available()
+    assert hotkey_status_from_u8(2) is .Some(HotkeyStatus.Unavailable)
+    assert hotkey_status_from_u8(3) is .None
+}
+
+test "empty query orders by frecency then app order" {
+    let apps = test_apps3("Alpha", "Bravo", "Charlie")
+    let now = 1_000_000
+    let stats: Map<str, pirsa.rank.UsageStats> = Map.new()
+    stats.insert(pirsa.rank.app_item_id("alpha"), test_usage(3, now))
+    stats.insert(pirsa.rank.app_item_id("bravo"), test_usage(30, now))
+    let config = pirsa.rank.default_frecency_config()
+    let index = AppIndex.new(apps)
+    let hits = rank_apps_at(apps, index, "", stats, config, 100, now)
+
+    assert hits.len() == 3
+    assert hit_key(apps, hits[0]) == "bravo"
+    assert hit_key(apps, hits[1]) == "alpha"
+    assert hit_key(apps, hits[2]) == "charlie"
+    for hit in hits {
+        assert hit.score == pirsa.rank.boost_points(hit.frecency, config)
+    }
+    assert hits[2].score == 0
+}
+
+test "exact match beats a heavily used prefix" {
+    let apps = test_apps2("Reports", "Reports 2025")
+    let now = 1_000_000
+    let stats: Map<str, pirsa.rank.UsageStats> = Map.new()
+    stats.insert(pirsa.rank.app_item_id("reports 2025"), test_usage(1_000_000, now))
+    let config = pirsa.rank.default_frecency_config()
+    let index = AppIndex.new(apps)
+    let hits = rank_apps_at(apps, index, "reports", stats, config, 10, now)
+
+    assert hit_key(apps, hits[0]) == "reports"
+}
+
+test "frecency breaks ties within a tier" {
+    let apps = test_apps2("Alpha A", "Alpha B")
+    let now = 1_000_000
+    let stats: Map<str, pirsa.rank.UsageStats> = Map.new()
+    stats.insert(pirsa.rank.app_item_id("alpha b"), test_usage(50, now))
+    let config = pirsa.rank.default_frecency_config()
+    let index = AppIndex.new(apps)
+    let hits = rank_apps_at(apps, index, "alpha", stats, config, 10, now)
+
+    assert hit_key(apps, hits[0]) == "alpha b"
+}
+
+test "substring query finds the app" {
+    let apps = test_apps2("TaskSlinger", "Calculator")
+    let stats: Map<str, pirsa.rank.UsageStats> = Map.new()
+    let config = pirsa.rank.default_frecency_config()
+    let index = AppIndex.new(apps)
+    let hits = rank_apps_at(apps, index, "slinger", stats, config, 10, 1_000_000)
+
+    assert hits.len() == 1
+    assert hit_key(apps, hits[0]) == "taskslinger"
+}
+
+test "acronym and letter sequence queries find the app" {
+    let apps = test_apps2("Visual Studio Code", "Calculator")
+    let stats: Map<str, pirsa.rank.UsageStats> = Map.new()
+    let config = pirsa.rank.default_frecency_config()
+    let index = AppIndex.new(apps)
+    for query in ["vsc", "vscode"] {
+        let hits = rank_apps_at(apps, index, query, stats, config, 10, 1_000_000)
+        assert hits.len() == 1
+        assert hit_key(apps, hits[0]) == "visual studio code"
+    }
+}
+
+test "non matches are excluded" {
+    let apps = test_apps2("Alpha", "Bravo")
+    let stats: Map<str, pirsa.rank.UsageStats> = Map.new()
+    let config = pirsa.rank.default_frecency_config()
+    let index = AppIndex.new(apps)
+    let hits = rank_apps_at(apps, index, "zzz", stats, config, 10, 1_000_000)
+
+    assert hits.is_empty()
+}

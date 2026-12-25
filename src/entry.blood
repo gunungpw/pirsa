@@ -1,0 +1,21 @@
+namespace pirsa
+
+/// Single Pirsa entry point. Recognized CLI commands run headlessly against
+/// the shared engine; no args (or GUI args such as `--show`) launch the
+/// persistent tray launcher.
+pub fn main() -> u8 {
+    provide {
+        ui.WindowHost,
+        std.sys.Host,
+        std.tasks.PoolTasks,
+        std.mem.Arena,
+        pirsa.platform.win,
+        pirsa.platform.win_scan,
+    } {
+        if pirsa.cli.should_run_cli() {
+            pirsa.platform.attach_console()
+            return pirsa.cli.run_command_line()
+        }
+        pirsa.gui.run_gui()
+    }
+}

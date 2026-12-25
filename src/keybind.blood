@@ -1,0 +1,366 @@
+namespace pirsa.keybind
+
+/// A key combination, such as Alt+Space or Ctrl+Alt+K.
+@derive(Eq)
+pub struct KeyChord {
+    pub ctrl: bool
+    pub alt: bool
+    pub shift: bool
+    pub logo: bool
+    pub key: str
+}
+
+pub fn KeyChord.new(key: str) -> KeyChord {
+    KeyChord { ctrl: false, alt: false, shift: false, logo: false, key: canonical_key(key) }
+}
+
+pub fn KeyChord.with_ctrl(c: KeyChord) -> KeyChord {
+    KeyChord { ctrl: true, alt: c.alt, shift: c.shift, logo: c.logo, key: c.key.clone() }
+}
+
+pub fn KeyChord.with_alt(c: KeyChord) -> KeyChord {
+    KeyChord { ctrl: c.ctrl, alt: true, shift: c.shift, logo: c.logo, key: c.key.clone() }
+}
+
+priv fn KeyChord.with_shift(c: KeyChord) -> KeyChord {
+    KeyChord { ctrl: c.ctrl, alt: c.alt, shift: true, logo: c.logo, key: c.key.clone() }
+}
+
+pub fn KeyChord.with_logo(c: KeyChord) -> KeyChord {
+    KeyChord { ctrl: c.ctrl, alt: c.alt, shift: c.shift, logo: true, key: c.key.clone() }
+}
+
+pub fn KeyChord.with_modifiers(
+    move c: KeyChord, ctrl: bool, alt: bool, shift: bool, logo: bool,
+) -> KeyChord {
+    if ctrl {
+        c.ctrl = true
+    }
+    if alt {
+        c.alt = true
+    }
+    if shift {
+        c.shift = true
+    }
+    if logo {
+        c.logo = true
+    }
+    c
+}
+/// Storage form written under `[bindings]`, e.g. `ctrl+alt+k`.
+pub fn KeyChord.storage(c: KeyChord) -> str {
+    let parts: Vec<str> = []
+    if c.ctrl {
+        parts.push("ctrl")
+    }
+    if c.alt {
+        parts.push("alt")
+    }
+    if c.shift {
+        parts.push("shift")
+    }
+    if c.logo {
+        parts.push("logo")
+    }
+    parts.push(normalize_key(c.key))
+    std.text.join(parts, "+")
+}
+
+/// Human-readable label, e.g. `Ctrl+Alt+K`.
+pub fn KeyChord.label(c: KeyChord) -> str {
+    let parts: Vec<str> = []
+    if c.ctrl {
+        parts.push("Ctrl")
+    }
+    if c.alt {
+        parts.push("Alt")
+    }
+    if c.shift {
+        parts.push("Shift")
+    }
+    if c.logo {
+        parts.push("Win")
+    }
+    parts.push(c.key.clone())
+    std.text.join(parts, "+")
+}
+
+/// Parses `ctrl+alt+k` style text; `.None` when there is no key part.
+pub fn parse_chord(value: str) -> Option<KeyChord> {
+    let ctrl = false
+    let alt = false
+    let shift = false
+    let logo = false
+    let key = ""
+    let saw_key = false
+
+    for raw in value.split("+") {
+        let part = raw.trim()
+        if part.is_empty() {
+            continue
+        }
+        let lower = std.text.lower(part)
+        if lower == "ctrl" || lower == "control" {
+            ctrl = true
+        } else if lower == "alt" || lower == "option" {
+            alt = true
+        } else if lower == "shift" {
+            shift = true
+        } else if lower == "logo" || lower == "win" || lower == "super"
+            || lower == "cmd" || lower == "command" || lower == "meta" {
+            logo = true
+        } else {
+            key = canonical_key(lower)
+            saw_key = true
+        }
+    }
+
+    if saw_key && !key.is_empty() {
+        .Some(KeyChord { ctrl: ctrl, alt: alt, shift: shift, logo: logo, key: key })
+    } else {
+        .None
+    }
+}
+
+pub fn canonical_key(value: str) -> str {
+    let lower = std.text.lower(value.trim())
+
+    if lower == " " || lower == "space" || lower == "spacebar" {
+        return "Space"
+    }
+    if lower == "esc" || lower == "escape" {
+        return "Esc"
+    }
+    if lower == "enter" || lower == "return" {
+        return "Enter"
+    }
+    if lower == "`" || lower == "backtick" || lower == "oem_3" {
+        return "`"
+    }
+    if lower == "," || lower == "comma" || lower == "oem_comma" {
+        return ","
+    }
+    if lower == "." || lower == "period" || lower == "oem_period" {
+        return "."
+    }
+    if lower == "/" || lower == "slash" || lower == "oem_2" {
+        return "/"
+    }
+    if lower == ";" || lower == "semicolon" || lower == "oem_1" {
+        return ";"
+    }
+    if lower == "[" || lower == "bracketleft" || lower == "oem_4" {
+        return "["
+    }
+    if lower == "]" || lower == "bracketright" || lower == "oem_6" {
+        return "]"
+    }
+    if lower == "\\" || lower == "backslash" || lower == "oem_5" {
+        return "\\"
+    }
+    if lower == "'" || lower == "quote" || lower == "oem_7" {
+        return "'"
+    }
+    if lower == "-" || lower == "minus" || lower == "oem_minus" {
+        return "-"
+    }
+    if lower == "=" || lower == "equal" || lower == "oem_plus" {
+        return "="
+    }
+    if lower == "backspace" || lower == "delete" || lower == "tab" || lower == "home"
+        || lower == "end" || lower == "pageup" || lower == "pagedown" || lower == "insert" {
+        return title_case(lower)
+    }
+    if lower == "up" || lower == "arrowup" {
+        return "Up"
+    }
+    if lower == "down" || lower == "arrowdown" {
+        return "Down"
+    }
+    if lower == "left" || lower == "arrowleft" {
+        return "Left"
+    }
+    if lower == "right" || lower == "arrowright" {
+        return "Right"
+    }
+    if lower.starts_with("f") && lower.len() > 1 && all_ascii_digits(lower[1..]) {
+        let out = "F"
+        out.push(lower[1..].clone())
+        return out
+    }
+    if lower.len() == 1 {
+        return std.text.upper(lower)
+    }
+    title_case(lower)
+}
+
+priv fn all_ascii_digits(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < '0' || b > '9' {
+            return false
+        }
+    }
+    true
+}
+
+priv fn title_case(value: str) -> str {
+    if value.is_empty() {
+        return ""
+    }
+    let first = value[0..1].clone()
+    first = std.text.upper(first)
+    first.push(value[1..].clone())
+    first
+}
+
+fn normalize_key(value: str) -> str {
+    std.text.lower(canonical_key(value))
+}
+
+/// A command that can be assigned a key chord in Settings.
+@derive(Copy, Eq, Hash)
+pub enum BindingAction {
+    ToggleLauncher
+    Calculator
+    FileSearch
+    Clipboard
+    Unicode
+    NextFileFilter
+    PrevFileFilter
+    Settings
+    Quit
+    Refresh
+}
+
+pub fn all_actions() -> [BindingAction; 10] {
+    [
+        BindingAction.ToggleLauncher,
+        BindingAction.Calculator,
+        BindingAction.FileSearch,
+        BindingAction.Clipboard,
+        BindingAction.Unicode,
+        BindingAction.NextFileFilter,
+        BindingAction.PrevFileFilter,
+        BindingAction.Settings,
+        BindingAction.Quit,
+        BindingAction.Refresh,
+    ]
+}
+
+/// The built-in chord this action starts with, restored by Reset in Settings.
+pub fn BindingAction.default_chord(a: BindingAction) -> Option<KeyChord> {
+    match a {
+        BindingAction.ToggleLauncher => .Some(KeyChord.new("Space").with_alt()),
+        BindingAction.Calculator => .Some(KeyChord.new("K").with_alt()),
+        BindingAction.FileSearch => .Some(KeyChord.new("L").with_alt()),
+        BindingAction.Clipboard => .Some(KeyChord.new("J").with_alt()),
+        BindingAction.Unicode => .Some(KeyChord.new("U").with_alt()),
+        BindingAction.NextFileFilter => .Some(KeyChord.new("W").with_ctrl()),
+        BindingAction.PrevFileFilter => .Some(KeyChord.new("E").with_ctrl()),
+        BindingAction.Settings => .Some(KeyChord.new(",").with_alt()),
+        BindingAction.Quit => .Some(KeyChord.new("Q").with_ctrl()),
+        BindingAction.Refresh => .Some(KeyChord.new("F5")),
+    }
+}
+
+pub fn BindingAction.label(a: BindingAction) -> str {
+    match a {
+        BindingAction.ToggleLauncher => "Toggle launcher",
+        BindingAction.Calculator => "Calculator",
+        BindingAction.FileSearch => "File search",
+        BindingAction.Clipboard => "Clipboard",
+        BindingAction.Unicode => "Unicode symbols",
+        BindingAction.NextFileFilter => "Next file filter",
+        BindingAction.PrevFileFilter => "Previous file filter",
+        BindingAction.Settings => "Settings",
+        BindingAction.Quit => "Quit",
+        BindingAction.Refresh => "Refresh index",
+    }
+}
+
+pub fn BindingAction.key(a: BindingAction) -> str {
+    match a {
+        BindingAction.ToggleLauncher => "toggle-launcher",
+        BindingAction.Calculator => "calculator",
+        BindingAction.FileSearch => "file-search",
+        BindingAction.Clipboard => "clipboard",
+        BindingAction.Unicode => "unicode",
+        BindingAction.NextFileFilter => "next-file-filter",
+        BindingAction.PrevFileFilter => "prev-file-filter",
+        BindingAction.Settings => "settings",
+        BindingAction.Quit => "quit",
+        BindingAction.Refresh => "refresh",
+    }
+}
+
+pub fn BindingAction.is_global(a: BindingAction) -> bool {
+    match a {
+        BindingAction.ToggleLauncher | BindingAction.Calculator | BindingAction.FileSearch
+        | BindingAction.Clipboard | BindingAction.Unicode => true,
+        _ => false,
+    }
+}
+
+/// Parses the binding action from its storage key.
+pub fn action_from_key(key: str) -> Option<BindingAction> {
+    for action in all_actions() {
+        if action.key() == key {
+            return .Some(action)
+        }
+    }
+    .None
+}
+
+test "chords round trip through storage" {
+    for text in ["alt+space", "ctrl+alt+c", "shift+f5", "ctrl+,", "logo+q"] {
+        match parse_chord(text) {
+            .Some(c) => assert c.storage() == text,
+            .None => assert false,
+        }
+    }
+}
+
+test "labels use readable names" {
+    match parse_chord("alt+escape") {
+        .Some(c) => assert c.label() == "Alt+Esc",
+        .None => assert false,
+    }
+}
+
+test "launcher and calculator are global actions" {
+    assert BindingAction.ToggleLauncher.is_global()
+    assert BindingAction.Calculator.is_global()
+    assert BindingAction.FileSearch.is_global()
+    assert BindingAction.Clipboard.is_global()
+    assert BindingAction.Unicode.is_global()
+    match BindingAction.Unicode.default_chord() {
+        .Some(c) => assert c.label() == "Alt+U",
+        .None => assert false,
+    }
+    assert !BindingAction.Settings.is_global()
+    assert !BindingAction.Quit.is_global()
+    assert !BindingAction.Refresh.is_global()
+}
+
+test "every action has a unique key" {
+    let keys: Vec<str> = []
+    for action in all_actions() {
+        keys.push(action.key())
+    }
+    let count = keys.len()
+    keys.sort()
+    let unique: u64 = 0
+    for i in 0..count {
+        if i == 0 || keys[i] != keys[i - 1] {
+            unique += 1
+        }
+    }
+    assert unique == count
+    assert count == 10
+}
+
+test "invalid chord text is rejected" {
+    assert parse_chord("ctrl+alt") is .None
+    assert parse_chord("") is .None
+}

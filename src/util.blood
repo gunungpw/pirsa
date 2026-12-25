@@ -1,0 +1,222 @@
+namespace pirsa.util
+
+/// Lowercases a name and reduces every run of non-alphanumeric characters to
+/// a single space. Used for de-duplication and fuzzy matching.
+pub fn normalize_name(value: str) -> str {
+    let normalized = ""
+    let pending_space = false
+
+    for character in value.chars() {
+        if std.text.is_alphanumeric(character) {
+            if pending_space && !normalized.is_empty() {
+                normalized.push(" ")
+            }
+            pending_space = false
+            let lower = std.text.lower_char(character)
+            normalized.push(std.text.from_scalar(lower))
+        } else if !normalized.is_empty() {
+            pending_space = true
+        }
+    }
+
+    normalized
+}
+
+/// Precomputed normalized text for app search.
+@derive(Eq)
+pub struct SearchText {
+    normalized: str
+}
+
+priv fn SearchText.new(value: str) -> SearchText {
+    SearchText { normalized: normalize_name(value) }
+}
+
+priv fn SearchText.normalized(t: SearchText) -> str {
+    t.normalized.clone()
+}
+
+priv fn SearchText.is_empty(t: SearchText) -> bool {
+    t.normalized.is_empty()
+}
+
+/// Whether a normalized shortcut name is shell noise rather than an app.
+pub fn is_noise_name(normalized: str) -> bool {
+    let words = normalized.split(" ")
+    let noise: Vec<str> = [
+        "uninstall", "readme", "help", "documentation", "manual", "changelog",
+        "license", "website", "support", "repair", "modify", "remove", "faq", "wiki",
+    ]
+
+    for word in words {
+        for candidate in noise {
+            if word == candidate {
+                return true
+            }
+        }
+    }
+    if words.len() >= 2 {
+        for start in 0..(words.len() - 1) {
+            if words[start] == "release" && words[start + 1] == "notes" {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Case-insensitive key used for path comparisons and index fingerprints:
+/// lower case, backslash separators, no trailing slash.
+pub fn path_key_text(text: str) -> str {
+    let end = text.len()
+    while end > 0 {
+        let byte = text.byte(end - 1)
+        if byte == '\\' || byte == '/' {
+            end -= 1
+        } else {
+            break
+        }
+    }
+    let trimmed = text[0..end].clone()
+    let slashed = trimmed.replace("/", "\\")
+    std.text.lower(slashed)
+}
+
+pub fn path_key(path: str) -> str {
+    path_key_text(path)
+}
+
+/// Current Unix time in seconds; 0 if the clock is before the epoch.
+pub fn now_secs() -> i64 needs { std.sys.Clock } {
+    let ns = std.time.wall_ns()
+    if ns <= 0 {
+        0
+    } else {
+        ns / 1_000_000_000
+    }
+}
+
+/// The per-user data directory for the launcher (`%LOCALAPPDATA%\Pirsa`).
+pub fn data_directory() -> Option<str> needs { std.sys.Env } {
+    let base = std.sys.Env.var_non_empty("LOCALAPPDATA") ?? ""
+    if base.is_empty() {
+        .None
+    } else {
+        .Some(std.path.join(base, "Pirsa"))
+    }
+}
+
+/// The user's home directory (`USERPROFILE`, falling back to `HOME`).
+pub fn home_dir() -> Option<str> needs { std.sys.Env } {
+    let profile = std.sys.Env.var_non_empty("USERPROFILE") ?? ""
+    if !profile.is_empty() {
+        return .Some(profile)
+    }
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    if !home.is_empty() {
+        .Some(home)
+    } else {
+        .None
+    }
+}
+
+/// Joins a directory and a relative name with the platform separator.
+pub fn join_path(base: str, name: str) -> str {
+    std.path.join(base, name)
+}
+
+/// The last path component (file name) of a path, if any.
+pub fn file_name(path: str) -> Option<str> {
+    let end = path.len()
+    while end > 0 {
+        let byte = path.byte(end - 1)
+        if byte == '\\' || byte == '/' {
+            end -= 1
+        } else {
+            break
+        }
+    }
+    if end == 0 {
+        return .None
+    }
+    let start = end
+    while start > 0 {
+        let byte = path.byte(start - 1)
+        if byte == '\\' || byte == '/' {
+            break
+        }
+        start -= 1
+    }
+    let name = path[start..end]
+    if name.is_empty() {
+        .None
+    } else {
+        .Some(name.clone())
+    }
+}
+
+/// The extension of a file name without the dot, if it has one.
+pub fn extension_of(name: str) -> Option<str> {
+    let dot: Option<u64> = .None
+    for i in 0..name.len() {
+        if name.byte(i) == '.' {
+            dot = .Some(i)
+        }
+    }
+    let .Some(let_dot) = dot else { return .None }
+    // A leading dot does not start an extension (`/.gitignore` has none).
+    if let_dot == 0 {
+        return .None
+    }
+    let extension = name[let_dot + 1..]
+    if extension.is_empty() {
+        .None
+    } else {
+        .Some(extension.clone())
+    }
+}
+
+test "names are lowercased and collapsed" {
+    assert normalize_name("  Visual Studio CODE  ") == "visual studio code"
+    assert normalize_name("Code::Blocks") == "code blocks"
+    assert normalize_name("Caf\u{e9}") == "caf\u{e9}"
+    assert normalize_name("!!!") == ""
+}
+
+test "shell noise is filtered by whole word" {
+    assert is_noise_name("uninstall steam")
+    assert is_noise_name("line uninstall")
+    assert is_noise_name("mp navigator ex uninstall")
+    assert is_noise_name("help")
+    assert is_noise_name("readme txt")
+    assert is_noise_name("release notes")
+    assert is_noise_name("modify installation")
+    assert is_noise_name("faq")
+    assert is_noise_name("project wiki")
+    assert is_noise_name("official website")
+
+    assert !is_noise_name("helper")
+    assert !is_noise_name("removeable drive")
+    assert !is_noise_name("notepad")
+    assert !is_noise_name("visual studio code")
+}
+
+test "search text is precomputed once" {
+    let text = SearchText.new("Visual Studio Code")
+    assert text.normalized() == "visual studio code"
+    assert !text.is_empty()
+    assert SearchText.new("!!").is_empty()
+}
+
+test "path keys normalize separators and case" {
+    assert path_key_text("C:/Work/Reports/") == "c:\\work\\reports"
+    assert path_key_text("C:\\Work\\Reports\\\\") == "c:\\work\\reports"
+}
+
+test "file names and extensions" {
+    assert file_name("C:\\work\\report.pdf") == .Some("report.pdf")
+    assert file_name("C:\\work\\") == .Some("work")
+    assert extension_of("report.pdf") == .Some("pdf")
+    assert extension_of(".gitignore") == .None
+    assert extension_of("README") == .None
+}

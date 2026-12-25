@@ -1,0 +1,3438 @@
+namespace pirsa.gui
+
+// App-registered pkg/ui face slots (anything below FACE_USER is system-only).
+const FACE_UI: u8 = ui.FACE_USER
+const FACE_UI_MEDIUM: u8 = ui.FACE_USER + 1u8
+const FACE_UI_SEMIBOLD: u8 = ui.FACE_USER + 2u8
+const FACE_NAME: u8 = ui.FACE_USER + 3u8
+const FACE_CATEGORY: u8 = ui.FACE_USER + 4u8
+const FACE_UI_BOLD: u8 = ui.FACE_USER + 5u8
+
+// Custom theme-drawn title bar (drag region + hide button) and the body
+// heights it adds on top of each mode's original content size.
+const TITLEBAR_H: f32 = 36.0
+const TITLEBAR_CHROME_H: f32 = 37.0
+
+// Native GUI shell for the Blood Pirsa port, following the Windows layout
+// mockup (`mockups/pirsa-windows.html`): a 780x480 borderless launcher with a
+// search row (mode icon, 20px semibold input, clear button, Esc keycap),
+// 32px result rows (odd-row stripe, selected accent bar), mode-specific
+// bodies (Apps, Files with filter chips, Calculator band + history,
+// Clipboard with relative times, Unicode symbols), and a footer with keycap
+// hints plus settings/power buttons. Settings replaces the body with a
+// 230px navigation column and the Appearance, Keybindings, File search and
+// Maintenance pages.
+
+@derive(Eq)
+pub enum Msg {
+    EditSearch { text: str }
+    ClearSearch
+    Navigate { delta: i64 }
+    Activate
+    ActivateRow { row: u64 }
+    ActivateNumber { number: u64 }
+    ScrollRows { delta: i64 }
+    CopyCalcHistory { index: u64 }
+    OpenFiles
+    OpenCalculator
+    ToggleCalculator
+    OpenClipboard
+    ToggleClipboard
+    OpenUnicode
+    ToggleWindow
+    HideWindow
+    Refresh
+    Escape
+    Quit
+    DeleteClipboard
+    ToggleSettings
+    SettingsCategory { index: u64 }
+    NextFilter
+    PrevFilter
+    SetFilter { index: u64 }
+    SetSort { index: u64 }
+    NextSort
+    FlipSort
+    SetThemeIndex { index: u64 }
+    SetCorner { index: u64 }
+    CycleFontApp
+    CycleFontAppName
+    CycleFontCategory
+    ToggleFontMenu { kind: u8 }
+    PickFont { kind: u8, index: u64 }
+    StartRecord { index: u64 }
+    RecordInput { name: str, mods: u8 }
+    RecordCancel
+    RecordClear
+    ResetBinding { index: u64 }
+    ToggleClipboardPaused
+    RebuildIndex
+    RefreshUsage
+    ResetUsageRequest
+    ResetUsageConfirm
+    ResetUsageCancel
+    ClearCalcHistory
+    ClearClipboardHistory
+    AddFolder
+    RemoveRoot { index: u64 }
+    ExcludeDraft { text: str }
+    AddExclude
+    RemoveExclude { index: u64 }
+    DotDraft { text: str }
+    AddDotName
+    RemoveDotName { index: u64 }
+    ToggleSkipDotfiles
+    ToggleAnimations
+    FontSizeDown
+    FontSizeUp
+    DepthDown
+    DepthUp
+    Tick
+}
+
+@derive(Copy)
+struct Palette {
+    bg: ui.Color
+    fg: ui.Color
+    muted: ui.Color
+    border: ui.Color
+    accent: ui.Color
+    surface: ui.Color
+    danger: ui.Color
+    warning: ui.Color
+    success: ui.Color
+    r_sm: f32
+    r_md: f32
+    r_lg: f32
+    r_full: f32
+    icons: pirsa.icons.IconImages
+}
+
+struct ShellState {
+    l: pirsa.app.Launcher
+    window_visible: bool
+    show_settings: bool
+    settings_category: u64
+    status: str
+    last_clipboard_sequence: u32
+    quit_requested: bool
+    now: i64
+    indexed_count: u64
+    exclude_draft: str
+    dot_draft: str
+    confirm_reset_usage: bool
+    record_index: i64
+    binding_notice: str
+    scan_generation: u64
+    next_scan_generation: u64
+    scan_in_flight: bool
+    apps_generation: u64
+    next_apps_generation: u64
+    list_scroll: u64
+    watch_dirty: bool
+    watch_countdown: u64
+    system_fonts: Vec<str>
+    font_menu_open: bool
+    font_menu_kind: u8
+    applied_app_font: str
+    applied_name_font: str
+    applied_category_font: str
+    home_dir: str
+    sized_mode: u8
+    icon_images: pirsa.icons.IconImages
+    applied_icon_theme: str
+}
+
+fn color_hex(hex: u32, alpha: f32) -> ui.Color {
+    ui.Color.from_rgb(hex, alpha)
+}
+
+fn palette_of(theme: pirsa.settings.ThemeChoice, corner: pirsa.settings.CornerRadius) -> Palette {
+    let raw = theme.palette_hex()
+    Palette {
+        bg: color_hex(raw[0], 1.0),
+        fg: color_hex(raw[1], 1.0),
+        muted: color_hex(raw[2], 1.0),
+        border: color_hex(raw[3], 1.0),
+        accent: color_hex(raw[4], 1.0),
+        surface: color_hex(raw[5], 1.0),
+        danger: color_hex(raw[6], 1.0),
+        warning: color_hex(raw[7], 1.0),
+        success: color_hex(raw[8], 1.0),
+        r_sm: corner.radius() / 2.0,
+        r_md: corner.radius(),
+        r_lg: corner.radius_lg(),
+        r_full: if corner == pirsa.settings.CornerRadius.Square { 0.0 } else { 999.0 },
+        icons: pirsa.icons.IconImages.none(),
+    }
+}
+
+// --- update helpers -----------------------------------------------------
+
+priv fn load_existing_snapshot(mut l: pirsa.app.Launcher) -> u64
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let directory = match pirsa.util.data_directory() {
+        .Some(directory) => directory,
+        .None => return 0,
+    }
+    let db_path = std.path.join(directory, "index")
+    if !(std.sys.Fs.exists(std.path.join(db_path.clone(), "store.json")) ?? false) {
+        return 0
+    }
+    match try pirsa.index.load_snapshot(db_path) {
+        .Ok(snapshot) => {
+            let count = snapshot.len()
+            l.set_index_snapshot(snapshot)
+            count
+        }
+        .Err(_) => 0,
+    }
+}
+
+priv fn load_symbols(mut l: pirsa.app.Launcher) needs { std.sys.Env, std.sys.Fs } {
+    let path = std.sys.Env.var_non_empty("PIRSA_UNICODE_TSV") ?? "assets/unicode-symbols.tsv"
+    let read: Option<str> = try std.sys.Fs.read_text(path)
+    match read {
+        .Some(text) => {
+            let symbols = pirsa.unicode.parse_symbols(text)
+            l.set_symbols(symbols)
+        }
+        .None => {}
+    }
+}
+
+priv fn save_settings(mut s: ShellState) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    match try s.l.persist_settings() {
+        .Ok(_) => {}
+        .Err(_) => {
+            s.status = "Could not save settings."
+        }
+    }
+}
+
+priv fn register_hotkeys(l: pirsa.app.Launcher) needs { pirsa.platform.win } {
+    pirsa.platform.hotkey_unregister_all()
+    let actions = pirsa.keybind.all_actions()
+    for i in 0..actions.len() {
+        let action = actions[i]
+        if pirsa.keybind.BindingAction.is_global(action) {
+            match l.settings.binding(action) {
+                .Some(chord) => {
+                    let _ = pirsa.platform.hotkey_register((i + 1).to_i32(), chord)
+                }
+                .None => {}
+            }
+        }
+    }
+}
+
+priv fn font_choice_for_family(family: str) -> pirsa.settings.FontChoice {
+    for choice in pirsa.settings.all_fonts() {
+        if std.text.eq_ignore_ascii_case(choice.name(), family) {
+            return choice.clone()
+        }
+    }
+    pirsa.settings.FontChoice.custom(family)
+}
+
+priv fn next_corner(current: pirsa.settings.CornerRadius) -> pirsa.settings.CornerRadius {
+    match current {
+        pirsa.settings.CornerRadius.Square => pirsa.settings.CornerRadius.Small,
+        pirsa.settings.CornerRadius.Small => pirsa.settings.CornerRadius.Medium,
+        pirsa.settings.CornerRadius.Medium => pirsa.settings.CornerRadius.Large,
+        pirsa.settings.CornerRadius.Large => pirsa.settings.CornerRadius.Square,
+    }
+}
+
+priv fn next_font(current: pirsa.settings.FontChoice) -> pirsa.settings.FontChoice {
+    let fonts = pirsa.settings.all_fonts()
+    for i in 0..fonts.len() {
+        if fonts[i] == current {
+            let ni = if i + 1 >= fonts.len() { 0 } else { i + 1 }
+            return fonts[ni].clone()
+        }
+    }
+    fonts[0].clone()
+}
+
+priv fn restart_watcher(s: ShellState)
+    needs { std.sys.Fs, std.mem.Arena, pirsa.platform.win } {
+    let compiled = pirsa.scope.CompiledScope.new(s.l.scope.clone())
+    let _ = pirsa.platform.watch_start_scoped(s.l.scope.roots(), compiled)
+}
+
+/// Queues a background file scan with the current search scope. The UI
+/// thread never walks the filesystem itself. If a scan is already running,
+/// the request stays pending and starts as soon as that scan reports back.
+priv fn request_scan(mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.worker.Cmd>) {
+    if s.scan_in_flight {
+        s.watch_dirty = true
+        return
+    }
+    let generation = s.next_scan_generation + 1
+    let config = pirsa.index.IndexConfig.from_scope(s.l.scope.clone())
+    match cmd_ch.try_send(pirsa.worker.Cmd.Scan { generation: generation, config: config }) {
+        .Ok(_) => {
+            s.next_scan_generation = generation
+            s.scan_generation = generation
+            s.scan_in_flight = true
+            s.watch_dirty = false
+            s.watch_countdown = 0
+            s.status = "Indexing files..."
+        }
+        .Err(_) => {
+            s.status = "Index worker unavailable."
+        }
+    }
+}
+
+/// Queues an application rescan on the background worker so cold startup does
+/// not block on Start Menu / `shell:AppsFolder` enumeration.
+priv fn request_apps_scan(mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.worker.Cmd>)
+    needs { std.sys.Env } {
+    let generation = s.next_apps_generation + 1
+    let env = pirsa.platform.app_scan_env()
+    match cmd_ch.try_send(pirsa.worker.Cmd.ScanApps { generation: generation, env: env }) {
+        .Ok(_) => {
+            s.next_apps_generation = generation
+            s.apps_generation = generation
+        }
+        .Err(_) => {}
+    }
+}
+
+priv fn reload_scope(mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.worker.Cmd>)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, pirsa.platform.win, std.mem.Arena } {
+    save_settings(mut s)
+    restart_watcher(s)
+    register_hotkeys(s.l)
+    request_scan(mut s, cmd_ch)
+}
+
+priv fn stop_binding_record(mut s: ShellState) needs { pirsa.platform.win } {
+    pirsa.platform.set_key_record(false)
+    if s.record_index >= 0 {
+        s.record_index = -1
+        register_hotkeys(s.l)
+    }
+}
+
+/// Applies one activation result: successful launches/opens/copies hide the
+/// launcher window and return Pirsa to the tray until the next hotkey.
+priv fn complete_activation(mut s: ShellState, activation: pirsa.app.Activation)
+    needs { std.mem.Arena, pirsa.platform.win } {
+    let message = s.l.perform_activation(activation)
+    if !message.is_empty() {
+        s.status = message.clone()
+    }
+    if !message.is_empty() && !message.starts_with("Could not") {
+        s.window_visible = false
+    }
+}
+
+/// Shows the launcher window in App Search mode and brings it to the front.
+priv fn show_launcher(mut s: ShellState) needs { std.sys.Clock, pirsa.platform.win } {
+    s.window_visible = true
+    s.show_settings = false
+    s.status = "Pirsa"
+    s.list_scroll = 0
+    s.l.show()
+    s.l.switch_mode(pirsa.app.Mode.Search)
+    s.l.recompute()
+    pirsa.platform.focus_window()
+}
+
+/// Shows the window for a mode opened by a global hotkey or in-app shortcut.
+priv fn show_mode_window(mut s: ShellState) needs { pirsa.platform.win } {
+    s.window_visible = true
+    s.show_settings = false
+    s.list_scroll = 0
+    pirsa.platform.focus_window()
+}
+
+/// Applies one message to the shell state. Returns true when the search
+/// field should be refocused afterwards.
+priv fn handle_msg(
+    mut s: ShellState, msg: Msg,
+    cmd_ch: std.sync.Channel<pirsa.worker.Cmd>,
+    event_ch: std.sync.Channel<pirsa.worker.Event>,
+) -> bool
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, pirsa.platform.win } {
+    match msg {
+        Msg.EditSearch { text } => {
+            s.l.query_changed(text)
+            s.list_scroll = 0
+            return false
+        }
+        Msg.ClearSearch => {
+            s.l.query_changed("")
+            s.list_scroll = 0
+        }
+        Msg.Navigate { delta } => {
+            s.l.navigate(delta)
+            keep_selection_visible(mut s)
+        }
+        Msg.ScrollRows { delta } => {
+            scroll_result_rows(mut s, delta)
+        }
+        Msg.Activate => {
+            let activation = s.l.activate_selected()
+            complete_activation(mut s, activation)
+        }
+        Msg.ActivateRow { row } => {
+            s.l.selected = row
+            keep_selection_visible(mut s)
+            let activation = s.l.activate_selected()
+            complete_activation(mut s, activation)
+        }
+        Msg.ActivateNumber { number } => {
+            let activation = s.l.activate_number(number)
+            complete_activation(mut s, activation)
+        }
+        Msg.CopyCalcHistory { index } => {
+            let activation = s.l.copy_calc_history(index)
+            complete_activation(mut s, activation)
+        }
+        Msg.DeleteClipboard => {
+            if s.l.mode() == pirsa.app.Mode.Clipboard {
+                s.l.delete_selected_clipboard()
+                keep_selection_visible(mut s)
+            }
+        }
+        Msg.OpenFiles => {
+            s.l.open_files()
+            show_mode_window(mut s)
+        }
+        Msg.OpenCalculator => {
+            s.l.open_calculator()
+            show_mode_window(mut s)
+        }
+        Msg.ToggleCalculator => {
+            s.l.toggle_calculator()
+            show_mode_window(mut s)
+        }
+        Msg.OpenClipboard => {
+            s.l.open_clipboard()
+            show_mode_window(mut s)
+        }
+        Msg.ToggleClipboard => {
+            s.l.toggle_clipboard()
+            show_mode_window(mut s)
+        }
+        Msg.OpenUnicode => {
+            s.l.open_unicode()
+            show_mode_window(mut s)
+        }
+        Msg.ToggleWindow => {
+            if s.window_visible {
+                stop_binding_record(mut s)
+                s.binding_notice = ""
+                s.window_visible = false
+                s.l.hide()
+            } else {
+                show_launcher(mut s)
+            }
+        }
+        Msg.HideWindow => {
+            stop_binding_record(mut s)
+            s.binding_notice = ""
+            s.window_visible = false
+            s.show_settings = false
+            s.l.hide()
+        }
+        Msg.Refresh => {
+            request_apps_scan(mut s, cmd_ch)
+            request_scan(mut s, cmd_ch)
+        }
+        Msg.Escape => {
+            if s.record_index >= 0 {
+                stop_binding_record(mut s)
+                s.binding_notice = ""
+                return false
+            }
+            if s.font_menu_open {
+                s.font_menu_open = false
+            } else if s.show_settings {
+                s.binding_notice = ""
+                s.show_settings = false
+            } else if !s.l.query.is_empty() {
+                s.l.query_changed("")
+                s.list_scroll = 0
+            } else if s.window_visible {
+                s.window_visible = false
+                s.l.hide()
+            }
+        }
+        Msg.Quit => {}
+        Msg.ToggleSettings => {
+            if s.show_settings {
+                stop_binding_record(mut s)
+                s.binding_notice = ""
+            }
+            s.show_settings = !s.show_settings
+            s.font_menu_open = false
+            if s.show_settings {
+                s.window_visible = true
+                pirsa.platform.focus_window()
+            }
+        }
+        Msg.SettingsCategory { index } => {
+            if index < 4 {
+                stop_binding_record(mut s)
+                s.binding_notice = ""
+                s.settings_category = index
+                s.font_menu_open = false
+            }
+        }
+        Msg.NextFilter => {
+            s.l.cycle_file_filter(false)
+            s.list_scroll = 0
+        }
+        Msg.PrevFilter => {
+            s.l.cycle_file_filter(true)
+            s.list_scroll = 0
+        }
+        Msg.SetFilter { index } => {
+            let filters = pirsa.app.all_file_filters()
+            if index < 8 {
+                let filter = filters[index]
+                s.l.set_file_filter(filter)
+                s.list_scroll = 0
+            }
+        }
+        Msg.NextSort => {
+            s.l.cycle_file_sort(false)
+            s.list_scroll = 0
+        }
+        Msg.SetSort { index } => {
+            let keys = pirsa.app.all_file_sort_keys()
+            if index < keys.len() {
+                let key = keys[index]
+                s.l.set_file_sort(key)
+                s.list_scroll = 0
+            }
+        }
+        Msg.FlipSort => {
+            s.l.cycle_file_sort(true)
+            s.list_scroll = 0
+        }
+        Msg.SetThemeIndex { index } => {
+            let themes = pirsa.settings.all_themes()
+            if index < themes.len() {
+                let theme = themes[index]
+                s.l.set_theme(theme)
+                save_settings(mut s)
+            }
+        }
+        Msg.SetCorner { index } => {
+            let corners = pirsa.settings.all_corner_radii()
+            if index < 4 {
+                let corner = corners[index]
+                s.l.set_corner_radius(corner)
+                save_settings(mut s)
+            }
+        }
+        Msg.CycleFontApp => {
+            let next = next_font(s.l.settings.font.clone())
+            s.l.set_font(next)
+            save_settings(mut s)
+        }
+        Msg.CycleFontAppName => {
+            let next = next_font(s.l.settings.app_name_font.clone())
+            s.l.set_app_name_font(next)
+            save_settings(mut s)
+        }
+        Msg.CycleFontCategory => {
+            let next = next_font(s.l.settings.category_font.clone())
+            s.l.set_category_font(next)
+            save_settings(mut s)
+        }
+        Msg.ToggleFontMenu { kind } => {
+            if s.font_menu_open && s.font_menu_kind == kind {
+                s.font_menu_open = false
+            } else {
+                s.font_menu_open = true
+                s.font_menu_kind = kind
+            }
+        }
+        Msg.PickFont { kind, index } => {
+            if index < s.system_fonts.len() {
+                let family = s.system_fonts[index].clone()
+                let choice = font_choice_for_family(family)
+                if kind == 0 {
+                    s.l.set_font(choice)
+                } else if kind == 1 {
+                    s.l.set_app_name_font(choice)
+                } else {
+                    s.l.set_category_font(choice)
+                }
+                save_settings(mut s)
+                s.font_menu_open = false
+            }
+        }
+        Msg.StartRecord { index } => {
+            let actions = pirsa.keybind.all_actions()
+            if index < actions.len() {
+                s.record_index = index.to_i64()
+                s.binding_notice = ""
+                pirsa.platform.hotkey_unregister_all()
+                pirsa.platform.set_key_record(true)
+                return true
+            }
+        }
+        Msg.RecordInput { name, mods } => {
+            let index = s.record_index
+            s.record_index = -1
+            pirsa.platform.set_key_record(false)
+            if index >= 0 {
+                let actions = pirsa.keybind.all_actions()
+                if index < actions.len().to_i64() {
+                    let action = actions[index.to_u64()]
+                    let chord = chord_from_record(name, mods)
+                    let accepted = s.l.set_binding(action, chord)
+                    if accepted {
+                        s.binding_notice = ""
+                        save_settings(mut s)
+                    } else {
+                        s.binding_notice = "That combination is already assigned."
+                    }
+                }
+                register_hotkeys(s.l)
+            }
+            return false
+        }
+        Msg.RecordCancel => {
+            stop_binding_record(mut s)
+            s.binding_notice = ""
+            return false
+        }
+        Msg.RecordClear => {
+            let index = s.record_index
+            if index >= 0 {
+                let actions = pirsa.keybind.all_actions()
+                s.record_index = -1
+                pirsa.platform.set_key_record(false)
+                if index < actions.len().to_i64() {
+                    let action = actions[index.to_u64()]
+                    if pirsa.keybind.BindingAction.is_global(action) {
+                        s.binding_notice = "Global bindings cannot be cleared; record another combination."
+                    } else {
+                        s.l.clear_binding(action)
+                        save_settings(mut s)
+                        s.binding_notice = ""
+                    }
+                }
+                register_hotkeys(s.l)
+            }
+            return false
+        }
+        Msg.ResetBinding { index } => {
+            let actions = pirsa.keybind.all_actions()
+            if index < actions.len() {
+                let action = actions[index]
+                s.record_index = -1
+                pirsa.platform.set_key_record(false)
+                s.binding_notice = ""
+                s.l.reset_binding(action)
+                register_hotkeys(s.l)
+                save_settings(mut s)
+            }
+        }
+        Msg.ToggleClipboardPaused => {
+            let next = !s.l.settings.clipboard_paused
+            s.l.set_clipboard_paused(next)
+            save_settings(mut s)
+        }
+        Msg.RebuildIndex => {
+            request_scan(mut s, cmd_ch)
+        }
+        Msg.RefreshUsage => {
+            s.now = pirsa.util.now_secs()
+            s.status = "Usage refreshed."
+        }
+        Msg.ResetUsageRequest => {
+            s.confirm_reset_usage = true
+        }
+        Msg.ResetUsageConfirm => {
+            s.confirm_reset_usage = false
+            s.l.clear_usage()
+            s.status = "Launch history cleared."
+        }
+        Msg.ResetUsageCancel => {
+            s.confirm_reset_usage = false
+        }
+        Msg.ClearCalcHistory => {
+            s.l.clear_calculator_history()
+            s.status = "Calculator history cleared."
+        }
+        Msg.ClearClipboardHistory => {
+            s.l.clear_clipboard_history()
+            s.status = "Clipboard history cleared."
+        }
+        Msg.AddFolder => {
+            let directory = match pirsa.util.data_directory() {
+                .Some(directory) => directory,
+                .None => return true,
+            }
+            match try std.sys.Fs.make_dir_all(directory.clone()) {
+                .Ok(_) => {}
+                .Err(_) => return true,
+            }
+            let out_path = std.path.join(directory, "folder-pick.txt")
+            if pirsa.platform.pick_folder(out_path.clone()) {
+                let read: Option<str> = try std.sys.Fs.read_text(out_path.clone())
+                let _ = try std.sys.Fs.remove(out_path)
+                match read {
+                    .Some(chosen) => {
+                        let path = std.text.trim(chosen)
+                        if !path.is_empty() {
+                            s.l.add_root(path)
+                            reload_scope(mut s, cmd_ch)
+                        }
+                    }
+                    .None => {}
+                }
+            }
+        }
+        Msg.RemoveRoot { index } => {
+            let roots = s.l.scope.roots()
+            if index < roots.len() {
+                let root = roots[index].clone()
+                s.l.remove_root(root)
+                reload_scope(mut s, cmd_ch)
+            }
+        }
+        Msg.ExcludeDraft { text } => {
+            s.exclude_draft = text.clone()
+            return false
+        }
+        Msg.AddExclude => {
+            if s.l.add_exclude(s.exclude_draft.clone()) {
+                s.exclude_draft = ""
+                reload_scope(mut s, cmd_ch)
+            }
+        }
+        Msg.RemoveExclude { index } => {
+            if index < s.l.scope.exclude.len() {
+                let rule = s.l.scope.exclude[index].clone()
+                s.l.remove_exclude(rule)
+                reload_scope(mut s, cmd_ch)
+            }
+        }
+        Msg.DotDraft { text } => {
+            s.dot_draft = text.clone()
+            return false
+        }
+        Msg.AddDotName => {
+            if s.l.add_dot_name(s.dot_draft.clone()) {
+                s.dot_draft = ""
+                reload_scope(mut s, cmd_ch)
+            }
+        }
+        Msg.RemoveDotName { index } => {
+            if index < s.l.scope.dot_names.len() {
+                let name = s.l.scope.dot_names[index].clone()
+                s.l.remove_dot_name(name)
+                reload_scope(mut s, cmd_ch)
+            }
+        }
+        Msg.ToggleSkipDotfiles => {
+            let next = !s.l.scope.skip_dotfiles
+            s.l.set_skip_dotfiles(next)
+            reload_scope(mut s, cmd_ch)
+        }
+        Msg.ToggleAnimations => {
+            let next = !s.l.settings.animations
+            s.l.set_animations(next)
+            save_settings(mut s)
+        }
+        Msg.FontSizeDown => {
+            let size = s.l.settings.file_result_font_size
+            if size > pirsa.settings.FILE_RESULT_FONT_SIZE_MIN {
+                s.l.set_file_result_font_size(size - 1)
+                save_settings(mut s)
+            }
+        }
+        Msg.FontSizeUp => {
+            let size = s.l.settings.file_result_font_size
+            if size < pirsa.settings.FILE_RESULT_FONT_SIZE_MAX {
+                s.l.set_file_result_font_size(size + 1)
+                save_settings(mut s)
+            }
+        }
+        Msg.DepthDown => {
+            let depth = s.l.scope.depth
+            if depth > 1 {
+                s.l.set_depth(depth - 1)
+                reload_scope(mut s, cmd_ch)
+            }
+        }
+        Msg.DepthUp => {
+            let depth = s.l.scope.depth
+            if depth < 12 {
+                s.l.set_depth(depth + 1)
+                reload_scope(mut s, cmd_ch)
+            }
+        }
+        Msg.Tick => {
+            let refocus = false
+            // Tray icon, global hotkeys and single-instance activation.
+            loop {
+                match pirsa.platform.shell_poll() {
+                    .Some(event) => {
+                        if event >= 100 {
+                            if event == 100 {
+                                show_launcher(mut s)
+                                refocus = true
+                            } else if event == 101 {
+                                s.window_visible = true
+                                s.show_settings = true
+                                pirsa.platform.focus_window()
+                            } else if event == 102 {
+                                s.quit_requested = true
+                            }
+                        } else if event >= 1 {
+                            let actions = pirsa.keybind.all_actions()
+                            let position = event.to_u64() - 1
+                            if position < actions.len() {
+                                match actions[position] {
+                                    pirsa.keybind.BindingAction.ToggleLauncher => {
+                                        if s.window_visible {
+                                            s.window_visible = false
+                                            s.l.hide()
+                                        } else {
+                                            show_launcher(mut s)
+                                            refocus = true
+                                        }
+                                    }
+                                    pirsa.keybind.BindingAction.Calculator => {
+                                        s.l.open_calculator()
+                                        show_mode_window(mut s)
+                                        s.status = "Calculator"
+                                        refocus = true
+                                    }
+                                    pirsa.keybind.BindingAction.FileSearch => {
+                                        s.l.open_files()
+                                        show_mode_window(mut s)
+                                        s.status = "Files"
+                                        refocus = true
+                                    }
+                                    pirsa.keybind.BindingAction.Clipboard => {
+                                        s.l.open_clipboard()
+                                        show_mode_window(mut s)
+                                        s.status = "Clipboard"
+                                        refocus = true
+                                    }
+                                    pirsa.keybind.BindingAction.Unicode => {
+                                        s.l.open_unicode()
+                                        show_mode_window(mut s)
+                                        s.status = "Unicode symbols"
+                                        refocus = true
+                                    }
+                                    pirsa.keybind.BindingAction.Settings => {
+                                        s.window_visible = true
+                                        s.show_settings = true
+                                        pirsa.platform.focus_window()
+                                    }
+                                    pirsa.keybind.BindingAction.Quit => {
+                                        s.quit_requested = true
+                                    }
+                                    pirsa.keybind.BindingAction.Refresh => {
+                                        request_scan(mut s, cmd_ch)
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                    .None => break,
+                }
+            }
+
+            s.now = pirsa.util.now_secs()
+            let sequence = pirsa.platform.clipboard_sequence()
+            if sequence != s.last_clipboard_sequence {
+                s.last_clipboard_sequence = sequence
+                if !s.l.settings.clipboard_paused {
+                    match pirsa.platform.clipboard_read_text() {
+                        .Some(text) => s.l.record_clipboard(text, sequence),
+                        .None => {}
+                    }
+                }
+            }
+
+            // Drain background index results without blocking the UI.
+            loop {
+                match event_ch.try_recv() {
+                    .Ok(event) => match event {
+                        pirsa.worker.Event.ScanDone { generation, entries, complete, heartbeat, changed, full, removed, upserts } => {
+                            if generation >= s.scan_generation {
+                                s.scan_in_flight = false
+                                let count = entries.len()
+                                if changed || s.l.snapshot.is_empty() {
+                                    if full || s.l.snapshot.is_empty() {
+                                        s.l.set_file_entries(entries)
+                                    } else {
+                                        s.l.apply_file_changes(removed, upserts)
+                                    }
+                                }
+                                s.indexed_count = count
+                                let _ = heartbeat
+                                if complete {
+                                    s.status = "Indexed ${count} files."
+                                } else {
+                                    s.status = "Indexed ${count} files (incomplete)."
+                                }
+                            }
+                        }
+                        pirsa.worker.Event.AppsDone { generation, apps, warning } => {
+                            if generation >= s.apps_generation {
+                                s.l.set_apps(apps, warning)
+                                s.list_scroll = 0
+                            }
+                        }
+                        _ => {}
+                    },
+                    .Err(_) => break,
+                }
+            }
+
+            // Watcher events only mark the snapshot dirty; the scan itself is
+            // coalesced and executed by the background worker.
+            let changed = pirsa.platform.watch_poll()
+            if changed {
+                while pirsa.platform.watch_poll() {}
+                if !s.watch_dirty {
+                    s.watch_dirty = true
+                    s.watch_countdown = 1
+                }
+            } else if s.watch_dirty && !s.scan_in_flight {
+                if s.watch_countdown > 0 {
+                    s.watch_countdown -= 1
+                }
+                if s.watch_countdown == 0 {
+                    request_scan(mut s, cmd_ch)
+                }
+            }
+            return refocus
+        }
+    }
+    true
+}
+
+// --- drawing helpers ----------------------------------------------------
+
+fn color_text(mut v: ui.View<Msg>, color: ui.Color, size: f32, face: u8) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, face) })
+}
+
+/// Input fields use the active theme background and foreground rather than
+/// pkg/ui's default dark field fill.
+fn input_style(mut v: ui.View<Msg>, pal: Palette) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(pal.bg), color: .Some(pal.fg) })
+}
+
+/// Draws one uploaded, theme-tinted Material icon when available.
+fn icon_image(mut v: ui.View<Msg>, key: str, img: ui.ImageId, size: f32) {
+    if !img.is_none() {
+        v.image(key, ui.Size { w: size, h: size }, img)
+    }
+}
+
+/// Largest UTF-8 prefix of `text` that fits within `limit` points in `font`.
+fn text_prefix_width(mut v: ui.View<Msg>, text: str, font: ui.Font, limit: f32) -> u64 {
+    if text.is_empty() || v.measure_text(text.clone(), font) <= limit {
+        return text.len()
+    }
+    let lo: u64 = 0
+    let hi: u64 = text.len()
+    while lo < hi {
+        let mid = lo + (hi - lo + 1) / 2
+        let cut = std.text.floor_char_boundary(text, mid)
+        if cut == lo {
+            let next = mid + 1
+            while next < text.len() && !std.text.is_char_boundary(text, next) {
+                next += 1
+            }
+            if next > hi {
+                break
+            }
+            if v.measure_text(text[0..next].clone(), font) <= limit {
+                lo = next
+                continue
+            }
+            break
+        }
+        if v.measure_text(text[0..cut].clone(), font) <= limit {
+            lo = cut
+        } else {
+            hi = cut - 1
+        }
+    }
+    lo
+}
+
+/// Truncates `text` with an ellipsis when it is wider than `max_width` points.
+fn truncate_to_width(mut v: ui.View<Msg>, text: str, font: ui.Font, max_width: f32) -> str {
+    if text.is_empty() || v.measure_text(text.clone(), font) <= max_width {
+        return text.clone()
+    }
+    let ellipsis = "…"
+    let ellipsis_w = v.measure_text(ellipsis, font)
+    if ellipsis_w > max_width {
+        return ""
+    }
+    let cut = text_prefix_width(mut v, text.clone(), font, max_width - ellipsis_w)
+    "${text[0..cut].clone()}…"
+}
+
+fn divider(mut v: ui.View<Msg>, pal: Palette, key: str) {
+    let style = v.style(ui.Style { bg: .Some(pal.border) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed(1.0), style: style })
+}
+
+fn keycap(mut v: ui.View<Msg>, pal: Palette, key: str, label: str) {
+    let style = v.style(ui.Style {
+        bg: .Some(pal.surface),
+        border: .Some(ui.Color.over_srgb(pal.surface, pal.muted, 0.45)),
+        border_w: 1.0,
+        radius: pal.r_md,
+        pad: ui.Insets.xy(6.0, 0.0),
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(22.0), style: style, align: .Center, justify: .Center }) { mut v =>
+        let text_style = color_text(mut v, pal.fg, 11.0, FACE_UI)
+        v.label_styled(label, text_style)
+    }
+}
+
+fn keycaps(mut v: ui.View<Msg>, pal: Palette, key: str, label: str) {
+    let parts = label.split("+")
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        for i in 0..parts.len() {
+            let part = parts[i].clone()
+            keycap(mut v, pal, "k-${i}", part)
+        }
+    }
+}
+
+fn hint(mut v: ui.View<Msg>, pal: Palette, key: str, keys: str, label: str, bright: bool) {
+    let label_color = if bright { pal.fg } else { pal.muted }
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+        keycaps(mut v, pal, "kc", keys)
+        let st = color_text(mut v, label_color, 12.0, FACE_UI)
+        v.label_styled(label, st)
+    }
+}
+
+fn icon_button(mut v: ui.View<Msg>, pal: Palette, key: str, icon: u64, move msg: Msg) {
+    let style = v.style(ui.Style {
+        pad: ui.Insets.all(4.0), radius: pal.r_sm,
+        hover_bg: .Some(pal.surface),
+        pressed_bg: .Some(pal.border),
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, style: style, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(msg)
+        icon_image(mut v, "icon", pal.icons.muted[icon], 14.0)
+    }
+}
+
+fn button(
+    mut v: ui.View<Msg>, pal: Palette, key: str, label: str, move msg: Msg,
+    primary: bool, block: bool,
+) {
+    let bg = if primary { pal.accent } else { pal.surface }
+    let fg = if primary { pal.bg } else { pal.fg }
+    let border_color = if primary { pal.accent } else { pal.border }
+    let hover = ui.Color.mix_srgb(bg, fg, if primary { 0.12 } else { 0.12 })
+    let pressed = ui.Color.mix_srgb(bg, fg, 0.24)
+    let style = v.style(ui.Style {
+        bg: .Some(bg), hover_bg: .Some(hover), pressed_bg: .Some(pressed),
+        border: .Some(border_color), border_w: 1.0, radius: pal.r_md,
+        pad: ui.Insets.xy(10.0, 0.0),
+    })
+    let width = if block { ui.Sizing.Fill } else { ui.Sizing.Hug }
+    v.row(key, ui.Box { w: width, h: .Fixed(32.0), style: style, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(msg)
+        let face = if primary { FACE_UI_SEMIBOLD } else { FACE_UI }
+        let st = color_text(mut v, fg, 14.0, face)
+        v.label_styled(label, st)
+    }
+}
+
+fn mini_button(mut v: ui.View<Msg>, pal: Palette, key: str, label: str, move msg: Msg) {
+    let style = v.style(ui.Style {
+        bg: .Some(pal.bg),
+        hover_bg: .Some(ui.Color.mix_srgb(pal.bg, pal.fg, 0.10)),
+        pressed_bg: .Some(ui.Color.mix_srgb(pal.bg, pal.fg, 0.20)),
+        border: .Some(pal.border), border_w: 1.0, radius: pal.r_sm,
+        pad: ui.Insets.xy(8.0, 3.0),
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, style: style, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(msg)
+        let st = color_text(mut v, pal.fg, 12.0, FACE_UI)
+        v.label_styled(label, st)
+    }
+}
+
+/// Compact 30x16 settings switch (updated Rust Settings style).
+fn toggle_switch(
+    mut v: ui.View<Msg>, pal: Palette, key: str, enabled: bool, move msg: Msg,
+) {
+    let fill = if enabled { pal.accent } else { pal.border }
+    let style = v.style(ui.Style {
+        bg: .Some(fill),
+        hover_bg: .Some(ui.Color.mix_srgb(fill, pal.fg, 0.12)),
+        pressed_bg: .Some(ui.Color.mix_srgb(fill, pal.fg, 0.24)),
+        border: .Some(pal.border), border_w: 1.0, radius: pal.r_full,
+        pad: ui.Insets.xy(2.0, 0.0),
+    })
+    v.row(key, ui.Box {
+        w: .Fixed(30.0), h: .Fixed(16.0), style: style, align: .Center,
+        justify: if enabled { .End } else { .Start },
+    }) { mut v =>
+        v.on_click(msg)
+        let knob_style = v.style(ui.Style { bg: .Some(pal.bg), radius: pal.r_full })
+        v.rect("knob", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0), style: knob_style })
+    }
+}
+
+fn section_label(mut v: ui.View<Msg>, pal: Palette, key: str, text: str) {
+    let st = color_text(mut v, pal.muted, 12.0, FACE_CATEGORY)
+    v.row(key, ui.Box {
+        w: .Fill, h: .Hug,
+        pad: ui.Insets { left: 16.0, top: 4.0, right: 16.0, bottom: 4.0, specified: true },
+    }) { mut v =>
+        v.label_styled(text, st)
+    }
+}
+
+fn settings_section(mut v: ui.View<Msg>, pal: Palette, key: str, text: str) {
+    let st = color_text(mut v, pal.muted, 12.0, FACE_UI)
+    v.row(key, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        v.label_styled(text, st)
+    }
+}
+
+/// Uppercase window/title-bar name for each mode.
+fn mode_title(mode: pirsa.app.Mode) -> str {
+    match mode {
+        pirsa.app.Mode.Search => "LAUNCHER",
+        pirsa.app.Mode.Files => "FILES SEARCH",
+        pirsa.app.Mode.Calculator => "CALCULATOR",
+        pirsa.app.Mode.Clipboard => "CLIPBOARD",
+        pirsa.app.Mode.Unicode => "UNICODE",
+    }
+}
+
+fn mode_icon(mode: pirsa.app.Mode) -> u64 {
+    match mode {
+        pirsa.app.Mode.Search => pirsa.icons.SEARCH,
+        pirsa.app.Mode.Files => pirsa.icons.FOLDER,
+        pirsa.app.Mode.Calculator => pirsa.icons.CALCULATOR,
+        pirsa.app.Mode.Clipboard => pirsa.icons.CLIPBOARD,
+        pirsa.app.Mode.Unicode => pirsa.icons.UNICODE,
+    }
+}
+
+priv fn two_digits(n: i64) -> str {
+    if n < 10 {
+        "0${n}"
+    } else {
+        "${n}"
+    }
+}
+
+priv fn date_label(mtime: i64) -> str needs { pirsa.platform.win } {
+    let packed = pirsa.platform.local_date_packed(mtime)
+    if packed == 0 {
+        return "-"
+    }
+    let year = packed / 10000
+    let month = (packed / 100) % 100
+    let day = packed % 100
+    "${year}-${two_digits(month)}-${two_digits(day)}"
+}
+
+fn file_size_label(bytes: u64) -> str {
+    if bytes < 1024 {
+        "${bytes} B"
+    } else if bytes < 1048576 {
+        let kb = (bytes + 512) / 1024
+        "${kb} KB"
+    } else {
+        let tenths = (bytes * 10 + 524288) / 1048576
+        "${tenths / 10}.${tenths % 10} MB"
+    }
+}
+
+fn file_extension_label(file: pirsa.store.EntryMeta) -> str {
+    if file.is_dir {
+        return "DIR"
+    }
+    match file.extension() {
+        .Some(ext) => {
+            if !ext.is_empty() && std.text.char_count(ext) <= 5 {
+                std.text.upper(ext)
+            } else {
+                "FILE"
+            }
+        }
+        .None => "FILE",
+    }
+}
+
+fn file_parent_label(display: str, home: str) -> str {
+    let parent = match pirsa.walker.parent_path(display) {
+        .Some(value) => value,
+        .None => return "",
+    }
+    if !home.is_empty() && parent.len() >= home.len()
+        && std.text.eq_ignore_ascii_case(parent[0..home.len()].clone(), home) {
+        let rest = parent[home.len()..].clone()
+        let start = 0
+        while start < rest.len() && (rest.byte(start) == '\\' || rest.byte(start) == '/') {
+            start += 1
+        }
+        let tail = rest[start..].clone()
+        if tail.is_empty() {
+            return "~"
+        }
+        return "~\\${tail}"
+    }
+    parent
+}
+
+fn sentence_case_name(name: str) -> str {
+    let lower = std.text.lower(name)
+    if lower.is_empty() {
+        return ""
+    }
+    let first_len = std.text.decode_char(lower, 0).len
+    let first = std.text.upper(lower[0..first_len].clone())
+    let rest = lower[first_len..].clone()
+    "${first}${rest}"
+}
+
+fn is_alpha_byte(b: u8) -> bool {
+    (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+}
+
+fn is_alnum_byte(b: u8) -> bool {
+    is_alpha_byte(b) || (b >= '0' && b <= '9')
+}
+
+priv fn is_unit_slash(expression: str, index: u64) -> bool {
+    if index + 1 >= expression.len() || !is_alpha_byte(expression.byte(index + 1)) {
+        return false
+    }
+    let end = index
+    while end > 0 {
+        let prev = expression.byte(end - 1)
+        if (prev >= '0' && prev <= '9') || prev == '^' {
+            end -= 1
+        } else {
+            break
+        }
+    }
+    end > 0 && is_alnum_byte(expression.byte(end - 1))
+}
+
+/// Display form of a calculator expression: `/` becomes `÷` except inside
+/// compound unit names such as `km/h`.
+fn display_expression(expression: str) -> str {
+    let out = ""
+    let i = 0
+    while i < expression.len() {
+        let b = expression.byte(i)
+        if b == '/' && !is_unit_slash(expression, i) {
+            out.push("÷")
+            i += 1
+        } else {
+            let decoded = std.text.decode_char(expression, i)
+            out.push(expression[i..i + decoded.len].clone())
+            i += decoded.len
+        }
+    }
+    out
+}
+
+fn relative_time(copied_at: i64, now: i64) -> str {
+    let delta = now - copied_at
+    if delta < 0 {
+        return "just now"
+    }
+    if delta < 60 {
+        return "just now"
+    }
+    if delta < 3600 {
+        let minutes = delta / 60
+        return "${minutes}m ago"
+    }
+    if delta < 86400 {
+        let hours = delta / 3600
+        return "${hours}h ago"
+    }
+    let days = delta / 86400
+    "${days}d ago"
+}
+
+fn settings_title(category: u64) -> str {
+    match category {
+        0 => "Appearance",
+        1 => "Keybindings",
+        2 => "File search",
+        _ => "Maintenance",
+    }
+}
+
+fn settings_subtitle(category: u64) -> str {
+    match category {
+        0 => "Theme, corner radius, and fonts",
+        1 => "Global hotkeys and in-app shortcuts",
+        2 => "Folders, exclusions, and index depth",
+        _ => "Index status, usage, and history",
+    }
+}
+
+// --- search row ---------------------------------------------------------
+
+fn draw_search_row(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
+    let row_style = v.style(ui.Style {
+        bg: .Some(pal.bg), pad: ui.Insets.xy(20.0, 16.0),
+    })
+    v.row("searchrow", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, style: row_style }) { mut v =>
+        icon_image(mut v, "mode-icon", pal.icons.muted[mode_icon(s.l.mode())], 20.0)
+        let field_style = input_style(mut v, pal)
+        let spec = ui.FieldSpec {
+            w: .Fill, h: .Fixed(28.0),
+            font: .Some(ui.Font.sized(20.0, FACE_UI_SEMIBOLD)),
+            style: field_style,
+        }
+        v.field("search", "Type to search.", s.l.query.clone(), spec, |move text| .EditSearch { text: move text })
+        if !s.l.query.is_empty() {
+            let clear_style = v.style(ui.Style {
+                pad: ui.Insets.all(4.0), radius: pal.r_md, hover_bg: .Some(pal.surface),
+            })
+            v.row("clear", ui.Box { w: .Hug, h: .Hug, style: clear_style, align: .Center, justify: .Center }) { mut v =>
+                v.on_click(.ClearSearch)
+                icon_image(mut v, "clear-icon", pal.icons.muted[pirsa.icons.CLOSE], 16.0)
+            }
+        }
+        keycap(mut v, pal, "esc-keycap", "Esc")
+    }
+}
+
+// --- footer -------------------------------------------------------------
+
+fn draw_footer(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
+    let foot_style = v.style(ui.Style {
+        bg: .Some(pal.bg),
+        pad: ui.Insets.xy(20.0, 8.0),
+    })
+    v.row("footer", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 12.0, style: foot_style }) { mut v =>
+        v.row("foot-left", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+            match s.l.mode() {
+                pirsa.app.Mode.Search => {
+                    hint(mut v, pal, "h-open", "↵", "Open", true)
+                }
+                pirsa.app.Mode.Files => {
+                    hint(mut v, pal, "h-open", "↵", "Open", true)
+                    hint(mut v, pal, "h-next", "Ctrl+W", "Next filter", false)
+                    hint(mut v, pal, "h-prev", "Ctrl+E", "Prev filter", false)
+                    hint(mut v, pal, "h-sort", "Ctrl+S", "Cycle / flip sort", false)
+                }
+                pirsa.app.Mode.Calculator => {
+                    hint(mut v, pal, "h-copy", "↵", "Copy Answer", true)
+                }
+                pirsa.app.Mode.Clipboard => {
+                    hint(mut v, pal, "h-copy", "↵", "Copy", true)
+                    hint(mut v, pal, "h-del", "Del", "Delete", false)
+                }
+                pirsa.app.Mode.Unicode => {
+                    hint(mut v, pal, "h-copy", "↵", "Copy Symbol", true)
+                }
+            }
+        }
+        v.row("foot-right", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            icon_button(mut v, pal, "btn-settings", pirsa.icons.SETTINGS, .ToggleSettings)
+            icon_button(mut v, pal, "btn-quit", pirsa.icons.QUIT, .Quit)
+        }
+    }
+}
+
+// --- empty state --------------------------------------------------------
+
+fn draw_empty(
+    s: ShellState, mut v: ui.View<Msg>, pal: Palette, icon: u64, title: str, subtitle: str,
+) {
+    v.col("empty", ui.Box {
+        w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0,
+        pad: ui.Insets.all(24.0),
+    }) { mut v =>
+        let circle_style = v.style(ui.Style {
+            bg: .Some(pal.surface), border: .Some(pal.border), border_w: 1.0,
+            radius: 28.0, pad: ui.Insets.all(12.0),
+        })
+        v.row("empty-ic", ui.Box { w: .Hug, h: .Hug, style: circle_style, align: .Center, justify: .Center }) { mut v =>
+            icon_image(mut v, "empty-icon", pal.icons.muted[icon], 20.0)
+        }
+        let title_style = color_text(mut v, pal.fg, 18.0, FACE_UI_SEMIBOLD)
+        v.label_styled(title, title_style)
+        let sub_style = color_text(mut v, pal.muted, 14.0, FACE_UI)
+        v.label_styled(subtitle, sub_style)
+    }
+}
+
+fn empty_text(s: ShellState) -> (str, str) {
+    let query = s.l.query.trim()
+    match s.l.mode() {
+        pirsa.app.Mode.Search => {
+            if s.l.app_count() == 0 {
+                if s.l.indexing() {
+                    ("Indexing Start Menu", "Applications appear as soon as the scan lands.")
+                } else {
+                    ("No apps indexed", "Press F5 to scan the Start Menu.")
+                }
+            } else if !query.is_empty() {
+                ("No matches for \"${query}\"", "Try a different name, or press Esc to close.")
+            } else {
+                ("No apps indexed", "Press F5 to scan the Start Menu.")
+            }
+        }
+        pirsa.app.Mode.Files => {
+            if query.is_empty() {
+                ("Search files and folders", "Press F5 to rebuild the index if nothing appears.")
+            } else {
+                ("No files match \"${query}\"", "Try a different name, or press F5 to refresh.")
+            }
+        }
+        pirsa.app.Mode.Clipboard => {
+            if s.l.clipboard.entries.is_empty() {
+                ("No clipboard history yet", "Copy some text while Pirsa runs.")
+            } else {
+                ("No entries match \"${query}\"", "Try a different filter.")
+            }
+        }
+        pirsa.app.Mode.Unicode => {
+            if s.l.unicode_matches.is_empty() {
+                ("No symbols match \"${query}\"", "Type a symbol name or a U+XXXX code point.")
+            } else {
+                ("No symbols loaded", "Place assets/unicode-symbols.tsv beside the app.")
+            }
+        }
+        pirsa.app.Mode.Calculator => {
+            ("Type an expression", "Try 2 + 2 or 1 inch to cm.")
+        }
+    }
+}
+
+// --- result rows --------------------------------------------------------
+
+/// Number of 32px rows rendered at once. Lists longer than this only draw a
+/// window around the selection so keyboard navigation stays instant even
+/// with thousands of indexed files.
+const PAGE_ROWS: u64 = 10
+
+fn list_end_page(start: u64, total: u64, page: u64) -> u64 {
+    if start + page < total { start + page } else { total }
+}
+
+const FILE_PAGE_ROWS: u64 = 20
+const CALC_PAGE_ROWS: u64 = 8
+
+fn mode_page_rows(mode: pirsa.app.Mode) -> u64 {
+    match mode {
+        pirsa.app.Mode.Files => FILE_PAGE_ROWS,
+        pirsa.app.Mode.Calculator => CALC_PAGE_ROWS,
+        _ => PAGE_ROWS,
+    }
+}
+
+fn list_scroll_start(scroll: u64, total: u64, page: u64) -> u64 {
+    if total <= page {
+        return 0
+    }
+    let max_start = total - page
+    if scroll > max_start { max_start } else { scroll }
+}
+
+fn result_total(s: ShellState) -> u64 {
+    match s.l.mode() {
+        pirsa.app.Mode.Calculator => s.l.calculator.history.len(),
+        _ => s.l.row_count(),
+    }
+}
+
+/// Applies a wheel row delta to a viewport start, clamped to the list end.
+fn scrolled_start(scroll: u64, delta: i64, total: u64, page: u64) -> u64 {
+    if total <= page {
+        return 0
+    }
+    let max_start = total - page
+    let start = list_scroll_start(scroll, total, page)
+    if delta > 0 {
+        let next = start.saturating_add(delta.to_u64())
+        if next > max_start { max_start } else { next }
+    } else if delta < 0 {
+        let decrease = (-delta).to_u64()
+        if start > decrease { start - decrease } else { 0 }
+    } else {
+        start
+    }
+}
+
+/// Returns the viewport start that keeps `selected` inside the page.
+fn reveal_start(scroll: u64, selected: u64, total: u64, page: u64) -> u64 {
+    if total == 0 || page == 0 {
+        return 0
+    }
+    let clamped = if selected < total { selected } else { total - 1 }
+    let max_start = if total > page { total - page } else { 0 }
+    let start = list_scroll_start(scroll, total, page)
+    if clamped < start {
+        clamped
+    } else if clamped >= start + page {
+        let desired = clamped + 1 - page
+        if desired > max_start { max_start } else { desired }
+    } else {
+        start
+    }
+}
+
+/// Moves the viewport start by wheel rows without changing the selection.
+fn scroll_result_rows(mut s: ShellState, delta: i64) {
+    if delta == 0 {
+        return
+    }
+    s.list_scroll = scrolled_start(
+        s.list_scroll, delta, result_total(s), mode_page_rows(s.l.mode()),
+    )
+}
+
+/// Keeps the selected row inside the scrolled viewport after navigation.
+fn keep_selection_visible(mut s: ShellState) {
+    let mode = s.l.mode()
+    let total = result_total(s)
+    let page = mode_page_rows(mode)
+    if total == 0 || page == 0 {
+        s.list_scroll = 0
+        return
+    }
+    let selected = match mode {
+        pirsa.app.Mode.Calculator => match s.l.calc_history_selected() {
+            .Some(index) => index,
+            .None => return,
+        },
+        _ => s.l.selected(),
+    }
+    s.list_scroll = reveal_start(s.list_scroll, selected, total, page)
+}
+
+/// Converts a wheel delta in points into whole result rows (three per notch).
+fn wheel_rows(dy: f32) -> i64 {
+    if !std.f32.is_finite(dy) || dy == 0.0 {
+        return 0
+    }
+    let raw = std.f32.round(dy / 8.0).to_i64()
+    if dy > 0.0 {
+        if raw < 1 { 1 } else { raw }
+    } else {
+        if raw > -1 { -1 } else { raw }
+    }
+}
+
+fn result_wheel_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Wheel { dy, .. } => {
+            let delta = wheel_rows(dy)
+            if delta == 0 { .Pass } else { .Send(.ScrollRows { delta: delta }) }
+        }
+        _ => .Pass,
+    }
+}
+
+fn row_bg(pal: Palette, index: u64, selected: bool) -> ui.Color {
+    if selected {
+        return pal.border
+    }
+    if index % 2 == 1 {
+        return ui.Color.over_srgb(pal.bg, pal.surface, 0.35)
+    }
+    pal.bg
+}
+
+fn row_surface_style(mut v: ui.View<Msg>, pal: Palette, index: u64, selected: bool) -> ui.StyleId {
+    let bg = row_bg(pal, index, selected)
+    v.style(ui.Style {
+        bg: .Some(bg),
+        hover_bg: .Some(ui.Color.over_srgb(bg, pal.fg, 0.10)),
+        pressed_bg: .Some(ui.Color.over_srgb(bg, pal.fg, 0.20)),
+    })
+}
+
+fn draw_app_rows(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
+    let row_count = s.l.row_count()
+    let selected = s.l.selected()
+    let start = list_scroll_start(s.list_scroll, row_count, PAGE_ROWS)
+    let end = list_end_page(start, row_count, PAGE_ROWS)
+    v.col("results-wrap", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+    v.scroll("results", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+        for i in start..end {
+            let row = match s.l.row_at(i) {
+                .Some(row) => row,
+                .None => continue,
+            }
+            let index = match row {
+                pirsa.core.ResultRow.App { index } => index,
+                _ => continue,
+            }
+            let app = match s.l.app_at(index) {
+                .Some(app) => app,
+                .None => continue,
+            }
+            let is_selected = i == selected
+            let row_style = row_surface_style(mut v, pal, i, is_selected)
+            v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(32.0), gap: 0.0, align: .Center, style: row_style }) { mut v =>
+                v.on_click(.ActivateRow { row: i })
+                let bar_style = v.style(ui.Style { bg: .Some(if is_selected { pal.accent } else { ui.Color.clear() }) })
+                v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fixed(32.0), style: bar_style })
+                v.row("content", ui.Box {
+                    w: .Fill, h: .Fixed(32.0), gap: 12.0, align: .Center,
+                    pad: ui.Insets { left: 13.0, top: 0.0, right: 16.0, bottom: 0.0, specified: true },
+                }) { mut v =>
+                    let name_style = color_text(mut v, pal.fg, 14.0, FACE_NAME)
+                    v.label_styled(app.name(), name_style)
+                    v.spacer("grow", .Fill, .Fixed(1.0))
+                    let kind_style = color_text(mut v, pal.muted, 12.0, FACE_CATEGORY)
+                    v.label_styled(app.kind_label(), kind_style)
+                }
+            }
+        }
+    })
+    })
+    v.on_input(|move e| result_wheel_reply(move e))
+}
+
+fn draw_file_rows(s: ShellState, mut v: ui.View<Msg>, pal: Palette) needs { pirsa.platform.win } {
+    let row_count = s.l.row_count()
+    let file_count = s.l.file_count()
+    let selected = s.l.selected()
+    let start = list_scroll_start(s.list_scroll, row_count, FILE_PAGE_ROWS)
+    let end = list_end_page(start, row_count, FILE_PAGE_ROWS)
+    let font_size = s.l.settings.file_result_font_size.to_f32()
+    let secondary_size = if font_size - 2.0 < 9.0 { 9.0 } else { font_size - 2.0 }
+    let home = s.home_dir.clone()
+    v.col("results-wrap", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+    v.scroll("results", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+        for i in start..end {
+            let row = match s.l.row_at(i) {
+                .Some(row) => row,
+                .None => continue,
+            }
+            let index = match row {
+                pirsa.core.ResultRow.File { index } => index,
+                _ => continue,
+            }
+            if index >= file_count {
+                continue
+            }
+            let file = match s.l.file_at(index) {
+                .Some(file) => file,
+                .None => continue,
+            }
+            let is_selected = i == selected
+            let row_style = row_surface_style(mut v, pal, i, is_selected)
+            let ext = file_extension_label(file)
+            let size_text = if file.is_dir { "—" } else { file_size_label(file.size) }
+            let modified = date_label(file.mtime)
+            let ext_fg = if file.is_dir {
+                pal.muted
+            } else if is_selected {
+                pal.fg
+            } else {
+                ui.Color.mix_srgb(pal.accent, pal.fg, 0.25)
+            }
+            let ext_bg = if file.is_dir {
+                pal.surface
+            } else if is_selected {
+                ui.Color.over_srgb(pal.bg, pal.accent, 0.20)
+            } else {
+                ui.Color.over_srgb(pal.bg, pal.accent, 0.12)
+            }
+            let ext_border = if file.is_dir {
+                pal.border
+            } else if is_selected {
+                ui.Color.over_srgb(pal.bg, pal.accent, 0.55)
+            } else {
+                ui.Color.over_srgb(pal.bg, pal.accent, 0.36)
+            }
+            v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(32.0), gap: 0.0, align: .Center, style: row_style }) { mut v =>
+                v.on_click(.ActivateRow { row: i })
+                let bar_style = v.style(ui.Style { bg: .Some(if is_selected { pal.accent } else { ui.Color.clear() }) })
+                v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fixed(32.0), style: bar_style })
+                v.row("content", ui.Box {
+                    w: .Fill, h: .Fixed(32.0), gap: 12.0, align: .Center,
+                    pad: ui.Insets { left: 13.0, top: 0.0, right: 16.0, bottom: 0.0, specified: true },
+                }) { mut v =>
+                    v.row("ext-wrap", ui.Box {
+                        w: .Fixed(46.0), h: .Fixed(24.0), gap: 0.0, align: .Center, justify: .End,
+                    }) { mut v =>
+                        let badge_style = v.style(ui.Style {
+                            bg: .Some(ext_bg), border: .Some(ext_border), border_w: 1.0,
+                            radius: pal.r_sm, pad: ui.Insets.xy(6.0, 1.0),
+                        })
+                        v.row("ext-badge", ui.Box { w: .Hug, h: .Hug, style: badge_style, align: .Center, justify: .Center }) { mut v =>
+                            let st = color_text(mut v, ext_fg, 11.0, FACE_UI_SEMIBOLD)
+                            v.label_styled(ext, st)
+                        }
+                    }
+                    let name_clip = v.style(ui.Style { clip_children: true })
+                    v.col("file-name", ui.Box {
+                        w: .Fixed(420.0), h: .Fixed(28.0), justify: .Center, style: name_clip,
+                    }) { mut v =>
+                        let name_font = ui.Font.sized(font_size, FACE_UI)
+                        let name_style = color_text(mut v, pal.fg, font_size, FACE_UI)
+                        let shown_name = truncate_to_width(mut v, file.name.clone(), name_font, 420.0)
+                        v.label_styled(shown_name, name_style)
+                    }
+                    let parent = file_parent_label(file.display.clone(), home.clone())
+                    let path_clip = v.style(ui.Style { clip_children: true })
+                    v.col("file-path", ui.Box {
+                        w: .Fill, h: .Fixed(28.0), justify: .Center, style: path_clip,
+                    }) { mut v =>
+                        let path_style = color_text(mut v, pal.muted, secondary_size, FACE_UI)
+                        v.label_styled(parent, path_style)
+                    }
+                    v.col("file-size", ui.Box { w: .Fixed(74.0), h: .Fixed(28.0), align: .End, justify: .Center }) { mut v =>
+                        let st = v.style(ui.Style {
+                            color: .Some(pal.muted),
+                            font: ui.Font.aligned(11.5, FACE_UI, .Right),
+                        })
+                        v.label_styled(size_text, st)
+                    }
+                    v.col("file-date", ui.Box { w: .Fixed(96.0), h: .Fixed(28.0), align: .End, justify: .Center }) { mut v =>
+                        let st = v.style(ui.Style {
+                            color: .Some(pal.muted),
+                            font: ui.Font.aligned(11.5, FACE_UI, .Right),
+                        })
+                        v.label_styled(modified, st)
+                    }
+                }
+            }
+        }
+    })
+    })
+    v.on_input(|move e| result_wheel_reply(move e))
+}
+
+fn draw_clip_rows(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
+    let row_count = s.l.row_count()
+    let entry_count = s.l.clipboard.entries.len()
+    let selected = s.l.selected()
+    let start = list_scroll_start(s.list_scroll, row_count, PAGE_ROWS)
+    let end = list_end_page(start, row_count, PAGE_ROWS)
+    v.col("results-wrap", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+    v.scroll("results", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+        for i in start..end {
+            let row = match s.l.row_at(i) {
+                .Some(row) => row,
+                .None => continue,
+            }
+            let index = match row {
+                pirsa.core.ResultRow.Clipboard { index } => index,
+                _ => continue,
+            }
+            if index >= entry_count {
+                continue
+            }
+            let entry = s.l.clipboard.entries[index].clone()
+            let is_selected = i == selected
+            let row_style = row_surface_style(mut v, pal, i, is_selected)
+            v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(32.0), gap: 0.0, align: .Center, style: row_style }) { mut v =>
+                v.on_click(.ActivateRow { row: i })
+                let bar_style = v.style(ui.Style { bg: .Some(if is_selected { pal.accent } else { ui.Color.clear() }) })
+                v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fixed(32.0), style: bar_style })
+                v.row("content", ui.Box {
+                    w: .Fill, h: .Fixed(32.0), gap: 12.0, align: .Center,
+                    pad: ui.Insets { left: 13.0, top: 0.0, right: 16.0, bottom: 0.0, specified: true },
+                }) { mut v =>
+                    let text_style = color_text(mut v, pal.fg, 14.0, FACE_UI)
+                    v.label_styled(entry.preview(), text_style)
+                    v.spacer("grow", .Fill, .Fixed(1.0))
+                    let time_style = color_text(mut v, pal.muted, 12.0, FACE_UI)
+                    v.label_styled(relative_time(entry.copied_at, s.now), time_style)
+                }
+            }
+        }
+    })
+    })
+    v.on_input(|move e| result_wheel_reply(move e))
+}
+
+fn draw_unicode_rows(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
+    let row_count = s.l.row_count()
+    let match_count = s.l.unicode_matches.len()
+    let selected = s.l.selected()
+    let start = list_scroll_start(s.list_scroll, row_count, PAGE_ROWS)
+    let end = list_end_page(start, row_count, PAGE_ROWS)
+    v.col("results-wrap", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+    v.scroll("results", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+        for i in start..end {
+            let row = match s.l.row_at(i) {
+                .Some(row) => row,
+                .None => continue,
+            }
+            let index = match row {
+                pirsa.core.ResultRow.Unicode { index } => index,
+                _ => continue,
+            }
+            if index >= match_count {
+                continue
+            }
+            let symbol = s.l.unicode_matches[index].clone()
+            let is_selected = i == selected
+            let row_style = row_surface_style(mut v, pal, i, is_selected)
+            v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(32.0), gap: 0.0, align: .Center, style: row_style }) { mut v =>
+                v.on_click(.ActivateRow { row: i })
+                let bar_style = v.style(ui.Style { bg: .Some(if is_selected { pal.accent } else { ui.Color.clear() }) })
+                v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fixed(32.0), style: bar_style })
+                v.row("content", ui.Box {
+                    w: .Fill, h: .Fixed(32.0), gap: 12.0, align: .Center,
+                    pad: ui.Insets { left: 13.0, top: 0.0, right: 16.0, bottom: 0.0, specified: true },
+                }) { mut v =>
+                    v.col("sym", ui.Box { w: .Fixed(32.0), h: .Fixed(28.0), align: .Center, justify: .Center }) { mut v =>
+                        let sym_style = color_text(mut v, pal.fg, 18.0, FACE_UI_SEMIBOLD)
+                        v.label_styled(symbol.text(), sym_style)
+                    }
+                    let name_style = color_text(mut v, pal.fg, 14.0, FACE_UI)
+                    v.label_styled(sentence_case_name(symbol.name.clone()), name_style)
+                    v.spacer("grow", .Fill, .Fixed(1.0))
+                    let code_style = color_text(mut v, pal.muted, 12.0, FACE_UI)
+                    v.label_styled(symbol.code_label(), code_style)
+                }
+            }
+        }
+    })
+    })
+    v.on_input(|move e| result_wheel_reply(move e))
+}
+
+// --- files filter bar ---------------------------------------------------
+
+fn draw_filter_bar(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
+    let filters = pirsa.app.all_file_filters()
+    let current = s.l.file_filter()
+    let sort_key = s.l.file_sort_key()
+    let sort_descending = s.l.file_sort_descending()
+    let active_border = ui.Color.mix_srgb(pal.border, pal.fg, 0.14)
+    let tab_fill = ui.Color.over_srgb(pal.bg, pal.surface, 0.72)
+    let tab_hover = ui.Color.over_srgb(pal.bg, pal.surface, 0.42)
+    let tab_press = ui.Color.over_srgb(pal.bg, pal.surface, 0.62)
+    let tab_font = ui.Font.sized(11.5, FACE_UI_SEMIBOLD)
+    let tab_gap: f32 = 2.0
+    let tab_pad: f32 = 18.0
+    let tab_widths: Vec<f32> = []
+    let selected_x: f32 = 0.0
+    let selected_w: f32 = 0.0
+    let total_tabs: f32 = 0.0
+    for i in 0..filters.len() {
+        let label = std.text.upper(filters[i].label())
+        let width = v.measure_text(label, tab_font) + tab_pad * 2.0
+        tab_widths.push(width)
+        if filters[i] == current {
+            selected_x = total_tabs
+            selected_w = width
+        }
+        total_tabs += width
+        if i + 1 < filters.len() {
+            total_tabs += tab_gap
+        }
+    }
+    let bar_style = v.style(ui.Style {
+        bg: .Some(pal.bg),
+        pad: ui.Insets { left: 20.0, top: 4.0, right: 20.0, bottom: 0.0, specified: true },
+    })
+    v.col("file-filters", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: bar_style }) { mut v =>
+        v.row("filter-content", ui.Box {
+            w: .Fill, h: .Fixed(34.0), gap: 14.0, align: .Center, justify: .SpaceBetween,
+        }) { mut v =>
+            v.row("filter-tabs", ui.Box { w: .Hug, h: .Hug, gap: tab_gap, align: .End }) { mut v =>
+                for i in 0..filters.len() {
+                    let filter = filters[i]
+                    let label = std.text.upper(filter.label())
+                    let width = tab_widths[i]
+                    let selected = filter == current
+                    let tab_radii = ui.CornerRadii {
+                        tl: pal.r_md, tr: pal.r_md, br: 0.0, bl: 0.0,
+                    }
+                    let chip_style = v.style(ui.Style {
+                        bg: .Some(if selected { tab_fill } else { ui.Color.clear() }),
+                        hover_bg: .Some(if selected { tab_fill } else { tab_hover }),
+                        pressed_bg: .Some(if selected { tab_fill } else { tab_press }),
+                        border: .Some(if selected { active_border } else { ui.Color.clear() }),
+                        hover_border: .Some(if selected { active_border } else { ui.Color.mix_srgb(pal.border, pal.fg, 0.08) }),
+                        pressed_border: .Some(if selected { active_border } else { active_border }),
+                        border_w: 1.0, radii: .Some(tab_radii),
+                        pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true },
+                    })
+                    v.row("tab-${i}", ui.Box {
+                        w: .Fixed(width), h: .Fixed(34.0), style: chip_style, align: .Center, justify: .Center,
+                    }) { mut v =>
+                        if selected {
+                            let _ = v.paint_rect(ui.PaintRect {
+                                at: ui.Rect.new(0.0, 33.0, width, 1.0), fill: tab_fill,
+                            })
+                        }
+                        v.on_click(.SetFilter { index: i })
+                        let st = color_text(mut v, if selected { pal.fg } else { pal.muted }, 11.5, FACE_UI_SEMIBOLD)
+                        v.label_styled(label, st)
+                    }
+                }
+            }
+            v.row("sort-controls", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                let label_style = color_text(mut v, pal.muted, 11.0, FACE_UI_SEMIBOLD)
+                v.label_styled("SORT", label_style)
+                let keys = pirsa.app.all_file_sort_keys()
+                for j in 0..keys.len() {
+                    let key = keys[j]
+                    let active = key == sort_key
+                    let fill = if active { ui.Color.over_srgb(pal.bg, pal.accent, 0.12) } else { ui.Color.clear() }
+                    let border = if active { ui.Color.over_srgb(pal.bg, pal.accent, 0.36) } else { ui.Color.clear() }
+                    let text_color = if active { ui.Color.mix_srgb(pal.accent, pal.fg, 0.30) } else { pal.muted }
+                    let triangle = if active {
+                        if sort_descending { "▾" } else { "▴" }
+                    } else if key == pirsa.app.FileSortKey.Name {
+                        "▴"
+                    } else {
+                        "▾"
+                    }
+                    let sort_style = v.style(ui.Style {
+                        bg: .Some(fill),
+                        hover_bg: .Some(if active {
+                            ui.Color.over_srgb(fill, pal.fg, 0.10)
+                        } else {
+                            ui.Color.over_srgb(pal.bg, pal.surface, 0.42)
+                        }),
+                        pressed_bg: .Some(if active {
+                            ui.Color.over_srgb(fill, pal.fg, 0.20)
+                        } else {
+                            ui.Color.over_srgb(pal.bg, pal.surface, 0.62)
+                        }),
+                        border: .Some(border), border_w: 1.0, radius: pal.r_sm,
+                        pad: ui.Insets.xy(8.0, 3.0),
+                    })
+                    v.row("sort-${j}", ui.Box { w: .Hug, h: .Hug, style: sort_style, align: .Center, gap: 5.0 }) { mut v =>
+                        v.on_click(.SetSort { index: j })
+                        let st = color_text(mut v, text_color, 11.5, FACE_UI_SEMIBOLD)
+                        v.label_styled(key.label(), st)
+                        let tri_color = if active { text_color } else { ui.Color.over_srgb(pal.bg, pal.muted, 0.55) }
+                        let tri = color_text(mut v, tri_color, 10.0, FACE_UI)
+                        v.label_styled(triangle, tri)
+                    }
+                }
+            }
+        }
+        v.row("filter-hairline", ui.Box { w: .Fill, h: .Fixed(1.0), gap: 0.0 }) { mut v =>
+            if selected_x > 0.0 {
+                let left_style = v.style(ui.Style { bg: .Some(pal.border) })
+                v.rect("hl-left", ui.Box {
+                    w: .Fixed(selected_x), h: .Fixed(1.0), style: left_style,
+                })
+            }
+            v.spacer("hl-gap", .Fixed(selected_w), .Fixed(1.0))
+            let right_style = v.style(ui.Style { bg: .Some(pal.border) })
+            v.rect("hl-right", ui.Box { w: .Fill, h: .Fixed(1.0), style: right_style })
+        }
+    }
+}
+
+// --- calculator body ----------------------------------------------------
+
+fn draw_calculator(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
+    let history_len = s.l.calculator.history.len()
+    let selected_history = s.l.calc_history_selected()
+
+    // Result band: Expression/Result labels, values and arrow badge.
+    let band_from = ui.Color.over_srgb(pal.bg, pal.surface, 0.45)
+    let band_to = ui.Color.over_srgb(pal.bg, pal.surface, 0.25)
+    let band_style = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: band_from, to: band_to }),
+        pad: ui.Insets.all(20.0),
+    })
+    v.col("calcband", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: band_style }) { mut v =>
+        v.on_click(.Activate)
+        v.row("calc-labels", ui.Box { w: .Fill, h: .Hug, gap: 0.0, align: .Center }) { mut v =>
+            let left_label = color_text(mut v, pal.muted, 11.0, FACE_UI_SEMIBOLD)
+            v.label_styled("EXPRESSION", left_label)
+            v.spacer("lbl-gap", .Fill, .Fixed(1.0))
+            let right_label = v.style(ui.Style {
+                color: .Some(pal.accent),
+                font: ui.Font.aligned(11.0, FACE_UI_SEMIBOLD, .Right),
+            })
+            v.label_styled("RESULT", right_label)
+        }
+
+        // Previewed history entry when one is selected, otherwise live values.
+        let expr_text = ""
+        let res_text = ""
+        match selected_history {
+            .Some(index) => {
+                if index < history_len {
+                    let entry = s.l.calculator.history[index].clone()
+                    expr_text = entry.expression
+                    res_text = entry.primary
+                }
+            }
+            .None => {
+                if !s.l.query.trim().is_empty() {
+                    expr_text = s.l.query.clone()
+                    match s.l.calc_result() {
+                        .Some(result) => res_text = result.primary,
+                        .None => {}
+                    }
+                }
+            }
+        }
+        if expr_text.is_empty() {
+            expr_text = "..."
+        }
+        if res_text.is_empty() {
+            res_text = "..."
+        }
+        let display_expr = display_expression(expr_text)
+        let result_is_placeholder = res_text == "..."
+
+        v.row("calc-vals", ui.Box { w: .Fill, h: .Hug, gap: 16.0, align: .Center }) { mut v =>
+            let expr_color = if display_expr == "..." { pal.muted } else { ui.Color.over_srgb(pal.bg, pal.fg, 0.75) }
+            let expr_style = color_text(mut v, expr_color, 24.0, FACE_UI_SEMIBOLD)
+            v.col("expr-col", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.label_styled(display_expr, expr_style)
+            }
+            let arrow_style = v.style(ui.Style {
+                bg: .Some(pal.bg), border: .Some(pal.border), border_w: 1.0,
+                radius: 17.0,
+            })
+            v.row("arrow", ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), style: arrow_style, align: .Center, justify: .Center }) { mut v =>
+                icon_image(mut v, "calc-arrow", pal.icons.accent[pirsa.icons.ARROW], 18.0)
+            }
+            let res_color = if result_is_placeholder { pal.muted } else { pal.fg }
+            let res_style = v.style(ui.Style {
+                color: .Some(res_color),
+                font: ui.Font.aligned(24.0, FACE_UI_SEMIBOLD, .Right),
+            })
+            v.col("res-col", ui.Box { w: .Fill, h: .Hug, align: .End }) { mut v =>
+                v.label_styled(res_text, res_style)
+            }
+        }
+        match s.l.calc_error() {
+            .Some(message) => {
+                if selected_history is .None && !message.is_empty() {
+                    let st = color_text(mut v, pal.danger, 12.0, FACE_UI)
+                    v.label_styled(message, st)
+                }
+            }
+            .None => {}
+        }
+    }
+
+    // History heading: always shown in Calculator mode.
+    let heading_style = color_text(mut v, pal.muted, 11.0, FACE_UI_SEMIBOLD)
+    v.row("hist-head-row", ui.Box {
+        w: .Fill, h: .Hug,
+        pad: ui.Insets { left: 20.0, top: 14.0, right: 20.0, bottom: 8.0, specified: true },
+    }) { mut v =>
+        v.label_styled("HISTORY", heading_style)
+    }
+    if history_len == 0 {
+        return
+    }
+    v.col("calc-history-wrap", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+    v.scroll("calc-history", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+        let start = list_scroll_start(s.list_scroll, history_len, CALC_PAGE_ROWS)
+        let end = list_end_page(start, history_len, CALC_PAGE_ROWS)
+        for i in start..end {
+            let item = s.l.calculator.history[i].clone()
+            let is_selected = selected_history == .Some(i)
+            let row_style = row_surface_style(mut v, pal, i, is_selected)
+            v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(40.0), gap: 0.0, align: .Center, style: row_style }) { mut v =>
+                v.on_click(.CopyCalcHistory { index: i })
+                let bar_style = v.style(ui.Style { bg: .Some(if is_selected { pal.accent } else { ui.Color.clear() }) })
+                v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fixed(40.0), style: bar_style })
+                v.row("content", ui.Box {
+                    w: .Fill, h: .Fixed(40.0), gap: 12.0, align: .Center,
+                    pad: ui.Insets { left: 13.0, top: 0.0, right: 16.0, bottom: 0.0, specified: true },
+                }) { mut v =>
+                    let expr_style = color_text(mut v, pal.fg, 18.0, FACE_UI)
+                    v.label_styled(display_expression(item.expression), expr_style)
+                    v.spacer("grow", .Fill, .Fixed(1.0))
+                    let st = color_text(mut v, pal.accent, 14.0, FACE_UI_SEMIBOLD)
+                    v.label_styled(item.primary, st)
+                }
+            }
+        }
+    })
+    })
+    v.on_input(|move e| result_wheel_reply(move e))
+}
+
+// --- settings pages -----------------------------------------------------
+
+fn nav_row(
+    mut v: ui.View<Msg>, pal: Palette, key: str, index: u64, label: str, icon: u64,
+    selected: bool,
+) {
+    let bg = if selected { pal.border } else { pal.bg }
+    let hover = ui.Color.mix_srgb(bg, pal.fg, 0.10)
+    let style = v.style(ui.Style {
+        bg: .Some(bg), hover_bg: .Some(hover),
+        pressed_bg: .Some(ui.Color.mix_srgb(bg, pal.fg, 0.20)), radius: pal.r_md,
+        pad: ui.Insets.xy(12.0, 8.0),
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, style: style }) { mut v =>
+        v.on_click(.SettingsCategory { index: index })
+        let img = if selected { pal.icons.fg[icon] } else { pal.icons.muted[icon] }
+        icon_image(mut v, "nav-icon", img, 16.0)
+        let text_style = color_text(mut v, if selected { pal.fg } else { pal.muted }, 14.0, FACE_UI)
+        v.label_styled(label, text_style)
+    }
+}
+
+fn theme_card(
+    mut v: ui.View<Msg>, pal: Palette, key: str, index: u64, choice: pirsa.settings.ThemeChoice,
+    selected: bool,
+) {
+    let raw = choice.palette_hex()
+    let card_style = v.style(ui.Style {
+        bg: .Some(color_hex(raw[0], 1.0)),
+        border: .Some(color_hex(if selected { raw[4] } else { raw[3] }, 1.0)),
+        hover_bg: .Some(ui.Color.mix_srgb(color_hex(raw[0], 1.0), color_hex(raw[1], 1.0), 0.10)),
+        pressed_bg: .Some(ui.Color.mix_srgb(color_hex(raw[0], 1.0), color_hex(raw[1], 1.0), 0.20)),
+        hover_border: .Some(color_hex(raw[4], 1.0)),
+        pressed_border: .Some(color_hex(raw[4], 1.0)),
+        border_w: 1.0, radius: pal.r_md, pad: ui.Insets.all(8.0),
+    })
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_style }) { mut v =>
+        v.on_click(.SetThemeIndex { index: index })
+        v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            let label_style = color_text(mut v, color_hex(raw[1], 1.0), 12.0, FACE_UI)
+            v.label_styled(choice.label(), label_style)
+            v.spacer("grow", .Fill, .Fixed(1.0))
+            let dot_style = v.style(ui.Style {
+                bg: .Some(color_hex(if selected { raw[4] } else { raw[0] }, 1.0)),
+                border: .Some(color_hex(raw[3], 1.0)), border_w: 1.0, radius: pal.r_full,
+            })
+            v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot_style })
+        }
+        let swatches: [u64; 6] = [4, 8, 7, 6, 2, 1]
+        v.row("swatches", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            for k in 0..6 {
+                let swatch_style = v.style(ui.Style {
+                    bg: .Some(color_hex(raw[swatches[k]], 1.0)),
+                    border: .Some(color_hex(raw[3], 1.0)), border_w: 1.0, radius: pal.r_sm,
+                })
+                v.rect("sw-${k}", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), style: swatch_style })
+            }
+        }
+        v.col("bars", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            let bar1 = v.style(ui.Style { bg: .Some(color_hex(raw[5], 1.0)), radius: pal.r_sm })
+            v.rect("bar1", ui.Box { w: .Fill, h: .Fixed(5.0), style: bar1 })
+            let bar2 = v.style(ui.Style {
+                bg: .Some(ui.Color.over_srgb(color_hex(raw[0], 1.0), color_hex(raw[4], 1.0), 0.35)),
+                radius: pal.r_sm,
+            })
+            v.rect("bar2", ui.Box { w: .Fixed(56.0), h: .Fixed(5.0), style: bar2 })
+        }
+    }
+}
+
+fn font_select_row(
+    mut v: ui.View<Msg>, pal: Palette, key: str, title: str, desc: str, current: str,
+    kind: u8, fonts: Vec<str>, menu_open: bool,
+) {
+    v.col("${key}-wrap", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .End }) { mut v =>
+        v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 16.0, align: .Center, pad: ui.Insets.xy(16.0, 13.0) }) { mut v =>
+        v.col("txt", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+            let title_style = color_text(mut v, pal.fg, 14.0, FACE_UI)
+            v.label_styled(title, title_style)
+            let desc_style = color_text(mut v, pal.muted, 12.0, FACE_UI)
+            v.label_styled(desc, desc_style)
+        }
+        let select_style = v.style(ui.Style {
+            bg: .Some(pal.surface),
+            hover_bg: .Some(ui.Color.mix_srgb(pal.surface, pal.fg, 0.10)),
+            pressed_bg: .Some(ui.Color.mix_srgb(pal.surface, pal.fg, 0.20)),
+            border: .Some(pal.border), border_w: 1.0, radius: pal.r_md,
+            hover_border: .Some(pal.accent), pressed_border: .Some(pal.accent),
+            pad: ui.Insets.xy(12.0, 0.0),
+        })
+        v.row("select", ui.Box {
+            w: .Fixed(320.0), h: .Fixed(32.0), style: select_style,
+            gap: 4.0, align: .Center, justify: .SpaceBetween,
+        }) { mut v =>
+            v.on_click(.ToggleFontMenu { kind: kind })
+            let value_style = color_text(mut v, pal.fg, 14.0, FACE_UI)
+            v.label_styled(current, value_style)
+            let chev_style = color_text(mut v, pal.muted, 12.0, FACE_UI)
+            v.label_styled("▾", chev_style)
+        }
+        }
+        if menu_open {
+            let menu_style = v.style(ui.Style {
+                bg: .Some(pal.surface), border: .Some(pal.border), border_w: 1.0, radius: pal.r_md,
+            })
+            v.scroll("${key}-menu", ui.Box { w: .Fixed(320.0), h: .Fixed(240.0), style: menu_style }, { mut v =>
+                v.col("${key}-list", ui.Box { w: .Fill, h: .Hug, gap: 1.0, pad: ui.Insets.all(4.0) }) { mut v =>
+                    for i in 0..fonts.len() {
+                        let family = fonts[i].clone()
+                        let is_current = std.text.eq_ignore_ascii_case(family.clone(), current)
+                        let item_style = v.style(ui.Style {
+                            bg: .Some(if is_current { pal.border } else { ui.Color.clear() }),
+                            hover_bg: .Some(ui.Color.over_srgb(pal.surface, pal.fg, 0.08)),
+                            radius: 4.0, pad: ui.Insets.xy(10.0, 5.0),
+                        })
+                        v.row_ix(i, ui.Box { w: .Fill, h: .Hug, style: item_style, align: .Center }) { mut v =>
+                            v.on_click(.PickFont { kind: kind, index: i })
+                            let st = color_text(mut v, pal.fg, 14.0, FACE_UI)
+                            v.label_styled(family, st)
+                        }
+                    }
+                }
+            })
+        }
+    }
+}
+
+fn card(mut v: ui.View<Msg>, pal: Palette, key: str, body: ui.Box, draw_body: (mut ui.View<Msg>) -> ()) {
+    let style = v.style(ui.Style {
+        bg: .Some(pal.bg), border: .Some(pal.border), border_w: 1.0, radius: pal.r_lg,
+    })
+    v.col(key, ui.Box { w: .Fill, h: .Hug, style: style }, draw_body)
+}
+
+fn draw_appearance(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
+    let all = pirsa.settings.all_themes()
+    let rows_count = (all.len() + 2) / 3
+
+    settings_section(mut v, pal, "sect-theme", "THEME")
+    let themebox = v.style(ui.Style {
+        bg: .Some(pal.bg), border: .Some(pal.border), border_w: 1.0, radius: pal.r_lg,
+    })
+    v.scroll("theme-box", ui.Box { w: .Fill, h: .Fixed(256.0), style: themebox }, { mut v =>
+        v.col("theme-grid", ui.Box {
+            w: .Fill, h: .Hug, gap: 8.0,
+            pad: ui.Insets { left: 16.0, top: 12.0, right: 16.0, bottom: 12.0, specified: true },
+        }) { mut v =>
+            for r in 0..rows_count {
+                v.row_ix(r, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    for c in 0..3 {
+                        let idx = r * 3 + c
+                        if idx < all.len() {
+                            let choice = all[idx]
+                            theme_card(mut v, pal, "card-${idx}", idx, choice, choice == s.l.settings.theme)
+                        } else {
+                            v.spacer("pad-${c}", .Fill, .Fixed(1.0))
+                        }
+                    }
+                }
+            }
+        }
+    })
+
+    settings_section(mut v, pal, "sect-corner", "CORNER RADIUS")
+    let corners = pirsa.settings.all_corner_radii()
+    let corner_style = v.style(ui.Style {
+        bg: .Some(pal.bg), border: .Some(pal.border), border_w: 1.0, radius: pal.r_lg,
+    })
+    v.col("corner-card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: corner_style, pad: ui.Insets.all(12.0) }) { mut v =>
+        v.row("corner-row", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            for i in 0..4 {
+                let option = corners[i]
+                let selected = option == s.l.settings.corner_radius
+                let base = if selected { pal.surface } else { pal.bg }
+                let opt_style = v.style(ui.Style {
+                    bg: .Some(base),
+                    hover_bg: .Some(ui.Color.mix_srgb(base, pal.fg, 0.10)),
+                    pressed_bg: .Some(ui.Color.mix_srgb(base, pal.fg, 0.20)),
+                    border: .Some(if selected { pal.accent } else { pal.border }),
+                    hover_border: .Some(pal.accent), pressed_border: .Some(pal.accent),
+                    border_w: 1.0, radius: pal.r_md, pad: ui.Insets.all(8.0),
+                })
+                v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: opt_style }) { mut v =>
+                    v.on_click(.SetCorner { index: i })
+                    let swatch_style = v.style(ui.Style {
+                        bg: .Some(if selected { pal.accent } else { pal.surface }),
+                        border: .Some(pal.border), border_w: 1.0,
+                        radius: option.radius_lg(),
+                    })
+                    v.row("swatch-row", ui.Box { w: .Hug, h: .Hug, align: .Center, justify: .Center }) { mut v =>
+                        v.rect("swatch", ui.Box { w: .Fixed(38.0), h: .Fixed(24.0), style: swatch_style })
+                    }
+                    let st = color_text(mut v, pal.fg, 12.0, FACE_UI)
+                    v.label_styled(option.label(), st)
+                }
+            }
+        }
+        let note_style = color_text(mut v, pal.muted, 12.0, FACE_UI)
+        v.label_styled("Cards, controls, and window corners. Applies immediately.", note_style)
+    }
+
+    settings_section(mut v, pal, "sect-motion", "MOTION")
+    let motion_style = v.style(ui.Style {
+        bg: .Some(pal.bg), border: .Some(pal.border), border_w: 1.0, radius: pal.r_lg,
+    })
+    v.row("motion-card", ui.Box {
+        w: .Fill, h: .Hug, gap: 16.0, align: .Center, style: motion_style,
+        pad: ui.Insets { left: 16.0, top: 12.0, right: 16.0, bottom: 12.0, specified: true },
+    }) { mut v =>
+        v.col("motion-txt", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            let title_style = color_text(mut v, pal.fg, 14.0, FACE_UI)
+            v.label_styled("Animations", title_style)
+            let desc_style = color_text(mut v, pal.muted, 12.0, FACE_UI)
+            v.label_styled("Enable transitions, hover fades, and scroll glides. Disable for instant changes.", desc_style)
+        }
+        toggle_switch(mut v, pal, "anim-toggle", s.l.settings.animations, .ToggleAnimations)
+    }
+
+    settings_section(mut v, pal, "sect-fonts", "FONTS")
+    let fonts_style = v.style(ui.Style {
+        bg: .Some(pal.bg), border: .Some(pal.border), border_w: 1.0, radius: pal.r_lg,
+    })
+    v.col("fonts-card", ui.Box { w: .Fill, h: .Hug, style: fonts_style }) { mut v =>
+        let app_font = s.l.settings.font.name()
+        font_select_row(
+            mut v, pal, "font-app", "App font", "Base font used for launcher text.",
+            app_font, 0, s.system_fonts, s.font_menu_open && s.font_menu_kind == 0,
+        )
+        divider(mut v, pal, "font-div-1")
+        let name_font = s.l.settings.app_name_font.name()
+        font_select_row(
+            mut v, pal, "font-appname", "App name font", "Font used for application names.",
+            name_font, 1, s.system_fonts, s.font_menu_open && s.font_menu_kind == 1,
+        )
+        divider(mut v, pal, "font-div-2")
+        let cat_font = s.l.settings.category_font.name()
+        font_select_row(
+            mut v, pal, "font-cat", "Category font", "Font used for section labels and categories.",
+            cat_font, 2, s.system_fonts, s.font_menu_open && s.font_menu_kind == 2,
+        )
+        divider(mut v, pal, "font-div-3")
+        v.row("font-size-row", ui.Box {
+            w: .Fill, h: .Hug, gap: 16.0, align: .Center,
+            pad: ui.Insets { left: 16.0, top: 12.0, right: 16.0, bottom: 12.0, specified: true },
+        }) { mut v =>
+            v.col("font-size-txt", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                let title_style = color_text(mut v, pal.fg, 14.0, FACE_UI)
+                v.label_styled("File result font size", title_style)
+                let desc_style = color_text(mut v, pal.muted, 12.0, FACE_UI)
+                v.label_styled("Font size (10-24 px) used in file search results.", desc_style)
+            }
+            v.row("font-size-stepper", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                button(mut v, pal, "file-font-size-minus", "−", .FontSizeDown, false, false)
+                let val_style = v.style(ui.Style {
+                    color: .Some(pal.fg),
+                    font: ui.Font.aligned(14.0, FACE_UI, .Center),
+                })
+                v.col("size-val", ui.Box { w: .Fixed(30.0), h: .Fixed(32.0), align: .Center, justify: .Center }) { mut v =>
+                    v.label_styled("${s.l.settings.file_result_font_size}", val_style)
+                }
+                button(mut v, pal, "file-font-size-plus", "+", .FontSizeUp, false, false)
+            }
+        }
+    }
+}
+
+fn draw_keybindings(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
+    let actions = pirsa.keybind.all_actions()
+    if !s.binding_notice.is_empty() {
+        let notice_style = color_text(mut v, pal.danger, 12.0, FACE_UI)
+        v.label_styled(s.binding_notice.clone(), notice_style)
+    }
+    v.col("kb-list", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+        for i in 0..actions.len() {
+            let action = actions[i]
+            let recording = s.record_index == i.to_i64()
+            let chord_label = match s.l.settings.binding(action) {
+                .Some(chord) => chord.label(),
+                .None => "",
+            }
+            let is_default = match action.default_chord() {
+                .Some(chord) => chord.label() == chord_label,
+                .None => false,
+            }
+            let bg = if i % 2 == 1 {
+                ui.Color.over_srgb(pal.bg, pal.fg, 0.08)
+            } else {
+                pal.bg
+            }
+            let row_style = v.style(ui.Style {
+                bg: .Some(bg),
+                hover_bg: .Some(ui.Color.over_srgb(pal.bg, pal.fg, 0.10)),
+                pressed_bg: .Some(ui.Color.over_srgb(pal.bg, pal.fg, 0.18)),
+                radius: 0.0, pad: ui.Insets.xy(8.0, 4.0),
+            })
+            v.row_ix(i, ui.Box {
+                w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 8.0, style: row_style,
+            }) { mut v =>
+                let name_style = color_text(mut v, pal.fg, 14.0, FACE_UI)
+                v.label_styled(action.label(), name_style)
+                v.row("right", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    if recording {
+                        let listening_style = color_text(mut v, pal.muted, 14.0, FACE_UI)
+                        v.label_styled("Press a combination.", listening_style)
+                    } else if chord_label.is_empty() {
+                        let unassigned_style = color_text(mut v, pal.muted, 14.0, FACE_UI)
+                        v.label_styled("Unassigned", unassigned_style)
+                    } else {
+                        keycaps(mut v, pal, "chord", chord_label.clone())
+                    }
+                    let record_fill = if recording {
+                        ui.Color.over_srgb(pal.bg, pal.accent, 0.12)
+                    } else {
+                        pal.bg
+                    }
+                    let record_style = v.style(ui.Style {
+                        bg: .Some(record_fill),
+                        hover_bg: .Some(if recording {
+                            ui.Color.over_srgb(record_fill, pal.fg, 0.10)
+                        } else {
+                            ui.Color.mix_srgb(pal.bg, pal.fg, 0.10)
+                        }),
+                        pressed_bg: .Some(ui.Color.mix_srgb(pal.bg, pal.fg, 0.20)),
+                        border: .Some(if recording { pal.accent } else { pal.border }), border_w: 1.0,
+                        radius: pal.r_sm, pad: ui.Insets.xy(8.0, 3.0),
+                    })
+                    v.row("record", ui.Box { w: .Hug, h: .Hug, style: record_style, align: .Center, justify: .Center }) { mut v =>
+                        v.on_click(.StartRecord { index: i })
+                        let st = color_text(mut v, pal.fg, 12.0, FACE_UI)
+                        v.label_styled(if recording { "Listening." } else { "Record" }, st)
+                    }
+                    let reset_style = v.style(ui.Style {
+                        bg: .Some(pal.bg), border: .Some(pal.border), border_w: 1.0,
+                        hover_bg: .Some(pal.surface), pressed_bg: .Some(pal.border),
+                        hover_border: .Some(pal.accent), pressed_border: .Some(pal.accent),
+                        pad: ui.Insets.xy(8.0, 3.0), radius: pal.r_sm,
+                    })
+                    v.row("reset", ui.Box { w: .Hug, h: .Hug, style: reset_style, align: .Center }) { mut v =>
+                        v.on_click(.ResetBinding { index: i })
+                        let img = if is_default { pal.icons.muted[pirsa.icons.RESTART] } else { pal.icons.fg[pirsa.icons.RESTART] }
+                        icon_image(mut v, "reset-icon", img, 14.0)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn delete_row(mut v: ui.View<Msg>, pal: Palette, key: str, text: str, icon: u64, move msg: Msg) {
+    let row_style = v.style(ui.Style {
+        bg: .Some(pal.surface),
+        hover_bg: .Some(ui.Color.mix_srgb(pal.surface, pal.fg, 0.06)),
+        pressed_bg: .Some(ui.Color.mix_srgb(pal.surface, pal.fg, 0.12)),
+        radius: 0.0, pad: ui.Insets.xy(12.0, 6.0),
+    })
+    v.row(key, ui.Box {
+        w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .SpaceBetween, style: row_style,
+    }) { mut v =>
+        v.row("lab", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            if icon != pirsa.icons.NONE {
+                icon_image(mut v, "row-icon", pal.icons.muted[icon], 14.0)
+            }
+            let text_style = color_text(mut v, pal.fg, 14.0, FACE_UI)
+            v.label_styled(text, text_style)
+        }
+        let del_style = v.style(ui.Style {
+            pad: ui.Insets.all(4.0), radius: pal.r_md,
+            hover_bg: .Some(ui.Color.mix_srgb(pal.surface, pal.fg, 0.10)),
+            pressed_bg: .Some(ui.Color.mix_srgb(pal.surface, pal.fg, 0.20)),
+        })
+        v.row("del", ui.Box { w: .Hug, h: .Hug, style: del_style, align: .Center }) { mut v =>
+            v.on_click(msg)
+            icon_image(mut v, "del-icon", pal.icons.muted[pirsa.icons.DELETE], 14.0)
+        }
+    }
+}
+
+fn draw_file_search(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
+    let roots = s.l.scope.roots()
+    let excludes = s.l.scope.exclude.clone()
+    let dot_names = s.l.scope.dot_names.clone()
+    let table_style = v.style(ui.Style {
+        bg: .Some(pal.surface), border: .Some(pal.border), border_w: 1.0, radius: pal.r_md,
+    })
+
+    settings_section(mut v, pal, "sect-roots", "INCLUDED FOLDERS")
+    button(mut v, pal, "add-folder", "+ Add folder.", .AddFolder, true, false)
+    v.col("roots-table", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: table_style }) { mut v =>
+        if roots.is_empty() {
+            v.row("roots-empty", ui.Box {
+                w: .Fill, h: .Hug,
+                pad: ui.Insets { left: 12.0, top: 8.0, right: 12.0, bottom: 8.0, specified: true },
+            }) { mut v =>
+                let st = color_text(mut v, pal.muted, 14.0, FACE_UI)
+                v.label_styled("No folders added.", st)
+            }
+        } else {
+            for i in 0..roots.len() {
+                delete_row(mut v, pal, "root-${i}", roots[i].clone(), pirsa.icons.FOLDER, .RemoveRoot { index: i })
+            }
+        }
+    }
+
+    settings_section(mut v, pal, "sect-excludes", "EXCLUDED NAMES")
+    v.row("exclude-controls", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        let field_style = input_style(mut v, pal)
+        let spec = ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .None, style: field_style }
+        v.field("exclude-field", "Excluded name", s.exclude_draft.clone(), spec, |move text| .ExcludeDraft { text: move text })
+        button(mut v, pal, "exclude-add", "Add", .AddExclude, false, false)
+    }
+    v.col("excludes-table", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: table_style }) { mut v =>
+        if excludes.is_empty() {
+            v.row("excludes-empty", ui.Box {
+                w: .Fill, h: .Hug,
+                pad: ui.Insets { left: 12.0, top: 8.0, right: 12.0, bottom: 8.0, specified: true },
+            }) { mut v =>
+                let st = color_text(mut v, pal.muted, 14.0, FACE_UI)
+                v.label_styled("No excluded names.", st)
+            }
+        } else {
+            for i in 0..excludes.len() {
+                delete_row(mut v, pal, "exclude-${i}", excludes[i].clone(), pirsa.icons.NONE, .RemoveExclude { index: i })
+            }
+        }
+    }
+
+    // Dot and tool artifacts header with switch.
+    v.row("dot-head", ui.Box {
+        w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 8.0,
+    }) { mut v =>
+        let st = color_text(mut v, pal.muted, 12.0, FACE_UI)
+        v.label_styled("DOT AND TOOL ARTIFACTS", st)
+        v.row("dot-toggle", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            let lab_style = color_text(mut v, pal.muted, 12.0, FACE_UI)
+            v.label_styled("Skip listed names", lab_style)
+            toggle_switch(mut v, pal, "dotfiles-toggle", s.l.scope.skip_dotfiles, .ToggleSkipDotfiles)
+        }
+    }
+    v.row("dot-controls", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        let field_style = input_style(mut v, pal)
+        let spec = ui.FieldSpec { w: .Fill, h: .Fixed(32.0), font: .None, style: field_style }
+        v.field("dot-field", "Artifact name", s.dot_draft.clone(), spec, |move text| .DotDraft { text: move text })
+        button(mut v, pal, "dot-add", "Add", .AddDotName, false, false)
+    }
+    v.col("dots-table", ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: table_style }) { mut v =>
+        if dot_names.is_empty() {
+            v.row("dots-empty", ui.Box {
+                w: .Fill, h: .Hug,
+                pad: ui.Insets { left: 12.0, top: 8.0, right: 12.0, bottom: 8.0, specified: true },
+            }) { mut v =>
+                let st = color_text(mut v, pal.muted, 14.0, FACE_UI)
+                v.label_styled("No artifact names.", st)
+            }
+        } else {
+            for i in 0..dot_names.len() {
+                delete_row(mut v, pal, "dot-${i}", dot_names[i].clone(), pirsa.icons.NONE, .RemoveDotName { index: i })
+            }
+        }
+    }
+
+    // Depth stepper.
+    v.row("depth-row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        let lab_style = color_text(mut v, pal.fg, 14.0, FACE_UI)
+        v.label_styled("Depth", lab_style)
+        button(mut v, pal, "depth-minus", "-", .DepthDown, false, false)
+        let val_style = v.style(ui.Style {
+            color: .Some(pal.fg),
+            font: ui.Font.aligned(14.0, FACE_UI, .Center),
+        })
+        v.col("depth-val", ui.Box { w: .Fixed(20.0), h: .Fixed(32.0), align: .Center, justify: .Center }) { mut v =>
+            v.label_styled("${s.l.scope.depth}", val_style)
+        }
+        button(mut v, pal, "depth-plus", "+", .DepthUp, false, false)
+    }
+}
+
+fn most_used_rows(s: ShellState) -> Vec<(str, u32)> {
+    let rows = pirsa.app.top_usage_rows(s.l.usage, s.l.frecency, 10, s.now)
+    let out: Vec<(str, u32)> = []
+    let app_count = s.l.app_count()
+    let file_count = s.l.file_count()
+    for row in rows {
+        let id = row.1.clone()
+        let label = id.clone()
+        for ai in 0..app_count {
+            match s.l.app_item_id_at(ai) {
+                .Some(app_id) => {
+                    if app_id == id {
+                        label = s.l.app_name_at(ai) ?? label
+                        break
+                    }
+                }
+                .None => {}
+            }
+        }
+        if label == id {
+            for fi in 0..file_count {
+                if s.l.file_search.entries[fi].item_id == id {
+                    label = s.l.file_search.entries[fi].display.clone()
+                    break
+                }
+            }
+        }
+        out.push((label, row.2))
+    }
+    out
+}
+
+fn draw_maintenance(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
+    settings_section(mut v, pal, "sect-index", "FILE INDEX")
+    let entries_text = if s.indexed_count == 0 {
+        "Not built"
+    } else {
+        "${s.indexed_count} entries"
+    }
+    let index_style = color_text(mut v, pal.fg, 14.0, FACE_UI)
+    v.label_styled(entries_text, index_style)
+    v.row("index-buttons", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        button(mut v, pal, "btn-refresh-usage", "Refresh usage", .RefreshUsage, false, false)
+        button(mut v, pal, "btn-rebuild", "Rebuild index", .RebuildIndex, false, false)
+    }
+
+    settings_section(mut v, pal, "sect-usage", "MOST USED")
+    let used = most_used_rows(s)
+    if used.is_empty() {
+        let st = color_text(mut v, pal.muted, 14.0, FACE_UI)
+        v.label_styled("No usage yet.", st)
+    } else {
+        let usage_style = v.style(ui.Style {
+            bg: .Some(pal.surface), radius: pal.r_sm, pad: ui.Insets.xy(8.0, 4.0),
+        })
+        v.col("usage", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            for i in 0..used.len() {
+                let row = used[i].clone()
+                let label = row.0
+                let launches = row.1
+                v.row_ix(i, ui.Box {
+                    w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, style: usage_style,
+                }) { mut v =>
+                    let lab_style = color_text(mut v, pal.fg, 14.0, FACE_UI)
+                    v.label_styled(label, lab_style)
+                    let cnt_style = color_text(mut v, pal.fg, 14.0, FACE_UI)
+                    v.label_styled("${launches} launches", cnt_style)
+                }
+            }
+        }
+    }
+
+    if s.confirm_reset_usage {
+        v.row("reset-confirm-row", ui.Box {
+            w: .Fill, h: .Hug, gap: 8.0, align: .Center,
+        }) { mut v =>
+            let q_style = color_text(mut v, pal.fg, 14.0, FACE_UI)
+            v.label_styled("Reset all launch history?", q_style)
+            v.spacer("grow", .Fill, .Fixed(1.0))
+            button(mut v, pal, "reset-yes", "Reset", .ResetUsageConfirm, false, false)
+            button(mut v, pal, "reset-no", "Cancel", .ResetUsageCancel, false, false)
+        }
+    } else {
+        button(mut v, pal, "reset-history", "Reset history.", .ResetUsageRequest, false, true)
+    }
+
+    settings_section(mut v, pal, "sect-calc-history", "CALCULATOR HISTORY")
+    button(mut v, pal, "clear-calc", "Clear calculator history", .ClearCalcHistory, false, true)
+
+    settings_section(mut v, pal, "sect-clip-history", "CLIPBOARD HISTORY")
+    button(mut v, pal, "clear-clip", "Clear clipboard history", .ClearClipboardHistory, false, true)
+    if s.l.settings.clipboard_paused {
+        button(mut v, pal, "pause-clip", "Resume clipboard capture", .ToggleClipboardPaused, false, true)
+    } else {
+        button(mut v, pal, "pause-clip", "Pause clipboard capture", .ToggleClipboardPaused, false, true)
+    }
+}
+
+fn draw_settings(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
+    let nav_style = v.style(ui.Style { bg: .Some(pal.bg) })
+    v.row("set-root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: v.style(ui.Style { bg: .Some(pal.bg) }) }) { mut v =>
+        v.col("set-nav", ui.Box { w: .Fixed(230.0), h: .Fill, gap: 0.0, style: nav_style }) { mut v =>
+            v.col("nav-rows", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets.all(8.0) }) { mut v =>
+                nav_row(mut v, pal, "nav-appearance", 0, "Appearance", pirsa.icons.PALETTE, s.settings_category == 0)
+                nav_row(mut v, pal, "nav-keys", 1, "Keybindings", pirsa.icons.KEYBOARD, s.settings_category == 1)
+                nav_row(mut v, pal, "nav-files", 2, "File search", pirsa.icons.FOLDER, s.settings_category == 2)
+                nav_row(mut v, pal, "nav-maint", 3, "Maintenance", pirsa.icons.BUILD, s.settings_category == 3)
+            }
+            let ver_style = color_text(mut v, pal.muted, 12.0, FACE_UI)
+            v.row("ver", ui.Box {
+                w: .Fill, h: .Hug,
+                pad: ui.Insets { left: 12.0, top: 12.0, right: 12.0, bottom: 12.0, specified: true },
+            }) { mut v =>
+                v.label_styled("Pirsa 0.21.0", ver_style)
+            }
+        }
+        let vdiv_style = v.style(ui.Style { bg: .Some(pal.border) })
+        v.rect("set-vdiv", ui.Box { w: .Fixed(1.0), h: .Fill, style: vdiv_style })
+        v.col("set-main", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            v.row("set-head", ui.Box {
+                w: .Fill, h: .Fixed(56.0), gap: 12.0, align: .Center,
+                pad: ui.Insets { left: 20.0, top: 0.0, right: 20.0, bottom: 0.0, specified: true },
+            }) { mut v =>
+                let title_style = color_text(mut v, pal.fg, 18.0, FACE_UI)
+                v.label_styled(settings_title(s.settings_category), title_style)
+                v.spacer("head-gap", .Fill, .Fixed(1.0))
+                let close_style = v.style(ui.Style {
+                    pad: ui.Insets.all(8.0), radius: pal.r_md,
+                    hover_bg: .Some(ui.Color.over_srgb(pal.bg, pal.fg, 0.10)),
+                    pressed_bg: .Some(ui.Color.over_srgb(pal.bg, pal.fg, 0.20)),
+                })
+                v.row("set-close", ui.Box { w: .Hug, h: .Hug, style: close_style, align: .Center }) { mut v =>
+                    v.on_click(.ToggleSettings)
+                    icon_image(mut v, "set-close-icon", pal.icons.muted[pirsa.icons.CLOSE], 16.0)
+                }
+            }
+            divider(mut v, pal, "head-div")
+            v.scroll("set-detail", ui.Box {
+                w: .Fill, h: .Fill, gap: 16.0,
+                pad: ui.Insets.all(20.0),
+            }, { mut v =>
+                match s.settings_category {
+                    0 => draw_appearance(s, mut v, pal),
+                    1 => draw_keybindings(s, mut v, pal),
+                    2 => draw_file_search(s, mut v, pal),
+                    _ => draw_maintenance(s, mut v, pal),
+                }
+            })
+        }
+    }
+    if s.record_index >= 0 {
+        v.on_input(|move e| record_key_reply(move e))
+    }
+}
+
+// --- main launcher drawing ----------------------------------------------
+
+fn draw_body(s: ShellState, mut v: ui.View<Msg>, pal: Palette) needs { pirsa.platform.win } {
+    match s.l.mode() {
+        pirsa.app.Mode.Search => {
+            let row_count = s.l.row_count()
+            let label = if s.l.query.trim().is_empty() {
+                "Applications (${s.l.app_count()})"
+            } else {
+                "Results (${row_count})"
+            }
+            section_label(mut v, pal, "sect", label)
+            if row_count == 0 {
+                let (title, subtitle) = empty_text(s)
+                draw_empty(s, mut v, pal, pirsa.icons.SEARCH, title, subtitle)
+            } else {
+                draw_app_rows(s, mut v, pal)
+            }
+        }
+        pirsa.app.Mode.Files => {
+            draw_filter_bar(s, mut v, pal)
+            if s.l.row_count() == 0 {
+                let (title, subtitle) = empty_text(s)
+                draw_empty(s, mut v, pal, pirsa.icons.FOLDER, title, subtitle)
+            } else {
+                draw_file_rows(s, mut v, pal)
+            }
+        }
+        pirsa.app.Mode.Clipboard => {
+            if s.l.row_count() == 0 {
+                let (title, subtitle) = empty_text(s)
+                draw_empty(s, mut v, pal, pirsa.icons.CLIPBOARD, title, subtitle)
+            } else {
+                draw_clip_rows(s, mut v, pal)
+            }
+        }
+        pirsa.app.Mode.Unicode => {
+            let row_count = s.l.row_count()
+            section_label(mut v, pal, "sect-unicode", "Unicode symbols (${row_count})")
+            if row_count == 0 {
+                let (title, subtitle) = empty_text(s)
+                draw_empty(s, mut v, pal, pirsa.icons.UNICODE, title, subtitle)
+            } else {
+                draw_unicode_rows(s, mut v, pal)
+            }
+        }
+        pirsa.app.Mode.Calculator => {
+            draw_calculator(s, mut v, pal)
+        }
+    }
+}
+
+priv fn record_mods_bits(mods: ui.Mods) -> u8 {
+    let bits = 0u8
+    if mods.cmd {
+        bits |= 1u8
+    }
+    if mods.opt {
+        bits |= 2u8
+    }
+    if mods.shift {
+        bits |= 4u8
+    }
+    if mods.ctrl {
+        bits |= 8u8
+    }
+    bits
+}
+
+priv fn chord_from_record(name: str, mods: u8) -> pirsa.keybind.KeyChord {
+    let ctrl = (mods & 1u8) != 0u8
+    let alt = (mods & 2u8) != 0u8
+    let shift = (mods & 4u8) != 0u8
+    let logo = (mods & 8u8) != 0u8
+    pirsa.keybind.KeyChord.with_modifiers(
+        pirsa.keybind.KeyChord.new(name), ctrl, alt, shift, logo,
+    )
+}
+
+priv fn key_in_name(key: ui.KeyIn) -> Option<str> {
+    match key {
+        .Tab => .Some("tab")
+        .Enter => .Some("enter")
+        .Escape => .Some("escape")
+        .Backspace => .Some("backspace")
+        .Space => .Some("space")
+        .Insert => .Some("insert")
+        .Delete => .Some("delete")
+        .Home => .Some("home")
+        .End => .Some("end")
+        .PageUp => .Some("pageup")
+        .PageDown => .Some("pagedown")
+        .Left => .Some("left")
+        .Right => .Some("right")
+        .Up => .Some("up")
+        .Down => .Some("down")
+        .F { n } => .Some("f${n}")
+        .Char { ch } => if ch < 32u32 || ch == 127u32 {
+            .None
+        } else {
+            .Some(std.text.from_scalar(ch))
+        }
+        .Hotkey { .. } => .None
+    }
+}
+
+priv fn record_key_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    let flags = record_mods_bits(e.mods)
+    match e.kind {
+        .Key { key, repeat } => {
+            if repeat {
+                return .Take
+            }
+            if flags == 0u8 && key == ui.KeyIn.Escape {
+                return .Send(.RecordCancel)
+            }
+            if key == ui.KeyIn.Backspace {
+                return .Send(.RecordClear)
+            }
+            match key_in_name(key) {
+                .Some(name) => .Send(.RecordInput { name: name, mods: flags })
+                .None => .Take
+            }
+        }
+        .Text { text } => {
+            if text.len == 1 && text.is_ascii() {
+                let b = text.byte(0)
+                if b >= 32 && b != 127 {
+                    return .Send(.RecordInput { name: text.clone(), mods: flags })
+                }
+            }
+            .Take
+        }
+        .KeyUp { .. } | .Composing { .. } | .Mods => .Take
+        _ => .Pass
+    }
+}
+
+priv fn chord_mods(chord: pirsa.keybind.KeyChord) -> ui.Mods {
+    ui.Mods { cmd: chord.ctrl, shift: chord.shift, opt: chord.alt, ctrl: chord.logo }
+}
+
+priv fn chord_key_in(chord: pirsa.keybind.KeyChord) -> Option<ui.KeyIn> {
+    let key = std.text.lower(chord.key)
+    if key == "space" {
+        return .Some(ui.KeyIn.Space)
+    }
+    if key == "esc" || key == "escape" {
+        return .Some(ui.KeyIn.Escape)
+    }
+    if key == "enter" || key == "return" {
+        return .Some(ui.KeyIn.Enter)
+    }
+    if key == "tab" {
+        return .Some(ui.KeyIn.Tab)
+    }
+    if key == "backspace" {
+        return .Some(ui.KeyIn.Backspace)
+    }
+    if key == "insert" {
+        return .Some(ui.KeyIn.Insert)
+    }
+    if key == "delete" {
+        return .Some(ui.KeyIn.Delete)
+    }
+    if key == "home" {
+        return .Some(ui.KeyIn.Home)
+    }
+    if key == "end" {
+        return .Some(ui.KeyIn.End)
+    }
+    if key == "pageup" {
+        return .Some(ui.KeyIn.PageUp)
+    }
+    if key == "pagedown" {
+        return .Some(ui.KeyIn.PageDown)
+    }
+    if key == "up" {
+        return .Some(ui.KeyIn.Up)
+    }
+    if key == "down" {
+        return .Some(ui.KeyIn.Down)
+    }
+    if key == "left" {
+        return .Some(ui.KeyIn.Left)
+    }
+    if key == "right" {
+        return .Some(ui.KeyIn.Right)
+    }
+    if key.len() > 1 && key.starts_with("f") {
+        let parsed: Option<u64> = try std.num.parse_u64(key[1..].clone())
+        match parsed {
+            .Some(n) => {
+                if n >= 1 && n <= 24 {
+                    return .Some(ui.KeyIn.F { n: n.to_u8() })
+                }
+            }
+            .None => {}
+        }
+        return .None
+    }
+    if key.len() == 1 {
+        let b = key.byte(0)
+        return .Some(ui.KeyIn.Char { ch: b.to_u32() })
+    }
+    .None
+}
+
+priv fn action_msg(action: pirsa.keybind.BindingAction) -> Msg {
+    match action {
+        pirsa.keybind.BindingAction.ToggleLauncher => .ToggleWindow,
+        pirsa.keybind.BindingAction.Calculator => .OpenCalculator,
+        pirsa.keybind.BindingAction.FileSearch => .OpenFiles,
+        pirsa.keybind.BindingAction.Clipboard => .OpenClipboard,
+        pirsa.keybind.BindingAction.Unicode => .OpenUnicode,
+        pirsa.keybind.BindingAction.NextFileFilter => .NextFilter,
+        pirsa.keybind.BindingAction.PrevFileFilter => .PrevFilter,
+        pirsa.keybind.BindingAction.Settings => .ToggleSettings,
+        pirsa.keybind.BindingAction.Quit => .Quit,
+        pirsa.keybind.BindingAction.Refresh => .Refresh,
+    }
+}
+
+/// Theme-matched custom title bar: brand mark and current section on the
+/// left, a drag caption over the whole bar, and a hide-to-tray button on the
+/// right. Colors come from the selected palette so theme changes apply live.
+fn draw_title_bar(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
+    let title = if s.show_settings {
+        "SETTINGS"
+    } else {
+        mode_title(s.l.mode())
+    }
+    let bar_style = v.style(ui.Style { bg: .Some(pal.surface) })
+    v.row("titlebar", ui.Box {
+        w: .Fill, h: .Fixed(TITLEBAR_H), gap: 0.0, align: .Center, style: bar_style,
+    }) { mut v =>
+        v.row("title-drag", ui.Box {
+            w: .Fill, h: .Fill, gap: 6.0, align: .Center,
+            pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0, specified: true },
+        }) { mut v =>
+            let mode_label = color_text(mut v, pal.muted, 10.0, FACE_UI_BOLD)
+            v.label_styled("MODE", mode_label)
+            icon_image(mut v, "title-arrow", pal.icons.accent[pirsa.icons.ARROW], 12.0)
+            let title_style = color_text(mut v, pal.fg, 12.0, FACE_UI_BOLD)
+            v.label_styled(title, title_style)
+        }
+        let close_hover = ui.Color.mix_srgb(pal.surface, pal.danger, 0.18)
+        let close_press = ui.Color.mix_srgb(pal.surface, pal.danger, 0.32)
+        let close_style = v.style(ui.Style {
+            bg: .Some(pal.surface),
+            hover_bg: .Some(close_hover),
+            pressed_bg: .Some(close_press),
+        })
+        v.row("title-close", ui.Box {
+            w: .Fixed(44.0), h: .Fixed(TITLEBAR_H), style: close_style,
+            align: .Center, justify: .Center,
+        }) { mut v =>
+            v.on_click(.HideWindow)
+            icon_image(mut v, "title-close-icon", pal.icons.muted[pirsa.icons.CLOSE], 16.0)
+        }
+    }
+    divider(mut v, pal, "title-divider")
+}
+
+fn draw(s: ShellState, mut v: ui.View<Msg>) needs { pirsa.platform.win } {
+    let pal = palette_of(s.l.settings.theme, s.l.settings.corner_radius)
+    pal.icons = s.icon_images
+    let root_style = v.style(ui.Style { bg: .Some(pal.bg), color: .Some(pal.fg) })
+    // Hidden tray windows still tick for hotkeys and clipboard capture; skip
+    // building and measuring the full launcher tree until they are shown.
+    if !s.window_visible {
+        v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root_style }) { mut v =>
+            let _ = v
+        }
+        return
+    }
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root_style }) { mut v =>
+        draw_title_bar(s, mut v, pal)
+        if s.show_settings {
+            draw_settings(s, mut v, pal)
+        } else {
+            draw_search_row(s, mut v, pal)
+            divider(mut v, pal, "top-divider")
+            let mode = s.l.mode()
+            let body_top = if mode == pirsa.app.Mode.Search || mode == pirsa.app.Mode.Clipboard
+                || mode == pirsa.app.Mode.Unicode { 12.0 } else { 0.0 }
+            let body_bottom = if mode == pirsa.app.Mode.Calculator { 0.0 } else { 12.0 }
+            let body_gap = if mode == pirsa.app.Mode.Calculator { 0.0 } else { 8.0 }
+            v.col("body", ui.Box {
+                w: .Fill, h: .Fill, gap: body_gap,
+                pad: ui.Insets { left: 0.0, top: body_top, right: 0.0, bottom: body_bottom, specified: true },
+            }) { mut v =>
+                draw_body(s, mut v, pal)
+            }
+            divider(mut v, pal, "bottom-divider")
+            draw_footer(s, mut v, pal)
+        }
+    }
+
+    let ctrl = ui.Mods { cmd: true }
+    let ctrl_shift = ui.Mods { cmd: true, shift: true }
+    v.key(ui.KeyIn.Down, ui.Mods {}, .Navigate { delta: 1 })
+    v.key(ui.KeyIn.Up, ui.Mods {}, .Navigate { delta: -1 })
+    v.key(ui.KeyIn.PageDown, ui.Mods {}, .Navigate { delta: 8 })
+    v.key(ui.KeyIn.PageUp, ui.Mods {}, .Navigate { delta: -8 })
+    v.key(ui.KeyIn.Home, ui.Mods {}, .Navigate { delta: -1000000 })
+    v.key(ui.KeyIn.End, ui.Mods {}, .Navigate { delta: 1000000 })
+    v.key(ui.KeyIn.Enter, ui.Mods {}, .Activate)
+    v.key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
+    v.key(ui.KeyIn.Delete, ui.Mods {}, .DeleteClipboard)
+    v.key(ui.KeyIn.Char { ch: 's' }, ctrl, .NextSort)
+    v.key(ui.KeyIn.Char { ch: 's' }, ctrl_shift, .FlipSort)
+    v.key(ui.KeyIn.Char { ch: '1' }, ctrl, .ActivateNumber { number: 1 })
+    v.key(ui.KeyIn.Char { ch: '2' }, ctrl, .ActivateNumber { number: 2 })
+    v.key(ui.KeyIn.Char { ch: '3' }, ctrl, .ActivateNumber { number: 3 })
+    v.key(ui.KeyIn.Char { ch: '4' }, ctrl, .ActivateNumber { number: 4 })
+    v.key(ui.KeyIn.Char { ch: '5' }, ctrl, .ActivateNumber { number: 5 })
+    v.key(ui.KeyIn.Char { ch: '6' }, ctrl, .ActivateNumber { number: 6 })
+    v.key(ui.KeyIn.Char { ch: '7' }, ctrl, .ActivateNumber { number: 7 })
+    v.key(ui.KeyIn.Char { ch: '8' }, ctrl, .ActivateNumber { number: 8 })
+    v.key(ui.KeyIn.Char { ch: '9' }, ctrl, .ActivateNumber { number: 9 })
+    for action in pirsa.keybind.all_actions() {
+        match s.l.settings.binding(action) {
+            .Some(chord) => match chord_key_in(chord) {
+                .Some(key_in) => v.key(key_in, chord_mods(chord), action_msg(action)),
+                .None => {}
+            },
+            .None => {}
+        }
+    }
+}
+
+// --- entry point and tests ----------------------------------------------
+
+priv fn build_shell() -> ShellState
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, pirsa.platform.win, std.mem.Arena } {
+    let (settings, scope) = pirsa.config.load_settings_and_scope()
+    let l = pirsa.app.launcher_with_history(settings, scope)
+    let files = load_existing_snapshot(mut l)
+    load_symbols(mut l)
+    let compiled = pirsa.scope.CompiledScope.new(l.scope.clone())
+    let _watcher = pirsa.platform.watch_start_scoped(l.scope.roots(), compiled)
+    let _shell = pirsa.platform.shell_start()
+    register_hotkeys(l)
+    let clipboard_sequence = pirsa.platform.clipboard_sequence()
+    let system_fonts = pirsa.platform.list_system_fonts()
+    if system_fonts.is_empty() {
+        for choice in pirsa.settings.all_fonts() {
+            system_fonts.push(choice.name())
+        }
+    }
+    let show_on_start = false
+    for arg in std.os.args() {
+        if arg == "--show" {
+            show_on_start = true
+        }
+    }
+    match l.settings.binding(pirsa.keybind.BindingAction.ToggleLauncher) {
+        .None => {
+            show_on_start = true
+        }
+        .Some(_) => {}
+    }
+    ShellState {
+        l: l,
+        window_visible: show_on_start,
+        show_settings: false,
+        settings_category: 0,
+        status: "Ready.",
+        last_clipboard_sequence: clipboard_sequence,
+        quit_requested: false,
+        now: pirsa.util.now_secs(),
+        indexed_count: files,
+        exclude_draft: "",
+        dot_draft: "",
+        confirm_reset_usage: false,
+        record_index: -1,
+        binding_notice: "",
+        scan_generation: 0,
+        next_scan_generation: 0,
+        scan_in_flight: false,
+        apps_generation: 0,
+        next_apps_generation: 0,
+        list_scroll: 0,
+        watch_dirty: false,
+        watch_countdown: 0,
+        system_fonts: system_fonts,
+        font_menu_open: false,
+        font_menu_kind: 0,
+        applied_app_font: "",
+        applied_name_font: "",
+        applied_category_font: "",
+        home_dir: pirsa.util.home_dir() ?? "",
+        sized_mode: 255u8,
+        icon_images: pirsa.icons.IconImages.none(),
+        applied_icon_theme: "",
+    }
+}
+
+/// Loads the rasterized Material icon masks, tints them with the selected
+/// theme's muted/foreground/accent inks and uploads them on the main window.
+/// Re-runs on theme changes and invalidates the window so icons repaint.
+priv fn apply_icons(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: ShellState)
+    needs { ui.WindowHost, std.sys.Fs } {
+    let theme_key = s.l.settings.theme.key()
+    if theme_key == s.applied_icon_theme {
+        return
+    }
+    let raw = s.l.settings.theme.palette_hex()
+    let muted_hex = raw[2]
+    let fg_hex = raw[1]
+    let accent_hex = raw[4]
+    let previous = s.icon_images
+    let next_muted: [ui.ImageId; 14] = [ui.ImageId.none(); 14]
+    let next_fg: [ui.ImageId; 14] = [ui.ImageId.none(); 14]
+    let next_accent: [ui.ImageId; 14] = [ui.ImageId.none(); 14]
+    let i: u64 = 0u64
+    while i < pirsa.icons.COUNT {
+        let mask = pirsa.icons.load_mask(i)
+        if mask.len() == pirsa.icons.MASK_BYTES {
+            let muted_rgba = pirsa.icons.tint_mask(mask, muted_hex)
+            let fg_rgba = pirsa.icons.tint_mask(mask, fg_hex)
+            let accent_rgba = pirsa.icons.tint_mask(mask, accent_hex)
+            let prev_muted = previous.muted[i]
+            let prev_fg = previous.fg[i]
+            let prev_accent = previous.accent[i]
+            let uploaded = ui.app.Runner.with_window(mut r, ui.app.MAIN, |mut sh| {
+                next_muted[i] = sh.replace_image(prev_muted, muted_rgba.view_of(), pirsa.icons.SIZE, pirsa.icons.SIZE)
+                next_fg[i] = sh.replace_image(prev_fg, fg_rgba.view_of(), pirsa.icons.SIZE, pirsa.icons.SIZE)
+                next_accent[i] = sh.replace_image(prev_accent, accent_rgba.view_of(), pirsa.icons.SIZE, pirsa.icons.SIZE)
+            })
+            if !uploaded {
+                next_muted[i] = prev_muted
+                next_fg[i] = prev_fg
+                next_accent[i] = prev_accent
+            }
+        } else {
+            next_muted[i] = previous.muted[i]
+            next_fg[i] = previous.fg[i]
+            next_accent[i] = previous.accent[i]
+        }
+        i += 1u64
+    }
+    s.icon_images = pirsa.icons.IconImages {
+        muted: next_muted,
+        fg: next_fg,
+        accent: next_accent,
+    }
+    s.applied_icon_theme = theme_key.clone()
+    ui.app.Runner.invalidate(mut r, ui.app.MAIN)
+}
+
+/// Registers the selected system font families on pkg/ui's user face slots
+/// whenever a setting changes, then lets Runner repaint live windows.
+priv fn apply_fonts(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: ShellState)
+    needs { ui.WindowHost } {
+    let app_font = s.l.settings.font.name()
+    if app_font != s.applied_app_font {
+        ui.app.Runner.font(mut r, FACE_UI, app_font, 0u8)
+        ui.app.Runner.font(mut r, FACE_UI_MEDIUM, app_font, 1u8)
+        ui.app.Runner.font(mut r, FACE_UI_SEMIBOLD, app_font, 2u8)
+        ui.app.Runner.font(mut r, FACE_UI_BOLD, app_font, 3u8)
+        s.applied_app_font = app_font.clone()
+    }
+    let name_font = s.l.settings.app_name_font.name()
+    if name_font != s.applied_name_font {
+        ui.app.Runner.font(mut r, FACE_NAME, name_font, 0u8)
+        s.applied_name_font = name_font.clone()
+    }
+    let category_font = s.l.settings.category_font.name()
+    if category_font != s.applied_category_font {
+        ui.app.Runner.font(mut r, FACE_CATEGORY, category_font, 0u8)
+        s.applied_category_font = category_font.clone()
+    }
+}
+
+/// Resizes the window to the updated per-mode geometry (Settings 980x680,
+/// Files 1500x820, Calculator 780x560, Search/Clipboard/Unicode 780x480).
+priv fn apply_window_size(mut s: ShellState) needs { pirsa.platform.win } {
+    let id: u8 = if s.show_settings {
+        3u8
+    } else {
+        match s.l.mode() {
+            pirsa.app.Mode.Files => 1u8,
+            pirsa.app.Mode.Calculator => 2u8,
+            _ => 0u8,
+        }
+    }
+    if s.sized_mode != id {
+        s.sized_mode = id
+        let (w, h): (f32, f32) = if s.show_settings {
+            (980.0, 680.0 + TITLEBAR_CHROME_H)
+        } else {
+            match s.l.mode() {
+                pirsa.app.Mode.Files => (1500.0, 820.0 + TITLEBAR_CHROME_H),
+                pirsa.app.Mode.Calculator => (780.0, 560.0 + TITLEBAR_CHROME_H),
+                _ => (780.0, 480.0 + TITLEBAR_CHROME_H),
+            }
+        }
+        pirsa.platform.resize_window(w, h)
+    }
+    pirsa.platform.set_window_corner(s.l.settings.corner_radius.radius_lg())
+}
+
+/// Declares the launcher window and its 120ms shell/hotkey/clipboard timer.
+fn shell_window(s: ShellState, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    sh.window_with(ui.app.MAIN, "Pirsa", ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.app.Size.new(780.0, 480.0 + TITLEBAR_CHROME_H),
+            visible: s.window_visible,
+            close: .Close,
+        }
+    })
+    sh.on_close(.HideWindow)
+    sh.every("tick", std.time.millis(120), .Tick)
+}
+
+fn draw_main(_win: ui.app.Main, s: ShellState, mut v: ui.View<Msg>) needs { pirsa.platform.win } {
+    draw(s, mut v)
+}
+
+/// GUI launcher entry used by `pirsa.main` after CLI dispatch. Starts hidden
+/// in the tray unless `--show` is passed; `Alt+Space` opens it.
+pub fn run_gui() -> u8 needs {
+    ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Clock,
+    std.mem.Arena, std.tasks.Tasks, pirsa.platform.win, pirsa.platform.win_scan,
+} {
+        if !pirsa.platform.single_instance_claim() {
+            return 0
+        }
+        let state = build_shell()
+        let code: u8 = 0
+        scope {
+            let db_path = match pirsa.util.data_directory() {
+                .Some(directory) => std.path.join(directory, "index"),
+                .None => "index",
+            }
+            let cmd_ch = std.sync.Channel.unbounded<pirsa.worker.Cmd>()
+            let event_ch = std.sync.Channel.unbounded<pirsa.worker.Event>()
+            let task = fork {
+                try pirsa.worker.worker_main(db_path, cmd_ch, event_ch)
+            }
+            request_apps_scan(mut state, cmd_ch)
+            request_scan(mut state, cmd_ch)
+            let r = ui.app.Runner.open<ui.app.Main, Msg>()
+            defer r.close()
+            r.set_quit_policy(ui.app.QuitPolicy.Explicit)
+            apply_fonts(mut r, mut state)
+            let running = true
+            while running {
+                running = ui.app.Runner.next(
+                    mut r, mut state, shell_window, draw_main,
+                    |mut s, move msg, mut cmds| {
+                        match msg {
+                            Msg.Quit => {
+                                cmds.quit()
+                            }
+                            Msg.Tick => {
+                                let refocus = handle_msg(mut s, Msg.Tick, cmd_ch, event_ch)
+                                if s.quit_requested {
+                                    cmds.quit()
+                                }
+                                if refocus && s.window_visible {
+                                    if s.show_settings && s.record_index >= 0 {
+                                        cmds.focus(ui.key("root").child("set-root"))
+                                    } else if !s.show_settings {
+                                        cmds.focus(ui.key("root").child("searchrow").child("search"))
+                                    }
+                                }
+                            }
+                            other => {
+                                let refocus = handle_msg(mut s, other, cmd_ch, event_ch)
+                                if refocus && s.window_visible {
+                                    if s.show_settings && s.record_index >= 0 {
+                                        cmds.focus(ui.key("root").child("set-root"))
+                                    } else if !s.show_settings {
+                                        cmds.focus(ui.key("root").child("searchrow").child("search"))
+                                    }
+                                }
+                            }
+                        }
+                    },
+                )
+                apply_fonts(mut r, mut state)
+                apply_icons(mut r, mut state)
+                apply_window_size(mut state)
+            }
+            let _ = cmd_ch.try_send(pirsa.worker.Cmd.Stop)
+            let _ = std.tasks.Task.join_ok(move task)
+            std.sync.Channel.release(move cmd_ch)
+            std.sync.Channel.release(move event_ch)
+        }
+        pirsa.platform.hotkey_unregister_all()
+        pirsa.platform.watch_stop()
+        pirsa.platform.shell_stop()
+    code
+}
+
+test "font family choice maps built-ins and custom names" {
+    let arial = font_choice_for_family("Arial")
+    assert arial.name() == "Arial"
+    assert arial.key() == "arial"
+    let mono = font_choice_for_family("Cascadia Mono")
+    assert mono.key() == "cascadia-mono"
+    let custom = font_choice_for_family("Bahnschrift")
+    assert custom.name() == "Bahnschrift"
+    assert custom.key() == "custom:Bahnschrift"
+}
+
+test "calculator display expression converts division outside units" {
+    assert display_expression("2/7") == "2÷7"
+    assert display_expression("km/h") == "km/h"
+    assert display_expression("100 km/h to mph") == "100 km/h to mph"
+    assert display_expression("1/2 m") == "1÷2 m"
+    assert display_expression("5i/18 m / s") == "5i÷18 m ÷ s"
+}
+
+test "file helpers format sizes, extensions, and dates" {
+    assert file_size_label(512) == "512 B"
+    assert file_size_label(2048) == "2 KB"
+    assert file_size_label(1572864) == "1.5 MB"
+    let folder = pirsa.store.EntryMeta.from_info("C:\\work\\Projects", true, 0, 0, 0)
+    let pdf = pirsa.store.EntryMeta.from_info("C:\\work\\report.pdf", false, 100, 0, 0)
+    assert file_extension_label(folder) == "DIR"
+    assert file_extension_label(pdf) == "PDF"
+    let home = "C:\\Users\\me"
+    assert file_parent_label("C:\\Users\\me\\Documents\\a.txt", home) == "~\\Documents"
+    assert file_parent_label("C:\\work\\a.txt", home) == "C:\\work"
+    provide { pirsa.platform.win } {
+        assert date_label(0) == "-"
+    }
+}
+
+test "keybinding chords map to pkg/ui keys" {
+    let space = pirsa.keybind.KeyChord.new("Space").with_alt()
+    assert chord_key_in(space) == .Some(ui.KeyIn.Space)
+    assert chord_key_in(pirsa.keybind.KeyChord.new("K").with_alt()) == .Some(ui.KeyIn.Char { ch: 'k' })
+    assert chord_key_in(pirsa.keybind.KeyChord.new("F5")) == .Some(ui.KeyIn.F { n: 5 })
+    assert chord_key_in(pirsa.keybind.KeyChord.new("Esc")) == .Some(ui.KeyIn.Escape)
+    let mods = chord_mods(space)
+    assert mods.opt && !mods.cmd && !mods.shift && !mods.ctrl
+    let ctrl_mods = chord_mods(pirsa.keybind.KeyChord.new("W").with_ctrl())
+    assert ctrl_mods.cmd && !ctrl_mods.opt
+    assert action_msg(pirsa.keybind.BindingAction.ToggleLauncher) is .ToggleWindow
+    assert action_msg(pirsa.keybind.BindingAction.Calculator) is .OpenCalculator
+    assert action_msg(pirsa.keybind.BindingAction.Settings) is .ToggleSettings
+
+    match key_in_name(ui.KeyIn.F { n: 5 }) {
+        .Some(name) => assert name == "f5"
+        .None => assert false,
+    }
+    match key_in_name(ui.KeyIn.Char { ch: 'k' }) {
+        .Some(name) => assert name == "k"
+        .None => assert false,
+    }
+    match key_in_name(ui.KeyIn.Insert) {
+        .Some(name) => assert name == "insert"
+        .None => assert false,
+    }
+    assert chord_key_in(pirsa.keybind.KeyChord.new("Insert")) == .Some(ui.KeyIn.Insert)
+    let chord = chord_from_record("k", 1u8 | 2u8 | 4u8)
+    assert chord.ctrl && chord.alt && chord.shift && !chord.logo
+    assert chord.label() == "Ctrl+Alt+Shift+K"
+}
+
+test "mouse wheel scrolls result viewports within bounds" {
+    assert wheel_rows(24.0) == 3
+    assert wheel_rows(-24.0) == -3
+    assert wheel_rows(1.0) == 1
+    assert wheel_rows(-1.0) == -1
+    assert wheel_rows(0.0) == 0
+
+    assert list_scroll_start(12, 100, 10) == 12
+    assert list_scroll_start(95, 100, 10) == 90
+    assert list_scroll_start(5, 6, 10) == 0
+
+    assert scrolled_start(0, 3, 100, 10) == 3
+    assert scrolled_start(3, -5, 100, 10) == 0
+    assert scrolled_start(88, 3, 100, 10) == 90
+    assert scrolled_start(88, -3, 100, 10) == 85
+    assert scrolled_start(5, 3, 6, 10) == 0
+
+    assert reveal_start(20, 5, 100, 10) == 5
+    assert reveal_start(20, 29, 100, 10) == 20
+    assert reveal_start(20, 30, 100, 10) == 21
+    assert reveal_start(90, 99, 100, 10) == 90
+}
+
+test "list end page clamps at total" {
+    assert list_end_page(0, 0, 10) == 0
+    assert list_end_page(0, 5, 10) == 5
+    assert list_end_page(0, 100, 10) == 10
+    assert list_end_page(90, 100, 10) == 100
+    assert reveal_start(0, 10, 100, 10) == 1
+    assert reveal_start(0, 99, 100, 10) == 90
+}
+
+test "palette follows the selected theme" {
+    let dark = palette_of(pirsa.settings.ThemeChoice.Dark, pirsa.settings.CornerRadius.Medium)
+    let light = palette_of(pirsa.settings.ThemeChoice.Light, pirsa.settings.CornerRadius.Medium)
+    let _ = dark
+    let _ = light
+    let raw = pirsa.settings.ThemeChoice.Dark.palette_hex()
+    assert raw[0] == 0x18181B
+    assert raw[4] == 0x60A5FA
+    let raw_light = pirsa.settings.ThemeChoice.Light.palette_hex()
+    assert raw_light[0] == 0xFFFFFF
+}
+
+test "theme and corner cycling wraps around" {
+    let corners = pirsa.settings.all_corner_radii()
+    assert next_corner(corners[3]) == corners[0]
+    assert next_corner(pirsa.settings.CornerRadius.Square) == pirsa.settings.CornerRadius.Small
+    let fonts = pirsa.settings.all_fonts()
+    assert next_font(fonts[fonts.len() - 1].clone()) == fonts[0]
+}
+
+test "relative times and parent paths" {
+    assert relative_time(1000, 1010) == "just now"
+    assert relative_time(1000, 1120) == "2m ago"
+    assert relative_time(1000, 1000 + 7200) == "2h ago"
+    assert relative_time(1000, 1000 + 172800) == "2d ago"
+    assert mode_icon(pirsa.app.Mode.Search) == pirsa.icons.SEARCH
+    assert mode_icon(pirsa.app.Mode.Files) == pirsa.icons.FOLDER
+    assert mode_icon(pirsa.app.Mode.Calculator) == pirsa.icons.CALCULATOR
+    assert settings_title(0) == "Appearance"
+    assert settings_title(1) == "Keybindings"
+    assert settings_title(2) == "File search"
+    assert settings_title(3) == "Maintenance"
+}
