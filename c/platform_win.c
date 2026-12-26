@@ -26,6 +26,7 @@ static const IID PIRSA_IID_IEnumShellItems = {
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 #ifndef DWMWA_WINDOW_CORNER_PREFERENCE
 #define DWMWA_WINDOW_CORNER_PREFERENCE 33
@@ -491,6 +492,7 @@ int pirsa_watch_poll(void) {
 
 static HWND g_shell_hwnd = NULL;
 static HANDLE g_shell_thread = NULL;
+static HICON g_tray_icon = NULL;
 static int g_tray_added = 0;
 static int g_events[PIRSA_EVENT_QUEUE];
 static int g_ev_head = 0;
@@ -510,6 +512,37 @@ static void pirsa_push_event(int event) {
         g_ev_tail = next;
     }
     LeaveCriticalSection(&g_ev_lock);
+}
+
+static HICON pirsa_load_tray_icon(void) {
+    HICON icon = NULL;
+    wchar_t path[MAX_PATH];
+    DWORD len = GetModuleFileNameW(NULL, path, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) {
+        wchar_t *slash = wcsrchr(path, L'\\');
+        if (slash) {
+            static const wchar_t suffix[] = L"assets\\icon.ico";
+            size_t base = (size_t)(slash - path) + 1;
+            size_t suffix_len = sizeof(suffix) / sizeof(suffix[0]);
+            if (base + suffix_len <= MAX_PATH) {
+                CopyMemory(path + base, suffix, suffix_len * sizeof(wchar_t));
+                icon = (HICON)LoadImageW(
+                    NULL, path, IMAGE_ICON,
+                    GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+                    LR_LOADFROMFILE);
+            }
+        }
+    }
+    if (!icon) {
+        icon = (HICON)LoadImageW(
+            NULL, L"assets\\icon.ico", IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+            LR_LOADFROMFILE);
+    }
+    if (!icon) {
+        icon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    }
+    return icon;
 }
 
 static LRESULT CALLBACK pirsa_shell_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -575,6 +608,10 @@ static LRESULT CALLBACK pirsa_shell_wndproc(HWND hwnd, UINT msg, WPARAM wParam, 
             Shell_NotifyIconW(NIM_DELETE, &nid);
             g_tray_added = 0;
         }
+        if (g_tray_icon) {
+            DestroyIcon(g_tray_icon);
+            g_tray_icon = NULL;
+        }
         g_shell_hwnd = NULL;
         PostQuitMessage(0);
         return 0;
@@ -603,7 +640,8 @@ static DWORD WINAPI pirsa_shell_thread_proc(LPVOID param) {
     nid.uID = 1;
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = PIRSA_TRAY_CALLBACK;
-    nid.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    g_tray_icon = pirsa_load_tray_icon();
+    nid.hIcon = g_tray_icon;
     lstrcpynW(nid.szTip, L"Pirsa", 63);
     g_tray_added = Shell_NotifyIconW(NIM_ADD, &nid) ? 1 : 0;
     MSG msg;

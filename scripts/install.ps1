@@ -191,6 +191,13 @@ try {
     else {
         throw "Missing assets file: $symbolSource"
     }
+    $iconSource = Join-Path $assetsSource 'icon.ico'
+    if (Test-Path -LiteralPath $iconSource -PathType Leaf) {
+        Copy-Item -LiteralPath $iconSource -Destination (Join-Path $assetsDestination 'icon.ico') -Force
+    }
+    else {
+        throw "Missing assets file: $iconSource"
+    }
     $materialSource = Join-Path $assetsSource 'material'
     if (Test-Path -LiteralPath $materialSource -PathType Container) {
         $materialDestination = Join-Path $assetsDestination 'material'
