@@ -116,7 +116,7 @@ same layering as namespaces in one binary package, plus a native GUI shell:
 - **GUI shell** (`pirsa.gui`, built on Blood's `pkg/ui`): custom titled
   window with theme palettes, transparent rounded-corner window regions,
   taskbar-hidden tool window style, centered per-mode sizing, Material icon
-  images, system/local font pickers, search field, paginated/scrollable result
+  images, floating system/local font dropdowns, search field, paginated/scrollable result
   lists, files filter tabs with sort chips, calculator split view and history,
   clipboard history, Unicode symbol search, settings panes with keybinding
   recorder, and maintenance actions. Global hotkey + tray events, clipboard
@@ -138,7 +138,7 @@ same layering as namespaces in one binary package, plus a native GUI shell:
     `--add-root`, `--remove-root`, `--watch`, and session `usage-save`) refuse
     to run while the GUI instance owns the single-instance mutex, preventing
     concurrent-writer overwrites.
-- **Tests**: 164 Blood tests cover search/fuzzy, ranking, settings/themes,
+- **Tests**: 165 Blood tests cover search/fuzzy, ranking, settings/themes,
   config round-trips and corrupt repair, atomic text writes and asset
   resolution, store durability, Rust bincode store import/journal replay/
   dual-format writes, bincode varint/checksum round trips, walker exclusions,

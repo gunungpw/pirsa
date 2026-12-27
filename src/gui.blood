@@ -58,8 +58,9 @@ pub enum Msg {
     CycleFontApp
     CycleFontAppName
     CycleFontCategory
-    ToggleFontMenu { kind: u8 }
+    ToggleFontMenu { kind: u8, x_pt: i32, y_pt: i32 }
     PickFont { kind: u8, index: u64 }
+    CloseFontMenu
     StartRecord { index: u64 }
     RecordInput { name: str, mods: u8 }
     RecordCancel
@@ -133,6 +134,9 @@ struct ShellState {
     system_fonts: Vec<str>
     font_menu_open: bool
     font_menu_kind: u8
+    font_menu_x: f32
+    font_menu_y: f32
+    font_menu_h: f32
     applied_app_font: str
     applied_name_font: str
     applied_category_font: str
@@ -606,12 +610,40 @@ priv fn handle_msg(
             s.l.set_category_font(next)
             save_settings(mut s)
         }
-        Msg.ToggleFontMenu { kind } => {
+        Msg.ToggleFontMenu { kind, x_pt, y_pt } => {
             if s.font_menu_open && s.font_menu_kind == kind {
                 s.font_menu_open = false
             } else {
-                s.font_menu_open = true
+                let list_h = font_menu_list_height(s.system_fonts.len())
+                let view_h: f32 = 680.0 + TITLEBAR_CHROME_H
+                let trigger_top = y_pt.to_f32()
+                let down_top = trigger_top + 32.0 + 4.0
+                let wanted = if down_top + list_h <= view_h - 6.0 {
+                    down_top
+                } else {
+                    trigger_top - 4.0 - list_h
+                }
+                let top = if wanted < 6.0 {
+                    6.0
+                } else if wanted + list_h > view_h - 6.0 {
+                    view_h - 6.0 - list_h
+                } else {
+                    wanted
+                }
+                let max_left: f32 = 980.0 - 320.0 - 8.0
+                let left = x_pt.to_f32()
+                let clamped_left = if left < 8.0 {
+                    8.0
+                } else if left > max_left {
+                    max_left
+                } else {
+                    left
+                }
                 s.font_menu_kind = kind
+                s.font_menu_x = clamped_left
+                s.font_menu_y = top
+                s.font_menu_h = list_h
+                s.font_menu_open = true
             }
         }
         Msg.PickFont { kind, index } => {
@@ -628,6 +660,9 @@ priv fn handle_msg(
                 save_settings(mut s)
                 s.font_menu_open = false
             }
+        }
+        Msg.CloseFontMenu => {
+            s.font_menu_open = false
         }
         Msg.StartRecord { index } => {
             let actions = pirsa.keybind.all_actions()
@@ -2234,60 +2269,121 @@ struct FontRowLabels {
     current: str
 }
 
+priv fn font_menu_list_height(count: u64) -> f32 {
+    if count == 0u64 {
+        8.0
+    } else {
+        let raw = count.to_f32() * 31.0 + 7.0
+        if raw > 248.0 { 248.0 } else { raw }
+    }
+}
+
+priv fn current_font_name(s: ShellState) -> str {
+    match s.font_menu_kind {
+        0 => s.l.settings.font.name(),
+        1 => s.l.settings.app_name_font.name(),
+        _ => s.l.settings.category_font.name(),
+    }
+}
+
+priv fn font_select_input_reply(kind: u8, move e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Down { button: .Left, .. } => .Send(.ToggleFontMenu {
+            kind: kind, x_pt: e.rect.x.to_i32(), y_pt: e.rect.y.to_i32(),
+        }),
+        _ => .Pass,
+    }
+}
+
+/// Renders the floating font menu at window coordinates clamped to the
+/// settings viewport. It lives on the root overlay layer so it never affects
+/// the settings page layout and is not clipped by the detail scroll view.
+priv fn draw_font_menu_panel(
+    mut v: ui.View<Msg>, pal: Palette, kind: u8, fonts: Vec<str>, current: str,
+    x: f32, y: f32, menu_h: f32,
+) {
+    let layer_style = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("font-menu-layer", ui.Box {
+        w: .Fill, h: .Fill, style: layer_style,
+        pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0, specified: true },
+    }) { mut v =>
+        let menu_style = v.style(ui.Style {
+            bg: .Some(pal.surface),
+            border: .Some(pal.border), border_w: 1.0,
+            radius: pal.r_md,
+            overlay: true, blocks_input: true,
+            shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 0.25,
+        })
+        v.scroll("font-menu", ui.Box {
+            w: .Fixed(320.0), h: .Fixed(menu_h), style: menu_style,
+        }, { mut v =>
+            v.col("font-menu-list", ui.Box {
+                w: .Fill, h: .Hug, gap: 1.0, pad: ui.Insets.all(4.0),
+            }) { mut v =>
+                for i in 0..fonts.len() {
+                    let family = fonts[i].clone()
+                    let is_current = std.text.eq_ignore_ascii_case(family, current)
+                    let item_style = v.style(ui.Style {
+                        bg: .Some(if is_current { pal.border } else { ui.Color.clear() }),
+                        hover_bg: .Some(ui.Color.over_srgb(pal.surface, pal.fg, 0.10)),
+                        pressed_bg: .Some(ui.Color.over_srgb(pal.surface, pal.fg, 0.18)),
+                        radius: pal.r_sm,
+                        pad: ui.Insets.xy(10.0, 0.0),
+                    })
+                    v.row_ix(i, ui.Box {
+                        w: .Fill, h: .Fixed(30.0), style: item_style, align: .Center,
+                    }) { mut v =>
+                        v.on_click(.PickFont { kind: kind, index: i })
+                        let st = color_text(
+                            mut v, pal.fg, 14.0,
+                            if is_current { FACE_UI_SEMIBOLD } else { FACE_UI },
+                        )
+                        v.label_styled(family, st)
+                    }
+                }
+            }
+        })
+    }
+}
+
 priv fn font_select_row(
     mut v: ui.View<Msg>, pal: Palette, move labels: FontRowLabels,
-    kind: u8, fonts: Vec<str>, menu_open: bool,
+    kind: u8, menu_open: bool,
 ) {
     let FontRowLabels { key, title, desc, current } = move labels
-    v.col("${key}-wrap", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .End }) { mut v =>
-        v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 16.0, align: .Center, pad: ui.Insets.xy(16.0, 13.0) }) { mut v =>
+    let select_style = v.style(ui.Style {
+        bg: .Some(pal.surface),
+        hover_bg: .Some(ui.Color.mix_srgb(pal.surface, pal.fg, 0.10)),
+        pressed_bg: .Some(ui.Color.mix_srgb(pal.surface, pal.fg, 0.20)),
+        border: .Some(if menu_open { pal.accent } else { pal.border }),
+        border_w: 1.0, radius: pal.r_md,
+        hover_border: .Some(pal.accent), pressed_border: .Some(pal.accent),
+        pad: ui.Insets.xy(12.0, 0.0),
+    })
+    v.row(key, ui.Box {
+        w: .Fill, h: .Hug, gap: 16.0, align: .Center, pad: ui.Insets.xy(16.0, 13.0),
+    }) { mut v =>
         v.col("txt", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
             let title_style = color_text(mut v, pal.fg, 14.0, FACE_UI)
             v.label_styled(title, title_style)
             let desc_style = color_text(mut v, pal.muted, 12.0, FACE_UI)
             v.label_styled(desc, desc_style)
         }
-        let select_style = v.style(ui.Style {
-            bg: .Some(pal.surface),
-            hover_bg: .Some(ui.Color.mix_srgb(pal.surface, pal.fg, 0.10)),
-            pressed_bg: .Some(ui.Color.mix_srgb(pal.surface, pal.fg, 0.20)),
-            border: .Some(pal.border), border_w: 1.0, radius: pal.r_md,
-            hover_border: .Some(pal.accent), pressed_border: .Some(pal.accent),
-            pad: ui.Insets.xy(12.0, 0.0),
-        })
-        v.row("select", ui.Box {
-            w: .Fixed(320.0), h: .Fixed(32.0), style: select_style,
-            gap: 4.0, align: .Center, justify: .SpaceBetween,
-        }) { mut v =>
-            v.on_click(.ToggleFontMenu { kind: kind })
-            let value_style = color_text(mut v, pal.fg, 14.0, FACE_UI)
-            v.label_styled(current, value_style)
-            let chev_style = color_text(mut v, pal.muted, 12.0, FACE_UI)
-            v.label_styled("▾", chev_style)
-        }
-        }
-        if menu_open {
-            let menu_style = v.style(ui.Style {
-                bg: .Some(pal.surface), border: .Some(pal.border), border_w: 1.0, radius: pal.r_md,
-            })
-            v.scroll("${key}-menu", ui.Box { w: .Fixed(320.0), h: .Fixed(240.0), style: menu_style }, { mut v =>
-                v.col("${key}-list", ui.Box { w: .Fill, h: .Hug, gap: 1.0, pad: ui.Insets.all(4.0) }) { mut v =>
-                    for i in 0..fonts.len() {
-                        let family = fonts[i].clone()
-                        let is_current = std.text.eq_ignore_ascii_case(family, current)
-                        let item_style = v.style(ui.Style {
-                            bg: .Some(if is_current { pal.border } else { ui.Color.clear() }),
-                            hover_bg: .Some(ui.Color.over_srgb(pal.surface, pal.fg, 0.08)),
-                            radius: 4.0, pad: ui.Insets.xy(10.0, 5.0),
-                        })
-                        v.row_ix(i, ui.Box { w: .Fill, h: .Hug, style: item_style, align: .Center }) { mut v =>
-                            v.on_click(.PickFont { kind: kind, index: i })
-                            let st = color_text(mut v, pal.fg, 14.0, FACE_UI)
-                            v.label_styled(family, st)
-                        }
-                    }
-                }
-            })
+        v.stack("select-wrap", ui.Box { w: .Fixed(320.0), h: .Fixed(32.0) }) { mut v =>
+            v.row("select", ui.Box {
+                w: .Fixed(320.0), h: .Fixed(32.0), style: select_style,
+                gap: 4.0, align: .Center, justify: .SpaceBetween,
+            }) { mut v =>
+                let value_style = color_text(mut v, pal.fg, 14.0, FACE_UI)
+                v.label_styled(current, value_style)
+                v.system_symbol(
+                    "chev",
+                    if menu_open { "chevron.up" } else { "chevron.down" },
+                    14.0, 11.0, 1u8,
+                    .Color { color: pal.muted },
+                )
+            }
+            v.on_input(|move e| font_select_input_reply(kind, move e))
         }
     }
 }
@@ -2395,7 +2491,7 @@ fn draw_appearance(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
                 key: "font-app", title: "App font",
                 desc: "Base font used for launcher text.", current: app_font,
             },
-            0, s.system_fonts, s.font_menu_open && s.font_menu_kind == 0,
+            0, s.font_menu_open && s.font_menu_kind == 0,
         )
         divider(mut v, pal, "font-div-1")
         let name_font = s.l.settings.app_name_font.name()
@@ -2405,7 +2501,7 @@ fn draw_appearance(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
                 key: "font-appname", title: "App name font",
                 desc: "Font used for application names.", current: name_font,
             },
-            1, s.system_fonts, s.font_menu_open && s.font_menu_kind == 1,
+            1, s.font_menu_open && s.font_menu_kind == 1,
         )
         divider(mut v, pal, "font-div-2")
         let cat_font = s.l.settings.category_font.name()
@@ -2415,7 +2511,7 @@ fn draw_appearance(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
                 key: "font-cat", title: "Category font",
                 desc: "Font used for section labels and categories.", current: cat_font,
             },
-            2, s.system_fonts, s.font_menu_open && s.font_menu_kind == 2,
+            2, s.font_menu_open && s.font_menu_kind == 2,
         )
         divider(mut v, pal, "font-div-3")
         v.row("font-size-row", ui.Box {
@@ -3085,26 +3181,46 @@ fn draw(s: ShellState, mut v: ui.View<Msg>) needs { pirsa.platform.win } {
         return
     }
     pal.icons = s.icon_images.clone()
-    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root_style }) { mut v =>
-        draw_title_bar(s, mut v, pal)
-        if s.show_settings {
-            draw_settings(s, mut v, pal)
-        } else {
-            draw_search_row(s, mut v, pal)
-            divider(mut v, pal, "top-divider")
-            let mode = s.l.mode()
-            let body_top = if mode == pirsa.app.Mode.Search || mode == pirsa.app.Mode.Clipboard
-                || mode == pirsa.app.Mode.Unicode { 12.0 } else { 0.0 }
-            let body_bottom = if mode == pirsa.app.Mode.Calculator { 0.0 } else { 12.0 }
-            let body_gap = if mode == pirsa.app.Mode.Calculator { 0.0 } else { 8.0 }
-            v.col("body", ui.Box {
-                w: .Fill, h: .Fill, gap: body_gap,
-                pad: ui.Insets { left: 0.0, top: body_top, right: 0.0, bottom: body_bottom, specified: true },
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root_style }) { mut v =>
+        if s.show_settings && s.settings_category == 0 && s.font_menu_open {
+            let backdrop_style = v.style(ui.Style {
+                bg: .Some(ui.Color.clear()), overlay: true, blocks_input: true,
+            })
+            v.stack("font-backdrop", ui.Box {
+                w: .Fill, h: .Fill, style: backdrop_style,
             }) { mut v =>
-                draw_body(s, mut v, pal)
+                v.rect("hit", ui.Box { w: .Fill, h: .Fill })
+                v.on_click(.CloseFontMenu)
+                v.decorative()
             }
-            divider(mut v, pal, "bottom-divider")
-            draw_footer(s, mut v, pal)
+        }
+        v.col("content", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            draw_title_bar(s, mut v, pal)
+            if s.show_settings {
+                draw_settings(s, mut v, pal)
+            } else {
+                draw_search_row(s, mut v, pal)
+                divider(mut v, pal, "top-divider")
+                let mode = s.l.mode()
+                let body_top = if mode == pirsa.app.Mode.Search || mode == pirsa.app.Mode.Clipboard
+                    || mode == pirsa.app.Mode.Unicode { 12.0 } else { 0.0 }
+                let body_bottom = if mode == pirsa.app.Mode.Calculator { 0.0 } else { 12.0 }
+                let body_gap = if mode == pirsa.app.Mode.Calculator { 0.0 } else { 8.0 }
+                v.col("body", ui.Box {
+                    w: .Fill, h: .Fill, gap: body_gap,
+                    pad: ui.Insets { left: 0.0, top: body_top, right: 0.0, bottom: body_bottom, specified: true },
+                }) { mut v =>
+                    draw_body(s, mut v, pal)
+                }
+                divider(mut v, pal, "bottom-divider")
+                draw_footer(s, mut v, pal)
+            }
+        }
+        if s.show_settings && s.settings_category == 0 && s.font_menu_open {
+            draw_font_menu_panel(
+                mut v, pal, s.font_menu_kind, s.system_fonts, current_font_name(s),
+                s.font_menu_x, s.font_menu_y, s.font_menu_h,
+            )
         }
     }
 
@@ -3199,6 +3315,9 @@ priv fn build_shell() -> ShellState
         system_fonts: system_fonts,
         font_menu_open: false,
         font_menu_kind: 0,
+        font_menu_x: 0.0,
+        font_menu_y: 0.0,
+        font_menu_h: 0.0,
         applied_app_font: "",
         applied_name_font: "",
         applied_category_font: "",
@@ -3374,9 +3493,9 @@ pub fn run_gui() -> u8 needs {
                                 }
                                 if refocus && s.window_visible {
                                     if s.show_settings && s.record_index >= 0 {
-                                        cmds.focus(ui.key("root").child("set-root"))
+                                        cmds.focus(ui.key("root").child("content").child("set-root"))
                                     } else if !s.show_settings {
-                                        cmds.focus(ui.key("root").child("searchrow").child("search"))
+                                        cmds.focus(ui.key("root").child("content").child("searchrow").child("search"))
                                     }
                                 }
                             }
@@ -3384,9 +3503,9 @@ pub fn run_gui() -> u8 needs {
                                 let refocus = handle_msg(mut s, other, cmd_ch, event_ch)
                                 if refocus && s.window_visible {
                                     if s.show_settings && s.record_index >= 0 {
-                                        cmds.focus(ui.key("root").child("set-root"))
+                                        cmds.focus(ui.key("root").child("content").child("set-root"))
                                     } else if !s.show_settings {
-                                        cmds.focus(ui.key("root").child("searchrow").child("search"))
+                                        cmds.focus(ui.key("root").child("content").child("searchrow").child("search"))
                                     }
                                 }
                             }
@@ -3525,6 +3644,61 @@ test "theme and corner cycling wraps around" {
     assert next_corner(pirsa.settings.CornerRadius.Square) == pirsa.settings.CornerRadius.Small
     let fonts = pirsa.settings.all_fonts()
     assert next_font(fonts[fonts.len() - 1].clone()) == fonts[0]
+}
+
+test "font dropdown floats over settings without shifting rows" {
+    let text = ui.OutlineText {}
+    let wc = ui.Scene.open<Msg>(1, 640.0, 400.0)
+    let shc = ui.Window.headless(.Dark)
+    let _ = wc.step_with(FontDropdownProbe { open: false }, mut shc, text, font_dropdown_probe_draw)
+    let after_id = ui.key("root").child("content").child("after")
+    let .Some(after_closed_ix) = wc.slab.shown.find(after_id) else { assert false; return }
+    let after_closed_y = wc.slab.shown.presented[after_closed_ix].y
+
+    let wo = ui.Scene.open<Msg>(2, 640.0, 400.0)
+    let sho = ui.Window.headless(.Dark)
+    let _ = wo.step_with(FontDropdownProbe { open: true }, mut sho, text, font_dropdown_probe_draw)
+    let .Some(after_open_ix) = wo.slab.shown.find(after_id) else { assert false; return }
+    let after_open_y = wo.slab.shown.presented[after_open_ix].y
+    assert after_open_y == after_closed_y
+
+    let trigger = ui.key("root").child("content").child("font-app").child("select-wrap").child("select")
+    let menu = ui.key("root").child("font-menu-layer").child("font-menu")
+    let .Some(trigger_ix) = wo.slab.shown.find(trigger) else { assert false; return }
+    let .Some(menu_ix) = wo.slab.shown.find(menu) else { assert false; return }
+    assert wo.slab.shown.style[menu_ix].overlay
+    assert wo.slab.shown.presented[menu_ix].y >= wo.slab.shown.presented[trigger_ix].bottom() + 3.9
+    assert font_menu_list_height(100) == 248.0
+    assert font_menu_list_height(2) == 69.0
+}
+
+@derive(Copy)
+priv struct FontDropdownProbe {
+    open: bool
+}
+
+priv fn font_dropdown_probe_draw(s: FontDropdownProbe, mut v: ui.View<Msg>) {
+    let pal = palette_of(pirsa.settings.ThemeChoice.Dark, pirsa.settings.CornerRadius.Medium)
+    let fonts: Vec<str> = ["Arial", "Consolas", "Segoe UI"]
+    v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("content", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            font_select_row(
+                mut v, pal,
+                FontRowLabels {
+                    key: "font-app", title: "App font", desc: "Base font.", current: "Segoe UI",
+                },
+                0, s.open,
+            )
+            v.row("after", ui.Box { w: .Fill, h: .Fixed(32.0) }) { mut v =>
+                v.label_styled("After", ui.StyleId.none())
+            }
+        }
+        if s.open {
+            draw_font_menu_panel(
+                mut v, pal, 0, fonts, "Segoe UI", 300.0, 100.0, font_menu_list_height(fonts.len()),
+            )
+        }
+    }
 }
 
 test "relative times and parent paths" {
