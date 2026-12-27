@@ -188,17 +188,7 @@ test "searches by name words and ranks exact first" {
 
 test "full asset table parses and searches" {
     provide { std.sys.Host } {
-        let direct: Option<str> = try std.sys.Fs.read_text("assets\\unicode-symbols.tsv")
-        let text = match direct {
-            .Some(text) => text,
-            .None => {
-                let fallback: Option<str> = try std.sys.Fs.read_text("assets/unicode-symbols.tsv")
-                match fallback {
-                    .Some(text) => text,
-                    .None => "",
-                }
-            }
-        }
+        let text = pirsa.util.read_asset_text("assets\\unicode-symbols.tsv") ?? ""
         assert !text.is_empty()
         let all = parse_symbols(text)
         assert all.len() > 8000

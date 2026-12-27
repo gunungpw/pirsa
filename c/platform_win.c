@@ -389,7 +389,12 @@ void pirsa_watch_stop(void) {
         if (g_watch_handles[0]) {
             SetEvent(g_watch_handles[0]);
         }
-        WaitForSingleObject(g_watch_thread, 2000);
+        DWORD wait = WaitForSingleObject(g_watch_thread, 5000);
+        if (wait != WAIT_OBJECT_0) {
+            // Keep the thread handle and its notifications alive until the
+            // worker actually exits; closing them now would race the thread.
+            return;
+        }
         CloseHandle(g_watch_thread);
         g_watch_thread = NULL;
     }
@@ -1106,7 +1111,12 @@ void pirsa_shell_stop(void) {
         PostMessageW(g_shell_hwnd, WM_CLOSE, 0, 0);
     }
     if (g_shell_thread) {
-        WaitForSingleObject(g_shell_thread, 2000);
+        DWORD wait = WaitForSingleObject(g_shell_thread, 5000);
+        if (wait != WAIT_OBJECT_0) {
+            // The tray thread is still unwinding; leave its handles and state
+            // intact rather than closing them underneath it.
+            return;
+        }
         CloseHandle(g_shell_thread);
         g_shell_thread = NULL;
     }
@@ -1149,6 +1159,16 @@ void pirsa_hotkey_unregister_all(void) {
     if (g_shell_hwnd) {
         SendMessageW(g_shell_hwnd, PIRSA_HOTKEY_UNREGISTER_ALL, 0, 0);
     }
+}
+
+// Whether a GUI instance currently owns the single-instance mutex.
+int pirsa_gui_running(void) {
+    HANDLE mutex = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\PirsaBloodPortSingleton");
+    if (!mutex) {
+        return 0;
+    }
+    CloseHandle(mutex);
+    return 1;
 }
 
 // Claims the per-session single-instance mutex. Returns 1 for the first
@@ -1197,7 +1217,8 @@ int pirsa_pick_folder(const char *out_path) {
     DWORD options = 0;
     dialog->lpVtbl->GetOptions(dialog, &options);
     dialog->lpVtbl->SetOptions(dialog, options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-    hr = dialog->lpVtbl->Show(dialog, NULL);
+    HWND owner = FindWindowW(L"BloodUiWindowClass", L"Pirsa");
+    hr = dialog->lpVtbl->Show(dialog, owner);
     if (FAILED(hr)) {
         result = 0;
         goto done;

@@ -175,13 +175,21 @@ priv fn load_existing_snapshot(mut l: pirsa.app.Launcher) -> u64
         .None => return 0,
     }
     let db_path = std.path.join(directory, "index")
-    if !(std.sys.Fs.exists(std.path.join(db_path, "store.json")) ?? false) {
+    let has_snapshot = std.sys.Fs.exists(std.path.join(db_path, "store.json")) ?? false
+    if !has_snapshot {
+        let has_usage = (std.sys.Fs.exists(std.path.join(db_path, "usage.json")) ?? false)
+            || (std.sys.Fs.exists(std.path.join(db_path, "meta.bin")) ?? false)
+        if has_usage {
+            let _ = l.load_usage_from_path(db_path)
+        }
         return 0
     }
-    match try pirsa.index.load_snapshot(db_path) {
-        .Ok(snapshot) => {
+    match try pirsa.store.open(db_path) {
+        .Ok(db) => {
+            let snapshot = pirsa.index.Snapshot.from_entries(pirsa.store.load_entries(db))
             let count = snapshot.len()
             l.set_index_snapshot(snapshot)
+            l.set_usage(pirsa.store.load_usage(db))
             count
         }
         .Err(_) => 0,
@@ -189,9 +197,7 @@ priv fn load_existing_snapshot(mut l: pirsa.app.Launcher) -> u64
 }
 
 priv fn load_symbols(mut l: pirsa.app.Launcher) needs { std.sys.Env, std.sys.Fs } {
-    let path = std.sys.Env.var_non_empty("PIRSA_UNICODE_TSV") ?? "assets/unicode-symbols.tsv"
-    let read: Option<str> = try std.sys.Fs.read_text(path)
-    match read {
+    match pirsa.util.read_text_override_or_asset("PIRSA_UNICODE_TSV", "assets\\unicode-symbols.tsv") {
         .Some(text) => {
             let symbols = pirsa.unicode.parse_symbols(text)
             l.set_symbols(symbols)
@@ -209,19 +215,29 @@ priv fn save_settings(mut s: ShellState) needs { std.sys.Env, std.sys.Fs } {
     }
 }
 
-priv fn register_hotkeys(l: pirsa.app.Launcher) needs { pirsa.platform.win } {
+priv fn register_hotkeys(l: pirsa.app.Launcher) -> bool needs { pirsa.platform.win } {
     pirsa.platform.hotkey_unregister_all()
+    let all_ok = true
     let actions = pirsa.keybind.all_actions()
     for i in 0..actions.len() {
         let action = actions[i]
         if pirsa.keybind.BindingAction.is_global(action) {
             match l.settings.binding(action) {
                 .Some(chord) => {
-                    let _ = pirsa.platform.hotkey_register((i + 1).to_i32(), chord)
+                    if !pirsa.platform.hotkey_register((i + 1).to_i32(), chord) {
+                        all_ok = false
+                    }
                 }
                 .None => {}
             }
         }
+    }
+    all_ok
+}
+
+priv fn apply_hotkeys(mut s: ShellState) needs { pirsa.platform.win } {
+    if !register_hotkeys(s.l) {
+        s.status = "Some global hotkeys unavailable."
     }
 }
 
@@ -263,14 +279,22 @@ priv fn restart_watcher(s: ShellState)
 /// Queues a background file scan with the current search scope. The UI
 /// thread never walks the filesystem itself. If a scan is already running,
 /// the request stays pending and starts as soon as that scan reports back.
-priv fn request_scan(mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.worker.Cmd>) {
+priv fn request_scan(mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.worker.Cmd>)
+    needs { std.sys.Fs, std.mem.Arena, pirsa.platform.win } {
     if s.scan_in_flight {
         s.watch_dirty = true
         return
     }
+    // Rebuild the scoped watcher before each scan so newly created top-level
+    // directories get recursive watches and changes since the last scan are
+    // observed.
+    restart_watcher(s)
     let generation = s.next_scan_generation + 1
     let config = pirsa.index.IndexConfig.from_scope(s.l.scope)
-    match cmd_ch.try_send(pirsa.worker.Cmd.Scan { generation: generation, config: config }) {
+    let include_entries = s.l.snapshot.is_empty()
+    match cmd_ch.try_send(pirsa.worker.Cmd.Scan {
+        generation: generation, config: config, include_entries: include_entries,
+    }) {
         .Ok(_) => {
             s.next_scan_generation = generation
             s.scan_generation = generation
@@ -303,8 +327,7 @@ priv fn request_apps_scan(mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.work
 priv fn reload_scope(mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.worker.Cmd>)
     needs { std.sys.Env, std.sys.Fs, pirsa.platform.win, std.mem.Arena } {
     save_settings(mut s)
-    restart_watcher(s)
-    register_hotkeys(s.l)
+    apply_hotkeys(mut s)
     request_scan(mut s, cmd_ch)
 }
 
@@ -312,15 +335,44 @@ priv fn stop_binding_record(mut s: ShellState) needs { pirsa.platform.win } {
     pirsa.platform.set_key_record(false)
     if s.record_index >= 0 {
         s.record_index = -1
-        register_hotkeys(s.l)
+        apply_hotkeys(mut s)
+    }
+}
+
+/// Returns the persisted usage item id for launch/open activations.
+priv fn activation_usage_id(
+    l: pirsa.app.Launcher, activation: pirsa.app.Activation,
+) -> Option<str> {
+    match activation {
+        pirsa.app.Activation.LaunchApp { index } => l.app_item_id_at(index),
+        pirsa.app.Activation.OpenFile { index, path } => {
+            let _ = path
+            match l.file_at(index) {
+                .Some(entry) => .Some(entry.item_id),
+                .None => .None,
+            }
+        }
+        _ => .None,
     }
 }
 
 /// Applies one activation result: successful launches/opens/copies hide the
 /// launcher window and return Pirsa to the tray until the next hotkey.
-priv fn complete_activation(mut s: ShellState, activation: pirsa.app.Activation)
-    needs { std.mem.Arena, pirsa.platform.win } {
+priv fn complete_activation(
+    mut s: ShellState, activation: pirsa.app.Activation,
+    cmd_ch: std.sync.Channel<pirsa.worker.Cmd>,
+) needs { std.sys.Clock, std.mem.Arena, pirsa.platform.win } {
+    let usage_id = activation_usage_id(s.l, activation)
     let message = s.l.perform_activation(activation)
+    match usage_id {
+        .Some(item_id) => {
+            let _ = cmd_ch.try_send(pirsa.worker.Cmd.RecordUsage {
+                item_id: item_id,
+                now: pirsa.util.now_secs(),
+            })
+        }
+        .None => {}
+    }
     if !message.is_empty() {
         s.status = message.clone()
     }
@@ -359,12 +411,20 @@ priv fn handle_msg(
     needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, pirsa.platform.win } {
     match msg {
         Msg.EditSearch { text } => {
-            s.l.query_changed(text)
+            match s.l.begin_query_at(text, pirsa.util.now_secs()) {
+                .Some((generation, term)) => {
+                    match cmd_ch.try_send(pirsa.worker.Cmd.Search { generation: generation, term: term }) {
+                        .Ok(_) => {}
+                        .Err(_) => s.status = "Index worker unavailable.",
+                    }
+                }
+                .None => {}
+            }
             s.list_scroll = 0
             return false
         }
         Msg.ClearSearch => {
-            s.l.query_changed("")
+            let _ = s.l.begin_query_at("", pirsa.util.now_secs())
             s.list_scroll = 0
         }
         Msg.Navigate { delta } => {
@@ -376,21 +436,21 @@ priv fn handle_msg(
         }
         Msg.Activate => {
             let activation = s.l.activate_selected()
-            complete_activation(mut s, activation)
+            complete_activation(mut s, activation, cmd_ch)
         }
         Msg.ActivateRow { row } => {
             s.l.selected = row
             keep_selection_visible(mut s)
             let activation = s.l.activate_selected()
-            complete_activation(mut s, activation)
+            complete_activation(mut s, activation, cmd_ch)
         }
         Msg.ActivateNumber { number } => {
             let activation = s.l.activate_number(number)
-            complete_activation(mut s, activation)
+            complete_activation(mut s, activation, cmd_ch)
         }
         Msg.CopyCalcHistory { index } => {
             let activation = s.l.copy_calc_history(index)
-            complete_activation(mut s, activation)
+            complete_activation(mut s, activation, cmd_ch)
         }
         Msg.DeleteClipboard => {
             if s.l.mode() == pirsa.app.Mode.Clipboard {
@@ -596,7 +656,7 @@ priv fn handle_msg(
                         s.binding_notice = "That combination is already assigned."
                     }
                 }
-                register_hotkeys(s.l)
+                apply_hotkeys(mut s)
             }
             return false
         }
@@ -621,7 +681,7 @@ priv fn handle_msg(
                         s.binding_notice = ""
                     }
                 }
-                register_hotkeys(s.l)
+                apply_hotkeys(mut s)
             }
             return false
         }
@@ -633,7 +693,7 @@ priv fn handle_msg(
                 pirsa.platform.set_key_record(false)
                 s.binding_notice = ""
                 s.l.reset_binding(action)
-                register_hotkeys(s.l)
+                apply_hotkeys(mut s)
                 save_settings(mut s)
             }
         }
@@ -647,15 +707,23 @@ priv fn handle_msg(
         }
         Msg.RefreshUsage => {
             s.now = pirsa.util.now_secs()
-            s.status = "Usage refreshed."
+            match cmd_ch.try_send(pirsa.worker.Cmd.GetUsage) {
+                .Ok(_) => s.status = "Refreshing usage...",
+                .Err(_) => s.status = "Index worker unavailable.",
+            }
         }
         Msg.ResetUsageRequest => {
             s.confirm_reset_usage = true
         }
         Msg.ResetUsageConfirm => {
             s.confirm_reset_usage = false
-            s.l.clear_usage()
-            s.status = "Launch history cleared."
+            match cmd_ch.try_send(pirsa.worker.Cmd.ClearUsage) {
+                .Ok(_) => {
+                    s.l.clear_usage()
+                    s.status = "Launch history cleared."
+                }
+                .Err(_) => s.status = "Index worker unavailable.",
+            }
         }
         Msg.ResetUsageCancel => {
             s.confirm_reset_usage = false
@@ -864,10 +932,10 @@ priv fn handle_msg(
             loop {
                 match event_ch.try_recv() {
                     .Ok(event) => match event {
-                        pirsa.worker.Event.ScanDone { generation, entries, complete, heartbeat, changed, full, removed, upserts } => {
+                        pirsa.worker.Event.ScanDone { generation, entry_count, entries, complete, heartbeat, changed, full, removed, upserts } => {
                             if generation >= s.scan_generation {
                                 s.scan_in_flight = false
-                                let count = entries.len()
+                                let count = entry_count
                                 if changed || s.l.snapshot.is_empty() {
                                     if full || s.l.snapshot.is_empty() {
                                         s.l.set_file_entries(entries)
@@ -884,11 +952,26 @@ priv fn handle_msg(
                                 }
                             }
                         }
+                        pirsa.worker.Event.SearchDone { generation, hits } => {
+                            if s.l.apply_file_search_hits(generation, hits) {
+                                keep_selection_visible(mut s)
+                            }
+                        }
                         pirsa.worker.Event.AppsDone { generation, apps, warning } => {
                             if generation >= s.apps_generation {
                                 s.l.set_apps(apps, warning)
                                 s.list_scroll = 0
                             }
+                        }
+                        pirsa.worker.Event.UsageSaved { ok } => {
+                            if !ok {
+                                s.status = "Could not save usage."
+                            }
+                        }
+                        pirsa.worker.Event.UsageSnapshot { usage } => {
+                            s.l.set_usage(usage)
+                            s.now = pirsa.util.now_secs()
+                            s.status = "Usage refreshed."
                         }
                         _ => {}
                     },
@@ -3069,7 +3152,8 @@ priv fn build_shell() -> ShellState
     let compiled = pirsa.scope.CompiledScope.new(l.scope)
     let _watcher = pirsa.platform.watch_start_scoped(l.scope.roots(), compiled)
     let _shell = pirsa.platform.shell_start()
-    register_hotkeys(l)
+    let hotkeys_ok = register_hotkeys(l)
+    let initial_status = if hotkeys_ok { "Ready." } else { "Some global hotkeys unavailable." }
     let clipboard_sequence = pirsa.platform.clipboard_sequence()
     let system_fonts = pirsa.platform.list_system_fonts()
     if system_fonts.is_empty() {
@@ -3094,7 +3178,7 @@ priv fn build_shell() -> ShellState
         window_visible: show_on_start,
         show_settings: false,
         settings_category: 0,
-        status: "Ready.",
+        status: initial_status,
         last_clipboard_sequence: clipboard_sequence,
         quit_requested: false,
         now: pirsa.util.now_secs(),
@@ -3129,7 +3213,7 @@ priv fn build_shell() -> ShellState
 /// theme's muted/foreground/accent inks and uploads them on the main window.
 /// Re-runs on theme changes and invalidates the window so icons repaint.
 priv fn apply_icons(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: ShellState)
-    needs { ui.WindowHost, std.sys.Fs } {
+    needs { ui.WindowHost, std.sys.Env, std.sys.Fs } {
     let theme_key = s.l.settings.theme.key()
     if theme_key == s.applied_icon_theme {
         return

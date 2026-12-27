@@ -724,13 +724,19 @@ pub fn Launcher.apply_file_changes(
     }
 }
 
-pub fn Launcher.query_changed_at(mut l: Launcher, query: str, now: i64) {
+/// Applies a query change. For non-empty Files queries returns a pending
+/// background search request `(generation, term)` instead of running the
+/// search synchronously; every other mode completes inline and returns
+/// `.None`.
+pub fn Launcher.begin_query_at(
+    mut l: Launcher, query: str, now: i64,
+) -> Option<(u64, str)> {
     l.query = query.clone()
     l.error = .None
 
     if l.mode == Mode.Calculator {
         l.evaluate_calculator()
-        return
+        return .None
     }
 
     l.calculator.result = .None
@@ -739,14 +745,14 @@ pub fn Launcher.query_changed_at(mut l: Launcher, query: str, now: i64) {
     if l.mode == Mode.Clipboard {
         l.selected = 0
         l.refilter_clipboard()
-        return
+        return .None
     }
 
     if l.mode == Mode.Unicode {
         cancel_file_search(mut l)
         l.selected = 0
         l.refilter_unicode()
-        return
+        return .None
     }
 
     if l.mode == Mode.Files {
@@ -754,15 +760,62 @@ pub fn Launcher.query_changed_at(mut l: Launcher, query: str, now: i64) {
         let term = l.query.trim().clone()
         if term.is_empty() {
             cancel_file_search(mut l)
-            return
+            return .None
         }
-        search_files(mut l, term, now)
-        return
+        l.file_search.generation = l.file_search.generation.wrapping_add(1)
+        let generation = l.file_search.generation
+        l.file_search.entries = []
+        l.rows = []
+        return .Some((generation, term))
     }
 
     cancel_file_search(mut l)
     l.recompute_at(now)
     l.selected = 0
+    .None
+}
+
+pub fn Launcher.query_changed_at(mut l: Launcher, query: str, now: i64) {
+    match l.begin_query_at(query, now) {
+        .Some((generation, term)) => complete_file_search_at(mut l, generation, term, now),
+        .None => {}
+    }
+}
+
+/// Applies background file-search hits when they still match the active query
+/// generation. Stale responses are ignored.
+pub fn Launcher.apply_file_search_hits(
+    mut l: Launcher, generation: u64, move hits: Vec<pirsa.store.EntryMeta>,
+) -> bool {
+    if l.mode != Mode.Files || generation != l.file_search.generation {
+        return false
+    }
+    l.file_search.entries = hits
+    l.refilter_files()
+    l.clamp_selected()
+    true
+}
+
+/// Builds a fresh background search request for the current Files query,
+/// used after an async snapshot update changed the visible file set.
+pub fn Launcher.refresh_file_search_request(mut l: Launcher) -> Option<(u64, str)> {
+    if l.mode != Mode.Files {
+        return .None
+    }
+    let term = l.query.trim().clone()
+    if term.is_empty() {
+        return .None
+    }
+    l.file_search.generation = l.file_search.generation.wrapping_add(1)
+    let generation = l.file_search.generation
+    .Some((generation, term))
+}
+
+priv fn complete_file_search_at(
+    mut l: Launcher, generation: u64, term: str, now: i64,
+) {
+    let hits = l.snapshot.search_at(term, 5000, l.usage, l.frecency, now)
+    let _ = l.apply_file_search_hits(generation, hits)
 }
 
 pub fn Launcher.query_changed(mut l: Launcher, query: str) needs { std.sys.Clock } {
@@ -895,9 +948,8 @@ priv fn enter_files(mut l: Launcher) needs { std.sys.Fs } {
 
 priv fn search_files(mut l: Launcher, term: str, now: i64) {
     l.file_search.generation = l.file_search.generation.wrapping_add(1)
-    let hits = l.snapshot.search_at(term, 5000, l.usage, l.frecency, now)
-    l.file_search.entries = hits
-    l.refilter_files()
+    let generation = l.file_search.generation
+    complete_file_search_at(mut l, generation, term, now)
 }
 
 pub fn Launcher.search_files_now(mut l: Launcher, term: str) needs { std.sys.Clock } {
@@ -1367,7 +1419,7 @@ pub fn save_clipboard_to(
     let body = std.text.join(lines, "\n")
     body.push("\n")
     ensure_parent(path)?
-    std.sys.write_text(path, body)?
+    pirsa.util.write_text_atomic(path, body)?
 }
 
 pub fn load_calculator_from(path: str) -> Vec<pirsa.calc.CalcResult> needs { std.sys.Fs } {
@@ -1409,7 +1461,7 @@ pub fn save_calculator_to(
     let body = std.text.join(lines, "\n")
     body.push("\n")
     ensure_parent(path)?
-    std.sys.write_text(path, body)?
+    pirsa.util.write_text_atomic(path, body)?
 }
 
 priv fn ensure_parent(path: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -1566,6 +1618,31 @@ pub fn Launcher.remove_dot_name(mut l: Launcher, name: str) {
 
 pub fn Launcher.clear_usage(mut l: Launcher) {
     l.usage = Map.new()
+}
+
+/// Replaces the in-memory usage map from the persistent store at `db_path`.
+pub fn Launcher.load_usage_from_path(mut l: Launcher, db_path: str) -> bool
+    needs { std.sys.Fs } {
+    match try pirsa.store.open(db_path) {
+        .Ok(db) => {
+            l.usage = pirsa.store.load_usage(db)
+            true
+        }
+        .Err(_) => false,
+    }
+}
+
+/// Loads the per-user usage map from `%LOCALAPPDATA%\Pirsa\index`.
+pub fn Launcher.load_persisted_usage(mut l: Launcher) -> bool
+    needs { std.sys.Env, std.sys.Fs } {
+    match pirsa.util.data_directory() {
+        .Some(directory) => l.load_usage_from_path(std.path.join(directory, "index")),
+        .None => false,
+    }
+}
+
+pub fn Launcher.set_usage(mut l: Launcher, move usage: Map<str, pirsa.rank.UsageStats>) {
+    l.usage = usage
 }
 
 /// The N most frecency-ranked usage rows: (raw, item_id, launches, last_used).
@@ -2129,5 +2206,80 @@ test "unicode mode searches and copies symbols" {
         l.query_changed("plus sign")
         assert l.rows().len() == 1
         assert l.unicode_matches()[0].code_label() == "U+002B"
+    }
+}
+
+test "launcher loads persisted usage and replaces it" {
+    provide { std.sys.Host } {
+        assert launcher_usage_persist_test() ?? false
+    }
+}
+
+priv fn launcher_usage_persist_test() -> bool
+    needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.with_prefix("pirsa-usage-load")?
+    defer std.test.TempDir.close_quiet(move dir)
+    let db_path = std.path.join(dir.path(), "index")
+    let db = pirsa.store.open(db_path)?
+    let rows: Vec<pirsa.store.UsageRow> = [
+        pirsa.store.UsageRow {
+            item_id: "app:demo",
+            stats: pirsa.rank.UsageStats { launch_count: 2, first_seen: 100, last_used: 200 },
+        },
+    ]
+    pirsa.store.store_usage(mut db, rows)?
+    let l = launcher_with_paths(
+        pirsa.settings.default_settings(), test_scope(), .None, .None, .None,
+    )
+    assert l.usage.is_empty()
+    assert l.load_usage_from_path(db_path)
+    match l.usage.lookup_str("app:demo") {
+        .Some(stats) => {
+            assert stats.launch_count == 2
+            assert stats.first_seen == 100
+            assert stats.last_used == 200
+        }
+        .None => assert false,
+    }
+    let replacement: Map<str, pirsa.rank.UsageStats> = Map.new()
+    replacement.insert("file:c:\\work\\a.txt", pirsa.rank.UsageStats {
+        launch_count: 1, first_seen: 300, last_used: 300,
+    })
+    l.set_usage(replacement)
+    match l.usage.lookup_str("file:c:\\work\\a.txt") {
+        .Some(stats) => assert stats.launch_count == 1,
+        .None => assert false,
+    }
+    l.clear_usage()
+    assert l.usage.is_empty()
+    true
+}
+
+test "files mode async search applies current generation and ignores stale hits" {
+    provide { std.sys.Host } {
+        let l = test_launcher()
+        let entries: Vec<pirsa.store.EntryMeta> = [
+            test_file("alpha.txt", "C:\\work\\alpha.txt", 10, 100, false),
+            test_file("bravo.pdf", "C:\\work\\bravo.pdf", 30, 300, false),
+        ]
+        l.set_file_entries(entries)
+        l.open_files()
+        match l.begin_query_at("alpha", 100) {
+            .Some(request) => {
+                assert request.1 == "alpha"
+                assert l.rows().is_empty()
+                let hits = l.snapshot.search_at("alpha", 5000, l.usage, l.frecency, 100)
+                assert l.apply_file_search_hits(request.0, hits)
+                let names = file_row_names(l)
+                assert names.len() == 1
+                assert names[0].name == "alpha.txt"
+                let stale_hits = l.snapshot.search_at("bravo", 5000, l.usage, l.frecency, 100)
+                assert !l.apply_file_search_hits(request.0 - 1, stale_hits)
+                let names_after = file_row_names(l)
+                assert names_after.len() == 1
+                assert names_after[0].name == "alpha.txt"
+            }
+            .None => assert false,
+        }
     }
 }

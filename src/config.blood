@@ -100,7 +100,7 @@ pub fn save_all_to(
         .Some(parent) => std.sys.Fs.make_dir_all(parent)?,
         .None => {}
     }
-    std.sys.write_text(path, body)?
+    pirsa.util.write_text_atomic(path, body)?
 }
 
 /// Writes settings to an explicit path, keeping the file's existing scope
@@ -184,7 +184,7 @@ priv fn backup_corrupt(path: str, raw: str) -> ()
     } else {
         "${path}.bad-${now}.toml"
     }
-    std.sys.write_text(backup, raw)?
+    pirsa.util.write_text_atomic(backup, raw)?
 }
 
 // --- tests --------------------------------------------------------------

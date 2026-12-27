@@ -87,7 +87,8 @@ function New-PirsaShortcut {
         [Parameter(Mandatory)]
         [string]$Target,
         [Parameter(Mandatory)]
-        [string]$WorkingDirectory
+        [string]$WorkingDirectory,
+        [string]$IconLocation = ''
     )
 
     $shell = New-Object -ComObject WScript.Shell
@@ -95,7 +96,12 @@ function New-PirsaShortcut {
     $shortcut.TargetPath = $Target
     $shortcut.WorkingDirectory = $WorkingDirectory
     $shortcut.Description = 'Pirsa (Alt+Space)'
-    $shortcut.IconLocation = "$Target,0"
+    if ([string]::IsNullOrWhiteSpace($IconLocation)) {
+        $shortcut.IconLocation = "$Target,0"
+    }
+    else {
+        $shortcut.IconLocation = $IconLocation
+    }
     $shortcut.Save()
 }
 
@@ -210,8 +216,9 @@ try {
         throw 'Could not locate the Start Menu programs folder.'
     }
 
+    $shortcutIcon = Join-Path $assetsDestination 'icon.ico'
     $startMenuShortcut = Join-Path $programsFolder 'Pirsa.lnk'
-    New-PirsaShortcut -Path $startMenuShortcut -Target $target -WorkingDirectory $destination
+    New-PirsaShortcut -Path $startMenuShortcut -Target $target -WorkingDirectory $destination -IconLocation "$shortcutIcon,0"
     Write-Host "Start Menu shortcut created: $startMenuShortcut" -ForegroundColor Green
 
     $startupFolder = [Environment]::GetFolderPath('Startup')
@@ -222,7 +229,7 @@ try {
     $startupShortcut = Join-Path $startupFolder 'Pirsa.lnk'
 
     if ($Startup) {
-        New-PirsaShortcut -Path $startupShortcut -Target $target -WorkingDirectory $destination
+        New-PirsaShortcut -Path $startupShortcut -Target $target -WorkingDirectory $destination -IconLocation "$shortcutIcon,0"
         Write-Host "Startup shortcut created: $startupShortcut" -ForegroundColor Green
     }
     elseif (Test-Path -LiteralPath $startupShortcut) {

@@ -59,30 +59,37 @@ fn icon_file_name(index: u64) -> str {
     }
 }
 
+priv fn read_mask_bounded(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let empty: Option<Vec<u8>> = .None
+    match try std.sys.Fs.read_regular_bounded(path, MASK_BYTES + 1u64) {
+        .Ok(bytes) => if bytes.len() == MASK_BYTES { .Some(bytes.into_vec()) } else { empty },
+        .Err(_) => empty,
+    }
+}
+
 /// Loads one 64x64 straight-alpha RGBA icon rasterized from the local
 /// Material SVG (`ImageMagick` output). Returns empty on any missing or
 /// malformed asset so the UI degrades to no icon instead of crashing.
-pub fn load_mask(index: u64) -> Vec<u8> needs { std.sys.Fs } {
+pub fn load_mask(index: u64) -> Vec<u8> needs { std.sys.Env, std.sys.Fs } {
     let name = icon_file_name(index)
     if name.is_empty() {
         let empty: Vec<u8> = []
         return empty
     }
-    let path = "assets/material/${name}.rgba"
-    match try std.sys.Fs.read_regular_bounded(path, MASK_BYTES + 1u64) {
-        .Ok(bytes) => {
-            if bytes.len() == MASK_BYTES {
-                bytes.into_vec()
-            } else {
-                let empty: Vec<u8> = []
-                empty
-            }
-        }
-        .Err(_) => {
-            let empty: Vec<u8> = []
-            empty
+    let relative = "assets\\material\\${name}.rgba"
+    let resolved = pirsa.util.asset_path(relative)
+    match read_mask_bounded(resolved) {
+        .Some(mask) => return mask,
+        .None => {}
+    }
+    if resolved != relative {
+        match read_mask_bounded(relative) {
+            .Some(mask) => return mask,
+            .None => {}
         }
     }
+    let empty: Vec<u8> = []
+    empty
 }
 
 /// Copies an RGBA mask's alpha channel onto a solid sRGB colour.

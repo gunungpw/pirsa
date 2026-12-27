@@ -60,6 +60,17 @@ pub fn EntryMeta.from_path(path: str, now: i64) -> EntryMeta needs { std.sys.Fs 
     EntryMeta.from_info(path, is_dir, st.len, mtime, now)
 }
 
+/// Whether two entries describe the same filesystem object; `indexed_at` is
+/// scan metadata and must not make an unchanged rescan look dirty.
+pub fn EntryMeta.same_content(a: EntryMeta, b: EntryMeta) -> bool {
+    a.item_id == b.item_id
+        && a.display == b.display
+        && a.name == b.name
+        && a.is_dir == b.is_dir
+        && a.size == b.size
+        && a.mtime == b.mtime
+}
+
 /// Normalized path key, derived from the stable item id.
 pub fn EntryMeta.path_key(e: EntryMeta) -> str {
     if e.item_id.starts_with("file:") {
@@ -117,10 +128,9 @@ struct UsageFile {
 /// An open store with its in-memory state.
 ///
 /// The Blood port keeps the original's semantics (generation-numbered
-/// atomic snapshot per commit, schema gate, entry/usage separation) with a
-/// single JSON snapshot written atomically through `std.sys.write_text`.
-/// The append-only journal and deduplicated generation files of the Rust
-/// implementation are not reproduced.
+/// snapshot per commit, schema gate, entry/usage separation) with a JSON
+/// snapshot and usage overlay written atomically through `std.sys.Fs.write_atomic`.
+/// Every full commit also writes the compatible Rust bincode generation files.
 pub struct Database {
     directory: str
     generation: u64
@@ -591,7 +601,7 @@ priv fn persist(mut db: Database) -> () needs { std.sys.Fs } fails { std.sys.IoE
         meta: meta,
     }
     let text = std.json.encode(file)
-    std.sys.write_text(store_file_path(db.directory), text)?
+    pirsa.util.write_text_atomic(store_file_path(db.directory), text)?
     write_rust_generation(db, next)?
     db.generation = next
     // The full snapshot now carries the current usage; the overlay is stale.
@@ -744,7 +754,7 @@ priv fn persist_usage(db: Database) needs { std.sys.Fs } fails { std.sys.IoError
     }
     let file = UsageFile { rows: rows }
     let text = std.json.encode(file)
-    std.sys.write_text(std.path.join(db.directory, "usage.json"), text)?
+    pirsa.util.write_text_atomic(std.path.join(db.directory, "usage.json"), text)?
 }
 
 /// Writes a batch of usage rows without rewriting the full entry snapshot.
@@ -846,7 +856,7 @@ pub fn replace_entries_diff(
         seen += 1
         match db.entries.lookup_str(entry.item_id) {
             .Some(previous) => {
-                if previous != entry {
+                if !pirsa.store.EntryMeta.same_content(previous, entry) {
                     changed = true
                 }
             }
@@ -868,17 +878,18 @@ pub fn replace_entries_diff(
     let counted = 0u64
     let too_many = false
     for entry in entries {
-        match db.entries.lookup_str(entry.item_id) {
-            .Some(previous) => {
-                if previous != entry {
-                    counted += 1
-                    if counted <= INCREMENTAL_DIFF_LIMIT {
-                        upserts.push(entry.clone())
-                    } else {
-                        too_many = true
-                    }
+        let next_entry = match db.entries.lookup_str(entry.item_id) {
+            .Some(previous) => if pirsa.store.EntryMeta.same_content(previous, entry) {
+                previous.clone()
+            } else {
+                counted += 1
+                if counted <= INCREMENTAL_DIFF_LIMIT {
+                    upserts.push(entry.clone())
+                } else {
+                    too_many = true
                 }
-            }
+                entry.clone()
+            },
             .None => {
                 counted += 1
                 if counted <= INCREMENTAL_DIFF_LIMIT {
@@ -886,9 +897,10 @@ pub fn replace_entries_diff(
                 } else {
                     too_many = true
                 }
+                entry.clone()
             }
         }
-        next.insert(entry.item_id.clone(), entry.clone())
+        next.insert(entry.item_id.clone(), next_entry)
     }
     if !too_many {
         let old_keys = db.entries.keys()
@@ -1234,4 +1246,39 @@ test "loads rust bincode store and replays journal" {
     provide { std.sys.Host } {
         assert rust_store_compat() ?? false
     }
+}
+
+test "replace entries diff ignores indexed_at timestamps" {
+    provide { std.sys.Host } {
+        assert replace_diff_indexed_at_test() ?? false
+    }
+}
+
+priv fn replace_diff_indexed_at_test() -> bool
+    needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.with_prefix("pirsa-diff")?
+    defer std.test.TempDir.close_quiet(move dir)
+    let db_path = std.path.join(dir.path(), "index")
+    let db = open(db_path)?
+    let first: Vec<EntryMeta> = [
+        EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 1),
+        EntryMeta.from_info("C:\\work\\bravo.txt", false, 20, 200, 1),
+    ]
+    let initial = replace_entries_diff(mut db, first, "fp", true)?
+    assert initial.changed && initial.upserts.len() == 2
+    let rescan: Vec<EntryMeta> = [
+        EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 9),
+        EntryMeta.from_info("C:\\work\\bravo.txt", false, 20, 200, 9),
+    ]
+    let unchanged = replace_entries_diff(mut db, rescan, "fp", true)?
+    assert !unchanged.changed && unchanged.upserts.is_empty()
+    let modified: Vec<EntryMeta> = [
+        EntryMeta.from_info("C:\\work\\alpha.txt", false, 11, 100, 12),
+        EntryMeta.from_info("C:\\work\\bravo.txt", false, 20, 200, 12),
+    ]
+    let changed = replace_entries_diff(mut db, modified, "fp", true)?
+    assert changed.changed && !changed.full
+    assert changed.upserts.len() == 1
+    assert changed.upserts[0].item_id == "file:c:\\work\\alpha.txt"
+    true
 }

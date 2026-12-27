@@ -27,6 +27,7 @@ extern service win {
     fn pirsa_hotkey_register(id: i32, mods: u32, vk: u32) -> i32 = "pirsa_hotkey_register"
     fn pirsa_hotkey_unregister_all() = "pirsa_hotkey_unregister_all"
     fn pirsa_set_key_record(enabled: i32) = "pirsa_set_key_record"
+    fn pirsa_gui_running() -> i32 = "pirsa_gui_running"
     fn pirsa_single_instance_claim() -> i32 = "pirsa_single_instance_claim"
     fn pirsa_pick_folder(out_path: std.ffi.CStr) -> i32 = "pirsa_pick_folder"
 }
@@ -73,6 +74,7 @@ pub fn clipboard_read_text() -> Option<str>
     needs { win, std.mem.Arena, std.sys.Env, std.sys.Fs } {
     let temp = std.sys.Env.var_non_empty("TEMP") ?? "."
     let path = std.path.join(temp, "pirsa-clipboard-${clipboard_sequence()}.tmp")
+    defer { std.sys.Fs.remove(path) ?? () }
     let c_path = match try std.ffi.CStr.from_str(path) {
         .Ok(value) => value,
         .Err(_) => return .None,
@@ -86,7 +88,6 @@ pub fn clipboard_read_text() -> Option<str>
         .Some(text) => text,
         .None => return .None,
     }
-    std.sys.Fs.remove(path) ?? ()
     .Some(text)
 }
 
@@ -370,6 +371,11 @@ pub fn hotkey_unregister_all() needs { win } {
 /// mutex (after waking that instance's tray window).
 pub fn single_instance_claim() -> bool needs { win } {
     win.pirsa_single_instance_claim() == 1
+}
+
+/// Whether a running GUI instance currently owns the single-instance mutex.
+pub fn gui_running() -> bool needs { win } {
+    win.pirsa_gui_running() == 1
 }
 
 /// Shows the native folder picker; writes the chosen path to `out_path`.
@@ -660,6 +666,7 @@ priv fn is_windows_abs(path: str) -> bool {
 
 // --- tests --------------------------------------------------------------
 
+@tag("host")
 test "system font enumeration finds installed fonts" {
     provide { std.sys.Host, pirsa.platform.win, std.mem.Arena } {
         let fonts = pirsa.platform.list_system_fonts()
@@ -888,9 +895,20 @@ priv fn with_env_roots(appdata: str, programdata: str) -> pirsa.core.ScanResult 
     pirsa.core.ScanResult { apps: apps, warning: .None }
 }
 
+@tag("host")
 test "clipboard text round trips through the Windows clipboard" {
     provide { std.sys.Host, pirsa.platform.win, std.mem.Arena } {
         let previous = pirsa.platform.clipboard_read_text()
+        defer {
+            match previous {
+                .Some(text) => {
+                    let _ = pirsa.platform.clipboard_write_text(text)
+                }
+                .None => {
+                    let _ = pirsa.platform.clipboard_write_text("")
+                }
+            }
+        }
         let marker = "pirsa clipboard probe 1.0"
         assert pirsa.platform.clipboard_write_text(marker)
         assert pirsa.platform.clipboard_sequence() > 0
@@ -898,17 +916,10 @@ test "clipboard text round trips through the Windows clipboard" {
             .Some(text) => assert text == marker,
             .None => assert false,
         }
-        match previous {
-            .Some(text) => {
-                let _ = pirsa.platform.clipboard_write_text(text)
-            }
-            .None => {
-                let _ = pirsa.platform.clipboard_write_text("")
-            }
-        }
     }
 }
 
+@tag("host")
 test "scan includes shell AppsFolder entries and unique keys" {
     provide { std.sys.Host, pirsa.platform.win_scan } {
         let result = pirsa.platform.scan()
@@ -928,6 +939,7 @@ test "scan includes shell AppsFolder entries and unique keys" {
         let _ = apps_folder_count
     }
 }
+@tag("host")
 test "watcher reports directory changes" {
     provide { std.sys.Host, std.tasks.PoolTasks, pirsa.platform.win, std.mem.Arena } {
         assert watcher_test() ?? false
@@ -994,6 +1006,7 @@ test "key chords map to Win32 hotkey modifiers and virtual keys" {
     assert pirsa.platform.chord_hotkey(pirsa.keybind.KeyChord.new("NotAKey")) is .None
 }
 
+@tag("host")
 test "tray shell thread starts registers a hotkey and stops" {
     provide { pirsa.platform.win, std.mem.Arena } {
         assert pirsa.platform.shell_start()

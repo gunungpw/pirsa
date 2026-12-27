@@ -4,13 +4,17 @@ namespace pirsa.worker
 pub enum Cmd {
     /// Walk every configured root, persist the entries, and replace the
     /// in-memory snapshot.
-    Scan { generation: u64, config: pirsa.index.IndexConfig }
+    Scan { generation: u64, config: pirsa.index.IndexConfig, include_entries: bool }
     /// Rescan the Start Menu and `shell:AppsFolder` for applications.
     ScanApps { generation: u64, env: pirsa.platform.AppScanEnv }
     /// Search the current snapshot and answer with `Event.SearchDone`.
     Search { generation: u64, term: str }
     /// Record one launch in the shared usage map and persist it.
     RecordUsage { item_id: str, now: i64 }
+    /// Clear all launch history and persist the empty usage overlay.
+    ClearUsage
+    /// Answer with the current in-memory usage map.
+    GetUsage
     /// Exit the worker loop and emit `Event.Stopped`.
     Stop
 }
@@ -19,6 +23,7 @@ pub enum Cmd {
 pub enum Event {
     ScanDone {
         generation: u64,
+        entry_count: u64,
         entries: Vec<pirsa.store.EntryMeta>,
         complete: bool,
         heartbeat: u64,
@@ -34,6 +39,7 @@ pub enum Event {
     AppsDone { generation: u64, apps: Vec<pirsa.core.AppEntry>, warning: Option<str> }
     SearchDone { generation: u64, hits: Vec<pirsa.store.EntryMeta> }
     UsageSaved { ok: bool }
+    UsageSnapshot { usage: Map<str, pirsa.rank.UsageStats> }
     Stopped
 }
 
@@ -58,7 +64,7 @@ pub fn worker_main(
             .Err(_) => break,
         }
         match cmd {
-            Cmd.Scan { generation, config } => {
+            Cmd.Scan { generation, config, include_entries } => {
                 let now = pirsa.util.now_secs()
                 let (entries, report) = pirsa.walker.walk(
                     config.roots, config.compiled, now,
@@ -74,6 +80,7 @@ pub fn worker_main(
                         let none_upserts: Vec<pirsa.store.EntryMeta> = []
                         let _ = events.send(Event.ScanDone {
                             generation: generation,
+                            entry_count: 0,
                             entries: [],
                             complete: false,
                             heartbeat: 0,
@@ -94,9 +101,12 @@ pub fn worker_main(
                     }
                 }
                 let count = entries.len()
+                let send_entries = include_entries || diff.full
+                let payload: Vec<pirsa.store.EntryMeta> = if send_entries { entries } else { [] }
                 let _ = events.send(Event.ScanDone {
                     generation: generation,
-                    entries: entries,
+                    entry_count: count,
+                    entries: payload,
                     complete: complete,
                     heartbeat: count,
                     changed: changed,
@@ -131,6 +141,19 @@ pub fn worker_main(
                     .Err(_) => false,
                 }
                 let _ = events.send(Event.UsageSaved { ok: ok })
+            }
+            Cmd.ClearUsage => {
+                let ok = match try pirsa.store.clear_usage(mut db) {
+                    .Ok(_) => {
+                        usage = Map.new()
+                        true
+                    }
+                    .Err(_) => false,
+                }
+                let _ = events.send(Event.UsageSaved { ok: ok })
+            }
+            Cmd.GetUsage => {
+                let _ = events.send(Event.UsageSnapshot { usage: usage.clone() })
             }
             Cmd.Stop => break,
         }
@@ -204,10 +227,13 @@ priv fn worker_test() -> bool
             try worker_main(db_path, cmd_ch, event_ch)
         }
 
-        let _ = cmd_ch.try_send(Cmd.Scan { generation: 1, config: scan_config(root) })
+        let _ = cmd_ch.try_send(Cmd.Scan {
+            generation: 1, config: scan_config(root), include_entries: true,
+        })
         match wait_scan(event_ch) {
-            Event.ScanDone { generation, entries, complete, heartbeat, changed, full, removed, upserts } => {
+            Event.ScanDone { generation, entry_count, entries, complete, heartbeat, changed, full, removed, upserts } => {
                 assert generation == 1
+                assert entry_count == 3
                 assert complete
                 assert entries.len() == 3
                 assert heartbeat == 3
@@ -216,25 +242,31 @@ priv fn worker_test() -> bool
             _ => assert false,
         }
 
-        // An unchanged rescan skips persistence and keeps the worker snapshot.
-        let _ = cmd_ch.try_send(Cmd.Scan { generation: 2, config: scan_config(root) })
+        // An unchanged rescan skips persistence and omits the full entry list.
+        let _ = cmd_ch.try_send(Cmd.Scan {
+            generation: 2, config: scan_config(root), include_entries: false,
+        })
         match wait_scan(event_ch) {
-            Event.ScanDone { generation, entries, changed, full, removed, upserts, .. } => {
+            Event.ScanDone { generation, entry_count, entries, changed, full, removed, upserts, .. } => {
                 assert generation == 2
+                assert entry_count == 3
+                assert entries.is_empty()
                 assert !changed && !full
-                assert entries.len() == 3
                 assert removed.is_empty() && upserts.is_empty()
             }
             _ => assert false,
         }
 
         // Adding a root with one new file produces a small incremental diff.
-        let _ = cmd_ch.try_send(Cmd.Scan { generation: 3, config: scan_config2(root, extra_root) })
+        let _ = cmd_ch.try_send(Cmd.Scan {
+            generation: 3, config: scan_config2(root, extra_root), include_entries: false,
+        })
         match wait_scan(event_ch) {
-            Event.ScanDone { generation, entries, changed, full, removed, upserts, .. } => {
+            Event.ScanDone { generation, entry_count, entries, changed, full, removed, upserts, .. } => {
                 assert generation == 3
+                assert entry_count == 4
+                assert entries.is_empty()
                 assert changed && !full
-                assert entries.len() == 4
                 assert removed.is_empty() && upserts.len() == 1
                 assert upserts[0].name == "extra.txt"
             }
@@ -256,6 +288,51 @@ priv fn worker_test() -> bool
 
         let _ = cmd_ch.try_send(Cmd.RecordUsage {
             item_id: "file:c:\\work\\alpha.txt", now: 1234,
+        })
+        match event_ch.recv_timeout(2_000_000_000) {
+            .Ok(event) => match event {
+                Event.UsageSaved { ok } => assert ok,
+                _ => assert false,
+            },
+            .Err(_) => assert false,
+        }
+
+        let _ = cmd_ch.try_send(Cmd.GetUsage)
+        match event_ch.recv_timeout(2_000_000_000) {
+            .Ok(event) => match event {
+                Event.UsageSnapshot { usage } => {
+                    match usage.lookup_str("file:c:\\work\\alpha.txt") {
+                        .Some(stats) => assert stats.launch_count == 1,
+                        .None => assert false,
+                    }
+                }
+                _ => assert false,
+            },
+            .Err(_) => assert false,
+        }
+
+        let _ = cmd_ch.try_send(Cmd.ClearUsage)
+        match event_ch.recv_timeout(2_000_000_000) {
+            .Ok(event) => match event {
+                Event.UsageSaved { ok } => assert ok,
+                _ => assert false,
+            },
+            .Err(_) => assert false,
+        }
+
+        let _ = cmd_ch.try_send(Cmd.GetUsage)
+        match event_ch.recv_timeout(2_000_000_000) {
+            .Ok(event) => match event {
+                Event.UsageSnapshot { usage } => {
+                    assert usage.lookup_str("file:c:\\work\\alpha.txt") is .None
+                }
+                _ => assert false,
+            },
+            .Err(_) => assert false,
+        }
+
+        let _ = cmd_ch.try_send(Cmd.RecordUsage {
+            item_id: "file:c:\\work\\alpha.txt", now: 1235,
         })
         match event_ch.recv_timeout(2_000_000_000) {
             .Ok(event) => match event {

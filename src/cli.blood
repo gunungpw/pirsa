@@ -1,6 +1,6 @@
 namespace pirsa.cli
 
-pub const VERSION: str = "0.21.0-blood"
+pub const VERSION: str = "0.21.0"
 
 /// Whether the current process arguments select a headless CLI command.
 pub fn should_run_cli() -> bool needs { std.sys.Env } {
@@ -197,7 +197,11 @@ priv fn db_path() -> Option<str> needs { std.sys.Env, std.sys.Stdio } {
     }
 }
 
-fn cmd_reindex() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+fn cmd_reindex() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, pirsa.platform.win } {
+    if pirsa.platform.gui_running() {
+        eprintln("pirsa: close Pirsa before rebuilding the index")
+        return 1
+    }
     let path = match db_path() {
         .Some(path) => path,
         .None => return 1,
@@ -317,10 +321,14 @@ fn cmd_top_usage(limit: u64) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.En
 }
 
 fn cmd_reset_usage(confirmed: bool) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, pirsa.platform.win } {
     if !confirmed {
         eprintln("Clear all launch history? Re-run with --yes in a non-interactive session.")
         return 0
+    }
+    if pirsa.platform.gui_running() {
+        eprintln("pirsa: close Pirsa before resetting launch history")
+        return 1
     }
     let path = match db_path() {
         .Some(path) => path,
@@ -346,7 +354,11 @@ fn cmd_reset_usage(confirmed: bool) -> u8
 }
 
 fn cmd_add_root(path: str) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, pirsa.platform.win } {
+    if pirsa.platform.gui_running() {
+        eprintln("pirsa: close Pirsa before changing search roots from the CLI")
+        return 1
+    }
     let scope = pirsa.config.load_scope()
     scope.add_include(path)
     match try pirsa.config.save_scope_to(pirsa.config.config_path(), scope) {
@@ -362,7 +374,11 @@ fn cmd_add_root(path: str) -> u8
 }
 
 fn cmd_remove_root(path: str) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, pirsa.platform.win } {
+    if pirsa.platform.gui_running() {
+        eprintln("pirsa: close Pirsa before changing search roots from the CLI")
+        return 1
+    }
     let scope = pirsa.config.load_scope()
     scope.remove_include(path)
     match try pirsa.config.save_scope_to(pirsa.config.config_path(), scope) {
@@ -386,9 +402,7 @@ fn cmd_list_roots() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
 }
 
 priv fn load_unicode_asset() -> str needs { std.sys.Env, std.sys.Fs } {
-    let path = std.sys.Env.var_non_empty("PIRSA_UNICODE_TSV") ?? "assets/unicode-symbols.tsv"
-    let read: Option<str> = try std.sys.Fs.read_text(path)
-    match read {
+    match pirsa.util.read_text_override_or_asset("PIRSA_UNICODE_TSV", "assets\\unicode-symbols.tsv") {
         .Some(text) => text,
         .None => "",
     }
@@ -413,7 +427,7 @@ fn cmd_scan_apps() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.mem
 fn cmd_symbol(query: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     let text = load_unicode_asset()
     if text.is_empty() {
-        eprintln("pirsa: Unicode symbol table not found (set PIRSA_UNICODE_TSV or run from the project directory)")
+        eprintln("pirsa: Unicode symbol table not found (set PIRSA_UNICODE_TSV or reinstall assets)")
         return 1
     }
     let all = pirsa.unicode.parse_symbols(text)
@@ -525,6 +539,10 @@ fn cmd_local_fonts() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
 
 fn cmd_watch(seconds: u64) -> u8
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.mem.Arena, pirsa.platform.win, pirsa.platform.win_scan, std.tasks.Tasks } {
+    if pirsa.platform.gui_running() {
+        eprintln("pirsa: close Pirsa before running --watch")
+        return 1
+    }
     let directory = match data_dir_or_fail() {
         .Some(directory) => directory,
         .None => return 1,
@@ -544,7 +562,7 @@ fn cmd_watch(seconds: u64) -> u8
 
         let generation: u64 = 1
         let _ = cmd_ch.try_send(pirsa.worker.Cmd.Scan {
-            generation: generation, config: config.clone(),
+            generation: generation, config: config.clone(), include_entries: true,
         })
         match pirsa.worker.wait_scan(event_ch) {
             pirsa.worker.Event.ScanDone { entries, complete, .. } => {
@@ -575,6 +593,7 @@ fn cmd_watch(seconds: u64) -> u8
                     while pirsa.platform.watch_poll() {}
                     let _ = cmd_ch.try_send(pirsa.worker.Cmd.Scan {
                         generation: generation + tick + 2, config: config.clone(),
+                        include_entries: true,
                     })
                     match pirsa.worker.wait_scan(event_ch) {
                         pirsa.worker.Event.ScanDone { entries, .. } => {
@@ -1025,6 +1044,10 @@ fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.C
         } else if command == "open-unicode" {
             l.open_unicode()
         } else if command == "usage-save" {
+            if pirsa.platform.gui_running() {
+                eprintln("pirsa: close Pirsa before saving usage from a session")
+                continue
+            }
             let path = match db_path() {
                 .Some(path) => path,
                 .None => continue,

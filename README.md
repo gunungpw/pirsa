@@ -54,10 +54,11 @@ same layering as namespaces in one binary package, plus a native GUI shell:
   counter, entry/usage/meta separation, replace/insert/remove/usage operations.
   Commits write **both** a JSON snapshot and the original Rust Pirsa **bincode
   v2** generation files (`meta.bin`, `entries-N.bin`, `usage-N.bin`,
-  `journal-N.bin`). `open()` reads the JSON snapshot when present and otherwise
-  imports an existing Rust `.store` directory, replaying its checksum-framed
-  journal (torn tail tolerated). So the port can read Rust Pirsa stores and
-  Rust Pirsa can read stores this port writes.
+  `journal-N.bin`), using atomic same-directory replacement for text snapshots
+  and the `usage.json` overlay. `open()` reads the JSON snapshot when present
+  and otherwise imports an existing Rust `.store` directory, replaying its
+  checksum-framed journal (torn tail tolerated). So the port can read Rust
+  Pirsa stores and Rust Pirsa can read stores this port writes.
 - **Filesystem walker**: scope-driven walk with depth limit, system-directory
   root anchoring, dot/exclusion pruning, symlink skipping, completeness
   report.
@@ -65,12 +66,16 @@ same layering as namespaces in one binary package, plus a native GUI shell:
   frecency+recency empty-query ordering, ranked search with tie-breaks,
   synchronous reindex, snapshot load from the store.
 - **Background index worker + watcher** (`pirsa.worker` and Win32 watcher):
-  a forked `PoolTasks` worker owns the snapshot/store and handles
-  `Scan`, `Search`, `RecordUsage` commands over `std.sync.Channel`s, emitting
-  `ScanDone`, `SearchDone`, `UsageSaved`, `Stopped` events. A native
+  a forked `PoolTasks` worker owns the snapshot/store and handles `Scan`,
+  `ScanApps`, `Search`, `RecordUsage`, `ClearUsage`, `GetUsage`, and `Stop`
+  commands over `std.sync.Channel`s, emitting `ScanDone`, `AppsDone`,
+  `SearchDone`, `UsageSaved`, `UsageSnapshot`, and `Stopped` events. Scans send
+  only the incremental diff unless a full entry list is requested; the GUI
+  runs Files-mode searches and usage persistence through the worker. A native
   `FindFirstChangeNotification` watcher thread (C shim) reports directory
-  changes. `pirsa --watch [SECONDS]` runs the worker + watcher end-to-end and
-  rescans on changes.
+  changes, with scoped watches refreshed before each scan so newly created
+  top-level directories are watched too. `pirsa --watch [SECONDS]` runs the
+  worker + watcher end-to-end and rescans on changes.
 - **Calculator**: tokenizer + recursive-descent evaluator in pure Blood with
   assignment, variables across evaluations, `to`/`in` conversions, percentages,
   functions (`sqrt`, `log`/`ln`/`log2`, trig, `exp`, `abs`, rounding…), an SI
@@ -93,28 +98,32 @@ same layering as namespaces in one binary package, plus a native GUI shell:
     apps, merged and sorted into `ScanResult`.
   - Launching/opening via **`ShellExecuteW`** (UTF-8 in, UTF-16 internally).
   - Clipboard sequence number, Unicode text read, and text write.
-  - Recursive directory watcher thread.
-  - Hidden tray window thread with `Shell_NotifyIconW` icon and right-click
-    menu (Open / Settings / Quit), global hotkeys via `RegisterHotKey` with a
-    Win32 modifier/VK mapping for `KeyChord`, and single-instance mutex with
-    second-launch wake-up.
-  - Native folder picker (`IFileOpenDialog`, pick folders).
+  - Recursive directory watcher thread with joined shutdown and scoped
+    watches for root + non-excluded top-level directories.
+  - Hidden tray window thread with `Shell_NotifyIconW` using the restored
+    `assets/icon.ico` Pirsa icon and right-click menu (Open / Settings /
+    Quit), global hotkeys via `RegisterHotKey` with a Win32 modifier/VK
+    mapping for `KeyChord` (registration failures surface in the status), and
+    single-instance mutex with second-launch wake-up.
+  - Native folder picker (`IFileOpenDialog`, pick folders) owned by the
+    launcher window.
 - **Local fonts** (`pirsa.fonts`): `<home>/.local/share/fonts` scanning and
   SFNT/TTC `name`-table family parsing (Windows UTF-16BE + legacy Latin-1,
   typographic family preferred, nested files up to depth 3, `.ttf/.otf/.ttc/.otc`).
 - **Unicode symbol mode**: the 8,852-symbol table (`assets/unicode-symbols.tsv`)
   with `U+XXXX`/`0xXXXX` lookup, word matching, exact/prefix/word-prefix
   ranking, launcher mode integration, copy-to-clipboard activation.
-- **GUI shell** (`pirsa.gui`, built on Blood's `pkg/ui`): native window with
-  the settings-driven theme palette, search field, clickable result rows with
-  selection highlight, calculator view with history list, settings panel
-  (cycle theme/corner radius, file-result font size, animations, clipboard
-  capture pause, add search folder via native picker, rebuild index, reset
-  usage, clear calculator/clipboard history), keyboard shortcuts (Enter,
-  Up/Down, PageUp/Down, Home/End, Esc, F5, Alt+, / Alt+K / Alt+L / Alt+J /
-  Alt+U, Ctrl+W/E, Ctrl+S / Ctrl+Shift+S, Ctrl+Q, Ctrl+1-9), global hotkey +
-  tray event polling, OS clipboard polling, and filesystem-watcher-driven
-  index refresh.
+- **GUI shell** (`pirsa.gui`, built on Blood's `pkg/ui`): custom titled
+  window with theme palettes, transparent rounded-corner window regions,
+  taskbar-hidden tool window style, centered per-mode sizing, Material icon
+  images, system/local font pickers, search field, paginated/scrollable result
+  lists, files filter tabs with sort chips, calculator split view and history,
+  clipboard history, Unicode symbol search, settings panes with keybinding
+  recorder, and maintenance actions. Global hotkey + tray events, clipboard
+  sequence polling, watcher-driven background index refresh, async Files-mode
+  worker search, and persisted usage all stay wired through the worker.
+  Assets resolve relative to the executable (with `PIRSA_UNICODE_TSV` and cwd
+  fallbacks), so installed CLI/GUI runs work from any directory.
 - **CLI** (`src/cli.blood`):
   - `--reindex`, `--top-usage [N]`, `--reset-usage [--yes]`,
     `--add-root PATH`, `--remove-root PATH`, `--list-roots`, `--help`,
@@ -125,33 +134,27 @@ same layering as namespaces in one binary package, plus a native GUI shell:
   - `--session` — a headless line-oriented shell that drives `Launcher` from
     stdin (including real OS launch/open/clipboard writes, clipboard polling,
     app scan, unicode, usage save, watcher/worker tests).
-- **Tests**: 148 Blood tests cover search/fuzzy, ranking, settings/themes,
-  config round-trips and corrupt repair, store durability, Rust bincode store
-  import/journal replay/dual-format writes, bincode varint/checksum round
-  trips, walker exclusions, snapshot search/ordering, calculator
-  expressions/units/errors, launcher modes/search/files/clipboard/calculator/
-  unicode, history persistence, Start Menu + AppsFolder scanning, ShellExecute
-  error path, clipboard round-trip, watcher notification, tray/hotkey thread,
-  local font parsing, background worker scan/search/usage, and GUI helpers.
+  - Store/config-mutating commands (`--reindex`, `--reset-usage`,
+    `--add-root`, `--remove-root`, `--watch`, and session `usage-save`) refuse
+    to run while the GUI instance owns the single-instance mutex, preventing
+    concurrent-writer overwrites.
+- **Tests**: 164 Blood tests cover search/fuzzy, ranking, settings/themes,
+  config round-trips and corrupt repair, atomic text writes and asset
+  resolution, store durability, Rust bincode store import/journal replay/
+  dual-format writes, bincode varint/checksum round trips, walker exclusions,
+  snapshot search/ordering, calculator expressions/units/errors, launcher
+  modes/search/files/clipboard/calculator/unicode, async Files search
+  generations, history and usage persistence, Start Menu + AppsFolder
+  scanning, ShellExecute error path, clipboard round-trip, watcher
+  notification, tray/hotkey thread, local font parsing, background worker
+  scan/search/usage/clear, and GUI helpers. Tests that touch the real Windows
+  clipboard, tray, hotkeys, watcher, or installed fonts are tagged `host`
+  (`blood test --skip-tag host` skips them for a faster pure run).
 
 ## Remaining differences from the Rust original
 
-- **GUI fidelity**: the Rune shell's exact visual design (fonts per role,
-  icons, category badges, animations, settings panes with binding recorder,
-  theme palette previews, file tabs, calculator split card) is simplified to a
-  functional `pkg/ui` window. Tray/hotkey activation brings the launcher state
-  forward but does not hide/show or foreground the OS window (a single window
-  stays open).
-- **In-GUI keybinding recording**, per-role font pickers, file type tabs and
-  the settings "most-used" list are not exposed in the GUI (the underlying
-  launcher/settings/scope APIs are all present and tested; the CLI session can
-  exercise them).
-- **GUI index refresh** rescans synchronously on F5 / watcher change rather
-  than using the background `pirsa.worker` (the worker and its tests exist;
-  wiring it into the UI state would require linear task handles in `ShellState`).
 - **Single-instance** wakes the running tray window but does not transfer the
-  invocation's arguments; windows are not hidden from the taskbar or centered
-  by our code (handled by `pkg/ui`).
+  invocation's arguments.
 - **Calculator** covers the documented/tested expression, function, and unit
   set rather than fend's full symbolic algebra (e.g. fend's fraction
   pretty-printing like `5i/18 m / s`).
@@ -159,7 +162,10 @@ same layering as namespaces in one binary package, plus a native GUI shell:
   instead of a dedicated watcher thread; paused copies are skipped without
   reading, matching the capture semantics.
 - **Store**: the JSON snapshot is an extra file alongside the Rust bincode
-  generation files; both are written on each commit.
+  generation files; both are written on each changed-entry commit, while
+  usage-only commits go through the separate `usage.json` overlay.
+- **GUI repaint**: the shell still rebuilds its view tree on each 120 ms tick
+  while visible; the hidden tray fast path skips tree construction entirely.
 
 ## Build and run
 
@@ -181,3 +187,15 @@ blood build -o .\pirsa.exe    # unified GUI + CLI; installer flips subsystem to 
 .\pirsa.exe --session
 .\pirsa.exe                    # tray launcher (hidden unless --show)
 ```
+
+## Install locally
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Startup
+```
+
+Builds the unified `pirsa.exe`, flips the PE subsystem to GUI, installs to
+`%LOCALAPPDATA%\Programs\Pirsa\pirsa.exe`, copies `assets` (Unicode table,
+Material icon rasters, and `icon.ico`), updates Start Menu + Startup
+shortcuts, and preserves `%LOCALAPPDATA%\Pirsa` user data. Omit `-Startup` to
+remove the Startup shortcut; pass `-NoLaunch` to skip starting the tray app.
