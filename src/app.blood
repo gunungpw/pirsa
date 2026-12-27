@@ -1717,7 +1717,7 @@ pub fn Launcher.copy_unicode(mut l: Launcher, index: u64) -> Activation
 /// Executes an `Activation` against the operating system and returns a
 /// short user-facing status message (empty for `Activation.None`).
 pub fn Launcher.perform_activation(mut l: Launcher, a: Activation) -> str
-    needs { std.mem.Arena, pirsa.platform.win } {
+    needs { std.mem.Arena, pirsa.platform.win, ui.WindowHost } {
     match a {
         Activation.LaunchApp { index } => {
             let apps = l.apps()

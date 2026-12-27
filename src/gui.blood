@@ -142,8 +142,19 @@ struct ShellState {
     applied_category_font: str
     home_dir: str
     sized_mode: u8
+    applied_corner_radius: f32
     icon_images: pirsa.icons.IconImages
     applied_icon_theme: str
+    hotkeys_dirty: bool
+    watcher_restart: bool
+    tick_due: bool
+}
+
+@derive(Copy)
+struct HotkeyBinding {
+    id: u32
+    code: u32
+    mods: ui.Mods
 }
 
 fn color_hex(hex: u32, alpha: f32) -> ui.Color {
@@ -219,32 +230,65 @@ priv fn save_settings(mut s: ShellState) needs { std.sys.Env, std.sys.Fs } {
     }
 }
 
-priv fn register_hotkeys(l: pirsa.app.Launcher) -> bool needs { pirsa.platform.win } {
-    pirsa.platform.hotkey_unregister_all()
-    let all_ok = true
-    let actions = pirsa.keybind.all_actions()
-    for i in 0..actions.len() {
-        let action = actions[i]
-        if pirsa.keybind.BindingAction.is_global(action) {
-            match l.settings.binding(action) {
-                .Some(chord) => {
-                    if !pirsa.platform.hotkey_register((i + 1).to_i32(), chord) {
-                        all_ok = false
-                    }
+/// Unregisters every previously owned global hotkey and registers the current
+/// global action bindings on the pkg/ui launcher window. Runs after a Runner
+/// turn (deferred through `hotkeys_dirty`) so it can borrow the live window.
+priv fn apply_hotkeys(
+    mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: ShellState,
+) needs { ui.WindowHost } {
+    if !s.hotkeys_dirty {
+        return
+    }
+    s.hotkeys_dirty = false
+    let bindings: Vec<HotkeyBinding> = []
+    if s.record_index < 0 {
+        let actions = pirsa.keybind.all_actions()
+        for i in 0..actions.len() {
+            let action = actions[i]
+            if pirsa.keybind.BindingAction.is_global(action) {
+                match s.l.settings.binding(action) {
+                    .Some(chord) => match pirsa.platform.chord_hotkey(chord) {
+                        .Some((mods, code)) => {
+                            bindings.push(HotkeyBinding {
+                                id: (i + 1).to_u32(),
+                                code: code,
+                                mods: mods,
+                            })
+                        }
+                        .None => {}
+                    },
+                    .None => {}
                 }
-                .None => {}
             }
         }
     }
-    all_ok
-}
-
-priv fn apply_hotkeys(mut s: ShellState) needs { pirsa.platform.win } {
-    if !register_hotkeys(s.l) {
+    let all_ok = true
+    let updated = ui.app.Runner.with_window(mut r, ui.app.MAIN, |mut sh| {
+        let id: u32 = 1u32
+        while id <= 63u32 {
+            let _ = sh.unregister_hotkey(id)
+            id += 1u32
+        }
+        for binding in bindings {
+            if !sh.register_hotkey(binding.id, binding.code, binding.mods) {
+                all_ok = false
+            }
+        }
+    })
+    if updated && !all_ok {
         s.status = "Some global hotkeys unavailable."
     }
 }
 
+priv fn unregister_hotkeys(mut r: ui.app.Runner<ui.app.Main, Msg>) needs { ui.WindowHost } {
+    let _ = ui.app.Runner.with_window(mut r, ui.app.MAIN, |mut sh| {
+        let id: u32 = 1u32
+        while id <= 63u32 {
+            let _ = sh.unregister_hotkey(id)
+            id += 1u32
+        }
+    })
+}
 priv fn font_choice_for_family(family: str) -> pirsa.settings.FontChoice {
     for choice in pirsa.settings.all_fonts() {
         if std.text.eq_ignore_ascii_case(choice.name(), family) {
@@ -274,17 +318,11 @@ priv fn next_font(current: pirsa.settings.FontChoice) -> pirsa.settings.FontChoi
     fonts[0].clone()
 }
 
-priv fn restart_watcher(s: ShellState)
-    needs { std.sys.Fs, std.mem.Arena, pirsa.platform.win } {
-    let compiled = pirsa.scope.CompiledScope.new(s.l.scope)
-    let _ = pirsa.platform.watch_start_scoped(s.l.scope.roots(), compiled)
-}
-
 /// Queues a background file scan with the current search scope. The UI
 /// thread never walks the filesystem itself. If a scan is already running,
 /// the request stays pending and starts as soon as that scan reports back.
 priv fn request_scan(mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.worker.Cmd>)
-    needs { std.sys.Fs, std.mem.Arena, pirsa.platform.win } {
+    needs { std.mem.Arena, pirsa.platform.win } {
     if s.scan_in_flight {
         s.watch_dirty = true
         return
@@ -292,7 +330,7 @@ priv fn request_scan(mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.worker.Cm
     // Rebuild the scoped watcher before each scan so newly created top-level
     // directories get recursive watches and changes since the last scan are
     // observed.
-    restart_watcher(s)
+    s.watcher_restart = true
     let generation = s.next_scan_generation + 1
     let config = pirsa.index.IndexConfig.from_scope(s.l.scope)
     let include_entries = s.l.snapshot.is_empty()
@@ -331,7 +369,7 @@ priv fn request_apps_scan(mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.work
 priv fn reload_scope(mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.worker.Cmd>)
     needs { std.sys.Env, std.sys.Fs, pirsa.platform.win, std.mem.Arena } {
     save_settings(mut s)
-    apply_hotkeys(mut s)
+    s.hotkeys_dirty = true
     request_scan(mut s, cmd_ch)
 }
 
@@ -339,7 +377,7 @@ priv fn stop_binding_record(mut s: ShellState) needs { pirsa.platform.win } {
     pirsa.platform.set_key_record(false)
     if s.record_index >= 0 {
         s.record_index = -1
-        apply_hotkeys(mut s)
+        s.hotkeys_dirty = true
     }
 }
 
@@ -365,7 +403,7 @@ priv fn activation_usage_id(
 priv fn complete_activation(
     mut s: ShellState, activation: pirsa.app.Activation,
     cmd_ch: std.sync.Channel<pirsa.worker.Cmd>,
-) needs { std.sys.Clock, std.mem.Arena, pirsa.platform.win } {
+) needs { std.sys.Clock, std.mem.Arena, pirsa.platform.win, ui.WindowHost } {
     let usage_id = activation_usage_id(s.l, activation)
     let message = s.l.perform_activation(activation)
     match usage_id {
@@ -412,7 +450,7 @@ priv fn handle_msg(
     cmd_ch: std.sync.Channel<pirsa.worker.Cmd>,
     event_ch: std.sync.Channel<pirsa.worker.Event>,
 ) -> bool
-    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, pirsa.platform.win } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, pirsa.platform.win, ui.WindowHost } {
     match msg {
         Msg.EditSearch { text } => {
             match s.l.begin_query_at(text, pirsa.util.now_secs()) {
@@ -669,7 +707,7 @@ priv fn handle_msg(
             if index < actions.len() {
                 s.record_index = index.to_i64()
                 s.binding_notice = ""
-                pirsa.platform.hotkey_unregister_all()
+                s.hotkeys_dirty = true
                 pirsa.platform.set_key_record(true)
                 return true
             }
@@ -691,7 +729,7 @@ priv fn handle_msg(
                         s.binding_notice = "That combination is already assigned."
                     }
                 }
-                apply_hotkeys(mut s)
+                s.hotkeys_dirty = true
             }
             return false
         }
@@ -716,7 +754,7 @@ priv fn handle_msg(
                         s.binding_notice = ""
                     }
                 }
-                apply_hotkeys(mut s)
+                s.hotkeys_dirty = true
             }
             return false
         }
@@ -728,7 +766,7 @@ priv fn handle_msg(
                 pirsa.platform.set_key_record(false)
                 s.binding_notice = ""
                 s.l.reset_binding(action)
-                apply_hotkeys(mut s)
+                s.hotkeys_dirty = true
                 save_settings(mut s)
             }
         }
@@ -878,88 +916,25 @@ priv fn handle_msg(
         }
         Msg.Tick => {
             let refocus = false
-            // Tray icon, global hotkeys and single-instance activation.
+            s.tick_due = true
+            s.now = pirsa.util.now_secs()
+            // Tray icon and single-instance activation. Global hotkeys are
+            // delivered by pkg/ui directly as KeyIn.Hotkey bindings.
             loop {
                 match pirsa.platform.shell_poll() {
                     .Some(event) => {
-                        if event >= 100 {
-                            if event == 100 {
-                                show_launcher(mut s)
-                                refocus = true
-                            } else if event == 101 {
-                                s.window_visible = true
-                                s.show_settings = true
-                                pirsa.platform.focus_window()
-                            } else if event == 102 {
-                                s.quit_requested = true
-                            }
-                        } else if event >= 1 {
-                            let actions = pirsa.keybind.all_actions()
-                            let position = event.to_u64() - 1
-                            if position < actions.len() {
-                                match actions[position] {
-                                    pirsa.keybind.BindingAction.ToggleLauncher => {
-                                        if s.window_visible {
-                                            s.window_visible = false
-                                            s.l.hide()
-                                        } else {
-                                            show_launcher(mut s)
-                                            refocus = true
-                                        }
-                                    }
-                                    pirsa.keybind.BindingAction.Calculator => {
-                                        s.l.open_calculator()
-                                        show_mode_window(mut s)
-                                        s.status = "Calculator"
-                                        refocus = true
-                                    }
-                                    pirsa.keybind.BindingAction.FileSearch => {
-                                        s.l.open_files()
-                                        show_mode_window(mut s)
-                                        s.status = "Files"
-                                        refocus = true
-                                    }
-                                    pirsa.keybind.BindingAction.Clipboard => {
-                                        s.l.open_clipboard()
-                                        show_mode_window(mut s)
-                                        s.status = "Clipboard"
-                                        refocus = true
-                                    }
-                                    pirsa.keybind.BindingAction.Unicode => {
-                                        s.l.open_unicode()
-                                        show_mode_window(mut s)
-                                        s.status = "Unicode symbols"
-                                        refocus = true
-                                    }
-                                    pirsa.keybind.BindingAction.Settings => {
-                                        s.window_visible = true
-                                        s.show_settings = true
-                                        pirsa.platform.focus_window()
-                                    }
-                                    pirsa.keybind.BindingAction.Quit => {
-                                        s.quit_requested = true
-                                    }
-                                    pirsa.keybind.BindingAction.Refresh => {
-                                        request_scan(mut s, cmd_ch)
-                                    }
-                                    _ => {}
-                                }
-                            }
+                        if event == 100 {
+                            show_launcher(mut s)
+                            refocus = true
+                        } else if event == 101 {
+                            s.window_visible = true
+                            s.show_settings = true
+                            pirsa.platform.focus_window()
+                        } else if event == 102 {
+                            s.quit_requested = true
                         }
                     }
                     .None => break,
-                }
-            }
-
-            s.now = pirsa.util.now_secs()
-            let sequence = pirsa.platform.clipboard_sequence()
-            if sequence != s.last_clipboard_sequence {
-                s.last_clipboard_sequence = sequence
-                if !s.l.settings.clipboard_paused {
-                    match pirsa.platform.clipboard_read_text() {
-                        .Some(text) => s.l.record_clipboard(text, sequence),
-                        .None => {}
-                    }
                 }
             }
 
@@ -1013,30 +988,72 @@ priv fn handle_msg(
                     .Err(_) => break,
                 }
             }
-
-            // Watcher events only mark the snapshot dirty; the scan itself is
-            // coalesced and executed by the background worker.
-            let changed = pirsa.platform.watch_poll()
-            if changed {
-                while pirsa.platform.watch_poll() {}
-                if !s.watch_dirty {
-                    s.watch_dirty = true
-                    s.watch_countdown = 1
-                }
-            } else if s.watch_dirty && !s.scan_in_flight {
-                if s.watch_countdown > 0 {
-                    s.watch_countdown -= 1
-                }
-                if s.watch_countdown == 0 {
-                    request_scan(mut s, cmd_ch)
-                }
-            }
             return refocus
         }
     }
     true
 }
 
+// --- post-turn GUI services ---------------------------------------------
+
+/// Applies a pending watcher rebuild from the scope/settings currently in `s`.
+priv fn apply_watcher(
+    mut watcher: pirsa.platform.Watcher, mut s: ShellState,
+) needs { std.sys.Fs } {
+    if !s.watcher_restart {
+        return
+    }
+    s.watcher_restart = false
+    let compiled = pirsa.scope.CompiledScope.new(s.l.scope)
+    let _ = watcher.start_scoped(s.l.scope.roots(), compiled)
+}
+
+/// Polls the clipboard sequence number and, on change, reads text through the
+/// live pkg/ui window.
+priv fn service_clipboard(
+    mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: ShellState,
+) needs { ui.WindowHost, pirsa.platform.win, std.sys.Clock, std.sys.Fs } {
+    let sequence = pirsa.platform.clipboard_sequence()
+    if sequence == s.last_clipboard_sequence {
+        return
+    }
+    s.last_clipboard_sequence = sequence
+    if s.l.settings.clipboard_paused {
+        return
+    }
+    let text: Option<str> = .None
+    if ui.app.Runner.with_window(mut r, ui.app.MAIN, |mut sh| {
+        text = sh.clipboard_read()
+    }) {
+        match text {
+            .Some(value) => s.l.record_clipboard(value, sequence),
+            .None => {}
+        }
+    }
+}
+
+/// Drains watcher change notifications and coalesces them into a background
+/// rescan request.
+priv fn service_watcher(
+    mut watcher: pirsa.platform.Watcher, mut s: ShellState,
+    cmd_ch: std.sync.Channel<pirsa.worker.Cmd>,
+) needs { std.sys.Fs, std.mem.Arena, pirsa.platform.win } {
+    let changed = watcher.poll()
+    if changed {
+        while watcher.poll() {}
+        if !s.watch_dirty {
+            s.watch_dirty = true
+            s.watch_countdown = 1
+        }
+    } else if s.watch_dirty && !s.scan_in_flight {
+        if s.watch_countdown > 0 {
+            s.watch_countdown -= 1
+        }
+        if s.watch_countdown == 0 {
+            request_scan(mut s, cmd_ch)
+        }
+    }
+}
 // --- drawing helpers ----------------------------------------------------
 
 fn color_text(mut v: ui.View<Msg>, color: ui.Color, size: f32, face: u8) -> ui.StyleId {
@@ -1259,15 +1276,43 @@ priv fn two_digits(n: i64) -> str {
     }
 }
 
-priv fn date_label(mtime: i64) -> str needs { pirsa.platform.win } {
-    let packed = pirsa.platform.local_date_packed(mtime)
-    if packed == 0 {
+/// Builds a UTC `std.time.Timestamp` for an epoch-seconds value using std's
+/// public civil-date and RFC 3339 helpers.
+priv fn timestamp_from_secs(secs: i64) -> Option<std.time.Timestamp> {
+    if secs <= 0 {
+        return .None
+    }
+    // Keep the year inside parse_rfc3339's four-digit range.
+    if secs > 253402300799 {
+        return .None
+    }
+    let days = secs / 86400
+    let day_secs = secs % 86400
+    let date = std.time.format_date(std.time.civil_from_days(days))
+    let hour = day_secs / 3600
+    let minute = (day_secs % 3600) / 60
+    let second = day_secs % 60
+    let text = "${date}T${two_digits(hour)}:${two_digits(minute)}:${two_digits(second)}Z"
+    match try std.time.parse_rfc3339(text) {
+        .Ok(timestamp) => .Some(timestamp),
+        .Err(_) => .None,
+    }
+}
+
+priv fn date_label(mtime: i64) -> str needs { std.sys.Clock } {
+    let timestamp = match timestamp_from_secs(mtime) {
+        .Some(value) => value,
+        .None => return "-",
+    }
+    let local = match try std.time.local(timestamp) {
+        .Ok(value) => value,
+        .Err(_) => return "-",
+    }
+    let text = std.time.format_datetime_utc(local)
+    if text.len() < 10 {
         return "-"
     }
-    let year = packed / 10000
-    let month = (packed / 100) % 100
-    let day = packed % 100
-    "${year}-${two_digits(month)}-${two_digits(day)}"
+    text[0..10].clone()
 }
 
 fn file_size_label(bytes: u64) -> str {
@@ -1730,7 +1775,7 @@ fn draw_app_rows(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
     v.on_input(|move e| result_wheel_reply(move e))
 }
 
-fn draw_file_rows(s: ShellState, mut v: ui.View<Msg>, pal: Palette) needs { pirsa.platform.win } {
+fn draw_file_rows(s: ShellState, mut v: ui.View<Msg>, pal: Palette) needs { std.sys.Clock } {
     let row_count = s.l.row_count()
     let file_count = s.l.file_count()
     let selected = s.l.selected()
@@ -2906,7 +2951,7 @@ fn draw_settings(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
 
 // --- main launcher drawing ----------------------------------------------
 
-fn draw_body(s: ShellState, mut v: ui.View<Msg>, pal: Palette) needs { pirsa.platform.win } {
+fn draw_body(s: ShellState, mut v: ui.View<Msg>, pal: Palette) needs { std.sys.Clock } {
     match s.l.mode() {
         pirsa.app.Mode.Search => {
             let row_count = s.l.row_count()
@@ -3169,7 +3214,19 @@ fn draw_title_bar(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
     divider(mut v, pal, "title-divider")
 }
 
-fn draw(s: ShellState, mut v: ui.View<Msg>) needs { pirsa.platform.win } {
+/// Binds pkg/ui's global hotkey events (registered as action slot ids 1..N)
+/// to the same messages as in-window shortcuts. Called for both the hidden
+/// tray tree and the full visible tree.
+fn bind_global_hotkeys(mut v: ui.View<Msg>, s: ShellState) {
+    let actions = pirsa.keybind.all_actions()
+    for i in 0..actions.len() {
+        let action = actions[i]
+        if pirsa.keybind.BindingAction.is_global(action) {
+            v.key(ui.KeyIn.Hotkey { id: (i + 1).to_u32() }, ui.Mods {}, action_msg(action))
+        }
+    }
+}
+fn draw(s: ShellState, mut v: ui.View<Msg>) needs { std.sys.Clock } {
     let pal = palette_of(s.l.settings.theme, s.l.settings.corner_radius)
     let root_style = v.style(ui.Style { bg: .Some(pal.bg), color: .Some(pal.fg) })
     // Hidden tray windows still tick for hotkeys and clipboard capture; skip
@@ -3178,6 +3235,7 @@ fn draw(s: ShellState, mut v: ui.View<Msg>) needs { pirsa.platform.win } {
         v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root_style }) { mut v =>
             let _ = v
         }
+        bind_global_hotkeys(mut v, s)
         return
     }
     pal.icons = s.icon_images.clone()
@@ -3255,6 +3313,7 @@ fn draw(s: ShellState, mut v: ui.View<Msg>) needs { pirsa.platform.win } {
             .None => {}
         }
     }
+    bind_global_hotkeys(mut v, s)
 }
 
 // --- entry point and tests ----------------------------------------------
@@ -3265,11 +3324,7 @@ priv fn build_shell() -> ShellState
     let l = pirsa.app.launcher_with_history(settings, scope)
     let files = load_existing_snapshot(mut l)
     load_symbols(mut l)
-    let compiled = pirsa.scope.CompiledScope.new(l.scope)
-    let _watcher = pirsa.platform.watch_start_scoped(l.scope.roots(), compiled)
     let _shell = pirsa.platform.shell_start()
-    let hotkeys_ok = register_hotkeys(l)
-    let initial_status = if hotkeys_ok { "Ready." } else { "Some global hotkeys unavailable." }
     let clipboard_sequence = pirsa.platform.clipboard_sequence()
     let system_fonts = pirsa.platform.list_system_fonts()
     if system_fonts.is_empty() {
@@ -3294,7 +3349,7 @@ priv fn build_shell() -> ShellState
         window_visible: show_on_start,
         show_settings: false,
         settings_category: 0,
-        status: initial_status,
+        status: "Ready.",
         last_clipboard_sequence: clipboard_sequence,
         quit_requested: false,
         now: pirsa.util.now_secs(),
@@ -3323,8 +3378,12 @@ priv fn build_shell() -> ShellState
         applied_category_font: "",
         home_dir: pirsa.util.home_dir() ?? "",
         sized_mode: 255u8,
+        applied_corner_radius: -1.0,
         icon_images: pirsa.icons.IconImages.none(),
         applied_icon_theme: "",
+        hotkeys_dirty: true,
+        watcher_restart: true,
+        tick_due: false,
     }
 }
 
@@ -3405,9 +3464,27 @@ priv fn apply_fonts(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: ShellState)
     }
 }
 
+/// Centers the live window in the work area of the display under the pointer
+/// (falling back to the window's current display).
+priv fn center_window(mut sh: ui.Window, w: f32, h: f32) needs { ui.WindowHost } {
+    let display = match sh.display_at_pointer() {
+        .Some(value) => value,
+        .None => match sh.window_display() {
+            .Some(value) => value,
+            .None => return,
+        },
+    }
+    let work = display.visible_rect()
+    let x = work.x + (work.w - w) / 2.0
+    let y = work.y + (work.h - h) / 2.0
+    let _ = sh.set_panel_origin(x, y)
+}
+
 /// Resizes the window to the updated per-mode geometry (Settings 980x680,
 /// Files 1500x820, Calculator 780x560, Search/Clipboard/Unicode 780x480).
-priv fn apply_window_size(mut s: ShellState) needs { pirsa.platform.win } {
+priv fn apply_window_size(
+    mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: ShellState,
+) needs { ui.WindowHost, pirsa.platform.win } {
     let id: u8 = if s.show_settings {
         3u8
     } else {
@@ -3417,6 +3494,7 @@ priv fn apply_window_size(mut s: ShellState) needs { pirsa.platform.win } {
             _ => 0u8,
         }
     }
+    let resized = false
     if s.sized_mode != id {
         s.sized_mode = id
         let (w, h): (f32, f32) = if s.show_settings {
@@ -3428,11 +3506,19 @@ priv fn apply_window_size(mut s: ShellState) needs { pirsa.platform.win } {
                 _ => (780.0, 480.0 + TITLEBAR_CHROME_H),
             }
         }
-        pirsa.platform.resize_window(w, h)
+        pirsa.platform.apply_window_frame()
+        let _ = ui.app.Runner.with_window(mut r, ui.app.MAIN, |mut sh| {
+            sh.set_logical_size(w.to_u32(), h.to_u32())
+            center_window(mut sh, w, h)
+        })
+        resized = true
     }
-    pirsa.platform.set_window_corner(s.l.settings.corner_radius.radius_lg())
+    let radius = s.l.settings.corner_radius.radius_lg()
+    if resized || s.applied_corner_radius != radius {
+        s.applied_corner_radius = radius
+        pirsa.platform.set_window_corner(radius)
+    }
 }
-
 /// Declares the launcher window and its 120ms shell/hotkey/clipboard timer.
 fn shell_window(s: ShellState, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.window_with(ui.app.MAIN, "Pirsa", ui.app.WindowSpec {
@@ -3446,7 +3532,7 @@ fn shell_window(s: ShellState, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.every("tick", std.time.millis(120), .Tick)
 }
 
-fn draw_main(_win: ui.app.Main, s: ShellState, mut v: ui.View<Msg>) needs { pirsa.platform.win } {
+fn draw_main(_win: ui.app.Main, s: ShellState, mut v: ui.View<Msg>) needs { std.sys.Clock } {
     draw(s, mut v)
 }
 
@@ -3473,6 +3559,8 @@ pub fn run_gui() -> u8 needs {
             }
             request_apps_scan(mut state, cmd_ch)
             request_scan(mut state, cmd_ch)
+            let watcher = pirsa.platform.Watcher.new()
+            apply_watcher(mut watcher, mut state)
             let r = ui.app.Runner.open<ui.app.Main, Msg>()
             defer r.close()
             r.set_quit_policy(ui.app.QuitPolicy.Explicit)
@@ -3512,21 +3600,27 @@ pub fn run_gui() -> u8 needs {
                         }
                     },
                 )
+                apply_hotkeys(mut r, mut state)
                 apply_fonts(mut r, mut state)
                 apply_icons(mut r, mut state)
-                apply_window_size(mut state)
+                if state.tick_due {
+                    state.tick_due = false
+                    service_clipboard(mut r, mut state)
+                    service_watcher(mut watcher, mut state, cmd_ch)
+                }
+                apply_watcher(mut watcher, mut state)
+                apply_window_size(mut r, mut state)
             }
+            unregister_hotkeys(mut r)
+            watcher.stop()
             let _ = cmd_ch.try_send(pirsa.worker.Cmd.Stop)
             let _ = std.tasks.Task.join_ok(move task)
             std.sync.Channel.release(move cmd_ch)
             std.sync.Channel.release(move event_ch)
         }
-        pirsa.platform.hotkey_unregister_all()
-        pirsa.platform.watch_stop()
         pirsa.platform.shell_stop()
     code
 }
-
 test "font family choice maps built-ins and custom names" {
     let arial = font_choice_for_family("Arial")
     assert arial.name() == "Arial"
@@ -3557,8 +3651,9 @@ test "file helpers format sizes, extensions, and dates" {
     let home = "C:\\Users\\me"
     assert file_parent_label("C:\\Users\\me\\Documents\\a.txt", home) == "~\\Documents"
     assert file_parent_label("C:\\work\\a.txt", home) == "C:\\work"
-    provide { pirsa.platform.win } {
+    provide { std.sys.Clock.Fixed } {
         assert date_label(0) == "-"
+        assert date_label(1700000000) == "2023-11-14"
     }
 }
 

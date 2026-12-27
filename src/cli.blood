@@ -12,7 +12,7 @@ pub fn should_run_cli() -> bool needs { std.sys.Env } {
 }
 
 /// Runs the headless CLI command selected by process arguments.
-pub fn run_command_line() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.mem.Arena, pirsa.platform.win, pirsa.platform.win_scan, std.tasks.Tasks } {
+pub fn run_command_line() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.mem.Arena, pirsa.platform.win, pirsa.platform.win_scan, std.tasks.Tasks, ui.WindowHost } {
     let args = std.os.args()
     if args.len() == 0 {
         print_help()
@@ -500,8 +500,7 @@ fn cmd_open(target: str) -> u8 needs { std.sys.Stdio, std.mem.Arena, pirsa.platf
         }
     }
 }
-fn cmd_clipboard_get() -> u8
-    needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.mem.Arena, pirsa.platform.win } {
+fn cmd_clipboard_get() -> u8 needs { std.sys.Stdio, ui.WindowHost } {
     match pirsa.platform.clipboard_read_text() {
         .Some(text) => {
             print_line(text)
@@ -514,8 +513,7 @@ fn cmd_clipboard_get() -> u8
     }
 }
 
-fn cmd_clipboard_set(text: str) -> u8
-    needs { std.sys.Stdio, std.mem.Arena, pirsa.platform.win } {
+fn cmd_clipboard_set(text: str) -> u8 needs { std.sys.Stdio, ui.WindowHost } {
     if pirsa.platform.clipboard_write_text(text) {
         print_line("Clipboard updated.")
         0
@@ -575,7 +573,8 @@ fn cmd_watch(seconds: u64) -> u8
             _ => {}
         }
 
-        let started = pirsa.platform.watch_start(roots)
+        let watcher = pirsa.platform.Watcher.new()
+        let started = watcher.start(roots)
         if !started {
             print_line("Watcher could not start.")
             exit_code = 1
@@ -588,9 +587,9 @@ fn cmd_watch(seconds: u64) -> u8
                     .Ok(_) => {}
                     .Err(_) => {}
                 }
-                if pirsa.platform.watch_poll() {
+                if watcher.poll() {
                     // Drain coalesced notifications.
-                    while pirsa.platform.watch_poll() {}
+                    while watcher.poll() {}
                     let _ = cmd_ch.try_send(pirsa.worker.Cmd.Scan {
                         generation: generation + tick + 2, config: config.clone(),
                         include_entries: true,
@@ -604,7 +603,7 @@ fn cmd_watch(seconds: u64) -> u8
                 }
                 tick += 1
             }
-            pirsa.platform.watch_stop()
+            watcher.stop()
         }
 
         let _ = cmd_ch.try_send(pirsa.worker.Cmd.Stop)
@@ -648,7 +647,7 @@ priv fn parse_i64_opt(rest: str) -> Option<i64> {
 
 /// Carries out an activation against the operating system.
 priv fn perform_activation(mut l: pirsa.app.Launcher, a: pirsa.app.Activation)
-    needs { std.sys.Stdio, pirsa.platform.win, std.mem.Arena } {
+    needs { std.sys.Stdio, pirsa.platform.win, std.mem.Arena, ui.WindowHost } {
     let message = l.perform_activation(a)
     if message.is_empty() {
         return
@@ -772,7 +771,7 @@ priv fn print_rows(l: pirsa.app.Launcher) needs { std.sys.Stdio } {
     }
 }
 
-fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.mem.Arena, pirsa.platform.win, pirsa.platform.win_scan } {
+fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.mem.Arena, pirsa.platform.win, pirsa.platform.win_scan, ui.WindowHost } {
     let (settings, scope) = pirsa.config.load_settings_and_scope()
     let l = pirsa.app.launcher_with_history(settings, scope)
 

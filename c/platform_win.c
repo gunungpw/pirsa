@@ -1,10 +1,11 @@
 // Win32 helpers for the Pirsa Blood port.
 //
-// Kept in C so Blood only needs plain `extern service` declarations:
-//   - wide (UTF-16) ShellExecuteW launching and opening,
-//   - shell:AppsFolder COM enumeration (packaged/UWP apps) written as a
-//     UTF-8 `name<TAB>parsing_name` text file,
-//   - clipboard sequence, text read (to a UTF-8 file) and text write.
+// Kept in C for the Win32/COM operations that std / pkg/ui do not expose:
+//   - console attach, wide ShellExecuteW launching/opening, AppsFolder COM
+//     enumeration, clipboard sequence number, system font enumeration,
+//   - tray icon/message window, single-instance mutex and folder picker,
+//   - custom borderless frame, rounded window region, foreground activation,
+//     and Alt+printable translation for the keybinding recorder.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -276,220 +277,9 @@ int pirsa_clipboard_sequence(void) {
     return (int)GetClipboardSequenceNumber();
 }
 
-// Reads clipboard Unicode text into a UTF-8 file at `out_path`.
-// Returns 1 when text was written, 0 when the clipboard has no text, and a
-// negative code on error.
-int pirsa_clipboard_read_utf8(const char *out_path) {
-    if (!out_path) {
-        return -3;
-    }
-    if (!OpenClipboard(NULL)) {
-        return -1;
-    }
-    int result = 0;
-    HANDLE handle = GetClipboardData(CF_UNICODETEXT);
-    if (handle) {
-        const wchar_t *wide = (const wchar_t *)GlobalLock(handle);
-        if (wide) {
-            char *utf8 = pirsa_wide_to_utf8(wide);
-            if (utf8) {
-                if (pirsa_write_all(out_path, utf8, strlen(utf8))) {
-                    result = 1;
-                } else {
-                    result = -3;
-                }
-                free(utf8);
-            }
-            GlobalUnlock(handle);
-        }
-    }
-    CloseClipboard();
-    return result;
-}
-
-// Replaces the clipboard with UTF-8 `text`; returns 1 on success.
-int pirsa_clipboard_write_utf8(const char *text) {
-    wchar_t *wide = pirsa_utf8_to_wide(text);
-    if (!wide) {
-        return 0;
-    }
-    size_t bytes = (wcslen(wide) + 1) * sizeof(wchar_t);
-    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (!memory) {
-        free(wide);
-        return 0;
-    }
-    void *locked = GlobalLock(memory);
-    if (!locked) {
-        GlobalFree(memory);
-        free(wide);
-        return 0;
-    }
-    memcpy(locked, wide, bytes);
-    GlobalUnlock(memory);
-    free(wide);
-
-    if (!OpenClipboard(NULL)) {
-        GlobalFree(memory);
-        return 0;
-    }
-    EmptyClipboard();
-    int ok = SetClipboardData(CF_UNICODETEXT, memory) != NULL;
-    if (!ok) {
-        GlobalFree(memory);
-    }
-    CloseClipboard();
-    return ok;
-}
-
-// --- recursive directory watcher ---------------------------------------
-
-#define PIRSA_WATCH_MAX_ROOTS 256
-#define PIRSA_WATCH_QUEUE 1024
-
-static HANDLE g_watch_handles[PIRSA_WATCH_MAX_ROOTS + 1];
-static int g_watch_root_count = 0;
-static HANDLE g_watch_thread = NULL;
-static CRITICAL_SECTION g_watch_lock;
-static int g_watch_lock_ready = 0;
-static int g_watch_queue[PIRSA_WATCH_QUEUE];
-static int g_watch_head = 0;
-static int g_watch_tail = 0;
-static volatile LONG g_watch_stopping = 0;
-
-static DWORD WINAPI pirsa_watch_thread_proc(LPVOID param) {
-    (void)param;
-    while (!g_watch_stopping) {
-        DWORD count = (DWORD)(g_watch_root_count + 1);
-        DWORD wait = WaitForMultipleObjects(count, g_watch_handles, FALSE, 250);
-        if (wait == WAIT_TIMEOUT) {
-            continue;
-        }
-        if (wait == WAIT_OBJECT_0) {
-            break;
-        }
-        if (wait > WAIT_OBJECT_0 && wait < WAIT_OBJECT_0 + count) {
-            int root = (int)(wait - WAIT_OBJECT_0) - 1;
-            EnterCriticalSection(&g_watch_lock);
-            int next = (g_watch_tail + 1) % PIRSA_WATCH_QUEUE;
-            if (next != g_watch_head) {
-                g_watch_queue[g_watch_tail] = root;
-                g_watch_tail = next;
-            }
-            LeaveCriticalSection(&g_watch_lock);
-            FindNextChangeNotification(g_watch_handles[root + 1]);
-        }
-    }
-    return 0;
-}
-
-void pirsa_watch_stop(void) {
-    if (g_watch_thread) {
-        g_watch_stopping = 1;
-        if (g_watch_handles[0]) {
-            SetEvent(g_watch_handles[0]);
-        }
-        DWORD wait = WaitForSingleObject(g_watch_thread, 5000);
-        if (wait != WAIT_OBJECT_0) {
-            // Keep the thread handle and its notifications alive until the
-            // worker actually exits; closing them now would race the thread.
-            return;
-        }
-        CloseHandle(g_watch_thread);
-        g_watch_thread = NULL;
-    }
-    for (int i = 0; i < g_watch_root_count; ++i) {
-        if (g_watch_handles[i + 1]) {
-            FindCloseChangeNotification(g_watch_handles[i + 1]);
-        }
-        g_watch_handles[i + 1] = NULL;
-    }
-    g_watch_root_count = 0;
-    if (g_watch_handles[0]) {
-        CloseHandle(g_watch_handles[0]);
-        g_watch_handles[0] = NULL;
-    }
-    g_watch_stopping = 0;
-    g_watch_head = 0;
-    g_watch_tail = 0;
-}
-
-// Adds one watch root. `recursive` controls whether the whole subtree is
-// watched or only the directory itself. Returns the new root count (or 0 on
-// failure to open that root).
-int pirsa_watch_add_ex(const char *root_utf8, int recursive) {
-    if (!g_watch_lock_ready) {
-        InitializeCriticalSection(&g_watch_lock);
-        g_watch_lock_ready = 1;
-    }
-    if (g_watch_root_count >= PIRSA_WATCH_MAX_ROOTS) {
-        return g_watch_root_count;
-    }
-    wchar_t *wide = pirsa_utf8_to_wide(root_utf8);
-    if (!wide) {
-        return 0;
-    }
-    HANDLE handle = FindFirstChangeNotificationW(
-        wide, recursive ? TRUE : FALSE,
-        FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
-            FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE);
-    free(wide);
-    if (handle == INVALID_HANDLE_VALUE || handle == NULL) {
-        return 0;
-    }
-    g_watch_root_count++;
-    g_watch_handles[g_watch_root_count] = handle;
-    return g_watch_root_count;
-}
-
-int pirsa_watch_add(const char *root_utf8) {
-    return pirsa_watch_add_ex(root_utf8, 1);
-}
-
-// Starts the watcher thread after roots have been added. Returns 1 when
-// the thread is running.
-int pirsa_watch_start(void) {
-    if (g_watch_root_count == 0 || g_watch_thread) {
-        return g_watch_thread != NULL;
-    }
-    if (!g_watch_lock_ready) {
-        InitializeCriticalSection(&g_watch_lock);
-        g_watch_lock_ready = 1;
-    }
-    g_watch_handles[0] = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!g_watch_handles[0]) {
-        return 0;
-    }
-    g_watch_stopping = 0;
-    g_watch_thread = CreateThread(NULL, 0, pirsa_watch_thread_proc, NULL, 0, NULL);
-    if (!g_watch_thread) {
-        CloseHandle(g_watch_handles[0]);
-        g_watch_handles[0] = NULL;
-        return 0;
-    }
-    return 1;
-}
-
-// Pops one changed root index, or -1 when nothing changed.
-int pirsa_watch_poll(void) {
-    if (!g_watch_lock_ready) {
-        return -1;
-    }
-    int result = -1;
-    EnterCriticalSection(&g_watch_lock);
-    if (g_watch_head != g_watch_tail) {
-        result = g_watch_queue[g_watch_head];
-        g_watch_head = (g_watch_head + 1) % PIRSA_WATCH_QUEUE;
-    }
-    LeaveCriticalSection(&g_watch_lock);
-    return result;
-}
-// --- tray shell thread, global hotkeys, single instance, folder picker ---
+// --- tray shell thread, single instance, window chrome, folder picker ---
 
 #define PIRSA_TRAY_CALLBACK (WM_APP + 1)
-#define PIRSA_HOTKEY_REGISTER (WM_APP + 2)
-#define PIRSA_HOTKEY_UNREGISTER (WM_APP + 3)
-#define PIRSA_HOTKEY_UNREGISTER_ALL (WM_APP + 4)
 #define PIRSA_EVENT_QUEUE 256
 #define PIRSA_EVENT_OPEN 100
 #define PIRSA_EVENT_SETTINGS 101
@@ -580,22 +370,6 @@ static LRESULT CALLBACK pirsa_shell_wndproc(HWND hwnd, UINT msg, WPARAM wParam, 
                 }
                 PostMessageW(hwnd, WM_NULL, 0, 0);
             }
-        }
-        return 0;
-    }
-    if (msg == PIRSA_HOTKEY_REGISTER) {
-        UINT mods = (UINT)(lParam & 0xFFFF);
-        UINT vk = (UINT)((lParam >> 16) & 0xFFFF);
-        int ok = RegisterHotKey(hwnd, (int)wParam, mods, vk) ? 1 : -(int)GetLastError();
-        return ok;
-    }
-    if (msg == PIRSA_HOTKEY_UNREGISTER) {
-        UnregisterHotKey(hwnd, (int)wParam);
-        return 0;
-    }
-    if (msg == PIRSA_HOTKEY_UNREGISTER_ALL) {
-        for (int id = 1; id < 64; ++id) {
-            UnregisterHotKey(hwnd, id);
         }
         return 0;
     }
@@ -988,67 +762,19 @@ int pirsa_set_window_corner(int radius_pt) {
     if (!hwnd) {
         return 0;
     }
-    if (hwnd == g_pirsa_region_hwnd && radius_pt == g_pirsa_corner_pt) {
-        return 1;
-    }
     g_pirsa_region_hwnd = hwnd;
     g_pirsa_corner_pt = radius_pt;
     pirsa_update_window_region(hwnd);
     return 1;
 }
 
-// Resizes, re-centers, and re-rounds the main pkg/ui window to the given
-// logical point size.
-int pirsa_resize_window(int w_pt, int h_pt) {
-    if (w_pt <= 0 || h_pt <= 0) {
-        return 0;
-    }
+// Applies the custom borderless tool-window frame to the main pkg/ui window.
+void pirsa_apply_window_frame(void) {
     HWND hwnd = FindWindowW(L"BloodUiWindowClass", L"Pirsa");
-    if (!hwnd) {
-        return 0;
+    if (hwnd) {
+        pirsa_apply_custom_frame(hwnd);
     }
-    pirsa_apply_custom_frame(hwnd);
-    HDC dc = GetDC(hwnd);
-    int dpi = dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96;
-    if (dc) {
-        ReleaseDC(hwnd, dc);
-    }
-    if (dpi <= 0) {
-        dpi = 96;
-    }
-    LONG pw = (LONG)(((LONGLONG)w_pt * dpi + 48) / 96);
-    LONG ph = (LONG)(((LONGLONG)h_pt * dpi + 48) / 96);
-    RECT rect = {0, 0, pw, ph};
-    DWORD style = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE);
-    DWORD ex_style = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-    AdjustWindowRectEx(&rect, style, FALSE, ex_style);
-    SetWindowPos(
-        hwnd, NULL, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
-        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    pirsa_center_hwnd(hwnd);
-    pirsa_update_window_region(hwnd);
-    return 1;
 }
-
-// Returns the local date of an epoch timestamp packed as YYYYMMDD, or 0.
-long long pirsa_local_date(long long epoch_secs) {
-    if (epoch_secs <= 0) {
-        return 0;
-    }
-    LONGLONG ticks = (epoch_secs + 11644473600LL) * 10000000LL;
-    FILETIME utc;
-    utc.dwLowDateTime = (DWORD)(ticks & 0xFFFFFFFFLL);
-    utc.dwHighDateTime = (DWORD)((unsigned long long)ticks >> 32);
-    FILETIME local;
-    SYSTEMTIME st;
-    if (!FileTimeToLocalFileTime(&utc, &local) ||
-        !FileTimeToSystemTime(&local, &st)) {
-        return 0;
-    }
-    return (long long)st.wYear * 10000LL + (long long)st.wMonth * 100LL +
-           (long long)st.wDay;
-}
-
 // Brings the main pkg/ui window (class BloodUiWindowClass) to the foreground
 // and restores it if minimized. Returns 1 when the window was found.
 int pirsa_focus_window(void) {
@@ -1125,8 +851,7 @@ void pirsa_shell_stop(void) {
     g_ev_tail = 0;
 }
 
-// Pops one shell event: hotkey action id (1..63), tray Open=100,
-// Settings=101, Quit=102, or -1 when none.
+// Pops one tray shell event: Open=100, Settings=101, Quit=102, or -1 when none.
 int pirsa_shell_poll(void) {
     if (!g_ev_lock_ready) {
         return -1;
@@ -1139,26 +864,6 @@ int pirsa_shell_poll(void) {
     }
     LeaveCriticalSection(&g_ev_lock);
     return result;
-}
-
-int pirsa_hotkey_register(int id, unsigned int mods, unsigned int vk) {
-    if (!g_shell_hwnd) {
-        return 0;
-    }
-    LPARAM lp = (LPARAM)(((vk & 0xFFFF) << 16) | (mods & 0xFFFF));
-    return (int)SendMessageW(g_shell_hwnd, PIRSA_HOTKEY_REGISTER, (WPARAM)id, lp);
-}
-
-void pirsa_hotkey_unregister(int id) {
-    if (g_shell_hwnd) {
-        SendMessageW(g_shell_hwnd, PIRSA_HOTKEY_UNREGISTER, (WPARAM)id, 0);
-    }
-}
-
-void pirsa_hotkey_unregister_all(void) {
-    if (g_shell_hwnd) {
-        SendMessageW(g_shell_hwnd, PIRSA_HOTKEY_UNREGISTER_ALL, 0, 0);
-    }
 }
 
 // Whether a GUI instance currently owns the single-instance mutex.

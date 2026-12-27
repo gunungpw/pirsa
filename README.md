@@ -71,11 +71,11 @@ same layering as namespaces in one binary package, plus a native GUI shell:
   commands over `std.sync.Channel`s, emitting `ScanDone`, `AppsDone`,
   `SearchDone`, `UsageSaved`, `UsageSnapshot`, and `Stopped` events. Scans send
   only the incremental diff unless a full entry list is requested; the GUI
-  runs Files-mode searches and usage persistence through the worker. A native
-  `FindFirstChangeNotification` watcher thread (C shim) reports directory
-  changes, with scoped watches refreshed before each scan so newly created
-  top-level directories are watched too. `pirsa --watch [SECONDS]` runs the
-  worker + watcher end-to-end and rescans on changes.
+  runs Files-mode searches and usage persistence through the worker. A pure
+  Blood `pirsa.platform.Watcher` built on `std.sys`'s Windows IOCP directory
+  change primitives reports changes, with scoped watches refreshed before each
+  scan so newly created top-level directories are watched too. `pirsa --watch
+  [SECONDS]` runs the worker + watcher end-to-end and rescans on changes.
 - **Calculator**: tokenizer + recursive-descent evaluator in pure Blood with
   assignment, variables across evaluations, `to`/`in` conversions, percentages,
   functions (`sqrt`, `log`/`ln`/`log2`, trig, `exp`, `abs`, rounding…), an SI
@@ -91,22 +91,26 @@ same layering as namespaces in one binary package, plus a native GUI shell:
   history persistence to `clipboard-history.toml` / `calculator-history.toml`,
   settings and scope actions, binding conflict checks and reset, usage rows,
   and `perform_activation` (real launch/open/copy side effects).
-- **Win32 platform shim** (`c/platform_win.c` + `pirsa.platform`):
+- **Platform integration** (`pirsa.platform`, with `c/platform_win.c` only for
+  what `std` / `pkg/ui` do not expose):
   - Start Menu shortcut scanning from user/common Programs folders
     (`.lnk`/`.url`, six-level depth cap, noise filtering, duplicate
     suppression) plus **`shell:AppsFolder` COM enumeration** for packaged/UWP
-    apps, merged and sorted into `ScanResult`.
-  - Launching/opening via **`ShellExecuteW`** (UTF-8 in, UTF-16 internally).
-  - Clipboard sequence number, Unicode text read, and text write.
-  - Recursive directory watcher thread with joined shutdown and scoped
-    watches for root + non-excluded top-level directories.
+    apps, merged and sorted into `ScanResult` (C).
+  - Launching/opening via **`ShellExecuteW`** (UTF-8 in, UTF-16 internally)
+    (C).
+  - Clipboard Unicode read/write through `ui.Window.clipboard_read` /
+    `clipboard_write` (using a hidden window for headless CLI/session paths);
+    only the clipboard sequence number stays C.
+  - Directory watching and global hotkeys in pure Blood (`std.sys`
+    `pal_watch_win_*` IOCP primitives and `ui.Window.register_hotkey` /
+    `unregister_hotkey` with `KeyIn.Hotkey` bindings).
   - Hidden tray window thread with `Shell_NotifyIconW` using the restored
     `assets/icon.ico` Pirsa icon and right-click menu (Open / Settings /
-    Quit), global hotkeys via `RegisterHotKey` with a Win32 modifier/VK
-    mapping for `KeyChord` (registration failures surface in the status), and
-    single-instance mutex with second-launch wake-up.
-  - Native folder picker (`IFileOpenDialog`, pick folders) owned by the
-    launcher window.
+    Quit), plus single-instance mutex with second-launch wake-up (C).
+  - Native folder picker (`IFileOpenDialog`, pick folders), custom
+    borderless titlebar frame/rounded window region, foreground activation,
+    and Alt+printable recorder translation (C).
 - **Local fonts** (`pirsa.fonts`): `<home>/.local/share/fonts` scanning and
   SFNT/TTC `name`-table family parsing (Windows UTF-16BE + legacy Latin-1,
   typographic family preferred, nested files up to depth 3, `.ttf/.otf/.ttc/.otc`).
@@ -119,9 +123,10 @@ same layering as namespaces in one binary package, plus a native GUI shell:
   images, floating system/local font dropdowns, search field, paginated/scrollable result
   lists, files filter tabs with sort chips, calculator split view and history,
   clipboard history, Unicode symbol search, settings panes with keybinding
-  recorder, and maintenance actions. Global hotkey + tray events, clipboard
-  sequence polling, watcher-driven background index refresh, async Files-mode
-  worker search, and persisted usage all stay wired through the worker.
+  recorder, and maintenance actions. pkg/ui global hotkey events + tray
+  events, clipboard sequence polling, watcher-driven background index refresh,
+  async Files-mode worker search, and persisted usage all stay wired through
+  the worker.
   Assets resolve relative to the executable (with `PIRSA_UNICODE_TSV` and cwd
   fallbacks), so installed CLI/GUI runs work from any directory.
 - **CLI** (`src/cli.blood`):
@@ -138,7 +143,7 @@ same layering as namespaces in one binary package, plus a native GUI shell:
     `--add-root`, `--remove-root`, `--watch`, and session `usage-save`) refuse
     to run while the GUI instance owns the single-instance mutex, preventing
     concurrent-writer overwrites.
-- **Tests**: 165 Blood tests cover search/fuzzy, ranking, settings/themes,
+- **Tests**: 166 Blood tests cover search/fuzzy, ranking, settings/themes,
   config round-trips and corrupt repair, atomic text writes and asset
   resolution, store durability, Rust bincode store import/journal replay/
   dual-format writes, bincode varint/checksum round trips, walker exclusions,
@@ -146,7 +151,7 @@ same layering as namespaces in one binary package, plus a native GUI shell:
   modes/search/files/clipboard/calculator/unicode, async Files search
   generations, history and usage persistence, Start Menu + AppsFolder
   scanning, ShellExecute error path, clipboard round-trip, watcher
-  notification, tray/hotkey thread, local font parsing, background worker
+  notification, tray thread + window hotkey registration, local font parsing, background worker
   scan/search/usage/clear, and GUI helpers. Tests that touch the real Windows
   clipboard, tray, hotkeys, watcher, or installed fonts are tagged `host`
   (`blood test --skip-tag host` skips them for a faster pure run).
@@ -161,6 +166,9 @@ same layering as namespaces in one binary package, plus a native GUI shell:
 - **Clipboard capture** polls the clipboard sequence number on the GUI timer
   instead of a dedicated watcher thread; paused copies are skipped without
   reading, matching the capture semantics.
+- **Watcher scope**: `std.sys`'s Windows IOCP watch primitive is
+  recursive-only, so scoped roots also observe excluded subtrees and may
+  trigger coalesced rescans after excluded-tree churn.
 - **Store**: the JSON snapshot is an extra file alongside the Rust bincode
   generation files; both are written on each changed-entry commit, while
   usage-only commits go through the separate `usage.json` overlay.

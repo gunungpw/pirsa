@@ -9,23 +9,13 @@ extern service win {
     fn pirsa_open_utf8(target: std.ffi.CStr) -> i32 = "pirsa_open_utf8"
     fn pirsa_scan_apps_folder(out_path: std.ffi.CStr) -> i32 = "pirsa_scan_apps_folder"
     fn pirsa_clipboard_sequence() -> i32 = "pirsa_clipboard_sequence"
-    fn pirsa_clipboard_read_utf8(out_path: std.ffi.CStr) -> i32 = "pirsa_clipboard_read_utf8"
-    fn pirsa_clipboard_write_utf8(text: std.ffi.CStr) -> i32 = "pirsa_clipboard_write_utf8"
-    fn pirsa_watch_add(root: std.ffi.CStr) -> i32 = "pirsa_watch_add"
-    fn pirsa_watch_add_ex(root: std.ffi.CStr, recursive: i32) -> i32 = "pirsa_watch_add_ex"
-    fn pirsa_watch_start() -> i32 = "pirsa_watch_start"
-    fn pirsa_watch_poll() -> i32 = "pirsa_watch_poll"
-    fn pirsa_watch_stop() = "pirsa_watch_stop"
     fn pirsa_shell_start() -> i32 = "pirsa_shell_start"
     fn pirsa_focus_window() -> i32 = "pirsa_focus_window"
     fn pirsa_list_system_fonts(out_path: std.ffi.CStr) -> i32 = "pirsa_list_system_fonts"
-    fn pirsa_resize_window(w_pt: i32, h_pt: i32) -> i32 = "pirsa_resize_window"
+    fn pirsa_apply_window_frame() = "pirsa_apply_window_frame"
     fn pirsa_set_window_corner(radius_pt: i32) -> i32 = "pirsa_set_window_corner"
-    fn pirsa_local_date(epoch_secs: i64) -> i64 = "pirsa_local_date"
     fn pirsa_shell_stop() = "pirsa_shell_stop"
     fn pirsa_shell_poll() -> i32 = "pirsa_shell_poll"
-    fn pirsa_hotkey_register(id: i32, mods: u32, vk: u32) -> i32 = "pirsa_hotkey_register"
-    fn pirsa_hotkey_unregister_all() = "pirsa_hotkey_unregister_all"
     fn pirsa_set_key_record(enabled: i32) = "pirsa_set_key_record"
     fn pirsa_gui_running() -> i32 = "pirsa_gui_running"
     fn pirsa_single_instance_claim() -> i32 = "pirsa_single_instance_claim"
@@ -69,115 +59,240 @@ pub fn clipboard_sequence() -> u32 needs { win } {
     }
 }
 
-/// Reads Unicode text from the Windows clipboard, if there is any.
-pub fn clipboard_read_text() -> Option<str>
-    needs { win, std.mem.Arena, std.sys.Env, std.sys.Fs } {
-    let temp = std.sys.Env.var_non_empty("TEMP") ?? "."
-    let path = std.path.join(temp, "pirsa-clipboard-${clipboard_sequence()}.tmp")
-    defer { std.sys.Fs.remove(path) ?? () }
-    let c_path = match try std.ffi.CStr.from_str(path) {
-        .Ok(value) => value,
-        .Err(_) => return .None,
-    }
-    let result = win.pirsa_clipboard_read_utf8(c_path)
-    if result != 1 {
+/// Reads Unicode text from the Windows clipboard through `pkg/ui`, if there is
+/// any. Uses a tiny hidden `ui.Window` so headless CLI and GUI callers share
+/// one pure-Blood implementation.
+pub fn clipboard_read_text() -> Option<str> needs { ui.WindowHost } {
+    let window = ui.Window.open(
+        32.0, 32.0, "Pirsa clipboard", ui.tokens.Theme.Dark,
+        ui.SurfaceMode.Standard { start_hidden: true },
+    )
+    if !window.is_open() {
         return .None
     }
-    let read: Option<str> = try std.sys.Fs.read_text(path)
-    let text = match read {
-        .Some(text) => text,
-        .None => return .None,
-    }
-    .Some(text)
+    let text = window.clipboard_read()
+    window.close()
+    text
 }
 
-/// Replaces the Windows clipboard with Unicode `text`.
-pub fn clipboard_write_text(text: str) -> bool needs { win, std.mem.Arena } {
-    let c_text = match try std.ffi.CStr.from_str(text) {
+/// Replaces the Windows clipboard with Unicode `text` through `pkg/ui`.
+pub fn clipboard_write_text(text: str) -> bool needs { ui.WindowHost } {
+    let window = ui.Window.open(
+        32.0, 32.0, "Pirsa clipboard", ui.tokens.Theme.Dark,
+        ui.SurfaceMode.Standard { start_hidden: true },
+    )
+    if !window.is_open() {
+        return false
+    }
+    let ok = window.clipboard_write(text)
+    window.close()
+    ok
+}
+
+priv struct WatchEntry {
+    dir: std.sys.WinWatchDir
+    cell: std.sys.WinWatchCell
+    key: u64
+    active: bool
+}
+
+/// Pure-Blood directory watcher built on `std.sys`'s Windows IOCP change
+/// notification primitives. Callers own one `Watcher` and poll it from their
+/// own loop; no native watcher thread or C shim is required.
+pub struct Watcher {
+    ports: Vec<std.sys.WinWatchPort>
+    entries: Vec<WatchEntry>
+}
+
+pub fn Watcher.new() -> Watcher {
+    Watcher { ports: [], entries: [] }
+}
+
+/// Starts a recursive watcher for `roots`. Any previously active watches are
+/// stopped first.
+pub fn Watcher.start(mut w: Watcher, roots: Vec<str>) -> bool needs { std.sys.Fs } {
+    w.stop()
+    let port = match try std.sys.pal_watch_win_iocp_create() {
         .Ok(value) => value,
         .Err(_) => return false,
     }
-    win.pirsa_clipboard_write_utf8(c_text) == 1
-}
-/// Registers one watch directory with the Win32 watcher thread.
-priv fn watch_add_dir(root: str, recursive: bool) -> bool needs { win, std.mem.Arena } {
-    match try std.ffi.CStr.from_str(root) {
-        .Ok(c_root) => {
-            let flags = if recursive { 1i32 } else { 0i32 }
-            win.pirsa_watch_add_ex(c_root, flags) > 0
+    w.ports.push(port)
+    let added: u32 = 0
+    for root in roots {
+        if w.add_dir(root) {
+            added += 1
         }
-        .Err(_) => false,
     }
+    if added == 0 {
+        w.stop()
+        return false
+    }
+    true
 }
 
-/// Starts a watcher for `roots`, skipping folders that `scope` excludes from
-/// the index. Each root gets a non-recursive watch for direct entries, and
-/// each non-excluded top-level directory gets a recursive watch. This keeps
-/// noisy excluded trees such as `AppData` from waking the index worker while
-/// still watching the folders that can actually contribute files.
-pub fn watch_start_scoped(
-    roots: Vec<str>, scope: pirsa.scope.CompiledScope,
-) -> bool needs { win, std.mem.Arena, std.sys.Fs } {
-    win.pirsa_watch_stop()
+/// Starts a scoped watcher for `roots`, skipping excluded root trees.
+pub fn Watcher.start_scoped(
+    mut w: Watcher, roots: Vec<str>, scope: pirsa.scope.CompiledScope,
+) -> bool needs { std.sys.Fs } {
+    w.stop()
+    let port = match try std.sys.pal_watch_win_iocp_create() {
+        .Ok(value) => value,
+        .Err(_) => return false,
+    }
+    w.ports.push(port)
     let added: u32 = 0
     for root in roots {
         if pirsa.walker.is_excluded_tree(root, scope) {
             continue
         }
-        if watch_add_dir(root, false) {
+        if w.add_dir(root) {
             added += 1
         }
-        match try std.sys.Fs.list(root) {
-            .Ok(items) => {
-                for item in items {
-                    if item.kind is std.sys.FileKind.Dir {
-                        let full = std.path.join(root, item.name)
-                        if !pirsa.walker.is_self_excluded(full, scope) {
-                            if watch_add_dir(full, true) {
-                                added += 1
-                            }
+    }
+    if added == 0 {
+        w.stop()
+        return false
+    }
+    true
+}
+
+priv fn Watcher.add_dir(mut w: Watcher, root: str) -> bool needs { std.sys.Fs } {
+    if w.ports.is_empty() || w.entries.len() >= 256 {
+        return false
+    }
+    let dir = match std.sys.pal_watch_win_open_dir(root) {
+        .Some(value) => value,
+        .None => return false,
+    }
+    let cell = match std.sys.pal_watch_win_cell_alloc() {
+        .Some(value) => value,
+        .None => {
+            std.sys.pal_watch_win_close_dir(move dir)
+            return false
+        }
+    }
+    let key = w.entries.len() + 1
+    let associated = false
+    if !w.ports.is_empty() {
+        associated = std.sys.pal_watch_win_iocp_associate(dir, w.ports[0], key)
+    }
+    if !associated {
+        std.sys.pal_watch_win_cell_free(move cell)
+        std.sys.pal_watch_win_close_dir(move dir)
+        return false
+    }
+    let armed = std.sys.pal_watch_win_arm(
+        dir, cell, std.sys.PAL_WATCH_WIN_BUF_CAP, std.sys.WinWatchInfoClass.Basic,
+    )
+    if !armed.armed {
+        std.sys.pal_watch_win_cell_free(move cell)
+        std.sys.pal_watch_win_close_dir(move dir)
+        return false
+    }
+    w.entries.push(WatchEntry { dir: move dir, cell: move cell, key, active: true })
+    true
+}
+
+/// Drains completed change notifications and immediately re-arms each changed
+/// directory. Returns true when at least one watched tree changed.
+pub fn Watcher.poll(mut w: Watcher) -> bool needs { std.sys.Fs } {
+    if w.ports.is_empty() {
+        return false
+    }
+    let out: Vec<std.sys.WinWatchCompletion> = []
+    let changed = false
+    let draining = true
+    while draining {
+        if !w.ports.is_empty() {
+            let result = std.sys.pal_watch_win_poll(w.ports[0], 0u32, mut out)
+            if !result.ok || result.timed_out || result.count == 0u32 {
+                break
+            }
+            for item in out {
+                let key = item.key
+                if key >= 1u64 && key <= w.entries.len() {
+                    let index = key - 1u64
+                    if std.sys.WinWatchCell.owns(w.entries[index].cell, item.ov_ptr) {
+                        w.entries[index].active = false
+                        let armed = std.sys.pal_watch_win_arm(
+                            w.entries[index].dir, w.entries[index].cell,
+                            std.sys.PAL_WATCH_WIN_BUF_CAP, std.sys.WinWatchInfoClass.Basic,
+                        )
+                        if armed.armed {
+                            w.entries[index].active = true
                         }
                     }
                 }
+                changed = true
             }
-            .Err(_) => {}
+        } else {
+            break
         }
     }
-    if added == 0 {
-        return false
-    }
-    win.pirsa_watch_start() == 1
+    changed
 }
 
-/// Starts a recursive watcher for `roots` using the Win32 change
-/// notification thread. Any previously active watcher is stopped first.
-pub fn watch_start(roots: Vec<str>) -> bool needs { win, std.mem.Arena } {
-    win.pirsa_watch_stop()
-    let added: u32 = 0
-    for root in roots {
-        match try std.ffi.CStr.from_str(root) {
-            .Ok(c_root) => {
-                if win.pirsa_watch_add(c_root) > 0 {
-                    added += 1
+/// Cancels pending watches, drains their IOCP completions, and releases every
+/// native handle. Safe to call repeatedly.
+pub fn Watcher.stop(mut w: Watcher) needs { std.sys.Fs } {
+    if w.ports.is_empty() && w.entries.is_empty() {
+        return
+    }
+    let i: u64 = 0u64
+    while i < w.entries.len() {
+        if w.entries[i].active {
+            let _ = std.sys.pal_watch_win_cancel(w.entries[i].dir, w.entries[i].cell)
+        }
+        i += 1u64
+    }
+    let out: Vec<std.sys.WinWatchCompletion> = []
+    let spins: u64 = 0u64
+    while spins < 200u64 {
+        let active = 0u64
+        let j: u64 = 0u64
+        while j < w.entries.len() {
+            if w.entries[j].active {
+                active += 1u64
+            }
+            j += 1u64
+        }
+        if active == 0u64 {
+            break
+        }
+        if !w.ports.is_empty() {
+            let result = std.sys.pal_watch_win_poll(w.ports[0], 25u32, mut out)
+            if !result.ok || result.count == 0u32 {
+                if result.timed_out {
+                    spins += 1u64
+                    continue
+                }
+                break
+            }
+            for item in out {
+                let key = item.key
+                if key >= 1u64 && key <= w.entries.len() {
+                    let index = key - 1u64
+                    if std.sys.WinWatchCell.owns(w.entries[index].cell, item.ov_ptr) {
+                        w.entries[index].active = false
+                    }
                 }
             }
-            .Err(_) => {}
+            spins += 1u64
+        } else {
+            break
         }
     }
-    if added == 0 {
-        return false
+    let entries = std.mem.take(mut w.entries)
+    for entry in move entries {
+        if !entry.active {
+            std.sys.pal_watch_win_cell_free(move entry.cell)
+            std.sys.pal_watch_win_close_dir(move entry.dir)
+        }
     }
-    win.pirsa_watch_start() == 1
-}
-
-/// Whether any watched root changed since the last poll.
-pub fn watch_poll() -> bool needs { win } {
-    win.pirsa_watch_poll() >= 0
-}
-
-/// Stops the watcher thread and releases its handles.
-pub fn watch_stop() needs { win } {
-    win.pirsa_watch_stop()
+    let ports = std.mem.take(mut w.ports)
+    for value in move ports {
+        std.sys.pal_watch_win_close_port(move value)
+    }
 }
 /// Enumerates installed Windows system font families (sorted, unique).
 pub fn list_system_fonts() -> Vec<str>
@@ -213,9 +328,9 @@ pub fn list_system_fonts() -> Vec<str>
     families
 }
 
-/// Resizes the main launcher window to the given logical points.
-pub fn resize_window(w: f32, h: f32) needs { win } {
-    let _ = win.pirsa_resize_window(w.to_i32(), h.to_i32())
+/// Applies Pirsa's custom borderless tool-window frame to the main window.
+pub fn apply_window_frame() needs { win } {
+    win.pirsa_apply_window_frame()
 }
 
 /// Sets the main window's rounded corner radius in logical points.
@@ -223,29 +338,22 @@ pub fn set_window_corner(radius: f32) needs { win } {
     let _ = win.pirsa_set_window_corner(radius.to_i32())
 }
 
-/// Local calendar date of `epoch_secs` packed as YYYYMMDD, or 0.
-pub fn local_date_packed(epoch_secs: i64) -> i64 needs { win } {
-    win.pirsa_local_date(epoch_secs)
-}
-
 /// Brings the main launcher window to the foreground after a hotkey/tray open.
 pub fn focus_window() needs { win } {
     let _ = win.pirsa_focus_window()
 }
 
-/// Starts the tray icon + hidden message window thread that also receives
-/// global hotkey events.
+/// Starts the tray icon + hidden message window thread.
 pub fn shell_start() -> bool needs { win } {
     win.pirsa_shell_start() == 1
 }
 
-/// Stops the tray/hotkey thread and removes the tray icon.
+/// Stops the tray thread and removes the tray icon.
 pub fn shell_stop() needs { win } {
     win.pirsa_shell_stop()
 }
 
-/// Pops the next shell event: hotkey action id (1..63), tray Open (100),
-/// tray Settings (101), or tray Quit (102).
+/// Pops the next tray shell event: tray Open (100), Settings (101), or Quit (102).
 pub fn shell_poll() -> Option<u32> needs { win } {
     let value = win.pirsa_shell_poll()
     if value < 0 {
@@ -255,21 +363,14 @@ pub fn shell_poll() -> Option<u32> needs { win } {
     }
 }
 
-/// Converts a key chord into Win32 `RegisterHotKey` modifiers and virtual-key
+/// Converts a key chord into `pkg/ui` hotkey modifiers and a Win32 virtual-key
 /// code. Returns `.None` for keys that cannot be mapped.
-pub fn chord_hotkey(chord: pirsa.keybind.KeyChord) -> Option<(u32, u32)> {
-    let mods: u32 = 0
-    if chord.ctrl {
-        mods |= 2
-    }
-    if chord.alt {
-        mods |= 1
-    }
-    if chord.shift {
-        mods |= 4
-    }
-    if chord.logo {
-        mods |= 8
+pub fn chord_hotkey(chord: pirsa.keybind.KeyChord) -> Option<(ui.Mods, u32)> {
+    let mods = ui.Mods {
+        cmd: chord.ctrl,
+        shift: chord.shift,
+        opt: chord.alt,
+        ctrl: chord.logo,
     }
     let key = std.text.lower(chord.key)
     let vk: Option<u32> = .None
@@ -349,22 +450,9 @@ pub fn chord_hotkey(chord: pirsa.keybind.KeyChord) -> Option<(u32, u32)> {
     }
 }
 
-/// Registers a global hotkey for `chord` under `id`.
-pub fn hotkey_register(id: i32, chord: pirsa.keybind.KeyChord) -> bool needs { win } {
-    match chord_hotkey(chord) {
-        .Some(pair) => win.pirsa_hotkey_register(id, pair.0, pair.1) == 1,
-        .None => false,
-    }
-}
-
 /// Enables Alt+printable chord translation for the Settings keybinding recorder.
 pub fn set_key_record(enabled: bool) needs { win } {
     win.pirsa_set_key_record(if enabled { 1i32 } else { 0i32 })
-}
-
-/// Unregisters every global hotkey owned by the shell window.
-pub fn hotkey_unregister_all() needs { win } {
-    win.pirsa_hotkey_unregister_all()
 }
 
 /// Returns false when another instance already owns the single-instance
@@ -896,8 +984,8 @@ priv fn with_env_roots(appdata: str, programdata: str) -> pirsa.core.ScanResult 
 }
 
 @tag("host")
-test "clipboard text round trips through the Windows clipboard" {
-    provide { std.sys.Host, pirsa.platform.win, std.mem.Arena } {
+test "clipboard text round trips through pkg/ui and Windows clipboard" {
+    provide { ui.WindowHost, pirsa.platform.win } {
         let previous = pirsa.platform.clipboard_read_text()
         defer {
             match previous {
@@ -941,18 +1029,19 @@ test "scan includes shell AppsFolder entries and unique keys" {
 }
 @tag("host")
 test "watcher reports directory changes" {
-    provide { std.sys.Host, std.tasks.PoolTasks, pirsa.platform.win, std.mem.Arena } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.mem.Arena } {
         assert watcher_test() ?? false
     }
 }
 
 priv fn watcher_test() -> bool
-    needs { std.sys.Env, std.sys.Fs, std.tasks.Tasks, pirsa.platform.win, std.mem.Arena }
+    needs { std.sys.Env, std.sys.Fs, std.tasks.Tasks, std.mem.Arena }
     fails { std.sys.IoError } {
     let dir = std.test.TempDir.with_prefix("pirsa-watch")?
     defer std.test.TempDir.close_quiet(move dir)
     let roots: Vec<str> = [dir.path()]
-    assert pirsa.platform.watch_start(roots)
+    let watcher = pirsa.platform.Watcher.new()
+    assert watcher.start(roots)
     match try std.sys.write_text(std.path.join(dir.path(), "new.txt"), "x") {
         .Ok(_) => {}
         .Err(_) => {}
@@ -960,7 +1049,7 @@ priv fn watcher_test() -> bool
     let changed = false
     let spins: u64 = 0
     while !changed && spins < 200 {
-        if pirsa.platform.watch_poll() {
+        if watcher.poll() {
             changed = true
             break
         }
@@ -970,14 +1059,14 @@ priv fn watcher_test() -> bool
         }
         spins += 1
     }
-    pirsa.platform.watch_stop()
+    watcher.stop()
     assert changed
     true
 }
-test "key chords map to Win32 hotkey modifiers and virtual keys" {
+test "key chords map to pkg/ui hotkey modifiers and virtual keys" {
     match pirsa.platform.chord_hotkey(pirsa.keybind.KeyChord.new("Space").with_alt()) {
         .Some(pair) => {
-            assert pair.0 == 1
+            assert pair.0.opt && !pair.0.cmd && !pair.0.shift && !pair.0.ctrl
             assert pair.1 == 0x20
         }
         .None => assert false,
@@ -985,7 +1074,7 @@ test "key chords map to Win32 hotkey modifiers and virtual keys" {
     match pirsa.keybind.parse_chord("ctrl+shift+k") {
         .Some(chord) => match pirsa.platform.chord_hotkey(chord) {
             .Some(pair) => {
-                assert pair.0 == 6
+                assert pair.0.cmd && pair.0.shift && !pair.0.opt && !pair.0.ctrl
                 assert pair.1 == 75
             }
             .None => assert false,
@@ -994,31 +1083,57 @@ test "key chords map to Win32 hotkey modifiers and virtual keys" {
     }
     match pirsa.platform.chord_hotkey(pirsa.keybind.KeyChord.new("F5")) {
         .Some(pair) => {
-            assert pair.0 == 0
+            assert !pair.0.cmd && !pair.0.shift && !pair.0.opt && !pair.0.ctrl
             assert pair.1 == 0x74
         }
         .None => assert false,
     }
     match pirsa.platform.chord_hotkey(pirsa.keybind.KeyChord.new(",").with_alt()) {
-        .Some(pair) => assert pair.1 == 0xBC,
+        .Some(pair) => {
+            assert pair.0.opt
+            assert pair.1 == 0xBC
+        }
+        .None => assert false,
+    }
+    match pirsa.keybind.parse_chord("logo+k") {
+        .Some(chord) => match pirsa.platform.chord_hotkey(chord) {
+            .Some(pair) => assert pair.0.ctrl && !pair.0.cmd,
+            .None => assert false,
+        },
         .None => assert false,
     }
     assert pirsa.platform.chord_hotkey(pirsa.keybind.KeyChord.new("NotAKey")) is .None
 }
 
 @tag("host")
-test "tray shell thread starts registers a hotkey and stops" {
-    provide { pirsa.platform.win, std.mem.Arena } {
+test "tray shell thread starts and stops" {
+    provide { pirsa.platform.win } {
         assert pirsa.platform.shell_start()
         assert pirsa.platform.shell_poll() is .None
+        pirsa.platform.shell_stop()
+        assert pirsa.platform.shell_poll() is .None
+    }
+}
+
+@tag("host")
+test "pkg/ui window registers and unregisters global hotkeys" {
+    provide { ui.WindowHost } {
+        let window = ui.Window.open(
+            32.0, 32.0, "Pirsa hotkey probe", ui.tokens.Theme.Dark,
+            ui.SurfaceMode.Standard { start_hidden: true },
+        )
+        assert window.is_open()
+        defer window.close()
         let chord = match pirsa.keybind.parse_chord("alt+shift+f11") {
             .Some(chord) => chord,
             .None => return,
         }
-        let registered = pirsa.platform.hotkey_register(60, chord)
-        assert registered
-        pirsa.platform.hotkey_unregister_all()
-        pirsa.platform.shell_stop()
-        assert pirsa.platform.shell_poll() is .None
+        match pirsa.platform.chord_hotkey(chord) {
+            .Some(pair) => {
+                assert window.register_hotkey(60u32, pair.1, pair.0)
+                assert window.unregister_hotkey(60u32)
+            }
+            .None => assert false,
+        }
     }
 }
