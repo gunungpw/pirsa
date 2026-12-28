@@ -130,10 +130,17 @@ pub fn Watcher.start(mut w: Watcher, roots: Vec<str>) -> bool needs { std.sys.Fs
     true
 }
 
-/// Starts a scoped watcher for `roots`, skipping excluded root trees.
+/// Starts a scoped watcher for `roots`. Each root is watched through its
+/// immediate child directories, skipping excluded subtrees (the walker
+/// prunes the same names, e.g. `AppData`) and Pirsa's own data directory:
+/// a single recursive watch on a profile root would fire on ordinary
+/// application churn under `AppData` and on the index store this app
+/// rewrites during every scan, retriggering a full rescan forever.
+/// Files directly inside a root are not watched; a change in any watched
+/// subtree rescans everything, so they are picked up then.
 pub fn Watcher.start_scoped(
     mut w: Watcher, roots: Vec<str>, scope: pirsa.scope.CompiledScope,
-) -> bool needs { std.sys.Fs } {
+) -> bool needs { std.sys.Fs, std.sys.Env } {
     w.stop()
     let port = match try std.sys.pal_watch_win_iocp_create() {
         .Ok(value) => value,
@@ -141,12 +148,42 @@ pub fn Watcher.start_scoped(
     }
     w.ports.push(port)
     let added: u32 = 0
+    let data_dir = pirsa.util.data_directory() ?? ""
     for root in roots {
         if pirsa.walker.is_excluded_tree(root, scope) {
             continue
         }
-        if w.add_dir(root) {
-            added += 1
+        if !data_dir.is_empty() && path_at_or_below(root, data_dir) {
+            continue
+        }
+        let listing = match try std.sys.Fs.list(root) {
+            .Ok(listing) => listing,
+            .Err(_) => {
+                // Unreadable root: keep the previous whole-root watch.
+                if w.add_dir(root) {
+                    added += 1
+                }
+                continue
+            }
+        }
+        let children: Vec<str> = []
+        for item in listing {
+            if item.kind is std.sys.FileKind.Dir {
+                children.push(std.path.join(root, item.name))
+            }
+        }
+        let targets = scoped_watch_targets(root, children, scope, data_dir)
+        if targets.is_empty() && children.is_empty() {
+            // Leaf root with no subdirectories: watch the root itself.
+            if w.add_dir(root) {
+                added += 1
+            }
+            continue
+        }
+        for target in targets {
+            if w.add_dir(target) {
+                added += 1
+            }
         }
     }
     if added == 0 {
@@ -154,6 +191,36 @@ pub fn Watcher.start_scoped(
         return false
     }
     true
+}
+
+/// Child directories of `root` worth watching: not excluded by the scope
+/// and neither Pirsa's data directory nor an ancestor of it.
+priv fn scoped_watch_targets(
+    root: str, children: Vec<str>, scope: pirsa.scope.CompiledScope, data_dir: str,
+) -> Vec<str> {
+    let _ = root
+    let targets: Vec<str> = []
+    for child in children {
+        if pirsa.walker.is_excluded_tree(child, scope) {
+            continue
+        }
+        if !data_dir.is_empty() && path_at_or_below(data_dir, child) {
+            continue
+        }
+        targets.push(child.clone())
+    }
+    targets
+}
+
+/// Whether `path` is `ancestor` itself or lives underneath it (compared
+/// case-insensitively on separator-trimmed text).
+priv fn path_at_or_below(path: str, ancestor: str) -> bool {
+    let path_key = std.text.lower(pirsa.walker.trim_separators(path))
+    let ancestor_key = std.text.lower(pirsa.walker.trim_separators(ancestor))
+    if path_key == ancestor_key {
+        return true
+    }
+    path_key.starts_with("${ancestor_key}\\") || path_key.starts_with("${ancestor_key}/")
 }
 
 priv fn Watcher.add_dir(mut w: Watcher, root: str) -> bool needs { std.sys.Fs } {
@@ -1063,6 +1130,45 @@ priv fn watcher_test() -> bool
     assert changed
     true
 }
+
+test "scoped watch targets skip excluded and data trees" {
+    let scope = pirsa.scope.CompiledScope.new(pirsa.scope.default_with_profile("C:\\Users\\me"))
+    let targets = scoped_watch_targets(
+        "C:\\Users\\me",
+        [
+            "C:\\Users\\me\\Documents",
+            "C:\\Users\\me\\AppData",
+            "C:\\Users\\me\\Projects",
+            "C:\\Users\\me\\.local",
+        ],
+        scope,
+        "C:\\Users\\me\\AppData\\Local\\Pirsa",
+    )
+    assert targets.len() == 2
+    assert targets[0] == "C:\\Users\\me\\Documents"
+    assert targets[1] == "C:\\Users\\me\\Projects"
+
+    // The data directory itself is skipped even without an exclusion name.
+    let bare = pirsa.scope.CompiledScope.new(pirsa.scope.SearchScope {
+        include: ["C:\\data"],
+        exclude: [],
+        depth: pirsa.scope.DEFAULT_DEPTH,
+        skip_dotfiles: false,
+        dot_names: [],
+        frecency_half_life_days: 30.0,
+        frecency_boost: 0.5,
+        empty_query_top_n: 20,
+    })
+    let targets = scoped_watch_targets(
+        "C:\\data",
+        ["C:\\data\\Pirsa", "C:\\data\\work"],
+        bare,
+        "C:\\data\\Pirsa",
+    )
+    assert targets.len() == 1
+    assert targets[0] == "C:\\data\\work"
+}
+
 test "key chords map to pkg/ui hotkey modifiers and virtual keys" {
     match pirsa.platform.chord_hotkey(pirsa.keybind.KeyChord.new("Space").with_alt()) {
         .Some(pair) => {

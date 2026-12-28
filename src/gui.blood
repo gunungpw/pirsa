@@ -455,9 +455,17 @@ priv fn handle_msg(
         Msg.EditSearch { text } => {
             match s.l.begin_query_at(text, pirsa.util.now_secs()) {
                 .Some((generation, term)) => {
-                    match cmd_ch.try_send(pirsa.worker.Cmd.Search { generation: generation, term: term }) {
-                        .Ok(_) => {}
-                        .Err(_) => s.status = "Index worker unavailable.",
+                    if s.l.snapshot.is_empty() {
+                        match cmd_ch.try_send(pirsa.worker.Cmd.Search { generation: generation, term: term }) {
+                            .Ok(_) => {}
+                            .Err(_) => s.status = "Index worker unavailable.",
+                        }
+                    } else {
+                        // The GUI snapshot already holds the indexed
+                        // entries, so complete the search now instead of
+                        // queueing behind a long worker scan; the worker
+                        // reply would arrive stale after this generation.
+                        s.l.search_files_now(term)
                     }
                 }
                 .None => {}
@@ -999,7 +1007,7 @@ priv fn handle_msg(
 /// Applies a pending watcher rebuild from the scope/settings currently in `s`.
 priv fn apply_watcher(
     mut watcher: pirsa.platform.Watcher, mut s: ShellState,
-) needs { std.sys.Fs } {
+) needs { std.sys.Fs, std.sys.Env } {
     if !s.watcher_restart {
         return
     }
@@ -3818,4 +3826,78 @@ test "relative times and parent paths" {
     assert settings_title(1) == "Keybindings"
     assert settings_title(2) == "File search"
     assert settings_title(3) == "Maintenance"
+}
+
+test "files typing completes from the loaded snapshot without the worker" {
+    provide {
+        ui.WindowHost,
+        std.sys.Host,
+        std.tasks.PoolTasks,
+        std.mem.Arena,
+        pirsa.platform.win,
+        pirsa.platform.win_scan,
+    } {
+        let l = pirsa.app.launcher_with_history(
+            pirsa.settings.default_settings(),
+            pirsa.scope.default_with_profile("C:\\Users\\me"),
+        )
+        let entries: Vec<pirsa.store.EntryMeta> = [
+            pirsa.store.EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 0),
+            pirsa.store.EntryMeta.from_info("C:\\work\\notes.md", false, 20, 200, 0),
+        ]
+        l.set_file_entries(entries)
+        l.open_files()
+        let s = ShellState {
+            l: l,
+            window_visible: true,
+            show_settings: false,
+            settings_category: 0,
+            status: "",
+            last_clipboard_sequence: 0,
+            quit_requested: false,
+            now: 0,
+            indexed_count: 2,
+            exclude_draft: "",
+            dot_draft: "",
+            confirm_reset_usage: false,
+            record_index: -1,
+            binding_notice: "",
+            scan_generation: 0,
+            next_scan_generation: 0,
+            scan_in_flight: false,
+            apps_generation: 0,
+            next_apps_generation: 0,
+            list_scroll: 0,
+            watch_dirty: false,
+            watch_countdown: 0,
+            system_fonts: [],
+            font_menu_open: false,
+            font_menu_kind: 0,
+            font_menu_x: 0.0,
+            font_menu_y: 0.0,
+            font_menu_h: 0.0,
+            applied_app_font: "",
+            applied_name_font: "",
+            applied_category_font: "",
+            home_dir: "C:\\Users\\me",
+            sized_mode: 255u8,
+            applied_corner_radius: -1.0,
+            icon_images: pirsa.icons.IconImages.none(),
+            applied_icon_theme: "",
+            hotkeys_dirty: false,
+            watcher_restart: false,
+            tick_due: false,
+        }
+        let cmd_ch = std.sync.Channel.unbounded<pirsa.worker.Cmd>()
+        let event_ch = std.sync.Channel.unbounded<pirsa.worker.Event>()
+        let _ = handle_msg(mut s, Msg.EditSearch { text: "alp" }, cmd_ch, event_ch)
+        assert s.l.mode() == pirsa.app.Mode.Files
+        assert s.l.row_count() == 1
+        match cmd_ch.try_recv() {
+            .Err(_) => {}
+            .Ok(_) => assert false,
+        }
+        std.sync.Channel.release(move cmd_ch)
+        std.sync.Channel.release(move event_ch)
+    }
 }
