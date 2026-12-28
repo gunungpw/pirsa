@@ -190,10 +190,11 @@ priv fn load_existing_snapshot(mut l: pirsa.app.Launcher) -> u64
         .None => return 0,
     }
     let db_path = std.path.join(directory, "index")
-    let has_snapshot = std.sys.Fs.exists(std.path.join(db_path, "store.json")) ?? false
+    let store_dir = pirsa.store.store_directory(db_path)
+    let has_snapshot = (std.sys.Fs.exists(std.path.join(store_dir, "store-0.bin")) ?? false)
+        || (std.sys.Fs.exists(std.path.join(store_dir, "store-1.bin")) ?? false)
     if !has_snapshot {
-        let has_usage = (std.sys.Fs.exists(std.path.join(db_path, "usage.json")) ?? false)
-            || (std.sys.Fs.exists(std.path.join(db_path, "meta.bin")) ?? false)
+        let has_usage = std.sys.Fs.exists(std.path.join(store_dir, "usage.bin")) ?? false
         if has_usage {
             let _ = l.load_usage_from_path(db_path)
         }
