@@ -704,13 +704,15 @@ priv fn set_meta(mut db: Database, key: str, value: str) needs { std.sys.Fs }
     persist(mut db)?
 }
 
-/// Loads every file entry, sorted by item id.
-pub fn load_entries(db: Database) -> Vec<EntryMeta> {
+/// Moves every entry out of the in-memory map, sorted by item id,
+/// without cloning the records. The store is left empty in memory only;
+/// nothing is persisted.
+pub fn take_entries(mut db: Database) -> Vec<EntryMeta> {
     let ids = db.entries.keys()
     ids.sort()
     let out: Vec<EntryMeta> = []
     for id in ids {
-        match db.entries.lookup(id.clone()) {
+        match db.entries.remove(id) {
             .Some(entry) => out.push(entry),
             .None => {}
         }
@@ -1062,7 +1064,7 @@ priv fn store_roundtrip() -> bool needs { std.sys.Env, std.sys.Fs }
     // Reopen from disk and confirm durability, including the directory
     // entry and its derived name/item id.
     let db2 = open(base)?
-    let loaded = load_entries(db2)
+    let loaded = take_entries(mut db2)
     assert loaded.len() == 2
     assert loaded[0].name == "alpha.txt"
     assert loaded[0].path_key() == "c:\\work\\alpha.txt"
@@ -1078,7 +1080,7 @@ priv fn store_roundtrip() -> bool needs { std.sys.Env, std.sys.Fs }
     // Schema bump clears entries but keeps usage.
     set_meta(mut db2, META_SCHEMA_VERSION, "99")?
     ensure_schema(mut db2)?
-    assert load_entries(db2).is_empty()
+    assert take_entries(mut db2).is_empty()
     match load_usage(db2).lookup_str("file:c:\\work\\alpha.txt") {
         .Some(stats) => assert stats.launch_count == 3,
         .None => assert false,
@@ -1133,8 +1135,9 @@ priv fn corrupt_slot_test() -> bool needs { std.sys.Env, std.sys.Fs } fails { st
     std.sys.Fs.write(newest, bytes)?;
 
     let reopened = open(base)?
-    assert load_entries(reopened).len() == 1
-    assert load_entries(reopened)[0].name == "alpha.txt"
+    let loaded = take_entries(mut reopened)
+    assert loaded.len() == 1
+    assert loaded[0].name == "alpha.txt"
     assert get_meta(reopened, "touch") is .None
     assert get_meta(reopened, META_FINGERPRINT) == .Some("fp-good")
     true
@@ -1166,7 +1169,7 @@ priv fn front_coded_roundtrip() -> bool needs { std.sys.Env, std.sys.Fs }
     ]
     replace_entries(mut db, entries, "fp-unicode", true)?
     let reopened = open(base)?
-    let loaded = load_entries(reopened)
+    let loaded = take_entries(mut reopened)
     assert loaded.len() == 4
     let names: Vec<str> = []
     for entry in loaded {

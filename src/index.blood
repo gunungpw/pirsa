@@ -275,7 +275,11 @@ pub fn Snapshot.search_with_cancel(
         return .Some([])
     }
 
-    let rows: Vec<(u32, str, u64)> = []
+    // Carry only (score, slot): cloning every hit's item id up front
+    // costs a string copy per candidate even though most are truncated
+    // away after sorting. Positions were validated against the entry
+    // table when the rows were built.
+    let rows: Vec<(u32, u64)> = []
     for candidate in hits {
         let text_score = candidate.score
         let pos = candidate.slot.to_u64()
@@ -291,7 +295,7 @@ pub fn Snapshot.search_with_cancel(
                 let score = pirsa.rank.combined_score(
                     tier, text_score, pirsa.rank.boost_points(normalized, config),
                 )
-                rows.push((score, entry.item_id.clone(), pos))
+                rows.push((score, pos))
             }
             .None => {}
         }
@@ -299,7 +303,18 @@ pub fn Snapshot.search_with_cancel(
 
     rows.sort_by { left, right =>
         match right.0.cmp(left.0) {
-            .Equal => left.1.cmp(right.1),
+            .Equal => {
+                match s.entries[left.1] {
+                    .Some(left_entry) => match s.entries[right.1] {
+                        .Some(right_entry) => left_entry.item_id.cmp(right_entry.item_id),
+                        .None => .Less,
+                    },
+                    .None => match s.entries[right.1] {
+                        .Some(_) => .Greater,
+                        .None => .Equal,
+                    },
+                }
+            }
             other => other,
         }
     }
@@ -309,7 +324,7 @@ pub fn Snapshot.search_with_cancel(
 
     let out: Vec<pirsa.store.EntryMeta> = []
     for row in rows {
-        match s.entries[row.2] {
+        match s.entries[row.1] {
             .Some(entry) => out.push(entry.clone()),
             .None => {}
         }
@@ -430,7 +445,7 @@ pub fn reindex(
 pub fn load_snapshot(db_path: str) -> Snapshot needs { std.sys.Fs } fails { std.sys.IoError } {
     let db = pirsa.store.open(db_path)?
     pirsa.store.ensure_schema(mut db)?
-    Snapshot.from_entries(pirsa.store.load_entries(db))
+    Snapshot.from_entries_owned(pirsa.store.take_entries(mut db))
 }
 
 // --- tests --------------------------------------------------------------

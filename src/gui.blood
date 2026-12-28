@@ -202,7 +202,7 @@ priv fn load_existing_snapshot(mut l: pirsa.app.Launcher) -> u64
     }
     match try pirsa.store.open(db_path) {
         .Ok(db) => {
-            let snapshot = pirsa.index.Snapshot.from_entries(pirsa.store.load_entries(db))
+            let snapshot = pirsa.index.Snapshot.from_entries_owned(pirsa.store.take_entries(mut db))
             let count = snapshot.len()
             l.set_index_snapshot(snapshot)
             l.set_usage(pirsa.store.load_usage(db))

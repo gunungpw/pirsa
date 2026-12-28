@@ -247,7 +247,8 @@ fn cmd_find(term: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std
         }
     }
     let usage = pirsa.store.load_usage(db)
-    let snapshot = pirsa.index.Snapshot.from_entries(pirsa.store.load_entries(db))
+    let snapshot =
+        pirsa.index.Snapshot.from_entries_owned(pirsa.store.take_entries(mut db))
     if snapshot.is_empty() {
         print_line("No files indexed. Run --reindex first.")
         return 0
@@ -298,7 +299,7 @@ fn cmd_top_usage(limit: u64) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.En
     let scope = pirsa.config.load_scope()
     let config = pirsa.rank.frecency_from_scope(scope)
     let usage = pirsa.store.load_usage(db)
-    let entries = pirsa.store.load_entries(db)
+    let entries = pirsa.store.take_entries(mut db)
 
     let names: Map<str, str> = Map.new()
     for entry in entries {
