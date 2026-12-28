@@ -27,7 +27,6 @@ static const IID PIRSA_IID_IEnumShellItems = {
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <wchar.h>
 
 #ifndef DWMWA_WINDOW_CORNER_PREFERENCE
 #define DWMWA_WINDOW_CORNER_PREFERENCE 33
@@ -72,6 +71,20 @@ static wchar_t *pirsa_utf8_to_wide(const char *text) {
     }
     MultiByteToWideChar(CP_UTF8, 0, text, -1, out, size);
     return out;
+}
+
+static wchar_t *pirsa_wide_rchr(wchar_t *text, wchar_t ch) {
+    wchar_t *found = NULL;
+    if (!text) {
+        return NULL;
+    }
+    while (*text) {
+        if (*text == ch) {
+            found = text;
+        }
+        ++text;
+    }
+    return found;
 }
 
 static int pirsa_handle_ok(HANDLE h) {
