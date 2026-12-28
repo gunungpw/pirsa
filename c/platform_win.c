@@ -327,7 +327,7 @@ static HICON pirsa_load_tray_icon(void) {
     wchar_t path[MAX_PATH];
     DWORD len = GetModuleFileNameW(NULL, path, MAX_PATH);
     if (len > 0 && len < MAX_PATH) {
-        wchar_t *slash = wcsrchr(path, L'\\');
+        wchar_t *slash = pirsa_wide_rchr(path, L'\\');
         if (slash) {
             static const wchar_t suffix[] = L"assets\\icon.ico";
             size_t base = (size_t)(slash - path) + 1;
