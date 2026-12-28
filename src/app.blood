@@ -159,16 +159,19 @@ pub fn FileFilter.matches(f: FileFilter, file: pirsa.store.EntryMeta) -> bool {
     }
 }
 
-/// Sort order for the Files mode result list.
+/// Sort order for the Files mode result list. `None` keeps the search
+/// engine's relevance order (nearest match first) instead of re-sorting
+/// by a column; direction has no effect on it.
 @derive(Copy, Eq)
 pub enum FileSortKey {
     Time
     Size
     Name
+    None
 }
 
-pub fn all_file_sort_keys() -> [FileSortKey; 3] {
-    [FileSortKey.Time, FileSortKey.Size, FileSortKey.Name]
+pub fn all_file_sort_keys() -> [FileSortKey; 4] {
+    [FileSortKey.Time, FileSortKey.Size, FileSortKey.Name, FileSortKey.None]
 }
 
 pub fn FileSortKey.key(k: FileSortKey) -> str {
@@ -176,6 +179,7 @@ pub fn FileSortKey.key(k: FileSortKey) -> str {
         FileSortKey.Time => "time",
         FileSortKey.Size => "size",
         FileSortKey.Name => "name",
+        FileSortKey.None => "none",
     }
 }
 
@@ -184,6 +188,7 @@ pub fn FileSortKey.label(k: FileSortKey) -> str {
         FileSortKey.Time => "Time",
         FileSortKey.Size => "Size",
         FileSortKey.Name => "Name",
+        FileSortKey.None => "None",
     }
 }
 
@@ -196,7 +201,8 @@ pub fn FileSortKey.next(k: FileSortKey) -> FileSortKey {
     match k {
         FileSortKey.Time => FileSortKey.Size,
         FileSortKey.Size => FileSortKey.Name,
-        FileSortKey.Name => FileSortKey.Time,
+        FileSortKey.Name => FileSortKey.None,
+        FileSortKey.None => FileSortKey.Time,
     }
 }
 
@@ -328,7 +334,7 @@ pub fn FileSearchState.new() -> FileSearchState {
     FileSearchState {
         entries: [],
         filter: FileFilter.All,
-        sort_key: FileSortKey.Time,
+        sort_key: FileSortKey.None,
         sort_descending: true,
         status: pirsa.index.index_status_default(),
         generation: 0,
@@ -942,7 +948,7 @@ priv fn enter_files(mut l: Launcher) needs { std.sys.Fs } {
     remember_calc(mut l)
     switch_mode(mut l, Mode.Files)
     l.file_search.filter = FileFilter.All
-    l.file_search.sort_key = FileSortKey.Time
+    l.file_search.sort_key = FileSortKey.None
     l.file_search.sort_descending = true
 }
 
@@ -971,7 +977,12 @@ pub fn Launcher.refilter_files(mut l: Launcher) {
     let descending = l.file_search.sort_descending
     let rows: Vec<pirsa.core.ResultRow> = []
 
-    if key == FileSortKey.Name {
+    if key == FileSortKey.None {
+        // Keep the search engine's relevance order (nearest match first).
+        for index in visible {
+            rows.push(pirsa.core.ResultRow.File { index: index })
+        }
+    } else if key == FileSortKey.Name {
         // Lowercase each visible name once instead of once per comparison
         // inside the sort comparator.
         let keyed: Vec<(str, u64)> = []
@@ -1876,7 +1887,10 @@ test "files mode searches filters and sorts" {
 
         l.query_changed("a")
         assert !l.rows().is_empty()
+        // Files mode now defaults to None (search relevance order).
+        assert l.file_sort_key() == FileSortKey.None
         // Time sort descending: newest mtime first among matches.
+        l.set_file_sort(FileSortKey.Time)
         let names = file_row_names(l)
         for i in 1..names.len() {
             assert names[i - 1].mtime >= names[i].mtime
@@ -1931,6 +1945,51 @@ test "files mode sort by name starts ascending" {
         assert l.file_sort_descending() == true
         let names = file_row_names(l)
         assert names[0].name == "beta.txt"
+    }
+}
+
+test "files none sort keeps the nearest match first" {
+    provide { std.sys.Host } {
+        let l = test_launcher()
+        let entries: Vec<pirsa.store.EntryMeta> = [
+            test_file("alpha.txt", "C:\\work\\alpha.txt", 300, 100, false),
+            test_file("alpha", "C:\\work\\alpha", 10, 100, false),
+        ]
+        l.set_file_entries(entries)
+        l.open_files()
+        l.query_changed("alpha")
+        // None is the default sort: search relevance puts the
+        // exact-name match first even though it is the oldest file.
+        assert l.file_sort_key() == FileSortKey.None
+        let by_default = file_row_names(l)
+        assert by_default.len() == 2
+        assert by_default[0].name == "alpha"
+
+        // Time sort instead puts the newest file first.
+        l.set_file_sort(FileSortKey.Time)
+        let by_time = file_row_names(l)
+        assert by_time[0].name == "alpha.txt"
+
+        l.set_file_sort(FileSortKey.None)
+        assert l.file_sort_key() == FileSortKey.None
+        assert l.file_sort_key().key() == "none"
+        assert l.file_sort_key().label() == "None"
+        let by_none = file_row_names(l)
+        assert by_none.len() == 2
+        assert by_none[0].name == "alpha"
+        assert by_none[1].name == "alpha.txt"
+
+        // Direction has no effect on None.
+        l.set_file_sort(FileSortKey.None)
+        let flipped = file_row_names(l)
+        assert flipped[0].name == "alpha"
+
+        // Cycling goes Name -> None -> Time.
+        l.set_file_sort(FileSortKey.Name)
+        l.cycle_file_sort(false)
+        assert l.file_sort_key() == FileSortKey.None
+        l.cycle_file_sort(false)
+        assert l.file_sort_key() == FileSortKey.Time
     }
 }
 

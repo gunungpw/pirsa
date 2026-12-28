@@ -2096,9 +2096,11 @@ fn draw_filter_bar(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
                         v.on_click(.SetSort { index: j })
                         let st = color_text(mut v, text_color, 11.5, FACE_UI_SEMIBOLD)
                         v.label_styled(key.label(), st)
-                        let tri_color = if active { text_color } else { ui.Color.over_srgb(pal.bg, pal.muted, 0.55) }
-                        let tri = color_text(mut v, tri_color, 10.0, FACE_UI)
-                        v.label_styled(triangle, tri)
+                        if key != pirsa.app.FileSortKey.None {
+                            let tri_color = if active { text_color } else { ui.Color.over_srgb(pal.bg, pal.muted, 0.55) }
+                            let tri = color_text(mut v, tri_color, 10.0, FACE_UI)
+                            v.label_styled(triangle, tri)
+                        }
                     }
                 }
             }

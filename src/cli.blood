@@ -676,6 +676,7 @@ priv fn file_sort_from(name: str) -> Option<pirsa.app.FileSortKey> {
     if lower == "time" { return .Some(pirsa.app.FileSortKey.Time) }
     if lower == "size" { return .Some(pirsa.app.FileSortKey.Size) }
     if lower == "name" { return .Some(pirsa.app.FileSortKey.Name) }
+    if lower == "none" { return .Some(pirsa.app.FileSortKey.None) }
     .None
 }
 
