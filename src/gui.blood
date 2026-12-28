@@ -3507,8 +3507,18 @@ priv fn apply_window_size(
             }
         }
         pirsa.platform.apply_window_frame()
+        let ow = w.to_u32()
+        let oh = h.to_u32()
         let _ = ui.app.Runner.with_window(mut r, ui.app.MAIN, |mut sh| {
-            sh.set_logical_size(w.to_u32(), h.to_u32())
+            sh.set_logical_size(ow, oh)
+            // pkg/ui suppresses WM_SIZE for programmatic set_logical_size and
+            // updates its scene viewport from EV_RESIZE. Deliver the same
+            // resize event the native WM_SIZE path used to emit so the layout
+            // and swapchain repaint at the new logical size.
+            let _ = sh.post_event(
+                ui.engine.EV_RESIZE, 0u32,
+                (ow * 16u32).to_i32(), (oh * 16u32).to_i32(),
+            )
             center_window(mut sh, w, h)
         })
         resized = true
