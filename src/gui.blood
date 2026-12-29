@@ -3544,7 +3544,7 @@ priv fn apply_window_size(
 fn shell_window(s: ShellState, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.window_with(ui.app.MAIN, "Pirsa", ui.app.WindowSpec {
         kind: .Standard {
-            initial_size: ui.app.Size.new(780.0, 480.0 + TITLEBAR_CHROME_H),
+            initial_size: ui.Size.new(780.0, 480.0 + TITLEBAR_CHROME_H),
             visible: s.window_visible,
             close: .Close,
         }
