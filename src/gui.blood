@@ -131,7 +131,9 @@ struct ShellState {
     list_scroll: u64
     watch_dirty: bool
     watch_countdown: u64
+    last_scan_started: i64
     system_fonts: Vec<str>
+    fonts_loaded: bool
     font_menu_open: bool
     font_menu_kind: u8
     font_menu_x: f32
@@ -200,12 +202,12 @@ priv fn load_existing_snapshot(mut l: pirsa.app.Launcher) -> u64
         }
         return 0
     }
-    match try pirsa.store.open(db_path) {
-        .Ok(db) => {
-            let snapshot = pirsa.index.Snapshot.from_entries_owned(pirsa.store.take_entries(mut db))
+    match try pirsa.store.load(db_path) {
+        .Ok(loaded) => {
+            let snapshot = pirsa.index.Snapshot.from_entries_owned(loaded.entries)
             let count = snapshot.len()
             l.set_index_snapshot(snapshot)
-            l.set_usage(pirsa.store.load_usage(db))
+            l.set_usage(loaded.usage)
             count
         }
         .Err(_) => 0,
@@ -322,9 +324,17 @@ priv fn next_font(current: pirsa.settings.FontChoice) -> pirsa.settings.FontChoi
 /// Queues a background file scan with the current search scope. The UI
 /// thread never walks the filesystem itself. If a scan is already running,
 /// the request stays pending and starts as soon as that scan reports back.
-priv fn request_scan(mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.worker.Cmd>)
-    needs { std.mem.Arena, pirsa.platform.win } {
+/// Watcher-triggered scans (`urgent` false) additionally respect a
+/// minimum interval between scan starts, so constant churn under the
+/// watched roots coalesces into one rescan instead of chaining them.
+priv fn request_scan(
+    mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.worker.Cmd>, urgent: bool,
+) needs { std.mem.Arena, pirsa.platform.win } {
     if s.scan_in_flight {
+        s.watch_dirty = true
+        return
+    }
+    if !urgent && s.last_scan_started > 0 && s.now - s.last_scan_started < 120 {
         s.watch_dirty = true
         return
     }
@@ -344,6 +354,7 @@ priv fn request_scan(mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.worker.Cm
             s.scan_in_flight = true
             s.watch_dirty = false
             s.watch_countdown = 0
+            s.last_scan_started = s.now
             s.status = "Indexing files..."
         }
         .Err(_) => {
@@ -371,7 +382,7 @@ priv fn reload_scope(mut s: ShellState, cmd_ch: std.sync.Channel<pirsa.worker.Cm
     needs { std.sys.Env, std.sys.Fs, pirsa.platform.win, std.mem.Arena } {
     save_settings(mut s)
     s.hotkeys_dirty = true
-    request_scan(mut s, cmd_ch)
+    request_scan(mut s, cmd_ch, true)
 }
 
 priv fn stop_binding_record(mut s: ShellState) needs { pirsa.platform.win } {
@@ -456,16 +467,12 @@ priv fn handle_msg(
         Msg.EditSearch { text } => {
             match s.l.begin_query_at(text, pirsa.util.now_secs()) {
                 .Some((generation, term)) => {
-                    if s.l.snapshot.is_empty() {
-                        match cmd_ch.try_send(pirsa.worker.Cmd.Search { generation: generation, term: term }) {
-                            .Ok(_) => {}
-                            .Err(_) => s.status = "Index worker unavailable.",
-                        }
-                    } else {
-                        // The GUI snapshot already holds the indexed
-                        // entries, so complete the search now instead of
-                        // queueing behind a long worker scan; the worker
-                        // reply would arrive stale after this generation.
+                    let _ = generation
+                    if !s.l.snapshot.is_empty() {
+                        // The GUI snapshot holds the indexed entries, so
+                        // complete the search now. While it is still
+                        // empty (first scan running), the pending query
+                        // is completed by the ScanDone snapshot install.
                         s.l.search_files_now(term)
                     }
                 }
@@ -552,7 +559,7 @@ priv fn handle_msg(
         }
         Msg.Refresh => {
             request_apps_scan(mut s, cmd_ch)
-            request_scan(mut s, cmd_ch)
+            request_scan(mut s, cmd_ch, true)
         }
         Msg.Escape => {
             if s.record_index >= 0 {
@@ -582,6 +589,7 @@ priv fn handle_msg(
             s.show_settings = !s.show_settings
             s.font_menu_open = false
             if s.show_settings {
+                ensure_system_fonts(mut s)
                 s.window_visible = true
                 pirsa.platform.focus_window()
             }
@@ -785,7 +793,7 @@ priv fn handle_msg(
             save_settings(mut s)
         }
         Msg.RebuildIndex => {
-            request_scan(mut s, cmd_ch)
+            request_scan(mut s, cmd_ch, true)
         }
         Msg.RefreshUsage => {
             s.now = pirsa.util.now_secs()
@@ -936,6 +944,7 @@ priv fn handle_msg(
                             show_launcher(mut s)
                             refocus = true
                         } else if event == 101 {
+                            ensure_system_fonts(mut s)
                             s.window_visible = true
                             s.show_settings = true
                             pirsa.platform.focus_window()
@@ -969,11 +978,6 @@ priv fn handle_msg(
                                 } else {
                                     s.status = "Indexed ${count} files (incomplete)."
                                 }
-                            }
-                        }
-                        pirsa.worker.Event.SearchDone { generation, hits } => {
-                            if s.l.apply_file_search_hits(generation, hits) {
-                                keep_selection_visible(mut s)
                             }
                         }
                         pirsa.worker.Event.AppsDone { generation, apps, warning } => {
@@ -1042,7 +1046,9 @@ priv fn service_clipboard(
 }
 
 /// Drains watcher change notifications and coalesces them into a background
-/// rescan request.
+/// rescan request. The actual debounce (minimum interval between watcher
+/// scans) lives in `request_scan`; changes during a scan stay pending
+/// there and fold into the next allowed rescan.
 priv fn service_watcher(
     mut watcher: pirsa.platform.Watcher, mut s: ShellState,
     cmd_ch: std.sync.Channel<pirsa.worker.Cmd>,
@@ -1059,7 +1065,7 @@ priv fn service_watcher(
             s.watch_countdown -= 1
         }
         if s.watch_countdown == 0 {
-            request_scan(mut s, cmd_ch)
+            request_scan(mut s, cmd_ch, false)
         }
     }
 }
@@ -1573,6 +1579,8 @@ fn empty_text(s: ShellState) -> (str, str) {
         pirsa.app.Mode.Files => {
             if query.is_empty() {
                 ("Search files and folders", "Press F5 to rebuild the index if nothing appears.")
+            } else if s.l.snapshot.is_empty() {
+                ("Indexing files…", "Results appear as soon as the scan lands.")
             } else {
                 ("No files match \"${query}\"", "Try a different name, or press F5 to refresh.")
             }
@@ -3337,12 +3345,6 @@ priv fn build_shell() -> ShellState
     load_symbols(mut l)
     let _shell = pirsa.platform.shell_start()
     let clipboard_sequence = pirsa.platform.clipboard_sequence()
-    let system_fonts = pirsa.platform.list_system_fonts()
-    if system_fonts.is_empty() {
-        for choice in pirsa.settings.all_fonts() {
-            system_fonts.push(choice.name())
-        }
-    }
     let show_on_start = false
     for arg in std.os.args() {
         if arg == "--show" {
@@ -3378,7 +3380,9 @@ priv fn build_shell() -> ShellState
         list_scroll: 0,
         watch_dirty: false,
         watch_countdown: 0,
-        system_fonts: system_fonts,
+        last_scan_started: 0,
+        system_fonts: [],
+        fonts_loaded: false,
         font_menu_open: false,
         font_menu_kind: 0,
         font_menu_x: 0.0,
@@ -3540,7 +3544,27 @@ priv fn apply_window_size(
         pirsa.platform.set_window_corner(radius)
     }
 }
-/// Declares the launcher window and its 120ms shell/hotkey/clipboard timer.
+/// Enumerates system fonts on first use (when Settings opens) instead
+/// of at startup; the font dropdowns are their only consumer.
+priv fn ensure_system_fonts(mut s: ShellState)
+    needs { pirsa.platform.win, std.sys.Env, std.sys.Fs, std.mem.Arena } {
+    if s.fonts_loaded {
+        return
+    }
+    s.fonts_loaded = true
+    let fonts = pirsa.platform.list_system_fonts()
+    if fonts.is_empty() {
+        for choice in pirsa.settings.all_fonts() {
+            fonts.push(choice.name())
+        }
+    }
+    s.system_fonts = fonts
+}
+
+/// Declares the launcher window and its shell/hotkey/clipboard timer.
+/// The tick redraws the whole view tree, so it runs slower while the
+/// window is visible (350ms) than hidden in the tray (120ms, where
+/// polling latency matters but no tree is built).
 fn shell_window(s: ShellState, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.window_with(ui.app.MAIN, "Pirsa", ui.app.WindowSpec {
         kind: .Standard {
@@ -3550,7 +3574,8 @@ fn shell_window(s: ShellState, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
         }
     })
     sh.on_close(.HideWindow)
-    sh.every("tick", std.time.millis(120), .Tick)
+    let tick_ms: i64 = if s.window_visible { 350 } else { 120 }
+    sh.every("tick", std.time.millis(tick_ms), .Tick)
 }
 
 fn draw_main(_win: ui.app.Main, s: ShellState, mut v: ui.View<Msg>) needs { std.sys.Clock } {
@@ -3579,7 +3604,7 @@ pub fn run_gui() -> u8 needs {
                 try pirsa.worker.worker_main(db_path, cmd_ch, event_ch)
             }
             request_apps_scan(mut state, cmd_ch)
-            request_scan(mut state, cmd_ch)
+            request_scan(mut state, cmd_ch, true)
             let watcher = pirsa.platform.Watcher.new()
             apply_watcher(mut watcher, mut state)
             let r = ui.app.Runner.open<ui.app.Main, Msg>()
@@ -3873,7 +3898,9 @@ test "files typing completes from the loaded snapshot without the worker" {
             list_scroll: 0,
             watch_dirty: false,
             watch_countdown: 0,
+            last_scan_started: 0,
             system_fonts: [],
+            fonts_loaded: false,
             font_menu_open: false,
             font_menu_kind: 0,
             font_menu_x: 0.0,

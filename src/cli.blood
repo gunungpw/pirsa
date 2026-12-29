@@ -232,23 +232,15 @@ fn cmd_find(term: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std
     let scope = pirsa.config.load_scope()
     let frecency = pirsa.rank.frecency_from_scope(scope)
 
-    let db = match try pirsa.store.open(path) {
-        .Ok(db) => db,
-        .Err(_) => {
-            eprintln("pirsa: could not open the file index")
-            return 1
-        }
-    }
-    match try pirsa.store.ensure_schema(mut db) {
-        .Ok(_) => {}
+    let loaded = match try pirsa.store.ensure_current_schema(path) {
+        .Ok(loaded) => loaded,
         .Err(_) => {
             eprintln("pirsa: could not prepare the file index")
             return 1
         }
     }
-    let usage = pirsa.store.load_usage(db)
-    let snapshot =
-        pirsa.index.Snapshot.from_entries_owned(pirsa.store.take_entries(mut db))
+    let usage = loaded.usage
+    let snapshot = pirsa.index.Snapshot.from_entries_owned(loaded.entries)
     if snapshot.is_empty() {
         print_line("No files indexed. Run --reindex first.")
         return 0
@@ -289,8 +281,8 @@ fn cmd_top_usage(limit: u64) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.En
         .Some(path) => path,
         .None => return 1,
     }
-    let db = match try pirsa.store.open(path) {
-        .Ok(db) => db,
+    let loaded = match try pirsa.store.load(path) {
+        .Ok(loaded) => loaded,
         .Err(_) => {
             eprintln("pirsa: could not open the index; close Pirsa first if it is running")
             return 1
@@ -298,8 +290,8 @@ fn cmd_top_usage(limit: u64) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.En
     }
     let scope = pirsa.config.load_scope()
     let config = pirsa.rank.frecency_from_scope(scope)
-    let usage = pirsa.store.load_usage(db)
-    let entries = pirsa.store.take_entries(mut db)
+    let usage = loaded.usage
+    let entries = loaded.entries
 
     let names: Map<str, str> = Map.new()
     for entry in entries {
@@ -335,14 +327,7 @@ fn cmd_reset_usage(confirmed: bool) -> u8
         .Some(path) => path,
         .None => return 1,
     }
-    let db = match try pirsa.store.open(path) {
-        .Ok(db) => db,
-        .Err(_) => {
-            eprintln("pirsa: could not open the index; close Pirsa first if it is running")
-            return 1
-        }
-    }
-    match try pirsa.store.clear_usage(mut db) {
+    match try pirsa.store.clear_usage(path) {
         .Ok(_) => {
             print_line("Launch history cleared.")
             0
@@ -1053,15 +1038,8 @@ fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.C
                 .Some(path) => path,
                 .None => continue,
             }
-            match try pirsa.store.open(path) {
-                .Ok(db) => {
-                    match try pirsa.store.ensure_schema(mut db) {
-                        .Ok(_) => {}
-                        .Err(_) => {
-                            eprintln("pirsa: could not prepare the index")
-                            continue
-                        }
-                    }
+            match try pirsa.store.ensure_current_schema(path) {
+                .Ok(_) => {
                     let ids = l.usage.keys()
                     let rows: Vec<pirsa.store.UsageRow> = []
                     for id in ids {
@@ -1073,7 +1051,7 @@ fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.C
                         }
                     }
                     let count = rows.len()
-                    match try pirsa.store.store_usage(mut db, rows) {
+                    match try pirsa.store.put_usage(path, rows) {
                         .Ok(_) => print_line("usage-saved=${count}"),
                         .Err(_) => eprintln("pirsa: could not save usage"),
                     }

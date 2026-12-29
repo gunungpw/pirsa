@@ -1634,9 +1634,9 @@ pub fn Launcher.clear_usage(mut l: Launcher) {
 /// Replaces the in-memory usage map from the persistent store at `db_path`.
 pub fn Launcher.load_usage_from_path(mut l: Launcher, db_path: str) -> bool
     needs { std.sys.Fs } {
-    match try pirsa.store.open(db_path) {
-        .Ok(db) => {
-            l.usage = pirsa.store.load_usage(db)
+    match try pirsa.store.load_usage_map(db_path) {
+        .Ok(usage) => {
+            l.usage = usage
             true
         }
         .Err(_) => false,
@@ -2279,14 +2279,13 @@ priv fn launcher_usage_persist_test() -> bool
     let dir = std.test.TempDir.with_prefix("pirsa-usage-load")?
     defer std.test.TempDir.close_quiet(move dir)
     let db_path = std.path.join(dir.path(), "index")
-    let db = pirsa.store.open(db_path)?
     let rows: Vec<pirsa.store.UsageRow> = [
         pirsa.store.UsageRow {
             item_id: "app:demo",
             stats: pirsa.rank.UsageStats { launch_count: 2, first_seen: 100, last_used: 200 },
         },
     ]
-    pirsa.store.store_usage(mut db, rows)?
+    pirsa.store.put_usage(db_path, rows)?
     let l = launcher_with_paths(
         pirsa.settings.default_settings(), test_scope(), .None, .None, .None,
     )

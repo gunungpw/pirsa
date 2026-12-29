@@ -101,23 +101,16 @@ pub struct UsageRow {
     pub stats: pirsa.rank.UsageStats
 }
 
-/// An open store with its in-memory state.
-///
-/// On disk the snapshot is a single columnar binary file (see
-/// `encode_snapshot`): entries sorted by item id with front-coded paths
-/// (`item_id` and `name` are derivable from `display`, so they are not
-/// stored), an `is_dir` bitset, and varint numbers, deflated as one
-/// stream behind a magic/version/generation/length/CRC32 frame. Commits
-/// alternate between two slot files through an atomic rename, so the
-/// previous generation stays loadable if the newest slot is torn or
-/// corrupt. Usage-only updates rewrite a tiny CRC-checked overlay file
-/// until the next full snapshot folds them in.
-pub struct Database {
-    directory: str
-    generation: u64
-    entries: Map<str, EntryMeta>
-    usage: Map<str, pirsa.rank.UsageStats>
-    meta: Map<str, str>
+/// A fully loaded store snapshot. `entries` is sorted by item id (the
+/// on-disk payload order). The store layer is stateless: callers own the
+/// loaded value, mutate copies of its meta/usage, and write back with
+/// `commit`. The GUI's search `Snapshot` is the single long-lived owner
+/// of indexed entries; the worker loads transiently per scan to diff.
+pub struct LoadedStore {
+    pub generation: u64
+    pub meta: Map<str, str>
+    pub usage: Map<str, pirsa.rank.UsageStats>
+    pub entries: Vec<EntryMeta>
 }
 
 /// Turns `C:\data\index` into `C:\data\index.store`.
@@ -140,16 +133,15 @@ pub fn store_directory(path: str) -> str {
     }
 }
 
-fn fresh_store(directory: str) -> Database {
+priv fn fresh_loaded() -> LoadedStore {
     let meta: Map<str, str> = Map.new()
     meta.insert(META_SCHEMA_VERSION.clone(), "${SCHEMA_VERSION}")
     meta.insert(META_INDEX_COMPLETE.clone(), "0")
-    Database {
-        directory: directory.clone(),
+    LoadedStore {
         generation: 0,
-        entries: Map.new(),
-        usage: Map.new(),
         meta: meta,
+        usage: Map.new(),
+        entries: [],
     }
 }
 
@@ -256,6 +248,14 @@ priv fn ByteCursor.read_bytes(mut r: ByteCursor, len: u64) -> Option<Vec<u8>> {
     .Some(r.bytes.slice(start, start + len))
 }
 
+priv fn ByteCursor.skip_bytes(mut r: ByteCursor, len: u64) -> Option<()> {
+    if len > r.bytes.len() || r.pos > r.bytes.len() - len {
+        return .None
+    }
+    r.pos += len
+    .Some(())
+}
+
 priv fn ByteCursor.read_str(mut r: ByteCursor) -> Option<str> {
     let len = r.read_var_u64()?
     let bytes = r.read_bytes(len)?
@@ -296,38 +296,35 @@ priv fn common_prefix_len(a: Vec<u8>, b: Vec<u8>) -> u64 {
 
 priv struct SnapshotData {
     meta: Map<str, str>
-    entries: Map<str, EntryMeta>
+    entries: Vec<EntryMeta>
     usage: Map<str, pirsa.rank.UsageStats>
 }
 
 /// Encodes the full snapshot: meta pairs, the minimum `indexed_at` (the
 /// per-entry deltas against it are almost always 0 or 1 byte), the entry
-/// count, the `is_dir` bitset, then per entry (sorted by item id, so
+/// count, the `is_dir` bitset, then per entry (in item-id order, so
 /// consecutive paths share long prefixes) the front-coded display path,
-/// size, mtime, and indexed-at delta, then the usage rows.
-priv fn encode_snapshot(db: Database) -> Vec<u8> {
-    let ids = db.entries.keys()
-    ids.sort()
+/// size, mtime, and indexed-at delta, then the usage rows. `item_id`
+/// and `name` are not stored: both derive from `display` on decode.
+/// `entries` must be sorted by item id.
+priv fn encode_snapshot(
+    meta: Map<str, str>, usage: Map<str, pirsa.rank.UsageStats>, entries: Vec<EntryMeta>,
+) -> Vec<u8> {
     let base: i64 = 0
     let have_base = false
-    for id in ids {
-        match db.entries.lookup(id.clone()) {
-            .Some(entry) => {
-                if !have_base || entry.indexed_at < base {
-                    base = entry.indexed_at
-                    have_base = true
-                }
-            }
-            .None => {}
+    for entry in entries {
+        if !have_base || entry.indexed_at < base {
+            base = entry.indexed_at
+            have_base = true
         }
     }
 
     let out: Vec<u8> = []
-    let meta_keys = db.meta.keys()
+    let meta_keys = meta.keys()
     meta_keys.sort()
     put_var_u64(mut out, meta_keys.len())
     for key in meta_keys {
-        match db.meta.lookup(key.clone()) {
+        match meta.get_view(key) {
             .Some(value) => {
                 put_str(mut out, key)
                 put_str(mut out, value)
@@ -336,18 +333,13 @@ priv fn encode_snapshot(db: Database) -> Vec<u8> {
         }
     }
     put_var_i64(mut out, base)
-    put_var_u64(mut out, ids.len())
+    put_var_u64(mut out, entries.len())
 
-    let bitset: Vec<u8> = Vec.filled((ids.len() + 7) / 8, 0u8)
-    for index in 0..ids.len() {
-        match db.entries.lookup(ids[index].clone()) {
-            .Some(entry) => {
-                if entry.is_dir {
-                    let mask: u8 = (1 << (index % 8)).to_u8()
-                    bitset[index / 8] |= mask
-                }
-            }
-            .None => {}
+    let bitset: Vec<u8> = Vec.filled((entries.len() + 7) / 8, 0u8)
+    for index in 0..entries.len() {
+        if entries[index].is_dir {
+            let mask: u8 = (1 << (index % 8)).to_u8()
+            bitset[index / 8] |= mask
         }
     }
     for byte in bitset {
@@ -355,30 +347,25 @@ priv fn encode_snapshot(db: Database) -> Vec<u8> {
     }
 
     let prev: Vec<u8> = []
-    for id in ids {
-        match db.entries.lookup(id.clone()) {
-            .Some(entry) => {
-                let current = std.bytes.of_str(entry.display)
-                let shared = common_prefix_len(prev, current)
-                put_var_u64(mut out, shared)
-                put_var_u64(mut out, current.len() - shared)
-                for i in shared..current.len() {
-                    out.push(current[i])
-                }
-                put_var_u64(mut out, entry.size)
-                put_var_i64(mut out, entry.mtime)
-                put_var_u64(mut out, (entry.indexed_at - base).to_u64())
-                prev = current
-            }
-            .None => {}
+    for entry in entries {
+        let current = std.bytes.of_str(entry.display)
+        let shared = common_prefix_len(prev, current)
+        put_var_u64(mut out, shared)
+        put_var_u64(mut out, current.len() - shared)
+        for i in shared..current.len() {
+            out.push(current[i])
         }
+        put_var_u64(mut out, entry.size)
+        put_var_i64(mut out, entry.mtime)
+        put_var_u64(mut out, (entry.indexed_at - base).to_u64())
+        prev = current
     }
 
-    let usage_ids = db.usage.keys()
+    let usage_ids = usage.keys()
     usage_ids.sort()
     put_var_u64(mut out, usage_ids.len())
     for id in usage_ids {
-        match db.usage.lookup(id.clone()) {
+        match usage.get_view(id) {
             .Some(stats) => {
                 put_str(mut out, id)
                 put_var_u64(mut out, stats.launch_count.to_u64())
@@ -391,7 +378,10 @@ priv fn encode_snapshot(db: Database) -> Vec<u8> {
     out
 }
 
-priv fn decode_snapshot(move payload: Vec<u8>) -> Option<SnapshotData> {
+/// Decodes a snapshot payload. With `build_entries` false the entry
+/// section is skipped without materializing any strings (usage-only
+/// loads); the returned entries vec is then empty.
+priv fn decode_snapshot(move payload: Vec<u8>, build_entries: bool) -> Option<SnapshotData> {
     let r = ByteCursor { bytes: payload, pos: 0 }
     let meta: Map<str, str> = Map.new()
     let meta_count = r.read_var_u64()?
@@ -406,46 +396,56 @@ priv fn decode_snapshot(move payload: Vec<u8>) -> Option<SnapshotData> {
         return .None
     }
     let bitset = r.read_bytes((count + 7) / 8)?
-    let entries: Map<str, EntryMeta> = Map.with_capacity(count)
-    let prev: Vec<u8> = []
-    for index in 0..count {
-        let shared = r.read_var_u64()?
-        let suffix_len = r.read_var_u64()?
-        if shared > prev.len() {
-            return .None
+    let entries: Vec<EntryMeta> = []
+    if build_entries {
+        let prev: Vec<u8> = []
+        for index in 0..count {
+            let shared = r.read_var_u64()?
+            let suffix_len = r.read_var_u64()?
+            if shared > prev.len() {
+                return .None
+            }
+            let suffix = r.read_bytes(suffix_len)?
+            let current: Vec<u8> = []
+            for i in 0..shared {
+                current.push(prev[i])
+            }
+            for byte in suffix {
+                current.push(byte)
+            }
+            let display = match try std.text.from_utf8_slice(current) {
+                .Ok(text) => text,
+                .Err(_) => return .None,
+            }
+            let size = r.read_var_u64()?
+            let mtime = r.read_var_i64()?
+            let indexed_delta = r.read_var_u64()?
+            let mask: u8 = (1 << (index % 8)).to_u8()
+            let is_dir = bitset[index / 8] & mask != 0
+            let name = match pirsa.util.file_name(display) {
+                .Some(name) => name,
+                .None => display.clone(),
+            }
+            entries.push(EntryMeta {
+                item_id: pirsa.rank.file_item_id_from_display(display),
+                display: display,
+                name: name,
+                is_dir: is_dir,
+                size: size,
+                mtime: mtime,
+                indexed_at: base + indexed_delta.to_i64(),
+            })
+            prev = current
         }
-        let suffix = r.read_bytes(suffix_len)?
-        let current: Vec<u8> = []
-        for i in 0..shared {
-            current.push(prev[i])
+    } else {
+        for _ in 0..count {
+            let _ = r.read_var_u64()?
+            let suffix_len = r.read_var_u64()?
+            let _ = r.skip_bytes(suffix_len)?
+            let _ = r.read_var_u64()?
+            let _ = r.read_var_i64()?
+            let _ = r.read_var_u64()?
         }
-        for byte in suffix {
-            current.push(byte)
-        }
-        let display = match try std.text.from_utf8_slice(current) {
-            .Ok(text) => text,
-            .Err(_) => return .None,
-        }
-        let size = r.read_var_u64()?
-        let mtime = r.read_var_i64()?
-        let indexed_delta = r.read_var_u64()?
-        let mask: u8 = (1 << (index % 8)).to_u8()
-        let is_dir = bitset[index / 8] & mask != 0
-        let name = match pirsa.util.file_name(display) {
-            .Some(name) => name,
-            .None => display.clone(),
-        }
-        let entry = EntryMeta {
-            item_id: pirsa.rank.file_item_id_from_display(display),
-            display: display,
-            name: name,
-            is_dir: is_dir,
-            size: size,
-            mtime: mtime,
-            indexed_at: base + indexed_delta.to_i64(),
-        }
-        entries.insert(entry.item_id.clone(), entry)
-        prev = current
     }
     let usage: Map<str, pirsa.rank.UsageStats> = Map.new()
     let usage_count = r.read_var_u64()?
@@ -528,23 +528,27 @@ priv fn read_bytes_opt(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
     }
 }
 
-priv fn load_slot(directory: str, slot: u64) -> Option<(u64, SnapshotData)>
-    needs { std.sys.Fs } {
+priv fn load_slot(
+    directory: str, slot: u64, build_entries: bool,
+) -> Option<(u64, SnapshotData)> needs { std.sys.Fs } {
     let bytes = read_bytes_opt(slot_path(directory, slot))?
     let (generation, payload) = decode_frame(bytes)?
-    let data = decode_snapshot(move payload)?
+    let data = decode_snapshot(move payload, build_entries)?
     .Some((generation, data))
 }
 
-/// Persists the snapshot to the slot for `generation` (alternating, so
-/// the previous generation survives in the other slot).
-priv fn persist(mut db: Database) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
-    let next = db.generation + 1
-    let frame = encode_frame(next, encode_snapshot(db))
-    std.sys.Fs.write_atomic(slot_path(db.directory, next % 2), frame)?
-    db.generation = next
+/// Writes the snapshot to the slot for `generation` (alternating, so the
+/// previous generation survives in the other slot) and drops the stale
+/// usage overlay. `entries` must be sorted by item id.
+pub fn commit(
+    path: str, generation: u64, meta: Map<str, str>,
+    usage: Map<str, pirsa.rank.UsageStats>, entries: Vec<EntryMeta>,
+) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let directory = store_directory(path)
+    let frame = encode_frame(generation, encode_snapshot(meta, usage, entries))
+    std.sys.Fs.write_atomic(slot_path(directory, generation % 2), frame)?
     // The full snapshot now carries the current usage; the overlay is stale.
-    match try std.sys.Fs.remove(usage_path(db.directory)) {
+    match try std.sys.Fs.remove(usage_path(directory)) {
         .Ok(_) => {}
         .Err(_) => {}
     }
@@ -573,8 +577,8 @@ priv fn remove_legacy_files(directory: str) needs { std.sys.Fs } {
 
 // --- usage overlay ------------------------------------------------------------
 
-priv fn encode_usage_file(db: Database) -> Vec<u8> {
-    let ids = db.usage.keys()
+priv fn encode_usage_map(usage: Map<str, pirsa.rank.UsageStats>) -> Vec<u8> {
+    let ids = usage.keys()
     ids.sort()
     let out: Vec<u8> = []
     // Magic "PRSU".
@@ -584,7 +588,7 @@ priv fn encode_usage_file(db: Database) -> Vec<u8> {
     out.push(85)
     put_var_u64(mut out, ids.len())
     for id in ids {
-        match db.usage.lookup(id.clone()) {
+        match usage.get_view(id) {
             .Some(stats) => {
                 put_str(mut out, id)
                 put_var_u64(mut out, stats.launch_count.to_u64())
@@ -631,30 +635,48 @@ priv fn decode_usage_file(bytes: Vec<u8>) -> Option<Map<str, pirsa.rank.UsageSta
     .Some(usage)
 }
 
-// --- open / schema ------------------------------------------------------------
+priv fn write_usage_overlay(
+    path: str, usage: Map<str, pirsa.rank.UsageStats>,
+) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let directory = store_directory(path)
+    std.sys.Fs.make_dir_all(directory)?
+    let bytes = encode_usage_map(usage)
+    std.sys.Fs.write_atomic(usage_path(directory), bytes)?
+}
 
-/// Opens or creates the store directory derived from `path`.
-///
+// --- load / schema ------------------------------------------------------------
+
 /// Loads the newest valid snapshot slot (falling back to the previous
 /// generation when the newest is torn or corrupt), then applies the
-/// usage overlay if present. A store with no valid slot starts empty
-/// and is persisted as generation 1.
-pub fn open(path: str) -> Database needs { std.sys.Fs } fails { std.sys.IoError } {
+/// usage overlay if present. A store with no valid slot loads as an
+/// empty generation-0 store; nothing is persisted by loading.
+pub fn load(path: str) -> LoadedStore needs { std.sys.Fs } fails { std.sys.IoError } {
+    load_inner(path, true)?
+}
+
+/// Like `load`, but skips materializing entries (the returned
+/// `entries` vec is empty). For usage-only readers.
+pub fn load_usage_map(path: str) -> Map<str, pirsa.rank.UsageStats>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let loaded = load_inner(path, false)?
+    loaded.usage
+}
+
+priv fn load_inner(path: str, build_entries: bool) -> LoadedStore
+    needs { std.sys.Fs } fails { std.sys.IoError } {
     let directory = store_directory(path)
     std.sys.Fs.make_dir_all(directory)?
 
-    let db = fresh_store(directory)
-    let best_generation: u64 = 0
+    let loaded = fresh_loaded()
     let slot: u64 = 0
     while slot < 2 {
-        match load_slot(directory, slot) {
-            .Some(loaded) => {
-                if loaded.0 > best_generation {
-                    best_generation = loaded.0
-                    db.generation = loaded.0
-                    db.meta = loaded.1.meta
-                    db.entries = loaded.1.entries
-                    db.usage = loaded.1.usage
+        match load_slot(directory, slot, build_entries) {
+            .Some((generation, data)) => {
+                if generation > loaded.generation {
+                    loaded.generation = generation
+                    loaded.meta = data.meta
+                    loaded.entries = data.entries
+                    loaded.usage = data.usage
                 }
             }
             .None => {}
@@ -665,152 +687,67 @@ pub fn open(path: str) -> Database needs { std.sys.Fs } fails { std.sys.IoError 
     // Apply the latest usage-only overlay if present.
     match read_bytes_opt(usage_path(directory)) {
         .Some(bytes) => match decode_usage_file(bytes) {
-            .Some(usage) => db.usage = usage,
+            .Some(usage) => loaded.usage = usage,
             .None => {}
         },
         .None => {}
     }
 
     remove_legacy_files(directory)
-
-    if db.generation == 0 {
-        persist(mut db)?
-    }
-    db
+    loaded
 }
 
-/// Initializes the schema version and clears entries if it changed.
-pub fn ensure_schema(mut db: Database) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
-    let current = match db.meta.lookup(META_SCHEMA_VERSION) {
+/// Loads the store, clearing and re-persisting entries when the schema
+/// version changed. Usage is preserved across the reset.
+pub fn ensure_current_schema(path: str) -> LoadedStore
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let loaded = load(path)?
+    let current = match loaded.meta.lookup_str(META_SCHEMA_VERSION) {
         .Some(value) => value,
         .None => "",
     }
     if current == "${SCHEMA_VERSION}" {
-        return
+        return loaded
     }
-    db.entries = Map.new()
-    db.meta.insert(META_SCHEMA_VERSION.clone(), "${SCHEMA_VERSION}")
-    db.meta.insert(META_INDEX_COMPLETE.clone(), "0")
-    persist(mut db)?
+    let next_generation = loaded.generation + 1
+    let meta = loaded.meta
+    meta.insert(META_SCHEMA_VERSION.clone(), "${SCHEMA_VERSION}")
+    meta.insert(META_INDEX_COMPLETE.clone(), "0")
+    let cleared: Vec<EntryMeta> = []
+    commit(path, next_generation, meta, loaded.usage, cleared)?
+    LoadedStore {
+        generation: next_generation,
+        meta: meta,
+        usage: loaded.usage,
+        entries: [],
+    }
 }
 
-priv fn get_meta(db: Database, key: str) -> Option<str> {
-    db.meta.lookup_str(key)
-}
-
-priv fn set_meta(mut db: Database, key: str, value: str) needs { std.sys.Fs }
+/// Writes a batch of usage rows to the overlay without rewriting the
+/// full entry snapshot.
+pub fn put_usage(path: str, rows: Vec<UsageRow>) -> () needs { std.sys.Fs }
     fails { std.sys.IoError } {
-    db.meta.insert(key.clone(), value.clone())
-    persist(mut db)?
-}
-
-/// Moves every entry out of the in-memory map, sorted by item id,
-/// without cloning the records. The store is left empty in memory only;
-/// nothing is persisted.
-pub fn take_entries(mut db: Database) -> Vec<EntryMeta> {
-    let ids = db.entries.keys()
-    ids.sort()
-    let out: Vec<EntryMeta> = []
-    for id in ids {
-        match db.entries.remove(id) {
-            .Some(entry) => out.push(entry),
-            .None => {}
-        }
-    }
-    out
-}
-
-pub fn load_usage(db: Database) -> Map<str, pirsa.rank.UsageStats> {
-    let copy: Map<str, pirsa.rank.UsageStats> = Map.new()
-    let ids = db.usage.keys()
-    for id in ids {
-        match db.usage.lookup(id.clone()) {
-            .Some(stats) => copy.insert(id.clone(), stats),
-            .None => {}
-        }
-    }
-    copy
-}
-
-/// Writes only the usage map to `usage.bin`, sorted for determinism.
-priv fn persist_usage(db: Database) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let bytes = encode_usage_file(db)
-    std.sys.Fs.write_atomic(usage_path(db.directory), bytes)?
-}
-
-/// Writes a batch of usage rows without rewriting the full entry snapshot.
-pub fn store_usage(
-    mut db: Database, rows: Vec<UsageRow>,
-) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
     if rows.is_empty() {
         return
     }
+    let usage = load_usage_map(path)?
     for row in rows {
-        db.usage.insert(row.item_id.clone(), row.stats)
+        usage.insert(row.item_id.clone(), row.stats)
     }
-    persist_usage(db)?
+    write_usage_overlay(path, usage)?
 }
 
-/// Removes every usage row in one commit.
-pub fn clear_usage(mut db: Database) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
-    db.usage = Map.new()
-    persist_usage(db)?
+/// Removes every usage row (writes an empty overlay).
+pub fn clear_usage(path: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let empty: Map<str, pirsa.rank.UsageStats> = Map.new()
+    write_usage_overlay(path, empty)?
 }
 
-/// Removes usage rows in one commit.
-pub fn remove_usage(
-    mut db: Database, item_ids: Vec<str>,
-) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
-    if item_ids.is_empty() {
-        return
-    }
-    for item_id in item_ids {
-        let _ = db.usage.remove(item_id.clone())
-    }
-    persist_usage(db)?
-}
-
-/// Removes several paths and all their descendants.
-priv fn remove_paths(
-    mut db: Database, roots: Vec<str>,
-) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
-    let removed: Vec<str> = []
-    if roots.is_empty() {
-        return removed
-    }
-    let ids = db.entries.keys()
-    for id in ids {
-        let hit = for root in roots {
-            if id == root || id.starts_with("${root}\\") {
-                break true
-            }
-        } else {
-            false
-        }
-        if hit {
-            removed.push(id.clone())
-        }
-    }
-    if removed.is_empty() {
-        return removed
-    }
-    for id in removed {
-        let _ = db.entries.remove(id.clone())
-    }
-    persist(mut db)?
-    removed
-}
-
-/// Atomically replaces the whole entry index and its metadata.
-pub fn replace_entries(
-    mut db: Database, entries: Vec<EntryMeta>, fingerprint: str, complete: bool,
-) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
-    let _ = replace_entries_diff(mut db, entries, fingerprint, complete)?
-}
+// --- diffing ------------------------------------------------------------------
 
 /// Result of comparing a new scan with the stored entries.
-pub struct ReplaceDiff {
-    /// Entries or metadata differed and the snapshot was persisted.
+pub struct SnapshotDiff {
+    /// Any entry content changed (ignoring metadata) between the two sets.
     pub changed: bool
     /// Too many entries changed for a cheap incremental update; the caller
     /// should rebuild its in-memory search snapshot from the full list.
@@ -821,134 +758,123 @@ pub struct ReplaceDiff {
 
 const INCREMENTAL_DIFF_LIMIT: u64 = 512u64
 
-/// Replaces the index only when entries or metadata actually changed and
-/// returns the entry-level diff for incremental search-index updates.
-pub fn replace_entries_diff(
-    mut db: Database, entries: Vec<EntryMeta>, fingerprint: str, complete: bool,
-) -> ReplaceDiff needs { std.sys.Fs } fails { std.sys.IoError } {
-    let empty_removed: Vec<str> = []
-    let empty_upserts: Vec<EntryMeta> = []
-    let complete_text = if complete { "1" } else { "0" }
-    let meta_changed = db.meta.lookup_str(META_INDEX_COMPLETE) != .Some(complete_text.clone())
-        || db.meta.lookup_str(META_FINGERPRINT) != .Some(fingerprint.clone())
-    let changed = meta_changed
-    let seen = 0u64
-    for entry in entries {
-        seen += 1
-        match db.entries.lookup_str(entry.item_id) {
-            .Some(previous) => {
-                if !pirsa.store.EntryMeta.same_content(previous, entry) {
-                    changed = true
+/// Merges two item-id-sorted entry sets into the new sorted set plus the
+/// entry-level diff. Both inputs are consumed; unchanged entries move
+/// straight into the merged vec (no clones), and only changed/new
+/// entries (up to the incremental limit) are cloned into `upserts`.
+pub fn diff_entries(
+    move previous: Vec<EntryMeta>, move walked: Vec<EntryMeta>,
+) -> (Vec<EntryMeta>, SnapshotDiff) {
+    let merged_rev: Vec<EntryMeta> = []
+    let removed: Vec<str> = []
+    let upserts: Vec<EntryMeta> = []
+    let counted: u64 = 0
+    let too_many = false
+    let any_change = false
+
+    while !previous.is_empty() && !walked.is_empty() {
+        let prev_id = previous[previous.len() - 1].item_id
+        let walk_id = walked[walked.len() - 1].item_id
+        let ordering = walk_id.cmp(prev_id)
+        match ordering {
+            .Equal => {
+                let w = match try walked.pop() {
+                    .Ok(w) => w,
+                    .Err(_) => continue,
+                }
+                let p = match try previous.pop() {
+                    .Ok(p) => p,
+                    .Err(_) => continue,
+                }
+                if !EntryMeta.same_content(p, w) {
+                    counted += 1
+                    any_change = true
+                    if counted <= INCREMENTAL_DIFF_LIMIT {
+                        upserts.push(w.clone())
+                    } else {
+                        too_many = true
+                    }
+                }
+                merged_rev.push(w)
+            }
+            .Greater => {
+                let w = match try walked.pop() {
+                    .Ok(w) => w,
+                    .Err(_) => continue,
+                }
+                counted += 1
+                any_change = true
+                if counted <= INCREMENTAL_DIFF_LIMIT {
+                    upserts.push(w.clone())
+                } else {
+                    too_many = true
+                }
+                merged_rev.push(w)
+            }
+            .Less => {
+                let p = match try previous.pop() {
+                    .Ok(p) => p,
+                    .Err(_) => continue,
+                }
+                counted += 1
+                any_change = true
+                if counted <= INCREMENTAL_DIFF_LIMIT {
+                    removed.push(p.item_id)
+                } else {
+                    too_many = true
                 }
             }
-            .None => changed = true,
         }
     }
-    if seen != db.entries.len() {
-        changed = true
+    while !walked.is_empty() {
+        match try walked.pop() {
+            .Ok(w) => {
+                counted += 1
+                any_change = true
+                if counted <= INCREMENTAL_DIFF_LIMIT {
+                    upserts.push(w.clone())
+                } else {
+                    too_many = true
+                }
+                merged_rev.push(w)
+            }
+            .Err(_) => {}
+        }
     }
-    if !changed {
-        return ReplaceDiff {
-            changed: false, full: false, removed: empty_removed, upserts: empty_upserts,
+    while !previous.is_empty() {
+        match try previous.pop() {
+            .Ok(p) => {
+                counted += 1
+                any_change = true
+                if counted <= INCREMENTAL_DIFF_LIMIT {
+                    removed.push(p.item_id)
+                } else {
+                    too_many = true
+                }
+            }
+            .Err(_) => {}
         }
     }
 
-    let removed: Vec<str> = []
-    let upserts: Vec<EntryMeta> = []
-    let next: Map<str, EntryMeta> = Map.with_capacity(entries.len())
-    let counted = 0u64
-    let too_many = false
-    for entry in entries {
-        let next_entry = match db.entries.lookup_str(entry.item_id) {
-            .Some(previous) => if pirsa.store.EntryMeta.same_content(previous, entry) {
-                previous.clone()
-            } else {
-                counted += 1
-                if counted <= INCREMENTAL_DIFF_LIMIT {
-                    upserts.push(entry.clone())
-                } else {
-                    too_many = true
-                }
-                entry.clone()
-            },
-            .None => {
-                counted += 1
-                if counted <= INCREMENTAL_DIFF_LIMIT {
-                    upserts.push(entry.clone())
-                } else {
-                    too_many = true
-                }
-                entry.clone()
-            }
-        }
-        next.insert(entry.item_id.clone(), next_entry)
-    }
-    if !too_many {
-        let old_keys = db.entries.keys()
-        for id in old_keys {
-            if !next.contains_str(id) {
-                counted += 1
-                if counted <= INCREMENTAL_DIFF_LIMIT {
-                    removed.push(id.clone())
-                } else {
-                    too_many = true
-                    break
-                }
-            }
-        }
-    }
     let full = too_many || counted > INCREMENTAL_DIFF_LIMIT
     if full {
         removed.clear()
         upserts.clear()
     }
-    let previous_entries = std.mem.replace(mut db.entries, next)
-    let previous_complete = db.meta.lookup_str(META_INDEX_COMPLETE)
-    let previous_fingerprint = db.meta.lookup_str(META_FINGERPRINT)
-
-    db.meta.insert(META_INDEX_COMPLETE.clone(), complete_text)
-    db.meta.insert(META_FINGERPRINT.clone(), fingerprint.clone())
-
-    match try persist(mut db) {
-        .Ok(_) => {}
-        .Err(e) => {
-            // Roll memory back so it matches the snapshot on disk.
-            db.entries = previous_entries
-            restore_meta(mut db.meta, META_INDEX_COMPLETE, previous_complete)
-            restore_meta(mut db.meta, META_FINGERPRINT, previous_fingerprint)
-            fail e
-        }
-    }
-    ReplaceDiff {
-        changed: true,
-        full: full,
-        removed: removed,
-        upserts: upserts,
-    }
+    (reverse_moves(move merged_rev), SnapshotDiff {
+        changed: any_change, full: full, removed: removed, upserts: upserts,
+    })
 }
 
-priv fn restore_meta(mut meta: Map<str, str>, key: str, previous: Option<str>) {
-    match previous {
-        .Some(value) => {
-            let _ = meta.insert(key.clone(), value.clone())
+priv fn reverse_moves(move entries: Vec<EntryMeta>) -> Vec<EntryMeta> {
+    let out: Vec<EntryMeta> = []
+    while !entries.is_empty() {
+        match try entries.pop() {
+            .Ok(entry) => out.push(entry),
+            .Err(_) => {}
         }
-        .None => {
-            let _ = meta.remove(key)
-        }
     }
-}
-
-/// Inserts entries in one commit.
-pub fn insert_entries(
-    mut db: Database, entries: Vec<EntryMeta>,
-) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
-    if entries.is_empty() {
-        return
-    }
-    for entry in entries {
-        db.entries.insert(entry.item_id.clone(), entry.clone())
-    }
-    persist(mut db)?
+    out
 }
 
 /// Current Unix time in seconds.
@@ -985,45 +911,59 @@ priv fn slot_bytes(directory: str) -> Vec<u8> needs { std.sys.Fs } {
     out
 }
 
+priv fn test_commit_meta(
+    loaded: LoadedStore, fingerprint: str,
+) -> Map<str, str> {
+    let meta = loaded.meta.clone()
+    meta.insert(META_FINGERPRINT.clone(), fingerprint.clone())
+    meta.insert(META_INDEX_COMPLETE.clone(), "1")
+    meta
+}
+
 priv fn usage_overlay_test() -> bool needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let dir = std.test.TempDir.with_prefix("pirsa-usage-overlay")?
     defer std.test.TempDir.close_quiet(move dir)
     let base = std.path.join(dir.path(), "index")
-    let db = open(base)?
-    ensure_schema(mut db)?
+    let loaded = ensure_current_schema(base)?
     let entries: Vec<EntryMeta> = [
         EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 5),
     ]
-    replace_entries(mut db, entries, "fp-overlay", true)?
+    let meta = test_commit_meta(loaded, "fp-overlay")
+    commit(base, loaded.generation + 1, meta, loaded.usage, entries)?
 
-    let before = slot_bytes(db.directory)
+    let directory = store_directory(base)
+    let before = slot_bytes(directory)
     assert !before.is_empty()
-    let overlay = usage_path(db.directory)
+    let overlay = usage_path(directory)
     let rows: Vec<UsageRow> = [
         UsageRow {
             item_id: "file:c:\\work\\alpha.txt",
             stats: pirsa.rank.UsageStats { launch_count: 1, first_seen: 10, last_used: 20 },
         },
     ]
-    store_usage(mut db, rows)?
+    put_usage(base, rows)?
     assert (std.sys.Fs.exists(overlay) ?? false)
-    assert slot_bytes(db.directory) == before
+    assert slot_bytes(directory) == before
 
-    let reopened = open(base)?
-    match load_usage(reopened).lookup_str("file:c:\\work\\alpha.txt") {
+    let reopened = load(base)?
+    match reopened.usage.lookup_str("file:c:\\work\\alpha.txt") {
         .Some(stats) => assert stats.launch_count == 1,
         .None => assert false,
     }
 
-    clear_usage(mut db)?
-    let cleared = open(base)?
-    assert load_usage(cleared).is_empty()
+    clear_usage(base)?
+    let cleared = load(base)?
+    assert cleared.usage.is_empty()
 
-    store_usage(mut db, rows)?
-    set_meta(mut db, "touch", "1")?
+    put_usage(base, rows)?
+    let folded_base = load(base)?
+    let meta = folded_base.meta
+    meta.insert("touch", "1")
+    let generation = folded_base.generation + 1
+    commit(base, generation, meta, folded_base.usage, folded_base.entries)?
     assert !(std.sys.Fs.exists(overlay) ?? true)
-    let folded = open(base)?
-    match load_usage(folded).lookup_str("file:c:\\work\\alpha.txt") {
+    let folded = load(base)?
+    match folded.usage.lookup_str("file:c:\\work\\alpha.txt") {
         .Some(stats) => assert stats.launch_count == 1,
         .None => assert false,
     }
@@ -1036,18 +976,19 @@ priv fn store_roundtrip() -> bool needs { std.sys.Env, std.sys.Fs }
     defer std.test.TempDir.close_quiet(move dir)
     let base = "${dir.path()}\\index"
 
-    let db = open(base)?
-    ensure_schema(mut db)?
-    assert get_meta(db, META_SCHEMA_VERSION) == .Some("1")
+    let loaded = ensure_current_schema(base)?
+    assert loaded.meta.lookup_str(META_SCHEMA_VERSION) == .Some("1")
 
     let entries: Vec<EntryMeta> = [
         EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 5),
         EntryMeta.from_info("C:\\work\\bravo.txt", false, 20, 200, 5),
         EntryMeta.from_info("C:\\work\\projects", true, 0, 300, 7),
     ]
-    replace_entries(mut db, entries, "fp-1", true)?
-    assert get_meta(db, META_FINGERPRINT) == .Some("fp-1")
-    assert get_meta(db, META_INDEX_COMPLETE) == .Some("1")
+    let meta = test_commit_meta(loaded, "fp-1")
+    commit(base, loaded.generation + 1, meta, loaded.usage, entries)?
+    let stored = load(base)?
+    assert stored.meta.lookup_str(META_FINGERPRINT) == .Some("fp-1")
+    assert stored.meta.lookup_str(META_INDEX_COMPLETE) == .Some("1")
 
     let rows: Vec<UsageRow> = [
         UsageRow {
@@ -1055,38 +996,50 @@ priv fn store_roundtrip() -> bool needs { std.sys.Env, std.sys.Fs }
             stats: pirsa.rank.UsageStats { launch_count: 3, first_seen: 10, last_used: 20 },
         },
     ]
-    store_usage(mut db, rows)?
+    put_usage(base, rows)?
 
-    let roots: Vec<str> = ["file:c:\\work\\bravo.txt"]
-    let removed = remove_paths(mut db, roots)?
-    assert removed == ["file:c:\\work\\bravo.txt"]
+    // Remove bravo.txt through the merge diff + commit.
+    let loaded2 = load(base)?
+    let remaining: Vec<EntryMeta> = [
+        EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 5),
+        EntryMeta.from_info("C:\\work\\projects", true, 0, 300, 7),
+    ]
+    let generation2 = loaded2.generation + 1
+    let usage2 = loaded2.usage
+    let (merged, diff) = diff_entries(loaded2.entries, remaining)
+    assert diff.changed && !diff.full
+    assert diff.removed.len() == 1
+    assert diff.removed[0] == "file:c:\\work\\bravo.txt"
+    commit(base, generation2, loaded2.meta, usage2, merged)?
 
     // Reopen from disk and confirm durability, including the directory
     // entry and its derived name/item id.
-    let db2 = open(base)?
-    let loaded = take_entries(mut db2)
-    assert loaded.len() == 2
-    assert loaded[0].name == "alpha.txt"
-    assert loaded[0].path_key() == "c:\\work\\alpha.txt"
-    assert loaded[1].is_dir
-    assert loaded[1].name == "projects"
-    assert loaded[1].indexed_at == 7
-    let usage = load_usage(db2)
-    match usage.lookup_str("file:c:\\work\\alpha.txt") {
+    let loaded3 = load(base)?
+    assert loaded3.entries.len() == 2
+    assert loaded3.entries[0].name == "alpha.txt"
+    assert loaded3.entries[0].path_key() == "c:\\work\\alpha.txt"
+    assert loaded3.entries[1].is_dir
+    assert loaded3.entries[1].name == "projects"
+    assert loaded3.entries[1].indexed_at == 7
+    match loaded3.usage.lookup_str("file:c:\\work\\alpha.txt") {
         .Some(stats) => assert stats.launch_count == 3,
         .None => assert false,
     }
 
     // Schema bump clears entries but keeps usage.
-    set_meta(mut db2, META_SCHEMA_VERSION, "99")?
-    ensure_schema(mut db2)?
-    assert take_entries(mut db2).is_empty()
-    match load_usage(db2).lookup_str("file:c:\\work\\alpha.txt") {
+    let generation3 = loaded3.generation + 1
+    let meta3 = loaded3.meta
+    meta3.insert(META_SCHEMA_VERSION.clone(), "99")
+    commit(base, generation3, meta3, loaded3.usage, loaded3.entries)?
+    let cleared = ensure_current_schema(base)?
+    assert cleared.entries.is_empty()
+    match cleared.usage.lookup_str("file:c:\\work\\alpha.txt") {
         .Some(stats) => assert stats.launch_count == 3,
         .None => assert false,
     }
-    clear_usage(mut db2)?
-    assert load_usage(db2).is_empty()
+    clear_usage(base)?
+    let emptied = load(base)?
+    assert emptied.usage.is_empty()
     true
 }
 
@@ -1119,27 +1072,31 @@ priv fn corrupt_slot_test() -> bool needs { std.sys.Env, std.sys.Fs } fails { st
     let dir = std.test.TempDir.with_prefix("pirsa-corrupt-slot")?
     defer std.test.TempDir.close_quiet(move dir)
     let base = std.path.join(dir.path(), "index")
-    let db = open(base)?
-    ensure_schema(mut db)?
+    let loaded = ensure_current_schema(base)?
     let entries: Vec<EntryMeta> = [
         EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 5),
     ]
-    replace_entries(mut db, entries, "fp-good", true)?
-    set_meta(mut db, "touch", "1")?
+    let meta = test_commit_meta(loaded, "fp-good")
+    commit(base, loaded.generation + 1, meta, loaded.usage, entries)?
+
+    let loaded2 = load(base)?
+    let generation2 = loaded2.generation + 1
+    let meta2 = loaded2.meta
+    meta2.insert("touch", "1")
+    commit(base, generation2, meta2, loaded2.usage, loaded2.entries)?
 
     // Corrupt the newest slot (the one the last commit wrote).
-    let newest = slot_path(db.directory, db.generation % 2)
+    let newest = slot_path(store_directory(base), generation2 % 2)
     let bytes = read_bytes_opt(newest) ?? unreachable_bytes()
     assert bytes.len() > 40
     bytes[40] = bytes[40] ^ 0xff
     std.sys.Fs.write(newest, bytes)?;
 
-    let reopened = open(base)?
-    let loaded = take_entries(mut reopened)
-    assert loaded.len() == 1
-    assert loaded[0].name == "alpha.txt"
-    assert get_meta(reopened, "touch") is .None
-    assert get_meta(reopened, META_FINGERPRINT) == .Some("fp-good")
+    let reopened = load(base)?
+    assert reopened.entries.len() == 1
+    assert reopened.entries[0].name == "alpha.txt"
+    assert reopened.meta.lookup_str("touch") is .None
+    assert reopened.meta.lookup_str(META_FINGERPRINT) == .Some("fp-good")
     true
 }
 
@@ -1159,20 +1116,19 @@ priv fn front_coded_roundtrip() -> bool needs { std.sys.Env, std.sys.Fs }
     let dir = std.test.TempDir.with_prefix("pirsa-front-code")?
     defer std.test.TempDir.close_quiet(move dir)
     let base = std.path.join(dir.path(), "index")
-    let db = open(base)?
-    ensure_schema(mut db)?
+    let loaded = ensure_current_schema(base)?
     let entries: Vec<EntryMeta> = [
         EntryMeta.from_info("C:\\work\\café.txt", false, 10, 100, 5),
         EntryMeta.from_info("C:\\work\\cafeteria.txt", false, 20, 200, 5),
         EntryMeta.from_info("C:\\work\\café dir\\notes.md", false, 30, 300, 9),
         EntryMeta.from_info("D:\\other\\zeta.bin", false, 40, 400, 5),
     ]
-    replace_entries(mut db, entries, "fp-unicode", true)?
-    let reopened = open(base)?
-    let loaded = take_entries(mut reopened)
-    assert loaded.len() == 4
+    let meta = test_commit_meta(loaded, "fp-unicode")
+    commit(base, loaded.generation + 1, meta, loaded.usage, entries)?
+    let reopened = load(base)?
+    assert reopened.entries.len() == 4
     let names: Vec<str> = []
-    for entry in loaded {
+    for entry in reopened.entries {
         names.push(entry.display.clone())
     }
     assert names.contains("C:\\work\\café.txt")
@@ -1182,36 +1138,42 @@ priv fn front_coded_roundtrip() -> bool needs { std.sys.Env, std.sys.Fs }
     true
 }
 
-test "replace entries diff ignores indexed_at timestamps" {
+test "diff entries ignores indexed_at timestamps" {
     provide { std.sys.Host } {
-        assert replace_diff_indexed_at_test() ?? false
+        assert diff_indexed_at_test()
     }
 }
 
-priv fn replace_diff_indexed_at_test() -> bool
-    needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
-    let dir = std.test.TempDir.with_prefix("pirsa-diff")?
-    defer std.test.TempDir.close_quiet(move dir)
-    let db_path = std.path.join(dir.path(), "index")
-    let db = open(db_path)?
+priv fn diff_indexed_at_test() -> bool {
+    let none: Vec<EntryMeta> = []
     let first: Vec<EntryMeta> = [
         EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 1),
         EntryMeta.from_info("C:\\work\\bravo.txt", false, 20, 200, 1),
     ]
-    let initial = replace_entries_diff(mut db, first, "fp", true)?
-    assert initial.changed && initial.upserts.len() == 2
+    let (merged0, initial) = diff_entries(none, first)
+    assert initial.changed && initial.upserts.len() == 2 && merged0.len() == 2
+
+    let again: Vec<EntryMeta> = [
+        EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 1),
+        EntryMeta.from_info("C:\\work\\bravo.txt", false, 20, 200, 1),
+    ]
     let rescan: Vec<EntryMeta> = [
         EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 9),
         EntryMeta.from_info("C:\\work\\bravo.txt", false, 20, 200, 9),
     ]
-    let unchanged = replace_entries_diff(mut db, rescan, "fp", true)?
-    assert !unchanged.changed && unchanged.upserts.is_empty()
+    let (merged1, unchanged) = diff_entries(again, rescan)
+    assert !unchanged.changed && unchanged.upserts.is_empty() && merged1.len() == 2
+
+    let again2: Vec<EntryMeta> = [
+        EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 1),
+        EntryMeta.from_info("C:\\work\\bravo.txt", false, 20, 200, 1),
+    ]
     let modified: Vec<EntryMeta> = [
         EntryMeta.from_info("C:\\work\\alpha.txt", false, 11, 100, 12),
         EntryMeta.from_info("C:\\work\\bravo.txt", false, 20, 200, 12),
     ]
-    let changed = replace_entries_diff(mut db, modified, "fp", true)?
-    assert changed.changed && !changed.full
+    let (merged2, changed) = diff_entries(again2, modified)
+    assert changed.changed && !changed.full && merged2.len() == 2
     assert changed.upserts.len() == 1
     assert changed.upserts[0].item_id == "file:c:\\work\\alpha.txt"
     true

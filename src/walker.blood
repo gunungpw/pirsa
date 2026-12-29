@@ -171,28 +171,135 @@ pub fn walk(
         if is_excluded_tree(root, scope) {
             continue
         }
-        walk_tree(root, scope, now, mut entries, mut report)
+        let stack_dirs: Vec<str> = [root.clone()]
+        let stack_levels: Vec<u64> = [0]
+        let (found, found_report) =
+            walk_stack(mut stack_dirs, mut stack_levels, scope, now)
+        let found = found
+        while !found.is_empty() {
+            match try found.pop() {
+                .Ok(entry) => entries.push(entry),
+                .Err(_) => {}
+            }
+        }
+        if found_report.errors {
+            report.errors = true
+        }
     }
 
     (entries, report)
 }
 
-priv fn walk_tree(
-    root: str, scope: pirsa.scope.CompiledScope, now: i64,
-    mut entries: Vec<pirsa.store.EntryMeta>, mut report: WalkReport,
-) needs { std.sys.Fs } {
-    // Explicit stack of (directory, level). Level 1 is a direct child of
-    // the root; the walker descends while level <= depth + 1.
-    let max_level = scope.depth() + 1
-    let dirs: Vec<str> = [root.clone()]
-    let levels: Vec<u64> = [0]
+/// Parallel walk with the same semantics as `walk`: root listings are
+/// processed sequentially, then each root's child directories are split
+/// round-robin into buckets walked concurrently on the task pool. The
+/// merged entries are sorted by item id, so the result set (and its
+/// order) is deterministic regardless of completion order. Scanning is
+/// I/O-latency bound, so this mostly overlaps `stat` waits.
+pub fn walk_parallel(
+    roots: Vec<str>, scope: pirsa.scope.CompiledScope, now: i64,
+) -> (Vec<pirsa.store.EntryMeta>, WalkReport) needs { std.sys.Fs, std.tasks.Tasks } {
+    let entries: Vec<pirsa.store.EntryMeta> = []
+    let report = WalkReport { roots_walked: 0, errors: false }
+    let task_dirs: Vec<str> = []
+    let task_levels: Vec<u64> = []
+
+    for root in roots {
+        let exists = std.sys.Fs.exists(root) ?? false
+        if !exists {
+            continue
+        }
+        report.roots_walked += 1
+        if is_excluded_tree(root, scope) {
+            continue
+        }
+        let listing = match try std.sys.Fs.list(root) {
+            .Ok(listing) => listing,
+            .Err(_) => {
+                report.errors = true
+                continue
+            }
+        }
+        process_listing(
+            root, 0, listing, scope, now,
+            mut entries, mut task_dirs, mut task_levels, mut report,
+        )
+    }
+
+    if !task_dirs.is_empty() {
+        let buckets: Vec<Vec<str>> = []
+        let bucket_count: u64 = 8
+        let b: u64 = 0
+        while b < bucket_count {
+            buckets.push([])
+            b += 1
+        }
+        let index: u64 = 0
+        while !task_dirs.is_empty() {
+            let dir = match try task_dirs.pop() {
+                .Ok(dir) => dir,
+                .Err(_) => continue,
+            }
+            buckets[index % bucket_count].push(dir)
+            index += 1
+        }
+
+        let levels_all: Vec<Vec<u64>> = []
+        for bucket in buckets {
+            levels_all.push(Vec.filled(bucket.len(), 1u64))
+        }
+
+        let bucket_results = std.tasks.for_n_bounded(buckets.len(), 8u64, |i| {
+            if buckets[i].is_empty() {
+                let none_found: Vec<pirsa.store.EntryMeta> = []
+                return (none_found, WalkReport { roots_walked: 0, errors: false })
+            }
+            walk_stack(
+                mut buckets[i].clone(), mut levels_all[i].clone(), scope.clone(), now,
+            )
+        })
+        let bucket_results = bucket_results
+        while !bucket_results.is_empty() {
+            match try bucket_results.pop() {
+                .Ok((found, found_report)) => {
+                    let found = found
+                    while !found.is_empty() {
+                        match try found.pop() {
+                            .Ok(entry) => entries.push(entry),
+                            .Err(_) => {}
+                        }
+                    }
+                    if found_report.errors {
+                        report.errors = true
+                    }
+                }
+                .Err(_) => {}
+            }
+        }
+    }
+
+    entries.sort_by { left, right => left.item_id.cmp(right.item_id) }
+    (entries, report)
+}
+
+/// Walks a stack of (directory, level) pairs. Level 1 is a direct child
+/// of a root; the walker descends while level <= depth + 1.
+priv fn walk_stack(
+    mut dirs: Vec<str>, mut levels: Vec<u64>, compiled: pirsa.scope.CompiledScope,
+    now: i64,
+) -> (Vec<pirsa.store.EntryMeta>, WalkReport) needs { std.sys.Fs } {
+    let entries: Vec<pirsa.store.EntryMeta> = []
+    let report = WalkReport { roots_walked: 0, errors: false }
 
     while !dirs.is_empty() {
-        let last = dirs.len() - 1
-        let dir = dirs[last].clone()
-        let level = levels[last]
-        let _ = dirs.pop() ?? ""
-        let _ = levels.pop() ?? 0u64
+        let level = match try levels.pop() {
+            .Ok(level) => level,
+            .Err(_) => 0u64,
+        }
+        let dir = match try dirs.pop() {
+            .Ok(dir) => dir,
+            .Err(_) => continue,
+        }
 
         let listing = match try std.sys.Fs.list(dir) {
             .Ok(listing) => listing,
@@ -201,40 +308,56 @@ priv fn walk_tree(
                 continue
             }
         }
+        process_listing(
+            dir, level, listing, compiled, now,
+            mut entries, mut dirs, mut levels, mut report,
+        )
+    }
 
-        let child_level = level + 1
-        for item in listing {
-            let full = std.path.join(dir, item.name)
-            if is_self_excluded_named(full, item.name, scope) {
+    (entries, report)
+}
+
+/// Stats one directory listing: appends entries for its items and queues
+/// child directories (at `level + 1`) for descent.
+priv fn process_listing(
+    dir: str, level: u64, listing: Vec<std.sys.DirEntry>,
+    compiled: pirsa.scope.CompiledScope, now: i64,
+    mut entries: Vec<pirsa.store.EntryMeta>, mut dirs: Vec<str>,
+    mut levels: Vec<u64>, mut report: WalkReport,
+) needs { std.sys.Fs } {
+    let max_level = compiled.depth() + 1
+    let child_level = level + 1
+    for item in listing {
+        let full = std.path.join(dir, item.name)
+        if is_self_excluded_named(full, item.name, compiled) {
+            continue
+        }
+        let kind = item.kind
+        if kind is std.sys.FileKind.Symlink {
+            continue
+        }
+        let stat = match try std.sys.Fs.stat(full) {
+            .Ok(stat) => stat,
+            .Err(_) => {
+                report.errors = true
                 continue
             }
-            let kind = item.kind
-            if kind is std.sys.FileKind.Symlink {
-                continue
-            }
-            let stat = match try std.sys.Fs.stat(full) {
-                .Ok(stat) => stat,
-                .Err(_) => {
-                    report.errors = true
-                    continue
-                }
-            }
-            let is_dir = kind is std.sys.FileKind.Dir
-            if !is_dir && !(kind is std.sys.FileKind.File) {
-                continue
-            }
-            let mtime = if stat.modified.ns > 0 {
-                stat.modified.ns / 1_000_000_000
-            } else {
-                0
-            }
-            entries.push(pirsa.store.EntryMeta.from_info_named(
-                full, item.name, is_dir, stat.len, mtime, now,
-            ))
-            if is_dir && child_level < max_level {
-                dirs.push(full)
-                levels.push(child_level)
-            }
+        }
+        let is_dir = kind is std.sys.FileKind.Dir
+        if !is_dir && !(kind is std.sys.FileKind.File) {
+            continue
+        }
+        let mtime = if stat.modified.ns > 0 {
+            stat.modified.ns / 1_000_000_000
+        } else {
+            0
+        }
+        entries.push(pirsa.store.EntryMeta.from_info_named(
+            full, item.name, is_dir, stat.len, mtime, now,
+        ))
+        if is_dir && child_level < max_level {
+            dirs.push(full)
+            levels.push(child_level)
         }
     }
 }
@@ -349,6 +472,54 @@ priv fn walk_test_every_entry() -> bool needs { std.sys.Env, std.sys.Fs } {
     expected.sort()
     for i in 0..names.len() {
         assert names[i] == expected[i]
+    }
+    true
+}
+
+test "parallel walk matches the sequential walk" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        assert walk_parallel_test()
+    }
+}
+
+priv fn walk_parallel_test() -> bool needs { std.sys.Env, std.sys.Fs, std.tasks.Tasks } {
+    let dir = std.test.TempDir.with_prefix("pirsa-walk-par") ?? return false
+    defer std.test.TempDir.close_quiet(move dir)
+    let root = std.path.join(dir.path(), "root")
+    for dir_index in 0..6 {
+        let sub = std.path.join(root, "dir${dir_index}")
+        std.sys.Fs.make_dir_all(sub) ?? return false
+        let nested = std.path.join(sub, "nested")
+        std.sys.Fs.make_dir_all(nested) ?? return false
+        write_file(std.path.join(nested, "deep-${dir_index}.txt"))
+        for file_index in 0..10 {
+            write_file(std.path.join(sub, "file-${dir_index}-${file_index}.txt"))
+        }
+    }
+    let excluded = std.path.join(root, "node_modules")
+    std.sys.Fs.make_dir_all(excluded) ?? return false
+    write_file(std.path.join(excluded, "skip.txt"))
+    write_file(std.path.join(root, "top.txt"))
+
+    let roots: Vec<str> = [root.clone()]
+    let (sequential, seq_report) = walk(roots, test_scope(), 0)
+    let (parallel, par_report) = walk_parallel(roots, test_scope(), 0)
+    assert seq_report.is_complete(1)
+    assert par_report.is_complete(1)
+    assert parallel.len() == sequential.len()
+
+    let seq_names: Vec<str> = []
+    for entry in sequential {
+        seq_names.push(entry.display.clone())
+    }
+    let par_names: Vec<str> = []
+    for entry in parallel {
+        par_names.push(entry.display.clone())
+    }
+    seq_names.sort()
+    par_names.sort()
+    for i in 0..seq_names.len() {
+        assert seq_names[i] == par_names[i]
     }
     true
 }

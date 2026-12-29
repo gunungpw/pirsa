@@ -144,20 +144,22 @@ pub fn Snapshot.display_for(s: Snapshot, item_id: str) -> Option<str> {
 }
 
 /// Inserts or replaces one entry.
-priv fn Snapshot.insert(mut s: Snapshot, meta: pirsa.store.EntryMeta) {
-    let single: Vec<pirsa.store.EntryMeta> = [meta.clone()]
-    s.insert_batch(single)
+priv fn Snapshot.insert(mut s: Snapshot, move meta: pirsa.store.EntryMeta) {
+    let _ = remove_slot(mut s, meta.item_id)
+    push_owned_slot(mut s, move meta)
+    maybe_compact(mut s)
 }
 
-/// Inserts or replaces a batch of entries.
-priv fn Snapshot.insert_batch(mut s: Snapshot, batch: Vec<pirsa.store.EntryMeta>) {
-    if batch.is_empty() {
-        return
-    }
-    for i in 0..batch.len() {
-        let meta = batch[i].clone()
-        let _ = remove_slot(mut s, meta.item_id)
-        push_new_slot(mut s, meta)
+/// Inserts or replaces a batch of entries, moving them into the slots.
+priv fn Snapshot.insert_batch(mut s: Snapshot, move batch: Vec<pirsa.store.EntryMeta>) {
+    while !batch.is_empty() {
+        match try batch.pop() {
+            .Ok(meta) => {
+                let _ = remove_slot(mut s, meta.item_id)
+                push_owned_slot(mut s, move meta)
+            }
+            .Err(_) => {}
+        }
     }
     maybe_compact(mut s)
 }
@@ -229,7 +231,7 @@ pub fn Snapshot.apply_changes(
     mut s: Snapshot, move removed: Vec<str>, move upserts: Vec<pirsa.store.EntryMeta>,
 ) {
     s.remove_batch(removed)
-    s.insert_batch(upserts)
+    s.insert_batch(move upserts)
 }
 
 priv fn unreachable_entry() -> pirsa.store.EntryMeta {
@@ -431,21 +433,27 @@ pub struct ReindexOutcome {
 pub fn reindex(
     db_path: str, config: IndexConfig,
 ) -> ReindexOutcome needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
-    let db = pirsa.store.open(db_path)?
-    pirsa.store.ensure_schema(mut db)?
+    let loaded = pirsa.store.ensure_current_schema(db_path)?
     let now = pirsa.util.now_secs()
     let (entries, report) = pirsa.walker.walk(config.roots, config.compiled, now)
     let complete = report.is_complete(config.roots.len())
     let count = entries.len()
-    pirsa.store.replace_entries(mut db, entries, "${config.fingerprint}", complete)?
+    let generation = loaded.generation + 1
+    let meta = loaded.meta
+    meta.insert(
+        pirsa.store.META_FINGERPRINT.clone(), "${config.fingerprint}",
+    )
+    meta.insert(
+        pirsa.store.META_INDEX_COMPLETE.clone(), if complete { "1" } else { "0" },
+    )
+    pirsa.store.commit(db_path, generation, meta, loaded.usage, entries)?
     ReindexOutcome { entries: count, complete: complete }
 }
 
 /// Loads the stored entries into a fresh search snapshot.
 pub fn load_snapshot(db_path: str) -> Snapshot needs { std.sys.Fs } fails { std.sys.IoError } {
-    let db = pirsa.store.open(db_path)?
-    pirsa.store.ensure_schema(mut db)?
-    Snapshot.from_entries_owned(pirsa.store.take_entries(mut db))
+    let loaded = pirsa.store.ensure_current_schema(db_path)?
+    Snapshot.from_entries_owned(loaded.entries)
 }
 
 // --- tests --------------------------------------------------------------
@@ -571,7 +579,7 @@ test "batch updates are searchable" {
         test_entry("bravo.txt", "C:\\work\\bravo.txt", 0),
         test_entry("charlie.txt", "C:\\work\\charlie.txt", 0),
     )
-    snapshot.insert_batch(batch)
+    snapshot.insert_batch(move batch)
 
     let hits = snapshot.search_at("alpha", 10, Map.new(), pirsa.rank.default_frecency_config(), 0)
     assert hits.len() == 1
@@ -624,4 +632,56 @@ priv fn reindex_test() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } 
     assert hits.len() == 1
     assert hits[0].name == "annual.txt"
     true
+}
+
+// --- benchmarks -----------------------------------------------------------
+
+priv fn bench_snapshot() -> Snapshot {
+    let entries: Vec<pirsa.store.EntryMeta> = []
+    let i: u64 = 0
+    while i < 90_000 {
+        entries.push(pirsa.store.EntryMeta.from_info(
+            "C:\\work\\project-${i % 500}\\file-${i}.txt",
+            false,
+            i,
+            1_700_000_000 + i.to_i64(),
+            1_700_000_000,
+        ))
+        i += 1
+    }
+    Snapshot.from_entries(entries)
+}
+
+/// Broad keystroke search at the GUI limit: every entry matches.
+pub fn bench_files_search_broad(mut b: std.perf.Bencher) -> u64 {
+    let snapshot = bench_snapshot()
+    let usage: Map<str, pirsa.rank.UsageStats> = Map.new()
+    let config = pirsa.rank.default_frecency_config()
+    let acc: u64 = 0u64
+    while b.step() {
+        acc += snapshot.search_at("file", 5000, usage, config, 1_700_100_000).len()
+    }
+    acc
+}
+
+/// Full snapshot build (entry clones + text indexing) per iteration.
+pub fn bench_files_index_build(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0u64
+    while b.step() {
+        let snapshot = bench_snapshot()
+        acc += snapshot.len()
+    }
+    acc
+}
+
+/// Narrow keystroke search at the GUI limit: one exact token matches.
+pub fn bench_files_search_narrow(mut b: std.perf.Bencher) -> u64 {
+    let snapshot = bench_snapshot()
+    let usage: Map<str, pirsa.rank.UsageStats> = Map.new()
+    let config = pirsa.rank.default_frecency_config()
+    let acc: u64 = 0u64
+    while b.step() {
+        acc += snapshot.search_at("89001", 5000, usage, config, 1_700_100_000).len()
+    }
+    acc
 }
