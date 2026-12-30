@@ -634,7 +634,7 @@ priv fn parse_i64_opt(rest: str) -> Option<i64> {
 
 /// Carries out an activation against the operating system.
 priv fn perform_activation(mut l: pirsa.app.Launcher, a: pirsa.app.Activation)
-    needs { std.sys.Stdio, pirsa.platform.win, std.mem.Arena, ui.WindowHost } {
+    needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, pirsa.platform.win, std.mem.Arena, ui.WindowHost } {
     let message = l.perform_activation(a)
     if message.is_empty() {
         return
@@ -937,16 +937,6 @@ fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.C
         } else if command == "font" {
             match pirsa.settings.font_from_key(rest) {
                 .Some(font) => l.set_font(font),
-                .None => eprintln("pirsa: unknown font ${rest}"),
-            }
-        } else if command == "app-font" {
-            match pirsa.settings.font_from_key(rest) {
-                .Some(font) => l.set_app_name_font(font),
-                .None => eprintln("pirsa: unknown font ${rest}"),
-            }
-        } else if command == "category-font" {
-            match pirsa.settings.font_from_key(rest) {
-                .Some(font) => l.set_category_font(font),
                 .None => eprintln("pirsa: unknown font ${rest}"),
             }
         } else if command == "radius" {

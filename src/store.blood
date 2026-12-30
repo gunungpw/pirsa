@@ -21,6 +21,29 @@ pub struct EntryMeta {
     pub indexed_at: i64
 }
 
+/// The display form of a path: backslash separators throughout, so
+/// walker joins (which use `/` past the root) never leak mixed
+/// separators into stored entries or the UI. Duplicate separators
+/// collapse to one — except a leading `\\`, which is UNC syntax.
+pub fn normalize_display(path: str) -> str {
+    if !path.contains("/") && !path.contains("\\\\") {
+        return path.clone()
+    }
+    let slashed = path.replace("/", "\\")
+    let bytes = std.bytes.of_str(slashed)
+    let result: Vec<u8> = []
+    for byte in bytes {
+        if byte == '\\' && result.len() > 1 && result[result.len() - 1] == '\\' {
+            continue
+        }
+        result.push(byte)
+    }
+    match try std.text.from_utf8_slice(result) {
+        .Ok(text) => text,
+        .Err(_) => slashed,
+    }
+}
+
 /// Builds file metadata from an explicit path, stat fields, and timestamp.
 pub fn EntryMeta.from_info(
     path: str, is_dir: bool, size: u64, mtime: i64, now: i64,
@@ -39,7 +62,7 @@ pub fn EntryMeta.from_info_named(
 ) -> EntryMeta {
     EntryMeta {
         item_id: pirsa.rank.file_item_id_from_display(path),
-        display: path.clone(),
+        display: normalize_display(path),
         name: name.clone(),
         is_dir: is_dir,
         size: if is_dir { 0 } else { size },
@@ -417,6 +440,7 @@ priv fn decode_snapshot(move payload: Vec<u8>, build_entries: bool) -> Option<Sn
                 .Ok(text) => text,
                 .Err(_) => return .None,
             }
+            let display = normalize_display(display)
             let size = r.read_var_u64()?
             let mtime = r.read_var_i64()?
             let indexed_delta = r.read_var_u64()?
@@ -1041,6 +1065,18 @@ priv fn store_roundtrip() -> bool needs { std.sys.Env, std.sys.Fs }
     let emptied = load(base)?
     assert emptied.usage.is_empty()
     true
+}
+
+test "display paths normalize separators" {
+    let entry = EntryMeta.from_info("Y:/02_PRODUCT_DRAWING/PD-JMAZ/file.pdf", false, 10, 100, 0)
+    assert entry.display == "Y:\\02_PRODUCT_DRAWING\\PD-JMAZ\\file.pdf"
+    assert entry.name == "file.pdf"
+    assert entry.path_key() == "y:\\02_product_drawing\\pd-jmaz\\file.pdf"
+    assert normalize_display("C:\\work\\alpha.txt") == "C:\\work\\alpha.txt"
+    // A root that already ends in a separator must not double it.
+    assert normalize_display("Y:\\/05_REPORT/file.zip") == "Y:\\05_REPORT\\file.zip"
+    // A leading UNC pair is syntax, not duplication.
+    assert normalize_display("\\\\server\\share\\file.txt") == "\\\\server\\share\\file.txt"
 }
 
 test "entry metadata derives label category and extension" {

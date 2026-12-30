@@ -265,6 +265,17 @@ pub fn Snapshot.search_with_cancel(
     }
 
     let needle = std.text.lower(trimmed)
+    // Hyphenated terms act as phrases: each must appear contiguously
+    // in the entry's own name, instead of letting its pieces match
+    // unrelated path components (e.g. "bh" in one folder and "29" in
+    // a date folder satisfying "bh-29"), or merely inheriting the
+    // phrase from a parent folder.
+    let hyphen_terms: Vec<str> = []
+    for phrase_term in needle.split(" ") {
+        if phrase_term.contains("-") {
+            hyphen_terms.push(phrase_term.clone())
+        }
+    }
     let cap = limit_cap.saturating_mul(100)
     let cap = if cap < 2_000 { 2_000 } else { cap }
     let candidates = if cap > s.entries.len() { s.entries.len() } else { cap }
@@ -290,14 +301,23 @@ pub fn Snapshot.search_with_cancel(
         }
         match s.entries[pos] {
             .Some(entry) => {
-                let tier = pirsa.rank.match_tier_ci(entry.name, needle)
-                let stats = usage.lookup_str(entry.item_id)
-                    ?? pirsa.rank.UsageStats { launch_count: 0, first_seen: 0, last_used: 0 }
-                let normalized = pirsa.rank.normalized(stats, now, config)
-                let score = pirsa.rank.combined_score(
-                    tier, text_score, pirsa.rank.boost_points(normalized, config),
-                )
-                rows.push((score, pos))
+                let phrase_ok = true
+                for phrase_term in hyphen_terms {
+                    if phrase_ok
+                        && pirsa.rank.match_tier_ci(entry.name, phrase_term) < 2 {
+                        phrase_ok = false
+                    }
+                }
+                if phrase_ok {
+                    let tier = pirsa.rank.match_tier_ci(entry.name, needle)
+                    let stats = usage.lookup_str(entry.item_id)
+                        ?? pirsa.rank.UsageStats { launch_count: 0, first_seen: 0, last_used: 0 }
+                    let normalized = pirsa.rank.normalized(stats, now, config)
+                    let score = pirsa.rank.combined_score(
+                        tier, text_score, pirsa.rank.boost_points(normalized, config),
+                    )
+                    rows.push((score, pos))
+                }
             }
             .None => {}
         }
@@ -516,6 +536,40 @@ test "path only matches are included" {
     )
     assert hits.len() == 1
     assert hits[0].name == "notes.txt"
+}
+
+test "hyphenated terms must match as a contiguous phrase" {
+    let entries: Vec<pirsa.store.EntryMeta> = [
+        test_entry("report-bh-29-final.pdf", "C:\\work\\report-bh-29-final.pdf", 0),
+        test_entry("photo.jpg", "C:\\work\\bh-notes\\2026-12-29\\photo.jpg", 0),
+        test_entry("photo.jpg", "C:\\work\\BH-29\\photo.jpg", 0),
+        test_entry("bh-29 photo.jpg", "C:\\work\\bh-29 photo.jpg", 0),
+        pirsa.store.EntryMeta.from_info("C:\\work\\IJMAZ-BH-29MB#MBROWN", true, 0, 0, 0),
+    ]
+    let snapshot = Snapshot.from_entries(entries)
+
+    // Only entries whose own name contains "bh-29" survive: the entry
+    // matching "bh" and "29" across different path components and the
+    // photo merely inheriting the phrase from its parent folder are
+    // both dropped, while the folder named with the phrase is kept.
+    let hits = snapshot.search_at(
+        "bh-29", 10, Map.new(), pirsa.rank.default_frecency_config(), 0,
+    )
+    let displays: Vec<str> = []
+    for hit in hits {
+        displays.push(hit.display.clone())
+    }
+    assert displays.len() == 3
+    assert displays.contains("C:\\work\\report-bh-29-final.pdf")
+    assert displays.contains("C:\\work\\bh-29 photo.jpg")
+    assert displays.contains("C:\\work\\IJMAZ-BH-29MB#MBROWN")
+
+    // A non-hyphen word still matches by token anywhere in the path.
+    let mixed = snapshot.search_at(
+        "bh-29 photo", 10, Map.new(), pirsa.rank.default_frecency_config(), 0,
+    )
+    assert mixed.len() == 1
+    assert mixed[0].display == "C:\\work\\bh-29 photo.jpg"
 }
 
 test "non matches are excluded" {

@@ -7,7 +7,7 @@ pub const FILE_RESULT_FONT_SIZE_MAX: u8 = 24
 /// Default file-search result font size (logical pixels).
 pub const FILE_RESULT_FONT_SIZE_DEFAULT: u8 = 14
 
-/// A font offered by the settings window.
+/// The font family used by the whole app (one choice for all UI text).
 @derive(Eq)
 pub enum FontChoice {
     SegoeUi
@@ -598,12 +598,8 @@ pub fn default_bindings() -> Map<pirsa.keybind.BindingAction, pirsa.keybind.KeyC
 
 /// User appearance settings.
 pub struct Settings {
-    /// Font used by the search field, headings, footer, and settings window.
+    /// The font used by the whole app.
     pub font: FontChoice
-    /// Font used for application names in the result list.
-    pub app_name_font: FontChoice
-    /// Font used for the app category/detail text.
-    pub category_font: FontChoice
     pub theme: ThemeChoice
     /// Corner radius preset for cards and controls.
     pub corner_radius: CornerRadius
@@ -620,8 +616,6 @@ pub struct Settings {
 pub fn default_settings() -> Settings {
     Settings {
         font: FontChoice.CascadiaMono,
-        app_name_font: FontChoice.CascadiaMono,
-        category_font: FontChoice.CascadiaMono,
         theme: ThemeChoice.Dark,
         corner_radius: CornerRadius.Medium,
         file_result_font_size: FILE_RESULT_FONT_SIZE_DEFAULT,
@@ -683,40 +677,21 @@ priv fn font_names_equal(a: FontChoice, b: FontChoice) -> bool {
     std.text.eq_ignore_ascii_case(a.name(), b.name())
 }
 
-/// Replaces font choices that are not in `available` with the first
-/// available choice. Returns true when a value changed.
+/// Replaces the font with the first available choice when the configured
+/// font is not installed. Returns true when the value changed.
 pub fn Settings.use_available_fonts(mut s: Settings, available: Vec<FontChoice>) -> bool {
     if available.is_empty() {
         return false
     }
-    let fallback = available[0].clone()
-    let changed = false
-
-    if !font_in(available, s.font) {
-        if font_by_name(available, s.font) is .Some(replacement) {
-            s.font = replacement
-        } else {
-            s.font = fallback.clone()
-        }
-        changed = true
+    if font_in(available, s.font) {
+        return false
     }
-    if !font_in(available, s.app_name_font) {
-        if font_by_name(available, s.app_name_font) is .Some(replacement) {
-            s.app_name_font = replacement
-        } else {
-            s.app_name_font = fallback.clone()
-        }
-        changed = true
+    if font_by_name(available, s.font) is .Some(replacement) {
+        s.font = replacement
+    } else {
+        s.font = available[0].clone()
     }
-    if !font_in(available, s.category_font) {
-        if font_by_name(available, s.category_font) is .Some(replacement) {
-            s.category_font = replacement
-        } else {
-            s.category_font = fallback.clone()
-        }
-        changed = true
-    }
-    changed
+    true
 }
 
 priv fn font_in(available: Vec<FontChoice>, font: FontChoice) -> bool {
@@ -739,7 +714,7 @@ priv fn font_by_name(available: Vec<FontChoice>, font: FontChoice) -> Option<Fon
 
 /// Field-by-field equality (the binding map has no derived Eq).
 priv fn settings_equal(a: Settings, b: Settings) -> bool {
-    if a.font != b.font || a.app_name_font != b.app_name_font || a.category_font != b.category_font {
+    if a.font != b.font {
         return false
     }
     if a.theme != b.theme || a.corner_radius != b.corner_radius
@@ -771,24 +746,12 @@ priv fn settings_equal(a: Settings, b: Settings) -> bool {
 
 pub fn from_value(table: toml.Value) -> Settings {
     let settings = default_settings()
-    let app_name_font: Option<FontChoice> = .None
-    let category_font: Option<FontChoice> = .None
 
     match table.get_table("appearance") {
         .Some(appearance) => {
             if appearance.get_str("font") is .Some(value) {
                 if font_from_key(value) is .Some(font) {
                     settings.font = font
-                }
-            }
-            if appearance.get_str("app-name-font") is .Some(value) {
-                if font_from_key(value) is .Some(font) {
-                    app_name_font = .Some(font)
-                }
-            }
-            if appearance.get_str("category-font") is .Some(value) {
-                if font_from_key(value) is .Some(font) {
-                    category_font = .Some(font)
                 }
             }
             if appearance.get_str("theme") is .Some(value) {
@@ -838,14 +801,6 @@ pub fn from_value(table: toml.Value) -> Settings {
         .None => {}
     }
 
-    match app_name_font {
-        .Some(font) => settings.app_name_font = font,
-        .None => settings.app_name_font = settings.font.clone(),
-    }
-    match category_font {
-        .Some(font) => settings.category_font = font,
-        .None => settings.category_font = settings.font.clone(),
-    }
     settings
 }
 
@@ -853,8 +808,6 @@ pub fn from_value(table: toml.Value) -> Settings {
 pub fn append_toml(s: Settings, mut lines: Vec<str>) {
     lines.push("[appearance]")
     lines.push("font = ${pirsa.scope.toml_quote(s.font.key())}")
-    lines.push("app-name-font = ${pirsa.scope.toml_quote(s.app_name_font.key())}")
-    lines.push("category-font = ${pirsa.scope.toml_quote(s.category_font.key())}")
     lines.push("theme = ${pirsa.scope.toml_quote(s.theme.key())}")
     lines.push("corner-radius = ${pirsa.scope.toml_quote(s.corner_radius.key())}")
     lines.push("file-result-font-size = ${s.file_result_font_size}")
@@ -988,44 +941,41 @@ test "duplicate bindings are rejected" {
     }
 }
 
-test "unavailable fonts are replaced with an installed one" {
+test "unavailable font is replaced with an installed one" {
     let settings = default_settings()
     let changed = settings.use_available_fonts([FontChoice.SegoeUi, FontChoice.Arial])
     assert changed
     assert settings.font == FontChoice.SegoeUi
-    assert settings.app_name_font == FontChoice.SegoeUi
-    assert settings.category_font == FontChoice.SegoeUi
 }
 
-test "available fonts are kept" {
+test "available font is kept" {
     let settings = default_settings()
     let original = default_settings()
     assert !settings.use_available_fonts([FontChoice.CascadiaMono, FontChoice.SegoeUi])
     assert settings_equal(settings, original)
 }
 
-test "local font choices are kept when available" {
+test "local font choice is kept when available" {
     let custom = FontChoice.custom("JetBrains Mono")
     let settings = default_settings()
-    settings.app_name_font = custom.clone()
+    settings.font = custom.clone()
     assert !settings.use_available_fonts([FontChoice.CascadiaMono, custom.clone()])
-    assert settings.app_name_font == custom
+    assert settings.font == custom
 }
 
 test "a local font can replace a builtin with the same family" {
     let local = FontChoice.custom("Cascadia Code")
     let settings = default_settings()
-    settings.app_name_font = FontChoice.CascadiaCode
+    settings.font = FontChoice.CascadiaCode
     let changed = settings.use_available_fonts([FontChoice.SegoeUi, local.clone()])
     assert changed
-    assert settings.app_name_font == local
-    assert settings.app_name_font.name() == "Cascadia Code"
+    assert settings.font == local
+    assert settings.font.name() == "Cascadia Code"
 }
 
 test "settings round trip through toml text" {
     let settings = default_settings()
     settings.font = FontChoice.Consolas
-    settings.app_name_font = FontChoice.Georgia
     settings.theme = ThemeChoice.CatppuccinMocha
     settings.corner_radius = CornerRadius.Large
     settings.file_result_font_size = 18
@@ -1051,14 +1001,15 @@ test "invalid values fall back to defaults" {
     assert loaded.animations
 }
 
-test "custom fonts round trip" {
+test "custom font round trip" {
     let settings = default_settings()
-    settings.app_name_font = FontChoice.custom("JetBrains Mono")
+    settings.font = FontChoice.custom("JetBrains Mono")
     let lines: Vec<str> = []
     pirsa.settings.append_toml(settings, mut lines)
     let parsed = toml.parse(std.text.join(lines, "\n")) ?? toml.Value.Table { entries: [] }
     let loaded = from_value(parsed)
-    assert loaded.app_name_font == settings.app_name_font
-    assert loaded.app_name_font.name() == "JetBrains Mono"
-    assert loaded.app_name_font.key() == "custom:JetBrains Mono"
+    assert loaded.font == settings.font
+    assert loaded.font.name() == "JetBrains Mono"
+    assert loaded.font.key() == "custom:JetBrains Mono"
 }
+

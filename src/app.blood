@@ -347,6 +347,7 @@ pub enum Activation {
     None
     LaunchApp { index: u64 }
     OpenFile { index: u64, path: str }
+    RevealFile { index: u64, path: str }
     Copy { text: str }
 }
 
@@ -872,6 +873,28 @@ pub fn Launcher.activate_selected(mut l: Launcher) -> Activation
         return l.copy_calc()
     }
     l.activate_row(l.selected)
+}
+
+/// Builds the activation that reveals the selected file in Explorer
+/// with the file selected. Only meaningful when the selected row is a
+/// file (Files mode); other modes and empty selections yield
+/// `Activation.None`. Reveal does not record usage.
+pub fn Launcher.reveal_selected(l: Launcher) -> Activation {
+    if l.selected >= l.rows.len() {
+        return Activation.None
+    }
+    match l.rows[l.selected] {
+        pirsa.core.ResultRow.File { index } => {
+            if index >= l.file_search.entries.len() {
+                return Activation.None
+            }
+            Activation.RevealFile {
+                index: index,
+                path: l.file_search.entries[index].display.clone(),
+            }
+        }
+        _ => Activation.None,
+    }
 }
 
 pub fn Launcher.activate_number(mut l: Launcher, number: u64) -> Activation
@@ -1544,14 +1567,6 @@ pub fn Launcher.set_font(mut l: Launcher, font: pirsa.settings.FontChoice) {
     l.settings.font = font.clone()
 }
 
-pub fn Launcher.set_app_name_font(mut l: Launcher, font: pirsa.settings.FontChoice) {
-    l.settings.app_name_font = font.clone()
-}
-
-pub fn Launcher.set_category_font(mut l: Launcher, font: pirsa.settings.FontChoice) {
-    l.settings.category_font = font.clone()
-}
-
 pub fn Launcher.set_corner_radius(mut l: Launcher, radius: pirsa.settings.CornerRadius) {
     l.settings.corner_radius = radius
 }
@@ -1728,7 +1743,7 @@ pub fn Launcher.copy_unicode(mut l: Launcher, index: u64) -> Activation
 /// Executes an `Activation` against the operating system and returns a
 /// short user-facing status message (empty for `Activation.None`).
 pub fn Launcher.perform_activation(mut l: Launcher, a: Activation) -> str
-    needs { std.mem.Arena, pirsa.platform.win, ui.WindowHost } {
+    needs { std.sys.Clock, std.sys.Fs, std.mem.Arena, pirsa.platform.win, ui.WindowHost } {
     match a {
         Activation.LaunchApp { index } => {
             let apps = l.apps()
@@ -1748,6 +1763,15 @@ pub fn Launcher.perform_activation(mut l: Launcher, a: Activation) -> str
             match pirsa.platform.open_target(path) {
                 .None => "Opened ${path}",
                 .Some(code) => "Could not open ${path} (code ${code})",
+            }
+        }
+        Activation.RevealFile { index, path } => {
+            let _ = index
+            if pirsa.platform.reveal_in_explorer(path) {
+                l.hide()
+                ""
+            } else {
+                "Could not reveal ${path}"
             }
         }
         Activation.Copy { text } => {
@@ -1990,6 +2014,28 @@ test "files none sort keeps the nearest match first" {
         assert l.file_sort_key() == FileSortKey.None
         l.cycle_file_sort(false)
         assert l.file_sort_key() == FileSortKey.Time
+    }
+}
+
+test "reveal selected builds a reveal activation in files mode" {
+    provide { std.sys.Host } {
+        let l = test_launcher()
+        let entries: Vec<pirsa.store.EntryMeta> = [
+            test_file("alpha.txt", "C:\\work\\alpha.txt", 10, 100, false),
+            test_file("bravo.txt", "C:\\work\\bravo.txt", 20, 200, false),
+        ]
+        l.set_file_entries(entries)
+        // Not in Files mode yet: nothing to reveal.
+        match l.reveal_selected() {
+            Activation.None => {}
+            _ => assert false,
+        }
+        l.open_files()
+        l.query_changed("bravo")
+        match l.reveal_selected() {
+            Activation.RevealFile { path, .. } => assert path == "C:\\work\\bravo.txt",
+            _ => assert false,
+        }
     }
 }
 

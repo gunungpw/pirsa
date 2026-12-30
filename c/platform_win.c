@@ -164,6 +164,121 @@ int pirsa_open_utf8(const char *target) {
     return (int)(INT_PTR)result;
 }
 
+// Tries to reveal `wide` in RustyFiles when it is installed (the
+// per-user Velopack layout under %LOCALAPPDATA%\rustyfiles, or a
+// `rustyfiles.exe` on PATH such as a Scoop shim). Returns 1 when a
+// RustyFiles process was launched.
+static int pirsa_reveal_with_rustyfiles(const wchar_t *wide) {
+    wchar_t exe[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", exe, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        const wchar_t *suffix = L"\\rustyfiles\\rustyfiles.exe";
+        size_t base_len = wcslen(exe);
+        size_t suffix_len = wcslen(suffix);
+        if (base_len + suffix_len < MAX_PATH) {
+            memcpy(exe + base_len, suffix, (suffix_len + 1) * sizeof(wchar_t));
+            if (GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES) {
+                size_t total = wcslen(exe) + wcslen(wide) + 24;
+                wchar_t *cmd = malloc(total * sizeof(wchar_t));
+                if (cmd) {
+                    swprintf(cmd, total, L"\"%s\" --select \"%s\"", exe, wide);
+                    STARTUPINFOW si;
+                    ZeroMemory(&si, sizeof(si));
+                    si.cb = sizeof(si);
+                    PROCESS_INFORMATION pi;
+                    BOOL created = CreateProcessW(
+                        exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+                    if (created) {
+                        CloseHandle(pi.hThread);
+                        CloseHandle(pi.hProcess);
+                    }
+                    free(cmd);
+                    if (created) {
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+    size_t total = wcslen(wide) + 32;
+    wchar_t *cmd = malloc(total * sizeof(wchar_t));
+    if (!cmd) {
+        return 0;
+    }
+    swprintf(cmd, total, L"rustyfiles.exe --select \"%s\"", wide);
+    STARTUPINFOW si;
+    ZeroMemory(&si, sizeof(si));
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi;
+    BOOL created = CreateProcessW(
+        NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+    if (created) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    free(cmd);
+    return created ? 1 : 0;
+}
+
+// Opens the containing folder with `target` selected, preferring
+// RustyFiles when installed and falling back to File Explorer.
+// Returns 1 on success, 0 on failure.
+int pirsa_reveal_in_explorer(const char *target) {
+    wchar_t *wide = pirsa_utf8_to_wide(target);
+    if (!wide) {
+        return 0;
+    }
+    if (pirsa_reveal_with_rustyfiles(wide)) {
+        free(wide);
+        return 1;
+    }
+    // Primary: SHOpenFolderAndSelectItems — the reliable way to show a
+    // folder window with an item selected. (A ShellExecute "open" on
+    // explorer.exe with /select params is dropped by the already-running
+    // Explorer instance, which just surfaces a generic window.)
+    PIDLIST_ABSOLUTE pidl = NULL;
+    HRESULT hr = SHParseDisplayName(wide, NULL, &pidl, 0, NULL);
+    if (SUCCEEDED(hr) && pidl) {
+        PIDLIST_ABSOLUTE parent = ILClone(pidl);
+        PCUITEMID_CHILD child = ILFindLastID(pidl);
+        if (parent && child && ILRemoveLastID(parent)) {
+            const PCUITEMID_CHILD items[1] = {child};
+            hr = SHOpenFolderAndSelectItems(parent, 1, items, 0);
+        } else {
+            hr = E_FAIL;
+        }
+        if (parent) {
+            ILFree(parent);
+        }
+        ILFree(pidl);
+        if (SUCCEEDED(hr)) {
+            free(wide);
+            return 1;
+        }
+    }
+    // Fallback: launch Explorer fresh with /select via CreateProcess.
+    size_t len = wcslen(wide);
+    wchar_t *cmd = malloc((len + 32) * sizeof(wchar_t));
+    if (!cmd) {
+        free(wide);
+        return 0;
+    }
+    swprintf(cmd, len + 32, L"explorer.exe /select,\"%s\"", wide);
+    STARTUPINFOW si;
+    ZeroMemory(&si, sizeof(si));
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi;
+    BOOL created = CreateProcessW(
+        L"explorer.exe", cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+    if (created) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    free(cmd);
+    free(wide);
+    return created ? 1 : 0;
+}
+
 // Enumerates shell:AppsFolder through COM and writes one line per item:
 // `<display name>\t<parsing name>\n`. Returns the item count on success or a
 // negative code on failure (-1 folder, -2 enumerator, -3 write).

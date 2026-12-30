@@ -7,6 +7,7 @@ shareable extern service win_scan {
 extern service win {
     fn pirsa_attach_console() = "pirsa_attach_console"
     fn pirsa_open_utf8(target: std.ffi.CStr) -> i32 = "pirsa_open_utf8"
+    fn pirsa_reveal_in_explorer(path: std.ffi.CStr) -> i32 = "pirsa_reveal_in_explorer"
     fn pirsa_scan_apps_folder(out_path: std.ffi.CStr) -> i32 = "pirsa_scan_apps_folder"
     fn pirsa_clipboard_sequence() -> i32 = "pirsa_clipboard_sequence"
     fn pirsa_shell_start() -> i32 = "pirsa_shell_start"
@@ -42,6 +43,15 @@ pub fn open_target(target: str) -> Option<i64> needs { win, std.mem.Arena } {
     } else {
         .None
     }
+}
+
+/// Opens Explorer with `target` selected. Returns true on success.
+pub fn reveal_in_explorer(target: str) -> bool needs { win, std.mem.Arena } {
+    let c_target = match try std.ffi.CStr.from_str(target) {
+        .Ok(value) => value,
+        .Err(_) => return false,
+    }
+    win.pirsa_reveal_in_explorer(c_target) == 1
 }
 
 /// Launches an application through the Windows shell.

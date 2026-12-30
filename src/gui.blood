@@ -29,6 +29,7 @@ pub enum Msg {
     ClearSearch
     Navigate { delta: i64 }
     Activate
+    Reveal
     ActivateRow { row: u64 }
     ActivateNumber { number: u64 }
     ScrollRows { delta: i64 }
@@ -55,11 +56,8 @@ pub enum Msg {
     FlipSort
     SetThemeIndex { index: u64 }
     SetCorner { index: u64 }
-    CycleFontApp
-    CycleFontAppName
-    CycleFontCategory
-    ToggleFontMenu { kind: u8, x_pt: i32, y_pt: i32 }
-    PickFont { kind: u8, index: u64 }
+    ToggleFontMenu { x_pt: i32, y_pt: i32 }
+    PickFont { index: u64 }
     CloseFontMenu
     StartRecord { index: u64 }
     RecordInput { name: str, mods: u8 }
@@ -135,13 +133,10 @@ struct ShellState {
     system_fonts: Vec<str>
     fonts_loaded: bool
     font_menu_open: bool
-    font_menu_kind: u8
     font_menu_x: f32
     font_menu_y: f32
     font_menu_h: f32
     applied_app_font: str
-    applied_name_font: str
-    applied_category_font: str
     home_dir: str
     sized_mode: u8
     applied_corner_radius: f32
@@ -310,17 +305,6 @@ priv fn next_corner(current: pirsa.settings.CornerRadius) -> pirsa.settings.Corn
     }
 }
 
-priv fn next_font(current: pirsa.settings.FontChoice) -> pirsa.settings.FontChoice {
-    let fonts = pirsa.settings.all_fonts()
-    for i in 0..fonts.len() {
-        if fonts[i] == current {
-            let ni = if i + 1 >= fonts.len() { 0 } else { i + 1 }
-            return fonts[ni].clone()
-        }
-    }
-    fonts[0].clone()
-}
-
 /// Queues a background file scan with the current search scope. The UI
 /// thread never walks the filesystem itself. If a scan is already running,
 /// the request stays pending and starts as soon as that scan reports back.
@@ -415,8 +399,12 @@ priv fn activation_usage_id(
 priv fn complete_activation(
     mut s: ShellState, activation: pirsa.app.Activation,
     cmd_ch: std.sync.Channel<pirsa.worker.Cmd>,
-) needs { std.sys.Clock, std.mem.Arena, pirsa.platform.win, ui.WindowHost } {
+) needs { std.sys.Clock, std.sys.Fs, std.mem.Arena, pirsa.platform.win, ui.WindowHost } {
     let usage_id = activation_usage_id(s.l, activation)
+    let is_reveal = match activation {
+        pirsa.app.Activation.RevealFile { .. } => true,
+        _ => false,
+    }
     let message = s.l.perform_activation(activation)
     match usage_id {
         .Some(item_id) => {
@@ -431,6 +419,9 @@ priv fn complete_activation(
         s.status = message.clone()
     }
     if !message.is_empty() && !message.starts_with("Could not") {
+        s.window_visible = false
+    }
+    if is_reveal && message.is_empty() {
         s.window_visible = false
     }
 }
@@ -494,6 +485,10 @@ priv fn handle_msg(
         }
         Msg.Activate => {
             let activation = s.l.activate_selected()
+            complete_activation(mut s, activation, cmd_ch)
+        }
+        Msg.Reveal => {
+            let activation = s.l.reveal_selected()
             complete_activation(mut s, activation, cmd_ch)
         }
         Msg.ActivateRow { row } => {
@@ -650,23 +645,8 @@ priv fn handle_msg(
                 save_settings(mut s)
             }
         }
-        Msg.CycleFontApp => {
-            let next = next_font(s.l.settings.font.clone())
-            s.l.set_font(next)
-            save_settings(mut s)
-        }
-        Msg.CycleFontAppName => {
-            let next = next_font(s.l.settings.app_name_font.clone())
-            s.l.set_app_name_font(next)
-            save_settings(mut s)
-        }
-        Msg.CycleFontCategory => {
-            let next = next_font(s.l.settings.category_font.clone())
-            s.l.set_category_font(next)
-            save_settings(mut s)
-        }
-        Msg.ToggleFontMenu { kind, x_pt, y_pt } => {
-            if s.font_menu_open && s.font_menu_kind == kind {
+        Msg.ToggleFontMenu { x_pt, y_pt } => {
+            if s.font_menu_open {
                 s.font_menu_open = false
             } else {
                 let list_h = font_menu_list_height(s.system_fonts.len())
@@ -694,24 +674,17 @@ priv fn handle_msg(
                 } else {
                     left
                 }
-                s.font_menu_kind = kind
                 s.font_menu_x = clamped_left
                 s.font_menu_y = top
                 s.font_menu_h = list_h
                 s.font_menu_open = true
             }
         }
-        Msg.PickFont { kind, index } => {
+        Msg.PickFont { index } => {
             if index < s.system_fonts.len() {
                 let family = s.system_fonts[index].clone()
                 let choice = font_choice_for_family(family)
-                if kind == 0 {
-                    s.l.set_font(choice)
-                } else if kind == 1 {
-                    s.l.set_app_name_font(choice)
-                } else {
-                    s.l.set_category_font(choice)
-                }
+                s.l.set_font(choice)
                 save_settings(mut s)
                 s.font_menu_open = false
             }
@@ -1514,9 +1487,7 @@ fn draw_footer(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
                 }
                 pirsa.app.Mode.Files => {
                     hint(mut v, pal, "h-open", "↵", "Open", true)
-                    hint(mut v, pal, "h-next", "Ctrl+W", "Next filter", false)
-                    hint(mut v, pal, "h-prev", "Ctrl+E", "Prev filter", false)
-                    hint(mut v, pal, "h-sort", "Ctrl+S", "Cycle / flip sort", false)
+                    hint(mut v, pal, "h-reveal", "Ctrl+↵", "Reveal", false)
                 }
                 pirsa.app.Mode.Calculator => {
                     hint(mut v, pal, "h-copy", "↵", "Copy Answer", true)
@@ -2342,18 +2313,10 @@ priv fn font_menu_list_height(count: u64) -> f32 {
     }
 }
 
-priv fn current_font_name(s: ShellState) -> str {
-    match s.font_menu_kind {
-        0 => s.l.settings.font.name(),
-        1 => s.l.settings.app_name_font.name(),
-        _ => s.l.settings.category_font.name(),
-    }
-}
-
-priv fn font_select_input_reply(kind: u8, move e: ui.InputEvent) -> ui.Reply<Msg> {
+priv fn font_select_input_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
         .Down { button: .Left, .. } => .Send(.ToggleFontMenu {
-            kind: kind, x_pt: e.rect.x.to_i32(), y_pt: e.rect.y.to_i32(),
+            x_pt: e.rect.x.to_i32(), y_pt: e.rect.y.to_i32(),
         }),
         _ => .Pass,
     }
@@ -2363,7 +2326,7 @@ priv fn font_select_input_reply(kind: u8, move e: ui.InputEvent) -> ui.Reply<Msg
 /// settings viewport. It lives on the root overlay layer so it never affects
 /// the settings page layout and is not clipped by the detail scroll view.
 priv fn draw_font_menu_panel(
-    mut v: ui.View<Msg>, pal: Palette, kind: u8, fonts: Vec<str>, current: str,
+    mut v: ui.View<Msg>, pal: Palette, fonts: Vec<str>, current: str,
     x: f32, y: f32, menu_h: f32,
 ) {
     let layer_style = v.style(ui.Style { overlay: true, blocks_input: false })
@@ -2397,7 +2360,7 @@ priv fn draw_font_menu_panel(
                     v.row_ix(i, ui.Box {
                         w: .Fill, h: .Fixed(30.0), style: item_style, align: .Center,
                     }) { mut v =>
-                        v.on_click(.PickFont { kind: kind, index: i })
+                        v.on_click(.PickFont { index: i })
                         let st = color_text(
                             mut v, pal.fg, 14.0,
                             if is_current { FACE_UI_SEMIBOLD } else { FACE_UI },
@@ -2412,7 +2375,7 @@ priv fn draw_font_menu_panel(
 
 priv fn font_select_row(
     mut v: ui.View<Msg>, pal: Palette, move labels: FontRowLabels,
-    kind: u8, menu_open: bool,
+    menu_open: bool,
 ) {
     let FontRowLabels { key, title, desc, current } = move labels
     let select_style = v.style(ui.Style {
@@ -2447,7 +2410,7 @@ priv fn font_select_row(
                     .Color { color: pal.muted },
                 )
             }
-            v.on_input(|move e| font_select_input_reply(kind, move e))
+            v.on_input(|move e| font_select_input_reply(move e))
         }
     }
 }
@@ -2552,32 +2515,12 @@ fn draw_appearance(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
         font_select_row(
             mut v, pal,
             FontRowLabels {
-                key: "font-app", title: "App font",
-                desc: "Base font used for launcher text.", current: app_font,
+                key: "font-app", title: "Font",
+                desc: "Font used by the whole app.", current: app_font,
             },
-            0, s.font_menu_open && s.font_menu_kind == 0,
+            s.font_menu_open,
         )
         divider(mut v, pal, "font-div-1")
-        let name_font = s.l.settings.app_name_font.name()
-        font_select_row(
-            mut v, pal,
-            FontRowLabels {
-                key: "font-appname", title: "App name font",
-                desc: "Font used for application names.", current: name_font,
-            },
-            1, s.font_menu_open && s.font_menu_kind == 1,
-        )
-        divider(mut v, pal, "font-div-2")
-        let cat_font = s.l.settings.category_font.name()
-        font_select_row(
-            mut v, pal,
-            FontRowLabels {
-                key: "font-cat", title: "Category font",
-                desc: "Font used for section labels and categories.", current: cat_font,
-            },
-            2, s.font_menu_open && s.font_menu_kind == 2,
-        )
-        divider(mut v, pal, "font-div-3")
         v.row("font-size-row", ui.Box {
             w: .Fill, h: .Hug, gap: 16.0, align: .Center,
             pad: ui.Insets { left: 16.0, top: 12.0, right: 16.0, bottom: 12.0, specified: true },
@@ -3295,7 +3238,7 @@ fn draw(s: ShellState, mut v: ui.View<Msg>) needs { std.sys.Clock } {
         }
         if s.show_settings && s.settings_category == 0 && s.font_menu_open {
             draw_font_menu_panel(
-                mut v, pal, s.font_menu_kind, s.system_fonts, current_font_name(s),
+                mut v, pal, s.system_fonts, s.l.settings.font.name(),
                 s.font_menu_x, s.font_menu_y, s.font_menu_h,
             )
         }
@@ -3310,6 +3253,7 @@ fn draw(s: ShellState, mut v: ui.View<Msg>) needs { std.sys.Clock } {
     v.key(ui.KeyIn.Home, ui.Mods {}, .Navigate { delta: -1000000 })
     v.key(ui.KeyIn.End, ui.Mods {}, .Navigate { delta: 1000000 })
     v.key(ui.KeyIn.Enter, ui.Mods {}, .Activate)
+    v.key(ui.KeyIn.Enter, ctrl, .Reveal)
     v.key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
     v.key(ui.KeyIn.Delete, ui.Mods {}, .DeleteClipboard)
     v.key(ui.KeyIn.Char { ch: 's' }, ctrl, .NextSort)
@@ -3384,13 +3328,10 @@ priv fn build_shell() -> ShellState
         system_fonts: [],
         fonts_loaded: false,
         font_menu_open: false,
-        font_menu_kind: 0,
         font_menu_x: 0.0,
         font_menu_y: 0.0,
         font_menu_h: 0.0,
         applied_app_font: "",
-        applied_name_font: "",
-        applied_category_font: "",
         home_dir: pirsa.util.home_dir() ?? "",
         sized_mode: 255u8,
         applied_corner_radius: -1.0,
@@ -3455,8 +3396,8 @@ priv fn apply_icons(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: ShellState)
     ui.app.Runner.invalidate(mut r, ui.app.MAIN)
 }
 
-/// Registers the selected system font families on pkg/ui's user face slots
-/// whenever a setting changes, then lets Runner repaint live windows.
+/// Registers the one selected font family on all of pkg/ui's user face
+/// slots whenever the setting changes, then lets Runner repaint.
 priv fn apply_fonts(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: ShellState)
     needs { ui.WindowHost } {
     let app_font = s.l.settings.font.name()
@@ -3465,17 +3406,9 @@ priv fn apply_fonts(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: ShellState)
         ui.app.Runner.font(mut r, FACE_UI_MEDIUM, app_font, 1u8)
         ui.app.Runner.font(mut r, FACE_UI_SEMIBOLD, app_font, 2u8)
         ui.app.Runner.font(mut r, FACE_UI_BOLD, app_font, 3u8)
+        ui.app.Runner.font(mut r, FACE_NAME, app_font, 0u8)
+        ui.app.Runner.font(mut r, FACE_CATEGORY, app_font, 0u8)
         s.applied_app_font = app_font.clone()
-    }
-    let name_font = s.l.settings.app_name_font.name()
-    if name_font != s.applied_name_font {
-        ui.app.Runner.font(mut r, FACE_NAME, name_font, 0u8)
-        s.applied_name_font = name_font.clone()
-    }
-    let category_font = s.l.settings.category_font.name()
-    if category_font != s.applied_category_font {
-        ui.app.Runner.font(mut r, FACE_CATEGORY, category_font, 0u8)
-        s.applied_category_font = category_font.clone()
     }
 }
 
@@ -3783,8 +3716,6 @@ test "theme and corner cycling wraps around" {
     let corners = pirsa.settings.all_corner_radii()
     assert next_corner(corners[3]) == corners[0]
     assert next_corner(pirsa.settings.CornerRadius.Square) == pirsa.settings.CornerRadius.Small
-    let fonts = pirsa.settings.all_fonts()
-    assert next_font(fonts[fonts.len() - 1].clone()) == fonts[0]
 }
 
 test "font dropdown floats over settings without shifting rows" {
@@ -3828,7 +3759,7 @@ priv fn font_dropdown_probe_draw(s: FontDropdownProbe, mut v: ui.View<Msg>) {
                 FontRowLabels {
                     key: "font-app", title: "App font", desc: "Base font.", current: "Segoe UI",
                 },
-                0, s.open,
+                s.open,
             )
             v.row("after", ui.Box { w: .Fill, h: .Fixed(32.0) }) { mut v =>
                 v.label_styled("After", ui.StyleId.none())
@@ -3836,7 +3767,7 @@ priv fn font_dropdown_probe_draw(s: FontDropdownProbe, mut v: ui.View<Msg>) {
         }
         if s.open {
             draw_font_menu_panel(
-                mut v, pal, 0, fonts, "Segoe UI", 300.0, 100.0, font_menu_list_height(fonts.len()),
+                mut v, pal, fonts, "Segoe UI", 300.0, 100.0, font_menu_list_height(fonts.len()),
             )
         }
     }
@@ -3902,13 +3833,10 @@ test "files typing completes from the loaded snapshot without the worker" {
             system_fonts: [],
             fonts_loaded: false,
             font_menu_open: false,
-            font_menu_kind: 0,
             font_menu_x: 0.0,
             font_menu_y: 0.0,
             font_menu_h: 0.0,
             applied_app_font: "",
-            applied_name_font: "",
-            applied_category_font: "",
             home_dir: "C:\\Users\\me",
             sized_mode: 255u8,
             applied_corner_radius: -1.0,
