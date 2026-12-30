@@ -89,38 +89,58 @@ pub fn clipboard_write_text(text: str) -> bool needs { ui.WindowHost } {
     ok
 }
 
-priv struct WatchEntry {
-    dir: std.sys.WinWatchDir
-    cell: std.sys.WinWatchCell
-    key: u64
-    active: bool
-}
-
-/// Pure-Blood directory watcher built on `std.sys`'s Windows IOCP change
-/// notification primitives. Callers own one `Watcher` and poll it from their
-/// own loop; no native watcher thread or C shim is required.
+/// Directory watcher backed by the `watch` package: recursive attaches
+/// honoring ignore patterns, with coalesced absolute-path events.
+/// Callers own one `Watcher` and poll it from their own loop.
 pub struct Watcher {
-    ports: Vec<std.sys.WinWatchPort>
-    entries: Vec<WatchEntry>
+    inner: Option<watch.Watch>
+    skip_prefix: str
+    events: Vec<watch.Event>
 }
 
 pub fn Watcher.new() -> Watcher {
-    Watcher { ports: [], entries: [] }
+    Watcher { inner: .None, skip_prefix: "", events: [] }
+}
+
+priv fn watcher_config(move ignore: Vec<str>) -> watch.Config {
+    watch.Config { ignore: ignore, coalesce_ms: 250, gitignore: false }
+}
+
+priv fn Watcher.attach_root(mut w: Watcher, root: str) -> Option<u32> needs { std.sys.Fs } {
+    let taken = std.mem.replace(mut w.inner, .None)
+    match taken {
+        .Some(inner) => {
+            let attached = inner.attach(root)
+            let discarded = std.mem.replace(mut w.inner, .Some(inner))
+            match discarded {
+                .Some(leaked) => watch.Watch.close(move leaked),
+                .None => {}
+            }
+            attached
+        }
+        .None => .None,
+    }
 }
 
 /// Starts a recursive watcher for `roots`. Any previously active watches are
 /// stopped first.
 pub fn Watcher.start(mut w: Watcher, roots: Vec<str>) -> bool needs { std.sys.Fs } {
     w.stop()
-    let port = match try std.sys.pal_watch_win_iocp_create() {
-        .Ok(value) => value,
+    w.skip_prefix = ""
+    let inner = match try watch.Watch.open(watcher_config([])) {
+        .Ok(inner) => inner,
         .Err(_) => return false,
     }
-    w.ports.push(port)
-    let added: u32 = 0
+    let discarded = std.mem.replace(mut w.inner, .Some(inner))
+    match discarded {
+        .Some(leaked) => watch.Watch.close(move leaked),
+        .None => {}
+    }
+    let added: u64 = 0
     for root in roots {
-        if w.add_dir(root) {
-            added += 1
+        match w.attach_root(root) {
+            .Some(_) => added += 1,
+            .None => {}
         }
     }
     if added == 0 {
@@ -130,25 +150,26 @@ pub fn Watcher.start(mut w: Watcher, roots: Vec<str>) -> bool needs { std.sys.Fs
     true
 }
 
-/// Starts a scoped watcher for `roots`. Each root is watched through its
-/// immediate child directories, skipping excluded subtrees (the walker
-/// prunes the same names, e.g. `AppData`) and Pirsa's own data directory:
-/// a single recursive watch on a profile root would fire on ordinary
-/// application churn under `AppData` and on the index store this app
-/// rewrites during every scan, retriggering a full rescan forever.
-/// Files directly inside a root are not watched; a change in any watched
-/// subtree rescans everything, so they are picked up then.
+/// Starts a scoped watcher for `roots`: the scope's exclusions become
+/// watcher ignore patterns (applied at attach and on events), and
+/// events under Pirsa's own data directory are dropped in `poll` so the
+/// index store rewrite during a scan cannot retrigger a rescan.
 pub fn Watcher.start_scoped(
     mut w: Watcher, roots: Vec<str>, scope: pirsa.scope.CompiledScope,
 ) -> bool needs { std.sys.Fs, std.sys.Env } {
     w.stop()
-    let port = match try std.sys.pal_watch_win_iocp_create() {
-        .Ok(value) => value,
+    let data_dir = pirsa.util.data_directory() ?? ""
+    w.skip_prefix = data_dir.clone()
+    let inner = match try watch.Watch.open(watcher_config(scope.exclude_patterns())) {
+        .Ok(inner) => inner,
         .Err(_) => return false,
     }
-    w.ports.push(port)
-    let added: u32 = 0
-    let data_dir = pirsa.util.data_directory() ?? ""
+    let discarded = std.mem.replace(mut w.inner, .Some(inner))
+    match discarded {
+        .Some(leaked) => watch.Watch.close(move leaked),
+        .None => {}
+    }
+    let added: u64 = 0
     for root in roots {
         if pirsa.walker.is_excluded_tree(root, scope) {
             continue
@@ -156,34 +177,9 @@ pub fn Watcher.start_scoped(
         if !data_dir.is_empty() && path_at_or_below(root, data_dir) {
             continue
         }
-        let listing = match try std.sys.Fs.list(root) {
-            .Ok(listing) => listing,
-            .Err(_) => {
-                // Unreadable root: keep the previous whole-root watch.
-                if w.add_dir(root) {
-                    added += 1
-                }
-                continue
-            }
-        }
-        let children: Vec<str> = []
-        for item in listing {
-            if item.kind is std.sys.FileKind.Dir {
-                children.push(std.path.join(root, item.name))
-            }
-        }
-        let targets = scoped_watch_targets(root, children, scope, data_dir)
-        if targets.is_empty() && children.is_empty() {
-            // Leaf root with no subdirectories: watch the root itself.
-            if w.add_dir(root) {
-                added += 1
-            }
-            continue
-        }
-        for target in targets {
-            if w.add_dir(target) {
-                added += 1
-            }
+        match w.attach_root(root) {
+            .Some(_) => added += 1,
+            .None => {}
         }
     }
     if added == 0 {
@@ -191,25 +187,6 @@ pub fn Watcher.start_scoped(
         return false
     }
     true
-}
-
-/// Child directories of `root` worth watching: not excluded by the scope
-/// and neither Pirsa's data directory nor an ancestor of it.
-priv fn scoped_watch_targets(
-    root: str, children: Vec<str>, scope: pirsa.scope.CompiledScope, data_dir: str,
-) -> Vec<str> {
-    let _ = root
-    let targets: Vec<str> = []
-    for child in children {
-        if pirsa.walker.is_excluded_tree(child, scope) {
-            continue
-        }
-        if !data_dir.is_empty() && path_at_or_below(data_dir, child) {
-            continue
-        }
-        targets.push(child.clone())
-    }
-    targets
 }
 
 /// Whether `path` is `ancestor` itself or lives underneath it (compared
@@ -223,143 +200,62 @@ priv fn path_at_or_below(path: str, ancestor: str) -> bool {
     path_key.starts_with("${ancestor_key}\\") || path_key.starts_with("${ancestor_key}/")
 }
 
-priv fn Watcher.add_dir(mut w: Watcher, root: str) -> bool needs { std.sys.Fs } {
-    if w.ports.is_empty() || w.entries.len() >= 256 {
-        return false
-    }
-    let dir = match std.sys.pal_watch_win_open_dir(root) {
-        .Some(value) => value,
-        .None => return false,
-    }
-    let cell = match std.sys.pal_watch_win_cell_alloc() {
-        .Some(value) => value,
-        .None => {
-            std.sys.pal_watch_win_close_dir(move dir)
-            return false
-        }
-    }
-    let key = w.entries.len() + 1
-    let associated = false
-    if !w.ports.is_empty() {
-        associated = std.sys.pal_watch_win_iocp_associate(dir, w.ports[0], key)
-    }
-    if !associated {
-        std.sys.pal_watch_win_cell_free(move cell)
-        std.sys.pal_watch_win_close_dir(move dir)
-        return false
-    }
-    let armed = std.sys.pal_watch_win_arm(
-        dir, cell, std.sys.PAL_WATCH_WIN_BUF_CAP, std.sys.WinWatchInfoClass.Basic,
-    )
-    if !armed.armed {
-        std.sys.pal_watch_win_cell_free(move cell)
-        std.sys.pal_watch_win_close_dir(move dir)
-        return false
-    }
-    w.entries.push(WatchEntry { dir: move dir, cell: move cell, key, active: true })
-    true
-}
-
-/// Drains completed change notifications and immediately re-arms each changed
-/// directory. Returns true when at least one watched tree changed.
-pub fn Watcher.poll(mut w: Watcher) -> bool needs { std.sys.Fs } {
-    if w.ports.is_empty() {
-        return false
-    }
-    let out: Vec<std.sys.WinWatchCompletion> = []
-    let changed = false
-    let draining = true
-    while draining {
-        if !w.ports.is_empty() {
-            let result = std.sys.pal_watch_win_poll(w.ports[0], 0u32, mut out)
-            if !result.ok || result.timed_out || result.count == 0u32 {
-                break
-            }
-            for item in out {
-                let key = item.key
-                if key >= 1u64 && key <= w.entries.len() {
-                    let index = key - 1u64
-                    if std.sys.WinWatchCell.owns(w.entries[index].cell, item.ov_ptr) {
-                        w.entries[index].active = false
-                        let armed = std.sys.pal_watch_win_arm(
-                            w.entries[index].dir, w.entries[index].cell,
-                            std.sys.PAL_WATCH_WIN_BUF_CAP, std.sys.WinWatchInfoClass.Basic,
-                        )
-                        if armed.armed {
-                            w.entries[index].active = true
+/// Drains one non-blocking batch of coalesced change events. Returns
+/// true when at least one event survived filtering (events under the
+/// data directory are dropped). A backend error counts as a change so
+/// the caller rescans and re-attaches.
+pub fn Watcher.poll(mut w: Watcher) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let taken = std.mem.replace(mut w.inner, .None)
+    match taken {
+        .Some(inner) => {
+            w.events.clear()
+            let changed = false
+            match try inner.next_batch(mut w.events, 0u64) {
+                .Ok(_) => {
+                    let i: u64 = 0
+                    while i < w.events.len() {
+                        let path = w.events[i].path
+                        if w.skip_prefix.is_empty() || !path_at_or_below(path, w.skip_prefix) {
+                            changed = true
+                            break
                         }
+                        i += 1
                     }
                 }
-                changed = true
+                .Err(_) => changed = true,
             }
-        } else {
-            break
+            let discarded = std.mem.replace(mut w.inner, .Some(inner))
+            match discarded {
+                .Some(leaked) => watch.Watch.close(move leaked),
+                .None => {}
+            }
+            changed
         }
+        .None => false,
     }
-    changed
 }
 
-/// Cancels pending watches, drains their IOCP completions, and releases every
-/// native handle. Safe to call repeatedly.
+/// Consumes the watcher and closes its backend. Owners must call this
+/// (or `stop`) before the `Watcher` value goes out of scope.
+pub fn Watcher.close(move w: Watcher) needs { std.sys.Fs } {
+    let inner = w.inner
+    match move inner {
+        .Some(value) => watch.Watch.close(move value),
+        .None => {}
+    }
+}
+
+/// Closes the watcher backend, leaving the `Watcher` reusable. Safe to
+/// call repeatedly.
 pub fn Watcher.stop(mut w: Watcher) needs { std.sys.Fs } {
-    if w.ports.is_empty() && w.entries.is_empty() {
-        return
+    let taken = std.mem.replace(mut w.inner, .None)
+    match taken {
+        .Some(inner) => watch.Watch.close(move inner),
+        .None => {}
     }
-    let i: u64 = 0u64
-    while i < w.entries.len() {
-        if w.entries[i].active {
-            let _ = std.sys.pal_watch_win_cancel(w.entries[i].dir, w.entries[i].cell)
-        }
-        i += 1u64
-    }
-    let out: Vec<std.sys.WinWatchCompletion> = []
-    let spins: u64 = 0u64
-    while spins < 200u64 {
-        let active = 0u64
-        let j: u64 = 0u64
-        while j < w.entries.len() {
-            if w.entries[j].active {
-                active += 1u64
-            }
-            j += 1u64
-        }
-        if active == 0u64 {
-            break
-        }
-        if !w.ports.is_empty() {
-            let result = std.sys.pal_watch_win_poll(w.ports[0], 25u32, mut out)
-            if !result.ok || result.count == 0u32 {
-                if result.timed_out {
-                    spins += 1u64
-                    continue
-                }
-                break
-            }
-            for item in out {
-                let key = item.key
-                if key >= 1u64 && key <= w.entries.len() {
-                    let index = key - 1u64
-                    if std.sys.WinWatchCell.owns(w.entries[index].cell, item.ov_ptr) {
-                        w.entries[index].active = false
-                    }
-                }
-            }
-            spins += 1u64
-        } else {
-            break
-        }
-    }
-    let entries = std.mem.take(mut w.entries)
-    for entry in move entries {
-        if !entry.active {
-            std.sys.pal_watch_win_cell_free(move entry.cell)
-            std.sys.pal_watch_win_close_dir(move entry.dir)
-        }
-    }
-    let ports = std.mem.take(mut w.ports)
-    for value in move ports {
-        std.sys.pal_watch_win_close_port(move value)
-    }
+    w.skip_prefix = ""
+    w.events.clear()
 }
 /// Enumerates installed Windows system font families (sorted, unique).
 pub fn list_system_fonts() -> Vec<str>
@@ -1096,13 +992,13 @@ test "scan includes shell AppsFolder entries and unique keys" {
 }
 @tag("host")
 test "watcher reports directory changes" {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.mem.Arena } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.mem.Arena, std.os.Libc } {
         assert watcher_test() ?? false
     }
 }
 
 priv fn watcher_test() -> bool
-    needs { std.sys.Env, std.sys.Fs, std.tasks.Tasks, std.mem.Arena }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, std.tasks.Tasks, std.mem.Arena }
     fails { std.sys.IoError } {
     let dir = std.test.TempDir.with_prefix("pirsa-watch")?
     defer std.test.TempDir.close_quiet(move dir)
@@ -1126,29 +1022,18 @@ priv fn watcher_test() -> bool
         }
         spins += 1
     }
-    watcher.stop()
+    pirsa.platform.Watcher.close(move watcher)
     assert changed
     true
 }
 
-test "scoped watch targets skip excluded and data trees" {
+test "exclude patterns carry scope names and dot names" {
     let scope = pirsa.scope.CompiledScope.new(pirsa.scope.default_with_profile("C:\\Users\\me"))
-    let targets = scoped_watch_targets(
-        "C:\\Users\\me",
-        [
-            "C:\\Users\\me\\Documents",
-            "C:\\Users\\me\\AppData",
-            "C:\\Users\\me\\Projects",
-            "C:\\Users\\me\\.local",
-        ],
-        scope,
-        "C:\\Users\\me\\AppData\\Local\\Pirsa",
-    )
-    assert targets.len() == 2
-    assert targets[0] == "C:\\Users\\me\\Documents"
-    assert targets[1] == "C:\\Users\\me\\Projects"
+    let patterns = scope.exclude_patterns()
+    assert patterns.contains("appdata")
+    assert patterns.contains("node_modules")
+    assert patterns.contains(".local")
 
-    // The data directory itself is skipped even without an exclusion name.
     let bare = pirsa.scope.CompiledScope.new(pirsa.scope.SearchScope {
         include: ["C:\\data"],
         exclude: [],
@@ -1159,14 +1044,7 @@ test "scoped watch targets skip excluded and data trees" {
         frecency_boost: 0.5,
         empty_query_top_n: 20,
     })
-    let targets = scoped_watch_targets(
-        "C:\\data",
-        ["C:\\data\\Pirsa", "C:\\data\\work"],
-        bare,
-        "C:\\data\\Pirsa",
-    )
-    assert targets.len() == 1
-    assert targets[0] == "C:\\data\\work"
+    assert bare.exclude_patterns().is_empty()
 }
 
 test "key chords map to pkg/ui hotkey modifiers and virtual keys" {

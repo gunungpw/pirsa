@@ -8,6 +8,11 @@ Package {
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "text.font", source: .Blood }
+        Dep { name: "watch", source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true }
+    ]
+    grants: [
+        Grant { via: ["watch", "walk"], source: .Blood, caps: [.Env, .Fs], allow_ffi: true }
     ]
     ffi: Ffi {
         symbols: ["pirsa_attach_console", "pirsa_open_utf8", "pirsa_scan_apps_folder", "pirsa_scan_apps_folder_len", "pirsa_clipboard_sequence", "pirsa_shell_start", "pirsa_shell_stop", "pirsa_shell_poll", "pirsa_focus_window", "pirsa_list_system_fonts", "pirsa_apply_window_frame", "pirsa_set_window_corner", "pirsa_set_key_record", "pirsa_gui_running", "pirsa_single_instance_claim", "pirsa_pick_folder"]

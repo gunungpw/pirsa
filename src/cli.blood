@@ -12,7 +12,7 @@ pub fn should_run_cli() -> bool needs { std.sys.Env } {
 }
 
 /// Runs the headless CLI command selected by process arguments.
-pub fn run_command_line() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.mem.Arena, pirsa.platform.win, pirsa.platform.win_scan, std.tasks.Tasks, ui.WindowHost } {
+pub fn run_command_line() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, std.mem.Arena, pirsa.platform.win, pirsa.platform.win_scan, std.tasks.Tasks, ui.WindowHost } {
     let args = std.os.args()
     if args.len() == 0 {
         print_help()
@@ -522,7 +522,7 @@ fn cmd_local_fonts() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
 }
 
 fn cmd_watch(seconds: u64) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.mem.Arena, pirsa.platform.win, pirsa.platform.win_scan, std.tasks.Tasks } {
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, std.mem.Arena, pirsa.platform.win, pirsa.platform.win_scan, std.tasks.Tasks } {
     if pirsa.platform.gui_running() {
         eprintln("pirsa: close Pirsa before running --watch")
         return 1
@@ -562,6 +562,7 @@ fn cmd_watch(seconds: u64) -> u8
         let watcher = pirsa.platform.Watcher.new()
         let started = watcher.start(roots)
         if !started {
+            pirsa.platform.Watcher.close(move watcher)
             print_line("Watcher could not start.")
             exit_code = 1
         } else {
@@ -589,7 +590,7 @@ fn cmd_watch(seconds: u64) -> u8
                 }
                 tick += 1
             }
-            watcher.stop()
+            pirsa.platform.Watcher.close(move watcher)
         }
 
         let _ = cmd_ch.try_send(pirsa.worker.Cmd.Stop)

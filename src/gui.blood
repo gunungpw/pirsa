@@ -1052,7 +1052,7 @@ priv fn service_clipboard(
 priv fn service_watcher(
     mut watcher: pirsa.platform.Watcher, mut s: ShellState,
     cmd_ch: std.sync.Channel<pirsa.worker.Cmd>,
-) needs { std.sys.Fs, std.mem.Arena, pirsa.platform.win } {
+) needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.mem.Arena, pirsa.platform.win } {
     let changed = watcher.poll()
     if changed {
         while watcher.poll() {}
@@ -3585,7 +3585,7 @@ fn draw_main(_win: ui.app.Main, s: ShellState, mut v: ui.View<Msg>) needs { std.
 /// GUI launcher entry used by `pirsa.main` after CLI dispatch. Starts hidden
 /// in the tray unless `--show` is passed; `Alt+Space` opens it.
 pub fn run_gui() -> u8 needs {
-    ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Clock,
+    ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc,
     std.mem.Arena, std.tasks.Tasks, pirsa.platform.win, pirsa.platform.win_scan,
 } {
         if !pirsa.platform.single_instance_claim() {
@@ -3658,7 +3658,7 @@ pub fn run_gui() -> u8 needs {
                 apply_window_size(mut r, mut state)
             }
             unregister_hotkeys(mut r)
-            watcher.stop()
+            pirsa.platform.Watcher.close(move watcher)
             let _ = cmd_ch.try_send(pirsa.worker.Cmd.Stop)
             let _ = std.tasks.Task.join_ok(move task)
             std.sync.Channel.release(move cmd_ch)

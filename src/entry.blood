@@ -9,6 +9,7 @@ pub fn main() -> u8 {
         std.sys.Host,
         std.tasks.PoolTasks,
         std.mem.Arena,
+        std.os.Libc,
         pirsa.platform.win,
         pirsa.platform.win_scan,
     } {

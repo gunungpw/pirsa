@@ -334,6 +334,27 @@ pub fn CompiledScope.depth(c: CompiledScope) -> u64 {
     c.depth
 }
 
+/// The scope's exclusions as gitignore-style patterns for watchers:
+/// bare names match that segment at any depth, suffix rules become
+/// `**/<text>`, globs pass through, and skipped dot names gain their
+/// leading dot.
+pub fn CompiledScope.exclude_patterns(c: CompiledScope) -> Vec<str> {
+    let out: Vec<str> = []
+    for rule in c.rules {
+        match rule {
+            CompiledRule.Name { text } => out.push(text.clone()),
+            CompiledRule.Suffix { text } => out.push("**/${text}"),
+            CompiledRule.Glob { pattern } => out.push(pattern.clone()),
+        }
+    }
+    if c.skip_dotfiles {
+        for name in c.dot_names {
+            out.push(".${name}")
+        }
+    }
+    out
+}
+
 pub fn CompiledScope.is_dot_name_skipped(c: CompiledScope, name: str) -> bool {
     if !c.skip_dotfiles || c.dot_names.is_empty() {
         return false

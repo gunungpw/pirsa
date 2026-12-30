@@ -108,156 +108,35 @@ pub fn families_in_file(path: str) -> Vec<str> needs { std.sys.Fs } {
     families_in_bytes(bytes)
 }
 
-priv fn be_u16(bytes: Vec<u8>, at: u64) -> u64 {
-    if at + 2 > bytes.len() {
-        return 0
-    }
-    (bytes[at].to_u64() << 8) | bytes[at + 1].to_u64()
-}
-
-priv fn be_u32(bytes: Vec<u8>, at: u64) -> u64 {
-    if at + 4 > bytes.len() {
-        return 0
-    }
-    (bytes[at].to_u64() << 24)
-        | (bytes[at + 1].to_u64() << 16)
-        | (bytes[at + 2].to_u64() << 8)
-        | bytes[at + 3].to_u64()
-}
-
-priv fn decode_name(bytes: Vec<u8>, start: u64, len: u64, platform: u64) -> Option<str> {
-    if start > bytes.len() || len > bytes.len() - start {
-        return .None
-    }
-    let out = ""
-    if platform == 0 || platform == 3 {
-        let i = start
-        let end = start + len
-        while i + 1 < end {
-            let unit = (bytes[i].to_u64() << 8) | bytes[i + 1].to_u64()
-            if unit >= 0xD800 && unit <= 0xDBFF && i + 3 < end {
-                let low = (bytes[i + 2].to_u64() << 8) | bytes[i + 3].to_u64()
-                if low >= 0xDC00 && low <= 0xDFFF {
-                    let cp = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00)
-                    if std.text.Char.check(cp.to_u32()) is .Some(c) {
-                        out.push(std.text.from_scalar(c))
-                    }
-                    i += 4
-                    continue
-                }
-            }
-            if unit < 0xD800 || unit > 0xDFFF {
-                if std.text.Char.check(unit.to_u32()) is .Some(c) {
-                    out.push(std.text.from_scalar(c))
-                }
-            }
-            i += 2
-        }
-        .Some(out)
-    } else if platform == 1 {
-        // Mac Roman legacy names: decode bytes as Latin-1 scalar values.
-        for j in 0..len {
-            let b = bytes[start + j].to_u32()
-            if std.text.Char.check(b) is .Some(c) {
-                out.push(std.text.from_scalar(c))
-            }
-        }
-        .Some(out)
-    } else {
-        .None
-    }
-}
-
-/// Parses one font face at `offset` and returns its family names
-/// (typographic family preferred, then legacy family).
-priv fn face_families(bytes: Vec<u8>, offset: u64) -> Vec<str> {
-    let num_tables = be_u16(bytes, offset + 4)
-    let name_offset: Option<u64> = .None
-    for i in 0..num_tables {
-        let record = offset + 12 + i * 16
-        if record + 16 > bytes.len() {
-            break
-        }
-        let tag = be_u32(bytes, record)
-        if tag == 0x6E616D65 {
-            name_offset = .Some(be_u32(bytes, record + 8))
-            break
-        }
-    }
-    let table = match name_offset {
-        .Some(value) => value,
-        .None => return [],
-    };
-    if table + 6 > bytes.len() {
-        return []
-    }
-    let count = be_u16(bytes, table + 2)
-    let string_offset = be_u16(bytes, table + 4)
-
-    let typographic: Vec<str> = []
-    let legacy: Vec<str> = []
-    for i in 0..count {
-        let record = table + 6 + i * 12
-        if record + 12 > bytes.len() {
-            break
-        }
-        let platform = be_u16(bytes, record)
-        let name_id = be_u16(bytes, record + 6)
-        if name_id != 1 && name_id != 16 {
-            continue
-        }
-        let len = be_u16(bytes, record + 8)
-        let name_off = be_u16(bytes, record + 10)
-        let start = table + string_offset + name_off
-        match decode_name(bytes, start, len, platform) {
-            .Some(text) => {
-                let cleaned = std.text.trim(text)
-                if !cleaned.is_empty() {
-                    if name_id == 16 {
-                        typographic.push(cleaned)
-                    } else {
-                        legacy.push(cleaned)
-                    }
-                }
-            }
-            .None => {}
-        }
-    }
-    if !typographic.is_empty() {
-        typographic
-    } else {
-        legacy
-    }
-}
-
-/// Extracts family names from raw SFNT/TTC font data.
+/// Extracts family names from raw SFNT/TTC font data via `text.font`:
+/// per face, the typographic family (name ID 16) preferred, then the
+/// legacy family (ID 1), de-duplicated case-insensitively.
 pub fn families_in_bytes(bytes: Vec<u8>) -> Vec<str> {
-    if bytes.len() < 12 {
-        return []
-    }
-    let first = be_u32(bytes, 0)
     let out: Vec<str> = []
-    if first == 0x74746366 {
-        // 'ttcf' collection: header is tag(4), version(4), numFonts(4), offsets.
-        let num_fonts = be_u32(bytes, 8)
-        for i in 0..num_fonts {
-            let offset_pos = 12 + i * 4
-            if offset_pos + 4 > bytes.len() {
-                break
+    let index: u32 = 0
+    let done = false
+    while !done && index < 256u32 {
+        match try text.font.Face.from_bytes(bytes, index) {
+            .Ok(face) => {
+                let family = face.name(16u16)
+                if family is .None {
+                    family = face.name(1u16)
+                }
+                match family {
+                    .Some(name) => {
+                        let cleaned = std.text.trim(name)
+                        if !cleaned.is_empty() {
+                            push_unique(mut out, cleaned)
+                        }
+                    }
+                    .None => {}
+                }
+                index += 1
+                if out.len() >= 64 {
+                    done = true
+                }
             }
-            let font_offset = be_u32(bytes, offset_pos)
-            let families = face_families(bytes, font_offset)
-            if !families.is_empty() {
-                push_unique(mut out, families[0])
-            }
-            if out.len() >= 64 {
-                break
-            }
-        }
-    } else {
-        let families = face_families(bytes, 0)
-        if !families.is_empty() {
-            push_unique(mut out, families[0])
+            .Err(_) => done = true,
         }
     }
     out
@@ -275,55 +154,6 @@ priv fn push_unique(mut out: Vec<str>, value: str) {
 // --- tests --------------------------------------------------------------
 
 
-priv fn push_u16_be(mut out: Vec<u8>, value: u64) {
-    out.push((value >> 8).to_u8())
-    out.push(value.to_u8())
-}
-
-priv fn push_u32_be(mut out: Vec<u8>, value: u64) {
-    out.push((value >> 24).to_u8())
-    out.push((value >> 16).to_u8())
-    out.push((value >> 8).to_u8())
-    out.push(value.to_u8())
-}
-
-/// Builds a minimal one-table SFNT font carrying a UTF-16BE family name.
-priv fn build_font(family: str) -> Vec<u8> {
-    let name_bytes: Vec<u8> = []
-    for scalar in family.chars() {
-        let value: u32 = scalar
-        push_u16_be(mut name_bytes, value.to_u64())
-    }
-    let name_len = 6 + 12 + name_bytes.len()
-    let out: Vec<u8> = []
-    // Offset table: sfntVersion, numTables, searchRange, entrySelector, rangeShift.
-    push_u32_be(mut out, 0x00010000)
-    push_u16_be(mut out, 1)
-    push_u16_be(mut out, 16)
-    push_u16_be(mut out, 0)
-    push_u16_be(mut out, 0)
-    // Table record: tag 'name', checksum, offset 28, length.
-    push_u32_be(mut out, 0x6E616D65)
-    push_u32_be(mut out, 0)
-    push_u32_be(mut out, 28)
-    push_u32_be(mut out, name_len)
-    // Name table: format, count, stringOffset = 6 + 12.
-    push_u16_be(mut out, 0)
-    push_u16_be(mut out, 1)
-    push_u16_be(mut out, 18)
-    // Name record: platform 3 (Windows), encoding 1, lang 0x0409, nameID 1.
-    push_u16_be(mut out, 3)
-    push_u16_be(mut out, 1)
-    push_u16_be(mut out, 0x0409)
-    push_u16_be(mut out, 1)
-    push_u16_be(mut out, name_bytes.len())
-    push_u16_be(mut out, 0)
-    for byte in name_bytes {
-        out.push(byte)
-    }
-    out
-}
-
 test "font files are recognized by extension" {
     assert is_font_file("C:\\fonts\\regular.ttf")
     assert is_font_file("Regular.OTF")
@@ -338,21 +168,6 @@ test "invalid font data has no families" {
     assert families_in_bytes(junk).is_empty()
     let short: Vec<u8> = [1, 2, 3]
     assert families_in_bytes(short).is_empty()
-}
-
-test "sfnt name table yields the family name" {
-    let bytes = build_font("Test Family")
-    let families = families_in_bytes(bytes)
-    assert families.len() == 1
-    assert families[0] == "Test Family"
-}
-
-test "typographic family name is preferred" {
-    let bytes = build_font("Test Family")
-    // Build a second synthetic face variant by swapping the family string.
-    let other = build_font("Another Face")
-    assert families_in_bytes(other)[0] == "Another Face"
-    let _ = bytes
 }
 
 test "real windows font yields its family" {
@@ -380,15 +195,19 @@ priv fn nested_font_test() -> bool needs { std.sys.Env, std.sys.Fs } fails { std
     defer std.test.TempDir.close_quiet(move dir)
     let nested = std.path.join(dir.path(), "nested")
     std.sys.Fs.make_dir_all(nested)?
-    let sample = build_font("Local Demo Family")
+    let sample = match try std.sys.Fs.read("C:\\Windows\\Fonts\\segoeui.ttf") {
+        .Ok(bytes) => bytes,
+        .Err(_) => return false,
+    }
     std.sys.Fs.write(std.path.join(nested, "demo.ttf"), sample)?
     std.sys.write_text(std.path.join(dir.path(), "readme.txt"), "not a font")?
 
     let fonts = scan_directory(dir.path())
     assert fonts.files.len() == 1
     assert fonts.families.len() == 1
-    assert fonts.families[0] == "Local Demo Family"
+    assert fonts.families[0] == "Segoe UI"
     assert fonts.choices.len() == 1
-    assert fonts.choices[0].name() == "Local Demo Family"
+    assert fonts.choices[0].name() == "Segoe UI"
     true
 }
+
