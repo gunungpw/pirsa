@@ -52,7 +52,7 @@ pub fn IndexConfig.from_scope(scope: pirsa.scope.SearchScope) -> IndexConfig {
 /// renumber the text indexes. Tombstones are compacted when they grow.
 pub struct Snapshot {
     entries: Vec<Option<pirsa.store.EntryMeta>>
-    index: Map<str, u64>
+    index: IdIndex
     /// One combined inverted index over the lowercased full path (which
     /// already contains the file name) plus the name acronym. One index
     /// replaces the old separate name + path indexes.
@@ -60,12 +60,199 @@ pub struct Snapshot {
     live: u64
 }
 
+/// Open-addressing item-id index: buckets hold slot+1 (0 = empty,
+/// `std.u64.MAX` = tombstone). Keys are never stored — probes compare
+/// against the derived item id of the entry in the slot — so the index
+/// costs 8 bytes per bucket instead of a cloned string per entry.
+priv struct IdIndex {
+    buckets: Vec<u64>
+    mask: u64
+    used: u64
+}
+
+priv fn new_id_index() -> IdIndex {
+    IdIndex { buckets: Vec.filled(1024, 0u64), mask: 1023, used: 0 }
+}
+
+/// FNV-1a over separator/case-folded bytes in `text[start..end]`, so a
+/// display path and its derived item id hash identically.
+priv fn fnv_folded(text: str, start: u64, end: u64) -> u64 {
+    let hash: u64 = 0xcbf29ce484222325
+    let i: u64 = start
+    while i < end {
+        let byte = text.byte(i)
+        let folded = if byte == '/' {
+            '\\'
+        } else if byte >= 'A' && byte <= 'Z' {
+            byte + 32u8
+        } else {
+            byte
+        }
+        hash ^= folded.to_u64()
+        hash = hash.wrapping_mul(0x100000001b3)
+        i += 1
+    }
+    hash
+}
+
+/// Hash of an item id (the `file:` prefix is not part of the key).
+/// Callers pass derived ids (already lowercased, backslash-separated,
+/// trailing separators trimmed), and inserts hash the derived id
+/// directly, so placement and probing always agree — including for
+/// non-ASCII paths, where the ASCII fold here is the identity.
+priv fn item_hash(key: str) -> u64 {
+    let start = if key.starts_with("file:") { 5u64 } else { 0u64 }
+    fnv_folded(key, start, key.len())
+}
+
+/// Buckets pack the low 32 hash bits (tag + placement) above slot+1:
+/// probes compare tags before deriving any id string, and rehashing
+/// needs no entry access at all.
+priv fn pack_bucket(hash: u64, slot: u64) -> u64 {
+    ((hash & 0xffffffff) << 32) | (slot + 1)
+}
+
+priv fn bucket_tag(value: u64) -> u64 {
+    value >> 32
+}
+
+priv fn bucket_slot(value: u64) -> u64 {
+    (value & 0xffffffff) - 1
+}
+
 pub fn Snapshot.new() -> Snapshot {
     Snapshot {
         entries: [],
-        index: Map.new(),
+        index: new_id_index(),
         text: pirsa.search.TextIndex.new(),
         live: 0,
+    }
+}
+
+priv fn Snapshot.lookup_slot(s: Snapshot, item_id: str) -> Option<u64> {
+    if s.index.buckets.is_empty() {
+        return .None
+    }
+    let hash = item_hash(item_id)
+    let tag = hash & 0xffffffff
+    let at = hash & s.index.mask
+    let probed: u64 = 0
+    while probed <= s.index.mask {
+        let value = s.index.buckets[at]
+        if value == 0 {
+            return .None
+        }
+        if value != std.u64.MAX && bucket_tag(value) == tag {
+            let slot = bucket_slot(value)
+            match s.entries[slot] {
+                .Some(entry) => {
+                    if entry.item_id() == item_id {
+                        return .Some(slot)
+                    }
+                }
+                .None => {}
+            }
+        }
+        at = (at + 1) & s.index.mask
+        probed += 1
+    }
+    .None
+}
+
+/// Inserts `slot` into the id index. Returns false when the entry's id
+/// is already indexed (the first slot wins; callers drop the duplicate).
+priv fn Snapshot.index_insert(mut s: Snapshot, slot: u64) -> bool {
+    if (s.index.used + 1) * 10 > (s.index.mask + 1) * 7 {
+        s.rehash_index()
+    }
+    let key = match s.entries[slot] {
+        .Some(entry) => entry.item_id(),
+        .None => return false,
+    }
+    let hash = item_hash(key)
+    let tag = hash & 0xffffffff
+    let at = hash & s.index.mask
+    let first_tombstone: u64 = std.u64.MAX
+    let probed: u64 = 0
+    while probed <= s.index.mask {
+        let value = s.index.buckets[at]
+        if value == 0 {
+            let place = if first_tombstone == std.u64.MAX { at } else { first_tombstone }
+            if first_tombstone == std.u64.MAX {
+                s.index.used += 1
+            }
+            s.index.buckets[place] = pack_bucket(hash, slot)
+            return true
+        }
+        if value == std.u64.MAX {
+            if first_tombstone == std.u64.MAX {
+                first_tombstone = at
+            }
+        } else if bucket_tag(value) == tag {
+            let existing_slot = bucket_slot(value)
+            match s.entries[existing_slot] {
+                .Some(existing) => {
+                    if existing.item_id() == key {
+                        return false
+                    }
+                }
+                .None => {}
+            }
+        }
+        at = (at + 1) & s.index.mask
+        probed += 1
+    }
+    false
+}
+
+priv fn Snapshot.index_remove(mut s: Snapshot, item_id: str) {
+    if s.index.buckets.is_empty() {
+        return
+    }
+    let hash = item_hash(item_id)
+    let tag = hash & 0xffffffff
+    let at = hash & s.index.mask
+    let probed: u64 = 0
+    while probed <= s.index.mask {
+        let value = s.index.buckets[at]
+        if value == 0 {
+            return
+        }
+        if value != std.u64.MAX && bucket_tag(value) == tag {
+            let slot = bucket_slot(value)
+            match s.entries[slot] {
+                .Some(entry) => {
+                    if entry.item_id() == item_id {
+                        s.index.buckets[at] = std.u64.MAX
+                        return
+                    }
+                }
+                .None => {}
+            }
+        }
+        at = (at + 1) & s.index.mask
+        probed += 1
+    }
+}
+
+priv fn Snapshot.rehash_index(mut s: Snapshot) {
+    let new_cap = (s.index.mask + 1) * 2
+    let fresh: Vec<u64> = Vec.filled(new_cap, 0u64)
+    let old = std.mem.replace(mut s.index.buckets, fresh)
+    s.index.mask = new_cap - 1
+    s.index.used = 0
+    for value in old {
+        if value != 0 && value != std.u64.MAX {
+            // Placement uses the tag's low bits, which are the low bits
+            // of the original hash — no entry access needed to rehash.
+            let at = bucket_tag(value) & s.index.mask
+            let probe = at
+            while s.index.buckets[probe] != 0 {
+                probe = (probe + 1) & s.index.mask
+            }
+            s.index.buckets[probe] = value
+            s.index.used += 1
+        }
     }
 }
 
@@ -74,9 +261,6 @@ pub fn Snapshot.new() -> Snapshot {
 pub fn Snapshot.from_entries(entries: Vec<pirsa.store.EntryMeta>) -> Snapshot {
     let snapshot = Snapshot.new()
     for entry in entries {
-        if snapshot.index.contains_str(entry.item_id) {
-            continue
-        }
         push_new_slot(mut snapshot, entry)
     }
     snapshot
@@ -84,15 +268,16 @@ pub fn Snapshot.from_entries(entries: Vec<pirsa.store.EntryMeta>) -> Snapshot {
 
 /// Consumes the entry list so the snapshot can take ownership of the metadata
 /// instead of deep-cloning every entry (used on GUI scan completion).
+/// Slot order follows input order (store-decode order is display-key
+/// order, which the search tie-break relies on), so reverse first and
+/// pop from the end.
 pub fn Snapshot.from_entries_owned(move entries: Vec<pirsa.store.EntryMeta>) -> Snapshot {
+    entries.reverse()
     let snapshot = Snapshot.new()
     while !entries.is_empty() {
         let entry = match try entries.pop() {
             .Ok(entry) => entry,
             .Err(_) => break,
-        }
-        if snapshot.index.contains_str(entry.item_id) {
-            continue
         }
         push_owned_slot(mut snapshot, move entry)
     }
@@ -101,17 +286,33 @@ pub fn Snapshot.from_entries_owned(move entries: Vec<pirsa.store.EntryMeta>) -> 
 
 priv fn push_new_slot(mut s: Snapshot, meta: pirsa.store.EntryMeta) {
     let slot = s.entries.len()
-    s.text.insert_with_lowercase(slot.to_u32(), meta.name, meta.path_key())
-    s.index.insert(meta.item_id.clone(), slot)
+    let name = meta.name()
+    let key = meta.path_key()
     s.entries.push(.Some(meta.clone()))
+    if !s.index_insert(slot) {
+        match try s.entries.pop() {
+            .Ok(_) => {}
+            .Err(_) => {}
+        }
+        return
+    }
+    s.text.insert_with_lowercase(slot.to_u32(), name, key)
     s.live += 1
 }
 
 priv fn push_owned_slot(mut s: Snapshot, move meta: pirsa.store.EntryMeta) {
     let slot = s.entries.len()
-    s.text.insert_with_lowercase(slot.to_u32(), meta.name, meta.path_key())
-    s.index.insert(meta.item_id.clone(), slot)
+    let name = meta.name()
+    let key = meta.path_key()
     s.entries.push(.Some(move meta))
+    if !s.index_insert(slot) {
+        match try s.entries.pop() {
+            .Ok(_) => {}
+            .Err(_) => {}
+        }
+        return
+    }
+    s.text.insert_with_lowercase(slot.to_u32(), name, key)
     s.live += 1
 }
 
@@ -124,12 +325,12 @@ pub fn Snapshot.is_empty(s: Snapshot) -> bool {
 }
 
 priv fn Snapshot.contains(s: Snapshot, item_id: str) -> bool {
-    s.index.contains_str(item_id)
+    s.lookup_slot(item_id) is .Some(_)
 }
 
 /// Returns the display path for a file item id, if it is indexed.
 pub fn Snapshot.display_for(s: Snapshot, item_id: str) -> Option<str> {
-    let slot = match s.index.lookup_str(item_id) {
+    let slot = match s.lookup_slot(item_id) {
         .Some(slot) => slot,
         .None => return .None,
     }
@@ -145,7 +346,7 @@ pub fn Snapshot.display_for(s: Snapshot, item_id: str) -> Option<str> {
 
 /// Inserts or replaces one entry.
 priv fn Snapshot.insert(mut s: Snapshot, move meta: pirsa.store.EntryMeta) {
-    let _ = remove_slot(mut s, meta.item_id)
+    let _ = remove_slot(mut s, meta.item_id())
     push_owned_slot(mut s, move meta)
     maybe_compact(mut s)
 }
@@ -155,7 +356,7 @@ priv fn Snapshot.insert_batch(mut s: Snapshot, move batch: Vec<pirsa.store.Entry
     while !batch.is_empty() {
         match try batch.pop() {
             .Ok(meta) => {
-                let _ = remove_slot(mut s, meta.item_id)
+                let _ = remove_slot(mut s, meta.item_id())
                 push_owned_slot(mut s, move meta)
             }
             .Err(_) => {}
@@ -183,20 +384,15 @@ priv fn Snapshot.remove_batch(mut s: Snapshot, item_ids: Vec<str>) {
 }
 
 priv fn remove_slot(mut s: Snapshot, item_id: str) -> Option<pirsa.store.EntryMeta> {
-    let slot = match s.index.lookup_str(item_id) {
+    let slot = match s.lookup_slot(item_id) {
         .Some(slot) => slot,
         .None => return .None,
     }
-    let _ = s.index.remove(item_id.clone())
-    let pos = slot
-    if pos >= s.entries.len() {
+    if slot >= s.entries.len() || s.entries[slot] is .None {
         return .None
     }
-    if s.entries[pos] is .None {
-        return .None
-    }
-    let taken = s.entries[pos].clone()
-    s.entries[pos] = .None
+    s.index_remove(item_id)
+    let taken = std.mem.replace(mut s.entries[slot], .None)
     s.text.remove(slot.to_u32())
     if s.live > 0 {
         s.live -= 1
@@ -301,17 +497,25 @@ pub fn Snapshot.search_with_cancel(
         }
         match s.entries[pos] {
             .Some(entry) => {
+                let entry_name: view str = match pirsa.util.file_name_view(entry.display) {
+                    .Some(name) => name,
+                    .None => entry.display,
+                }
                 let phrase_ok = true
                 for phrase_term in hyphen_terms {
                     if phrase_ok
-                        && pirsa.rank.match_tier_ci(entry.name, phrase_term) < 2 {
+                        && pirsa.rank.match_tier_ci(entry_name, phrase_term) < 2 {
                         phrase_ok = false
                     }
                 }
                 if phrase_ok {
-                    let tier = pirsa.rank.match_tier_ci(entry.name, needle)
-                    let stats = usage.lookup_str(entry.item_id)
-                        ?? pirsa.rank.UsageStats { launch_count: 0, first_seen: 0, last_used: 0 }
+                    let tier = pirsa.rank.match_tier_ci(entry_name, needle)
+                    let stats = if usage.is_empty() {
+                        pirsa.rank.UsageStats { launch_count: 0, first_seen: 0, last_used: 0 }
+                    } else {
+                        usage.lookup_str(entry.item_id())
+                            ?? pirsa.rank.UsageStats { launch_count: 0, first_seen: 0, last_used: 0 }
+                    }
                     let normalized = pirsa.rank.normalized(stats, now, config)
                     let score = pirsa.rank.combined_score(
                         tier, text_score, pirsa.rank.boost_points(normalized, config),
@@ -323,20 +527,12 @@ pub fn Snapshot.search_with_cancel(
         }
     }
 
+    // Equal scores fall back to slot order: slots follow store-decode
+    // (display-key) order, so this matches the old item-id tie-break
+    // without a per-comparison string compare, which dominated search.
     rows.sort_by { left, right =>
         match right.0.cmp(left.0) {
-            .Equal => {
-                match s.entries[left.1] {
-                    .Some(left_entry) => match s.entries[right.1] {
-                        .Some(right_entry) => left_entry.item_id.cmp(right_entry.item_id),
-                        .None => .Less,
-                    },
-                    .None => match s.entries[right.1] {
-                        .Some(_) => .Greater,
-                        .None => .Equal,
-                    },
-                }
-            }
+            .Equal => left.1.cmp(right.1),
             other => other,
         }
     }
@@ -360,18 +556,21 @@ fn empty_query(
 ) -> Vec<pirsa.store.EntryMeta> {
     let top = std.num.max(std.num.min(limit, config.empty_query_top_n), 1)
 
-    // Used entries first, by raw frecency descending then id ascending.
-    let used: Vec<(f64, str, u64)> = []
-    for pos in 0..s.entries.len() {
-        match s.entries[pos] {
-            .Some(entry) => {
-                let stats = match usage.lookup_str(entry.item_id) {
-                    .Some(stats) => stats,
-                    .None => continue,
+    // Used entries first, by raw frecency descending, then slot order
+    // (store-decode order, as in `search_with_cancel`).
+    let used: Vec<(f64, u64)> = []
+    if !usage.is_empty() {
+        for pos in 0..s.entries.len() {
+            match s.entries[pos] {
+                .Some(entry) => {
+                    let stats = match usage.lookup_str(entry.item_id()) {
+                        .Some(stats) => stats,
+                        .None => continue,
+                    }
+                    used.push((pirsa.rank.raw(stats, now, config), pos))
                 }
-                used.push((pirsa.rank.raw(stats, now, config), entry.item_id.clone(), pos))
+                .None => {}
             }
-            .None => {}
         }
     }
     used.sort_by { left, right =>
@@ -386,31 +585,24 @@ fn empty_query(
 
     let slots: Vec<u64> = []
     for row in used {
-        slots.push(row.2)
+        slots.push(row.1)
     }
 
     // Fill the remainder with the most recent unused entries.
     if slots.len() < top {
         let remaining = top - slots.len()
-        let seen: Set<str> = Set.new()
+        let seen: Set<u64> = Set.new()
         for pos in slots {
-            match s.entries[pos] {
-                .Some(entry) => {
-                    let _ = seen.insert(entry.item_id.clone())
-                }
-                .None => {}
-            }
+            let _ = seen.insert(pos)
         }
-        let recent: Vec<(i64, i64, str, u64)> = []
+        let recent: Vec<(i64, i64, u64)> = []
         for pos in 0..s.entries.len() {
             match s.entries[pos] {
                 .Some(entry) => {
-                    if seen.contains(entry.item_id.clone()) {
+                    if seen.contains(pos) {
                         continue
                     }
-                    recent.push((
-                        entry.mtime, entry.indexed_at, entry.item_id.clone(), pos,
-                    ))
+                    recent.push((entry.mtime, entry.indexed_at, pos))
                 }
                 .None => {}
             }
@@ -428,7 +620,7 @@ fn empty_query(
             recent.truncate(remaining)
         }
         for row in recent {
-            slots.push(row.3)
+            slots.push(row.2)
         }
     }
 
@@ -453,7 +645,7 @@ pub struct ReindexOutcome {
 pub fn reindex(
     db_path: str, config: IndexConfig,
 ) -> ReindexOutcome needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
-    let loaded = pirsa.store.ensure_current_schema(db_path)?
+    let loaded = pirsa.store.ensure_current_schema(db_path, true)?
     let now = pirsa.util.now_secs()
     let (entries, report) = pirsa.walker.walk(config.roots, config.compiled, now)
     let complete = report.is_complete(config.roots.len())
@@ -472,7 +664,7 @@ pub fn reindex(
 
 /// Loads the stored entries into a fresh search snapshot.
 pub fn load_snapshot(db_path: str) -> Snapshot needs { std.sys.Fs } fails { std.sys.IoError } {
-    let loaded = pirsa.store.ensure_current_schema(db_path)?
+    let loaded = pirsa.store.ensure_current_schema(db_path, true)?
     Snapshot.from_entries_owned(loaded.entries)
 }
 
@@ -505,9 +697,9 @@ test "empty query orders by frecency then recent mtime" {
     usage.insert(pirsa.rank.file_item_id("c:\\work\\charlie.txt"), test_usage(30, now))
 
     let hits = snapshot.search_at("", 10, usage, pirsa.rank.default_frecency_config(), now)
-    assert hits[0].name == "charlie.txt"
-    assert hits[1].name == "alpha.txt"
-    assert hits[2].name == "bravo.txt"
+    assert hits[0].name() == "charlie.txt"
+    assert hits[1].name() == "alpha.txt"
+    assert hits[2].name() == "bravo.txt"
 }
 
 test "exact match beats heavy usage on a prefix" {
@@ -521,7 +713,7 @@ test "exact match beats heavy usage on a prefix" {
     usage.insert(pirsa.rank.file_item_id("c:\\work\\reports-2025"), test_usage(1_000_000, now))
 
     let hits = snapshot.search_at("reports", 10, usage, pirsa.rank.default_frecency_config(), now)
-    assert hits[0].name == "reports"
+    assert hits[0].name() == "reports"
 }
 
 test "path only matches are included" {
@@ -535,7 +727,7 @@ test "path only matches are included" {
         "projects", 10, Map.new(), pirsa.rank.default_frecency_config(), 0,
     )
     assert hits.len() == 1
-    assert hits[0].name == "notes.txt"
+    assert hits[0].name() == "notes.txt"
 }
 
 test "hyphenated terms must match as a contiguous phrase" {
@@ -623,7 +815,7 @@ test "removing an entry keeps the remaining name aligned" {
         "bravo", 10, Map.new(), pirsa.rank.default_frecency_config(), 0,
     )
     assert hits.len() == 1
-    assert hits[0].name == "bravo.txt"
+    assert hits[0].name() == "bravo.txt"
 }
 
 test "batch updates are searchable" {
@@ -637,7 +829,7 @@ test "batch updates are searchable" {
 
     let hits = snapshot.search_at("alpha", 10, Map.new(), pirsa.rank.default_frecency_config(), 0)
     assert hits.len() == 1
-    assert hits[0].name == "alpha.txt"
+    assert hits[0].name() == "alpha.txt"
 
     let removed: Vec<str> = [pirsa.rank.file_item_id("c:\\work\\alpha.txt")]
     snapshot.remove_batch(removed)
@@ -684,7 +876,7 @@ priv fn reindex_test() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } 
         "annual", 10, Map.new(), pirsa.rank.default_frecency_config(), 0,
     )
     assert hits.len() == 1
-    assert hits[0].name == "annual.txt"
+    assert hits[0].name() == "annual.txt"
     true
 }
 

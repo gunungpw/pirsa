@@ -278,7 +278,9 @@ pub fn walk_parallel(
         }
     }
 
-    entries.sort_by { left, right => left.item_id.cmp(right.item_id) }
+    entries.sort_by { left, right =>
+        pirsa.store.compare_display_key(left.display, right.display)
+    }
     (entries, report)
 }
 
@@ -352,8 +354,8 @@ priv fn process_listing(
         } else {
             0
         }
-        entries.push(pirsa.store.EntryMeta.from_info_named(
-            full, item.name, is_dir, stat.len, mtime, now,
+        entries.push(pirsa.store.EntryMeta.from_info(
+            full, is_dir, stat.len, mtime, now,
         ))
         if is_dir && child_level < max_level {
             dirs.push(full)
@@ -420,13 +422,13 @@ priv fn walk_test_basic() -> bool needs { std.sys.Env, std.sys.Fs } {
     let has_reports = false
     let has_skip = false
     for entry in found {
-        if entry.name == "annual.txt" {
+        if entry.name() == "annual.txt" {
             has_annual = true
         }
-        if entry.name == "reports" {
+        if entry.name() == "reports" {
             has_reports = true
         }
-        if entry.name == "skip.txt" {
+        if entry.name() == "skip.txt" {
             has_skip = true
         }
     }
@@ -464,7 +466,7 @@ priv fn walk_test_every_entry() -> bool needs { std.sys.Env, std.sys.Fs } {
     let (found, report) = walk(roots, test_scope(), 0)
     let names: Vec<str> = []
     for entry in found {
-        names.push(entry.name.clone())
+        names.push(entry.name())
     }
     assert report.is_complete(1)
     assert names.len() == expected.len()
@@ -562,7 +564,7 @@ priv fn walk_test_user_windows() -> bool needs { std.sys.Env, std.sys.Fs } {
     let (found, report) = walk(roots, test_scope(), 0)
     let has_notes = false
     for entry in found {
-        if entry.name == "notes.txt" {
+        if entry.name() == "notes.txt" {
             has_notes = true
         }
     }

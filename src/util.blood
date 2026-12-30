@@ -230,6 +230,35 @@ pub fn file_name(path: str) -> Option<str> {
     }
 }
 
+/// Borrowed view of the last path component of a path, if any.
+pub fn file_name_view(path: str) -> Option<view str> from { path } {
+    let end = path.len()
+    while end > 0 {
+        let byte = path.byte(end - 1)
+        if byte == '\\' || byte == '/' {
+            end -= 1
+        } else {
+            break
+        }
+    }
+    if end == 0 {
+        return .None
+    }
+    let start = end
+    while start > 0 {
+        let byte = path.byte(start - 1)
+        if byte == '\\' || byte == '/' {
+            break
+        }
+        start -= 1
+    }
+    if start == end {
+        .None
+    } else {
+        .Some(path[start..end])
+    }
+}
+
 /// The extension of a file name without the dot, if it has one.
 pub fn extension_of(name: str) -> Option<str> {
     let dot: Option<u64> = .None

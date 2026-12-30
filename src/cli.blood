@@ -232,7 +232,7 @@ fn cmd_find(term: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std
     let scope = pirsa.config.load_scope()
     let frecency = pirsa.rank.frecency_from_scope(scope)
 
-    let loaded = match try pirsa.store.ensure_current_schema(path) {
+    let loaded = match try pirsa.store.ensure_current_schema(path, true) {
         .Ok(loaded) => loaded,
         .Err(_) => {
             eprintln("pirsa: could not prepare the file index")
@@ -295,7 +295,7 @@ fn cmd_top_usage(limit: u64) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.En
 
     let names: Map<str, str> = Map.new()
     for entry in entries {
-        names.insert(entry.item_id.clone(), entry.display.clone())
+        names.insert(entry.item_id(), entry.display.clone())
     }
 
     let now = pirsa.util.now_secs()
@@ -1029,7 +1029,7 @@ fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.C
                 .Some(path) => path,
                 .None => continue,
             }
-            match try pirsa.store.ensure_current_schema(path) {
+            match try pirsa.store.ensure_current_schema(path, false) {
                 .Ok(_) => {
                     let ids = l.usage.keys()
                     let rows: Vec<pirsa.store.UsageRow> = []

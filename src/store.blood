@@ -8,17 +8,74 @@ pub const META_SCHEMA_VERSION: str = "schema_version"
 pub const META_INDEX_COMPLETE: str = "index_complete"
 pub const META_FINGERPRINT: str = "fingerprint"
 
-/// One indexed file or directory.
+/// One indexed file or directory. Only `display` is stored: the item
+/// id and file name derive from it on demand (`item_id()`, `name()`),
+/// which keeps three long-lived copies of every entry lean.
 @derive(Eq)
 pub struct EntryMeta {
-    pub item_id: str
     pub display: str
-    pub name: str
     pub is_dir: bool
     /// File size in bytes; 0 for directories.
     pub size: u64
     pub mtime: i64
     pub indexed_at: i64
+}
+
+/// The stable usage id for this entry, derived from its display path.
+pub fn EntryMeta.item_id(e: EntryMeta) -> str {
+    pirsa.rank.file_item_id_from_display(e.display)
+}
+
+/// The final path component of this entry's display path.
+pub fn EntryMeta.name(e: EntryMeta) -> str {
+    match pirsa.util.file_name(e.display) {
+        .Some(name) => name,
+        .None => e.display.clone(),
+    }
+}
+
+/// Orders two display paths by their normalized keys (lowercased,
+/// backslash separators, trailing separators ignored) without
+/// allocating. Byte-wise folding is exact for ASCII; non-ASCII case
+/// pairs compare by their raw bytes, which only affects ordering
+/// among paths that differ solely by non-ASCII case.
+pub fn compare_display_key(a: str, b: str) -> std.Ordering {
+    let a_end = trimmed_end(a)
+    let b_end = trimmed_end(b)
+    let limit = if a_end < b_end { a_end } else { b_end }
+    let i: u64 = 0
+    while i < limit {
+        let ca = fold_byte(a.byte(i))
+        let cb = fold_byte(b.byte(i))
+        if ca != cb {
+            return ca.cmp(cb)
+        }
+        i += 1
+    }
+    a_end.cmp(b_end)
+}
+
+priv fn trimmed_end(text: str) -> u64 {
+    let end = text.len()
+    while end > 0 {
+        let byte = text.byte(end - 1)
+        if byte == '\\' || byte == '/' {
+            end -= 1
+        } else {
+            break
+        }
+    }
+    end
+}
+
+priv fn fold_byte(byte: u8) -> u8 {
+    if byte == '/' {
+        '\\'
+    } else if byte >= 'A' && byte <= 'Z' {
+        byte + 32u8
+    } else {
+        byte
+    }
 }
 
 /// The display form of a path: backslash separators throughout, so
@@ -48,22 +105,8 @@ pub fn normalize_display(path: str) -> str {
 pub fn EntryMeta.from_info(
     path: str, is_dir: bool, size: u64, mtime: i64, now: i64,
 ) -> EntryMeta {
-    let name = match pirsa.util.file_name(path) {
-        .Some(name) => name,
-        .None => path.clone(),
-    }
-    EntryMeta.from_info_named(path, name, is_dir, size, mtime, now)
-}
-
-/// Like `from_info`, when the caller already extracted the final path
-/// component from its directory listing (avoids a second path scan).
-pub fn EntryMeta.from_info_named(
-    path: str, name: str, is_dir: bool, size: u64, mtime: i64, now: i64,
-) -> EntryMeta {
     EntryMeta {
-        item_id: pirsa.rank.file_item_id_from_display(path),
         display: normalize_display(path),
-        name: name.clone(),
         is_dir: is_dir,
         size: if is_dir { 0 } else { size },
         mtime: mtime,
@@ -86,26 +129,20 @@ pub fn EntryMeta.from_path(path: str, now: i64) -> EntryMeta needs { std.sys.Fs 
 /// Whether two entries describe the same filesystem object; `indexed_at` is
 /// scan metadata and must not make an unchanged rescan look dirty.
 pub fn EntryMeta.same_content(a: EntryMeta, b: EntryMeta) -> bool {
-    a.item_id == b.item_id
-        && a.display == b.display
-        && a.name == b.name
+    a.display == b.display
         && a.is_dir == b.is_dir
         && a.size == b.size
         && a.mtime == b.mtime
 }
 
-/// Normalized path key, derived from the stable item id.
+/// Normalized path key for this entry's display path.
 pub fn EntryMeta.path_key(e: EntryMeta) -> str {
-    if e.item_id.starts_with("file:") {
-        e.item_id[5..].clone()
-    } else {
-        e.item_id.clone()
-    }
+    pirsa.util.path_key_text(e.display)
 }
 
 /// The file extension (without the dot), when the name has one.
 pub fn EntryMeta.extension(e: EntryMeta) -> Option<str> {
-    pirsa.util.extension_of(e.name)
+    pirsa.util.extension_of(e.name())
 }
 
 /// The filter bucket this entry belongs to.
@@ -325,11 +362,12 @@ priv struct SnapshotData {
 
 /// Encodes the full snapshot: meta pairs, the minimum `indexed_at` (the
 /// per-entry deltas against it are almost always 0 or 1 byte), the entry
-/// count, the `is_dir` bitset, then per entry (in item-id order, so
+/// count, the `is_dir` bitset, then per entry (in display-key order, so
 /// consecutive paths share long prefixes) the front-coded display path,
 /// size, mtime, and indexed-at delta, then the usage rows. `item_id`
 /// and `name` are not stored: both derive from `display` on decode.
-/// `entries` must be sorted by item id.
+/// Entry order in the payload is by display key regardless of the
+/// caller's vec order (indices are sorted here).
 priv fn encode_snapshot(
     meta: Map<str, str>, usage: Map<str, pirsa.rank.UsageStats>, entries: Vec<EntryMeta>,
 ) -> Vec<u8> {
@@ -340,6 +378,16 @@ priv fn encode_snapshot(
             base = entry.indexed_at
             have_base = true
         }
+    }
+
+    let order: Vec<u64> = []
+    let oi: u64 = 0
+    while oi < entries.len() {
+        order.push(oi)
+        oi += 1
+    }
+    order.sort_by { left, right =>
+        compare_display_key(entries[left].display, entries[right].display)
     }
 
     let out: Vec<u8> = []
@@ -359,10 +407,10 @@ priv fn encode_snapshot(
     put_var_u64(mut out, entries.len())
 
     let bitset: Vec<u8> = Vec.filled((entries.len() + 7) / 8, 0u8)
-    for index in 0..entries.len() {
-        if entries[index].is_dir {
-            let mask: u8 = (1 << (index % 8)).to_u8()
-            bitset[index / 8] |= mask
+    for position in 0..order.len() {
+        if entries[order[position]].is_dir {
+            let mask: u8 = (1 << (position % 8)).to_u8()
+            bitset[position / 8] |= mask
         }
     }
     for byte in bitset {
@@ -370,7 +418,8 @@ priv fn encode_snapshot(
     }
 
     let prev: Vec<u8> = []
-    for entry in entries {
+    for position in 0..order.len() {
+        let entry = entries[order[position]]
         let current = std.bytes.of_str(entry.display)
         let shared = common_prefix_len(prev, current)
         put_var_u64(mut out, shared)
@@ -446,14 +495,8 @@ priv fn decode_snapshot(move payload: Vec<u8>, build_entries: bool) -> Option<Sn
             let indexed_delta = r.read_var_u64()?
             let mask: u8 = (1 << (index % 8)).to_u8()
             let is_dir = bitset[index / 8] & mask != 0
-            let name = match pirsa.util.file_name(display) {
-                .Some(name) => name,
-                .None => display.clone(),
-            }
             entries.push(EntryMeta {
-                item_id: pirsa.rank.file_item_id_from_display(display),
                 display: display,
-                name: name,
                 is_dir: is_dir,
                 size: size,
                 mtime: mtime,
@@ -722,10 +765,13 @@ priv fn load_inner(path: str, build_entries: bool) -> LoadedStore
 }
 
 /// Loads the store, clearing and re-persisting entries when the schema
-/// version changed. Usage is preserved across the reset.
-pub fn ensure_current_schema(path: str) -> LoadedStore
+/// version changed. Usage is preserved across the reset. With
+/// `build_entries` false the entry section is not materialized (the
+/// returned entries vec is empty) — for startup paths that only need
+/// meta/usage and avoid a full decode transient.
+pub fn ensure_current_schema(path: str, build_entries: bool) -> LoadedStore
     needs { std.sys.Fs } fails { std.sys.IoError } {
-    let loaded = load(path)?
+    let loaded = load_inner(path, build_entries)?
     let current = match loaded.meta.lookup_str(META_SCHEMA_VERSION) {
         .Some(value) => value,
         .None => "",
@@ -797,9 +843,9 @@ pub fn diff_entries(
     let any_change = false
 
     while !previous.is_empty() && !walked.is_empty() {
-        let prev_id = previous[previous.len() - 1].item_id
-        let walk_id = walked[walked.len() - 1].item_id
-        let ordering = walk_id.cmp(prev_id)
+        let ordering = compare_display_key(
+            walked[walked.len() - 1].display, previous[previous.len() - 1].display,
+        )
         match ordering {
             .Equal => {
                 let w = match try walked.pop() {
@@ -843,7 +889,7 @@ pub fn diff_entries(
                 counted += 1
                 any_change = true
                 if counted <= INCREMENTAL_DIFF_LIMIT {
-                    removed.push(p.item_id)
+                    removed.push(p.item_id())
                 } else {
                     too_many = true
                 }
@@ -871,7 +917,7 @@ pub fn diff_entries(
                 counted += 1
                 any_change = true
                 if counted <= INCREMENTAL_DIFF_LIMIT {
-                    removed.push(p.item_id)
+                    removed.push(p.item_id())
                 } else {
                     too_many = true
                 }
@@ -948,7 +994,7 @@ priv fn usage_overlay_test() -> bool needs { std.sys.Env, std.sys.Fs } fails { s
     let dir = std.test.TempDir.with_prefix("pirsa-usage-overlay")?
     defer std.test.TempDir.close_quiet(move dir)
     let base = std.path.join(dir.path(), "index")
-    let loaded = ensure_current_schema(base)?
+    let loaded = ensure_current_schema(base, true)?
     let entries: Vec<EntryMeta> = [
         EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 5),
     ]
@@ -1000,7 +1046,7 @@ priv fn store_roundtrip() -> bool needs { std.sys.Env, std.sys.Fs }
     defer std.test.TempDir.close_quiet(move dir)
     let base = "${dir.path()}\\index"
 
-    let loaded = ensure_current_schema(base)?
+    let loaded = ensure_current_schema(base, true)?
     assert loaded.meta.lookup_str(META_SCHEMA_VERSION) == .Some("1")
 
     let entries: Vec<EntryMeta> = [
@@ -1040,10 +1086,10 @@ priv fn store_roundtrip() -> bool needs { std.sys.Env, std.sys.Fs }
     // entry and its derived name/item id.
     let loaded3 = load(base)?
     assert loaded3.entries.len() == 2
-    assert loaded3.entries[0].name == "alpha.txt"
+    assert loaded3.entries[0].name() == "alpha.txt"
     assert loaded3.entries[0].path_key() == "c:\\work\\alpha.txt"
     assert loaded3.entries[1].is_dir
-    assert loaded3.entries[1].name == "projects"
+    assert loaded3.entries[1].name() == "projects"
     assert loaded3.entries[1].indexed_at == 7
     match loaded3.usage.lookup_str("file:c:\\work\\alpha.txt") {
         .Some(stats) => assert stats.launch_count == 3,
@@ -1055,7 +1101,7 @@ priv fn store_roundtrip() -> bool needs { std.sys.Env, std.sys.Fs }
     let meta3 = loaded3.meta
     meta3.insert(META_SCHEMA_VERSION.clone(), "99")
     commit(base, generation3, meta3, loaded3.usage, loaded3.entries)?
-    let cleared = ensure_current_schema(base)?
+    let cleared = ensure_current_schema(base, true)?
     assert cleared.entries.is_empty()
     match cleared.usage.lookup_str("file:c:\\work\\alpha.txt") {
         .Some(stats) => assert stats.launch_count == 3,
@@ -1070,7 +1116,7 @@ priv fn store_roundtrip() -> bool needs { std.sys.Env, std.sys.Fs }
 test "display paths normalize separators" {
     let entry = EntryMeta.from_info("Y:/02_PRODUCT_DRAWING/PD-JMAZ/file.pdf", false, 10, 100, 0)
     assert entry.display == "Y:\\02_PRODUCT_DRAWING\\PD-JMAZ\\file.pdf"
-    assert entry.name == "file.pdf"
+    assert entry.name() == "file.pdf"
     assert entry.path_key() == "y:\\02_product_drawing\\pd-jmaz\\file.pdf"
     assert normalize_display("C:\\work\\alpha.txt") == "C:\\work\\alpha.txt"
     // A root that already ends in a separator must not double it.
@@ -1108,7 +1154,7 @@ priv fn corrupt_slot_test() -> bool needs { std.sys.Env, std.sys.Fs } fails { st
     let dir = std.test.TempDir.with_prefix("pirsa-corrupt-slot")?
     defer std.test.TempDir.close_quiet(move dir)
     let base = std.path.join(dir.path(), "index")
-    let loaded = ensure_current_schema(base)?
+    let loaded = ensure_current_schema(base, true)?
     let entries: Vec<EntryMeta> = [
         EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 5),
     ]
@@ -1130,7 +1176,7 @@ priv fn corrupt_slot_test() -> bool needs { std.sys.Env, std.sys.Fs } fails { st
 
     let reopened = load(base)?
     assert reopened.entries.len() == 1
-    assert reopened.entries[0].name == "alpha.txt"
+    assert reopened.entries[0].name() == "alpha.txt"
     assert reopened.meta.lookup_str("touch") is .None
     assert reopened.meta.lookup_str(META_FINGERPRINT) == .Some("fp-good")
     true
@@ -1152,7 +1198,7 @@ priv fn front_coded_roundtrip() -> bool needs { std.sys.Env, std.sys.Fs }
     let dir = std.test.TempDir.with_prefix("pirsa-front-code")?
     defer std.test.TempDir.close_quiet(move dir)
     let base = std.path.join(dir.path(), "index")
-    let loaded = ensure_current_schema(base)?
+    let loaded = ensure_current_schema(base, true)?
     let entries: Vec<EntryMeta> = [
         EntryMeta.from_info("C:\\work\\café.txt", false, 10, 100, 5),
         EntryMeta.from_info("C:\\work\\cafeteria.txt", false, 20, 200, 5),
@@ -1211,6 +1257,6 @@ priv fn diff_indexed_at_test() -> bool {
     let (merged2, changed) = diff_entries(again2, modified)
     assert changed.changed && !changed.full && merged2.len() == 2
     assert changed.upserts.len() == 1
-    assert changed.upserts[0].item_id == "file:c:\\work\\alpha.txt"
+    assert changed.upserts[0].item_id() == "file:c:\\work\\alpha.txt"
     true
 }

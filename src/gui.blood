@@ -386,7 +386,7 @@ priv fn activation_usage_id(
         pirsa.app.Activation.OpenFile { index, path } => {
             let _ = path
             match l.file_at(index) {
-                .Some(entry) => .Some(entry.item_id),
+                .Some(entry) => .Some(entry.item_id()),
                 .None => .None,
             }
         }
@@ -1842,7 +1842,7 @@ fn draw_file_rows(s: ShellState, mut v: ui.View<Msg>, pal: Palette) needs { std.
                     }) { mut v =>
                         let name_font = ui.Font.sized(font_size, FACE_UI)
                         let name_style = color_text(mut v, pal.fg, font_size, FACE_UI)
-                        let shown_name = truncate_to_width(mut v, file.name.clone(), name_font, 420.0)
+                        let shown_name = truncate_to_width(mut v, file.name(), name_font, 420.0)
                         v.label_styled(shown_name, name_style)
                     }
                     let parent = file_parent_label(file.display.clone(), home.clone())
@@ -2777,7 +2777,7 @@ fn most_used_rows(s: ShellState) -> Vec<(str, u32)> {
         }
         if label == id {
             for fi in 0..file_count {
-                if s.l.file_search.entries[fi].item_id == id {
+                if s.l.file_search.entries[fi].item_id() == id {
                     label = s.l.file_search.entries[fi].display.clone()
                     break
                 }
@@ -3495,9 +3495,10 @@ priv fn ensure_system_fonts(mut s: ShellState)
 }
 
 /// Declares the launcher window and its shell/hotkey/clipboard timer.
-/// The tick redraws the whole view tree, so it runs slower while the
-/// window is visible (350ms) than hidden in the tray (120ms, where
-/// polling latency matters but no tree is built).
+/// The tick redraws the view tree and polls the tray/clipboard/watcher
+/// at 350ms in both states; a few hundred ms of hidden polling latency
+/// is imperceptible (idle CPU while hidden is dominated by the ui
+/// framework's own event loop, not this cadence).
 fn shell_window(s: ShellState, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.window_with(ui.app.MAIN, "Pirsa", ui.app.WindowSpec {
         kind: .Standard {
@@ -3507,8 +3508,7 @@ fn shell_window(s: ShellState, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
         }
     })
     sh.on_close(.HideWindow)
-    let tick_ms: i64 = if s.window_visible { 350 } else { 120 }
-    sh.every("tick", std.time.millis(tick_ms), .Tick)
+    sh.every("tick", std.time.millis(350), .Tick)
 }
 
 fn draw_main(_win: ui.app.Main, s: ShellState, mut v: ui.View<Msg>) needs { std.sys.Clock } {

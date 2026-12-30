@@ -118,27 +118,28 @@ priv fn extension_in_name(name: str, extensions: [str]) -> bool {
 
 /// Whether a file entry passes this filter.
 pub fn FileFilter.matches(f: FileFilter, file: pirsa.store.EntryMeta) -> bool {
+    let name = file.name()
     match f {
         FileFilter.All => true,
         FileFilter.Folders => file.is_dir,
-        FileFilter.Documents => !file.is_dir && (if file.name.is_ascii() {
-            extension_in_name(file.name, [
+        FileFilter.Documents => !file.is_dir && (if name.is_ascii() {
+            extension_in_name(name, [
                 "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "markdown", "log", "csv",
                 "xls", "xlsx", "ppt", "pptx",
             ])
         } else {
             file.category() == pirsa.core.FileCategory.Document
         }),
-        FileFilter.Images => !file.is_dir && (if file.name.is_ascii() {
-            extension_in_name(file.name, [
+        FileFilter.Images => !file.is_dir && (if name.is_ascii() {
+            extension_in_name(name, [
                 "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "tif", "tiff",
                 "heic", "avif",
             ])
         } else {
             file.category() == pirsa.core.FileCategory.Image
         }),
-        FileFilter.Code => !file.is_dir && (if file.name.is_ascii() {
-            extension_in_name(file.name, [
+        FileFilter.Code => !file.is_dir && (if name.is_ascii() {
+            extension_in_name(name, [
                 "rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "c", "h", "cpp", "hpp",
                 "cc", "hh", "cs", "rb", "php", "sh", "bash", "ps1", "bat", "cmd", "json",
                 "jsonc", "toml", "yaml", "yml", "xml", "html", "htm", "css", "scss", "sass",
@@ -147,13 +148,13 @@ pub fn FileFilter.matches(f: FileFilter, file: pirsa.store.EntryMeta) -> bool {
         } else {
             file.category() == pirsa.core.FileCategory.Code
         }),
-        FileFilter.Media => !file.is_dir && extension_in_name(file.name, [
+        FileFilter.Media => !file.is_dir && extension_in_name(name, [
             "mp4", "mkv", "avi", "mov", "webm", "mp3", "wav", "flac", "ogg", "m4a",
         ]),
-        FileFilter.Archives => !file.is_dir && extension_in_name(file.name, [
+        FileFilter.Archives => !file.is_dir && extension_in_name(name, [
             "zip", "7z", "rar", "tar", "gz", "bz2", "xz",
         ]),
-        FileFilter.Exec => !file.is_dir && extension_in_name(file.name, [
+        FileFilter.Exec => !file.is_dir && extension_in_name(name, [
             "exe", "msi", "com", "bat", "cmd", "ps1",
         ]),
     }
@@ -946,7 +947,7 @@ priv fn open_file_at(mut l: Launcher, index: u64) -> Activation
         return Activation.None
     }
     let now = pirsa.util.now_secs()
-    let item_id = l.file_search.entries[index].item_id.clone()
+    let item_id = l.file_search.entries[index].item_id()
     let path = l.file_search.entries[index].display.clone()
     record_launch(mut l, item_id, now)
     l.hide()
@@ -1010,7 +1011,7 @@ pub fn Launcher.refilter_files(mut l: Launcher) {
         // inside the sort comparator.
         let keyed: Vec<(str, u64)> = []
         for index in visible {
-            keyed.push((std.text.lower(l.file_search.entries[index].name), index))
+            keyed.push((std.text.lower(l.file_search.entries[index].name()), index))
         }
         keyed.sort_by { left, right =>
             let ordering = match left.0.cmp(right.0) {
@@ -1924,7 +1925,7 @@ test "files mode searches filters and sorts" {
         l.set_file_filter(FileFilter.Images)
         let filtered = file_row_names(l)
         assert filtered.len() == 1
-        assert filtered[0].name == "charlie.png"
+        assert filtered[0].name() == "charlie.png"
 
         // Cycle filters wraps around.
         l.set_file_filter(FileFilter.Exec)
@@ -1962,13 +1963,13 @@ test "files mode sort by name starts ascending" {
         assert l.file_sort_descending() == false
         let names = file_row_names(l)
         assert names.len() == 2
-        assert names[0].name == "Alpha.txt"
-        assert names[1].name == "beta.txt"
+        assert names[0].name() == "Alpha.txt"
+        assert names[1].name() == "beta.txt"
         // Clicking the active column flips direction.
         l.set_file_sort(FileSortKey.Name)
         assert l.file_sort_descending() == true
         let names = file_row_names(l)
-        assert names[0].name == "beta.txt"
+        assert names[0].name() == "beta.txt"
     }
 }
 
@@ -1987,12 +1988,12 @@ test "files none sort keeps the nearest match first" {
         assert l.file_sort_key() == FileSortKey.None
         let by_default = file_row_names(l)
         assert by_default.len() == 2
-        assert by_default[0].name == "alpha"
+        assert by_default[0].name() == "alpha"
 
         // Time sort instead puts the newest file first.
         l.set_file_sort(FileSortKey.Time)
         let by_time = file_row_names(l)
-        assert by_time[0].name == "alpha.txt"
+        assert by_time[0].name() == "alpha.txt"
 
         l.set_file_sort(FileSortKey.None)
         assert l.file_sort_key() == FileSortKey.None
@@ -2000,13 +2001,13 @@ test "files none sort keeps the nearest match first" {
         assert l.file_sort_key().label() == "None"
         let by_none = file_row_names(l)
         assert by_none.len() == 2
-        assert by_none[0].name == "alpha"
-        assert by_none[1].name == "alpha.txt"
+        assert by_none[0].name() == "alpha"
+        assert by_none[1].name() == "alpha.txt"
 
         // Direction has no effect on None.
         l.set_file_sort(FileSortKey.None)
         let flipped = file_row_names(l)
-        assert flipped[0].name == "alpha"
+        assert flipped[0].name() == "alpha"
 
         // Cycling goes Name -> None -> Time.
         l.set_file_sort(FileSortKey.Name)
@@ -2376,12 +2377,12 @@ test "files mode async search applies current generation and ignores stale hits"
                 assert l.apply_file_search_hits(request.0, hits)
                 let names = file_row_names(l)
                 assert names.len() == 1
-                assert names[0].name == "alpha.txt"
+                assert names[0].name() == "alpha.txt"
                 let stale_hits = l.snapshot.search_at("bravo", 5000, l.usage, l.frecency, 100)
                 assert !l.apply_file_search_hits(request.0 - 1, stale_hits)
                 let names_after = file_row_names(l)
                 assert names_after.len() == 1
-                assert names_after[0].name == "alpha.txt"
+                assert names_after[0].name() == "alpha.txt"
             }
             .None => assert false,
         }

@@ -48,7 +48,7 @@ pub fn worker_main(
     db_path: str, cmds: std.sync.Channel<Cmd>, events: std.sync.Channel<Event>,
 ) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, pirsa.platform.win_scan }
     fails { std.sys.IoError } {
-    let loaded = pirsa.store.ensure_current_schema(db_path)?
+    let loaded = pirsa.store.ensure_current_schema(db_path, false)?
     // Keep one in-memory usage map instead of
     // re-reading and cloning it from the store on every command.
     let usage = loaded.usage
@@ -280,7 +280,7 @@ priv fn worker_test() -> bool
                 assert entries.is_empty()
                 assert changed && !full
                 assert removed.is_empty() && upserts.len() == 1
-                assert upserts[0].name == "extra.txt"
+                assert upserts[0].name() == "extra.txt"
             }
             _ => assert false,
         }
