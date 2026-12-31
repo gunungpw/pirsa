@@ -1505,21 +1505,31 @@ fn draw_search_row(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
         icon_image(mut v, "mode-icon", pal.icons.muted[mode_icon(s.l.mode())], 20.0)
         let field_style = input_style(mut v, pal)
         let spec = ui.FieldSpec {
-            w: .Fill, h: .Fixed(28.0),
+            // 40pt for the 20pt font: at 28pt the field's text rect clipped
+            // descenders (y, p, g, j) below the baseline.
+            w: .Fill, h: .Fixed(40.0),
             font: .Some(ui.Font.sized(20.0, FACE_UI_SEMIBOLD)),
             style: field_style,
         }
         v.field("search", "Type to search.", s.l.query.clone(), spec, |move text| .EditSearch { text: move text })
-        if !s.l.query.is_empty() {
-            let clear_style = v.style(ui.Style {
-                pad: ui.Insets.all(4.0), radius: pal.r_md, hover_bg: .Some(pal.surface),
-            })
-            v.row("clear", ui.Box { w: .Hug, h: .Hug, style: clear_style, align: .Center, justify: .Center }) { mut v =>
-                v.on_click(.ClearSearch)
-                icon_image(mut v, "clear-icon", pal.icons.muted[pirsa.icons.CLOSE], 16.0)
-            }
+        let clear_style = v.style(ui.Style {
+            bg: .Some(pal.surface),
+            border: .Some(ui.Color.over_srgb(pal.surface, pal.muted, 0.45)),
+            border_w: 1.0,
+            radius: pal.r_md,
+            hover_bg: .Some(ui.Color.over_srgb(pal.surface, pal.fg, 0.20)),
+            pressed_bg: .Some(ui.Color.over_srgb(pal.surface, pal.fg, 0.32)),
+            hover_border: .Some(pal.accent),
+            pressed_border: .Some(pal.accent),
+            pad: ui.Insets.xy(6.0, 0.0),
+        })
+        v.row("clear", ui.Box {
+            w: .Hug, h: .Fixed(22.0), style: clear_style, align: .Center, justify: .Center,
+        }) { mut v =>
+            v.on_click(.ClearSearch)
+            let st = color_text(mut v, pal.fg, 11.0, FACE_UI)
+            v.label_styled("CLEAR", st)
         }
-        keycap(mut v, pal, "esc-keycap", "Esc")
     }
 }
 
@@ -2160,10 +2170,21 @@ fn draw_calculator(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
     let band_to = ui.Color.over_srgb(pal.bg, pal.surface, 0.25)
     let band_style = v.style(ui.Style {
         gradient: .Some(ui.Gradient { from: band_from, to: band_to }),
-        pad: ui.Insets.all(20.0),
     })
-    v.col("calcband", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: band_style }) { mut v =>
+    let band_pad_style = v.style(ui.Style { pad: ui.Insets.all(20.0) })
+    // The band is a stack so the separator overlay spans its full height
+    // (padding included) and touches the top and bottom edges; the
+    // padding lives on the content column, not the band itself.
+    v.stack("calcband", ui.Box { w: .Fill, h: .Hug, style: band_style }) { mut v =>
+    v.col("calcband-content", ui.Box {
+        w: .Fill, h: .Hug, gap: 8.0, style: band_pad_style,
+    }) { mut v =>
         v.on_click(.Activate)
+        // Expression (left) and result (right) share one band, split by a
+        // vertical separator down the middle with the arrow badge centered
+        // on it, over both the label and value rows.
+        v.stack("calc-split", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        v.col("calc-split-cols", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
         v.row("calc-labels", ui.Box { w: .Fill, h: .Hug, gap: 0.0, align: .Center }) { mut v =>
             let left_label = color_text(mut v, pal.muted, 11.0, FACE_UI_SEMIBOLD)
             v.label_styled("EXPRESSION", left_label)
@@ -2211,13 +2232,7 @@ fn draw_calculator(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
             v.col("expr-col", ui.Box { w: .Fill, h: .Hug }) { mut v =>
                 v.label_styled(display_expr, expr_style)
             }
-            let arrow_style = v.style(ui.Style {
-                bg: .Some(pal.bg), border: .Some(pal.border), border_w: 1.0,
-                radius: 17.0,
-            })
-            v.row("arrow", ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), style: arrow_style, align: .Center, justify: .Center }) { mut v =>
-                icon_image(mut v, "calc-arrow", pal.icons.accent[pirsa.icons.ARROW], 18.0)
-            }
+            v.spacer("arrow-gap", .Fixed(34.0), .Fixed(1.0))
             let res_color = if result_is_placeholder { pal.muted } else { pal.fg }
             let res_style = v.style(ui.Style {
                 color: .Some(res_color),
@@ -2227,15 +2242,30 @@ fn draw_calculator(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
                 v.label_styled(res_text, res_style)
             }
         }
-        match s.l.calc_error() {
-            .Some(message) => {
-                if selected_history is .None && !message.is_empty() {
-                    let st = color_text(mut v, pal.danger, 12.0, FACE_UI)
-                    v.label_styled(message, st)
-                }
-            }
-            .None => {}
         }
+        }
+        }
+        let sep_style = v.style(ui.Style {
+            bg: .Some(ui.Color.over_srgb(pal.bg, pal.accent, 0.30)),
+        })
+        v.row("calc-sep-row", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
+            v.rect("calc-sep", ui.Box { w: .Fixed(1.0), h: .Fill, style: sep_style })
+        }
+        // Painted after the separator so the badge sits on top of the line.
+        v.row("calc-arrow-pos", ui.Box {
+            w: .Fill, h: .Fill, align: .Center, justify: .Center,
+        }) { mut v =>
+            let arrow_style = v.style(ui.Style {
+                bg: .Some(pal.bg), border: .Some(pal.border), border_w: 1.0,
+                radius: 17.0,
+            })
+            v.row("arrow", ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), style: arrow_style, align: .Center, justify: .Center }) { mut v =>
+                icon_image(mut v, "calc-arrow", pal.icons.accent[pirsa.icons.ARROW], 18.0)
+            }
+        }
+        // No error line while typing: an incomplete or invalid expression
+        // simply leaves the result as "..." (errors stay available via
+        // `calc_error()` for the CLI session protocol).
     }
 
     // History heading: always shown in Calculator mode.
@@ -2268,7 +2298,7 @@ fn draw_calculator(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
                     let expr_style = color_text(mut v, pal.fg, 18.0, FACE_UI)
                     v.label_styled(display_expression(item.expression), expr_style)
                     v.spacer("grow", .Fill, .Fixed(1.0))
-                    let st = color_text(mut v, pal.accent, 14.0, FACE_UI_SEMIBOLD)
+                    let st = color_text(mut v, pal.accent, 18.0, FACE_UI_SEMIBOLD)
                     v.label_styled(item.primary, st)
                 }
             }
