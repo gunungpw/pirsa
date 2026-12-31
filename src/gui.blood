@@ -7,6 +7,13 @@ const FACE_UI_SEMIBOLD: u8 = ui.FACE_USER + 2u8
 const FACE_NAME: u8 = ui.FACE_USER + 3u8
 const FACE_CATEGORY: u8 = ui.FACE_USER + 4u8
 const FACE_UI_BOLD: u8 = ui.FACE_USER + 5u8
+// Extra slots registered on demand with the families in the font menu's
+// visible window, so each menu row previews its own font.
+const FACE_PREVIEW0: u8 = ui.FACE_USER + 6u8
+const FONT_PREVIEW_SLOTS: u64 = 10
+const FONT_MENU_VISIBLE: u64 = 8
+// Panel chrome around the list viewport: padding + filter field + gap.
+const FONT_MENU_PANEL_EXTRA: f32 = 50.0
 
 // Custom theme-drawn title bar (drag region + hide button) and the body
 // heights it adds on top of each mode's original content size.
@@ -59,6 +66,10 @@ pub enum Msg {
     ToggleFontMenu { x_pt: i32, y_pt: i32 }
     PickFont { index: u64 }
     CloseFontMenu
+    FontFilterChanged { text: str }
+    FontMenuScroll { dy: f32 }
+    FontMenuJump { frac: f32 }
+    FontMenuPickFirst
     StartRecord { index: u64 }
     RecordInput { name: str, mods: u8 }
     RecordCancel
@@ -136,6 +147,13 @@ struct ShellState {
     font_menu_x: f32
     font_menu_y: f32
     font_menu_h: f32
+    font_filter: str
+    font_menu_first: u64
+    font_focus_pending: bool
+    preview_first: u64
+    preview_filter: str
+    preview_count: u64
+    preview_ready: bool
     applied_app_font: str
     home_dir: str
     sized_mode: u8
@@ -477,15 +495,24 @@ priv fn handle_msg(
             s.list_scroll = 0
         }
         Msg.Navigate { delta } => {
-            s.l.navigate(delta)
-            keep_selection_visible(mut s)
+            if s.font_menu_open {
+                let total = filtered_font_indices(s.system_fonts, s.font_filter).len()
+                s.font_menu_first = shifted_font_first(s.font_menu_first, delta, total)
+            } else {
+                s.l.navigate(delta)
+                keep_selection_visible(mut s)
+            }
         }
         Msg.ScrollRows { delta } => {
             scroll_result_rows(mut s, delta)
         }
         Msg.Activate => {
-            let activation = s.l.activate_selected()
-            complete_activation(mut s, activation, cmd_ch)
+            if s.font_menu_open {
+                pick_first_visible_font(mut s)
+            } else {
+                let activation = s.l.activate_selected()
+                complete_activation(mut s, activation, cmd_ch)
+            }
         }
         Msg.Reveal => {
             let activation = s.l.reveal_selected()
@@ -650,18 +677,19 @@ priv fn handle_msg(
                 s.font_menu_open = false
             } else {
                 let list_h = font_menu_list_height(s.system_fonts.len())
+                let panel_h = list_h + FONT_MENU_PANEL_EXTRA
                 let view_h: f32 = 680.0 + TITLEBAR_CHROME_H
                 let trigger_top = y_pt.to_f32()
                 let down_top = trigger_top + 32.0 + 4.0
-                let wanted = if down_top + list_h <= view_h - 6.0 {
+                let wanted = if down_top + panel_h <= view_h - 6.0 {
                     down_top
                 } else {
-                    trigger_top - 4.0 - list_h
+                    trigger_top - 4.0 - panel_h
                 }
                 let top = if wanted < 6.0 {
                     6.0
-                } else if wanted + list_h > view_h - 6.0 {
-                    view_h - 6.0 - list_h
+                } else if wanted + panel_h > view_h - 6.0 {
+                    view_h - 6.0 - panel_h
                 } else {
                     wanted
                 }
@@ -678,19 +706,42 @@ priv fn handle_msg(
                 s.font_menu_y = top
                 s.font_menu_h = list_h
                 s.font_menu_open = true
+                s.font_filter = ""
+                s.font_focus_pending = true
+                s.font_menu_first = initial_font_first(s.system_fonts, s.l.settings.font.name())
             }
         }
         Msg.PickFont { index } => {
-            if index < s.system_fonts.len() {
-                let family = s.system_fonts[index].clone()
-                let choice = font_choice_for_family(family)
-                s.l.set_font(choice)
-                save_settings(mut s)
-                s.font_menu_open = false
-            }
+            pick_font_by_index(mut s, index)
         }
         Msg.CloseFontMenu => {
             s.font_menu_open = false
+        }
+        Msg.FontFilterChanged { text } => {
+            s.font_filter = text.clone()
+            s.font_menu_first = 0
+        }
+        Msg.FontMenuScroll { dy } => {
+            let rows = wheel_rows(dy)
+            if rows != 0 {
+                let total = filtered_font_indices(s.system_fonts, s.font_filter).len()
+                s.font_menu_first = shifted_font_first(s.font_menu_first, rows, total)
+            }
+        }
+        Msg.FontMenuJump { frac } => {
+            let total = filtered_font_indices(s.system_fonts, s.font_filter).len()
+            let max_first = total.saturating_sub(FONT_MENU_VISIBLE)
+            let clamped = if frac < 0.0 {
+                0.0
+            } else if frac > 1.0 {
+                1.0
+            } else {
+                frac
+            }
+            s.font_menu_first = (clamped * max_first.to_f32()).round().to_u64()
+        }
+        Msg.FontMenuPickFirst => {
+            pick_first_visible_font(mut s)
         }
         Msg.StartRecord { index } => {
             let actions = pirsa.keybind.all_actions()
@@ -2322,13 +2373,111 @@ priv fn font_select_input_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
     }
 }
 
+/// Indices of fonts whose family name contains the filter text
+/// (case-insensitive substring; empty filter matches everything).
+priv fn filtered_font_indices(fonts: Vec<str>, filter: str) -> Vec<u64> {
+    let needle = std.text.lower(filter.trim())
+    let indices: Vec<u64> = []
+    for i in 0..fonts.len() {
+        if needle.is_empty() || std.text.lower(fonts[i]).contains(needle) {
+            indices.push(i)
+        }
+    }
+    indices
+}
+
+priv fn clamp_font_first(first: u64, total: u64) -> u64 {
+    let max_first = total.saturating_sub(FONT_MENU_VISIBLE)
+    if first > max_first { max_first } else { first }
+}
+
+priv fn shifted_font_first(first: u64, delta: i64, total: u64) -> u64 {
+    let max_first = total.saturating_sub(FONT_MENU_VISIBLE).to_i64()
+    let moved = first.to_i64() + delta
+    let clamped = if moved < 0 {
+        0
+    } else if moved > max_first {
+        max_first
+    } else {
+        moved
+    }
+    clamped.to_u64()
+}
+
+/// First visible row when the menu opens: the current font near the top.
+priv fn initial_font_first(fonts: Vec<str>, current: str) -> u64 {
+    let at: u64 = 0
+    for i in 0..fonts.len() {
+        if std.text.eq_ignore_ascii_case(fonts[i], current) {
+            at = i
+        }
+    }
+    clamp_font_first(at.saturating_sub(2), fonts.len())
+}
+
+priv fn pick_font_by_index(mut s: ShellState, index: u64)
+    needs { std.sys.Env, std.sys.Fs } {
+    if index < s.system_fonts.len() {
+        let family = s.system_fonts[index].clone()
+        let choice = font_choice_for_family(family)
+        s.l.set_font(choice)
+        save_settings(mut s)
+        s.font_menu_open = false
+    }
+}
+
+priv fn pick_first_visible_font(mut s: ShellState)
+    needs { std.sys.Env, std.sys.Fs } {
+    let indices = filtered_font_indices(s.system_fonts, s.font_filter)
+    if !indices.is_empty() {
+        let first = clamp_font_first(s.font_menu_first, indices.len())
+        pick_font_by_index(mut s, indices[first])
+    }
+}
+
+fn font_menu_wheel_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Wheel { dy, .. } => .Send(.FontMenuScroll { dy: dy }),
+        _ => .Pass,
+    }
+}
+
+fn font_menu_track_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Down { .. } => {
+            if e.rect.h > 0.0 {
+                .Send(.FontMenuJump { frac: e.y / e.rect.h })
+            } else {
+                .Pass
+            }
+        }
+        _ => .Pass,
+    }
+}
+
+fn font_filter_input_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Key { key: .Enter, .. } => .Send(.FontMenuPickFirst),
+        .Key { key: .Escape, .. } => .Send(.CloseFontMenu),
+        _ => .Pass,
+    }
+}
+
 /// Renders the floating font menu at window coordinates clamped to the
 /// settings viewport. It lives on the root overlay layer so it never affects
 /// the settings page layout and is not clipped by the detail scroll view.
+/// The list is windowed by hand (`first`..`first + FONT_MENU_VISIBLE`)
+/// because app code cannot read the framework scroll offset, and each
+/// visible row is labelled through a preview face slot registered with
+/// that row's family (see `apply_preview_fonts`), so rows preview their
+/// own fonts.
 priv fn draw_font_menu_panel(
     mut v: ui.View<Msg>, pal: Palette, fonts: Vec<str>, current: str,
-    x: f32, y: f32, menu_h: f32,
+    filter: str, first_in: u64, x: f32, y: f32, menu_h: f32,
 ) {
+    let indices = filtered_font_indices(fonts, filter)
+    let total = indices.len()
+    let first = clamp_font_first(first_in, total)
     let layer_style = v.style(ui.Style { overlay: true, blocks_input: false })
     v.col("font-menu-layer", ui.Box {
         w: .Fill, h: .Fill, style: layer_style,
@@ -2340,36 +2489,92 @@ priv fn draw_font_menu_panel(
             radius: pal.r_md,
             overlay: true, blocks_input: true,
             shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 0.25,
+            pad: ui.Insets.all(6.0),
         })
-        v.scroll("font-menu", ui.Box {
-            w: .Fixed(320.0), h: .Fixed(menu_h), style: menu_style,
-        }, { mut v =>
-            v.col("font-menu-list", ui.Box {
-                w: .Fill, h: .Hug, gap: 1.0, pad: ui.Insets.all(4.0),
+        v.col("font-menu", ui.Box {
+            w: .Fixed(320.0), h: .Hug, gap: 6.0, style: menu_style,
+        }) { mut v =>
+            let field_style = input_style(mut v, pal)
+            let spec = ui.FieldSpec {
+                w: .Fill, h: .Fixed(32.0),
+                font: .Some(ui.Font.sized(14.0, FACE_UI)),
+                style: field_style,
+            }
+            v.field("font-filter", "Type to filter fonts...", filter.clone(), spec, |move text| .FontFilterChanged { text: move text })
+            // On the field node itself: key events route to the focused
+            // node first, and on_input there runs before field key
+            // handling, so Enter/Escape can be intercepted.
+            v.on_input(|move e| font_filter_input_reply(move e))
+            v.row("font-menu-list", ui.Box {
+                w: .Fill, h: .Fixed(menu_h), gap: 4.0,
             }) { mut v =>
-                for i in 0..fonts.len() {
-                    let family = fonts[i].clone()
-                    let is_current = std.text.eq_ignore_ascii_case(family, current)
-                    let item_style = v.style(ui.Style {
-                        bg: .Some(if is_current { pal.border } else { ui.Color.clear() }),
-                        hover_bg: .Some(ui.Color.over_srgb(pal.surface, pal.fg, 0.10)),
-                        pressed_bg: .Some(ui.Color.over_srgb(pal.surface, pal.fg, 0.18)),
-                        radius: pal.r_sm,
-                        pad: ui.Insets.xy(10.0, 0.0),
-                    })
-                    v.row_ix(i, ui.Box {
-                        w: .Fill, h: .Fixed(30.0), style: item_style, align: .Center,
-                    }) { mut v =>
-                        v.on_click(.PickFont { index: i })
-                        let st = color_text(
-                            mut v, pal.fg, 14.0,
-                            if is_current { FACE_UI_SEMIBOLD } else { FACE_UI },
-                        )
-                        v.label_styled(family, st)
+                v.col("font-menu-rows", ui.Box {
+                    w: .Fill, h: .Fill, gap: 1.0,
+                }) { mut v =>
+                    if total == 0 {
+                        let st = color_text(mut v, pal.muted, 14.0, FACE_UI)
+                        v.label_styled("No fonts match.", st)
+                    }
+                    for pos in 0..FONT_MENU_VISIBLE {
+                        let slot_at = first + pos
+                        if slot_at < total {
+                            let abs = indices[slot_at]
+                            let family = fonts[abs].clone()
+                            let is_current = std.text.eq_ignore_ascii_case(family, current)
+                            let item_style = v.style(ui.Style {
+                                bg: .Some(if is_current { pal.border } else { ui.Color.clear() }),
+                                hover_bg: .Some(ui.Color.over_srgb(pal.surface, pal.fg, 0.10)),
+                                pressed_bg: .Some(ui.Color.over_srgb(pal.surface, pal.fg, 0.18)),
+                                radius: pal.r_sm,
+                                pad: ui.Insets.xy(10.0, 0.0),
+                            })
+                            v.row_ix(abs, ui.Box {
+                                w: .Fill, h: .Fixed(30.0), style: item_style, align: .Center,
+                            }) { mut v =>
+                                v.on_click(.PickFont { index: abs })
+                                let st = color_text(
+                                    mut v, pal.fg, 14.0, FACE_PREVIEW0 + pos.to_u8(),
+                                )
+                                v.label_styled(family, st)
+                            }
+                        }
                     }
                 }
+                v.on_input(|move e| font_menu_wheel_reply(move e))
+                let max_first = total.saturating_sub(FONT_MENU_VISIBLE)
+                let thumb_h = if total <= FONT_MENU_VISIBLE || total == 0 {
+                    menu_h
+                } else {
+                    let scaled = menu_h * FONT_MENU_VISIBLE.to_f32() / total.to_f32()
+                    if scaled < 24.0 { 24.0 } else { scaled }
+                }
+                let travel = menu_h - thumb_h
+                let thumb_y = if max_first == 0 {
+                    0.0
+                } else {
+                    travel * first.to_f32() / max_first.to_f32()
+                }
+                let track_style = v.style(ui.Style {
+                    bg: .Some(ui.Color.over_srgb(pal.surface, pal.fg, 0.10)),
+                    radius: 4.0,
+                    pad: ui.Insets { top: thumb_y, right: 0.0, bottom: 0.0, left: 0.0, specified: true },
+                })
+                let thumb_style = v.style(ui.Style {
+                    bg: .Some(ui.Color.over_srgb(pal.surface, pal.fg, 0.35)),
+                    radius: 4.0,
+                })
+                v.col("font-menu-track", ui.Box {
+                    w: .Fixed(8.0), h: .Fill, style: track_style,
+                }) { mut v =>
+                    v.col("font-menu-thumb", ui.Box {
+                        w: .Fill, h: .Fixed(thumb_h), style: thumb_style,
+                    }) { mut v =>
+                        let _ = v
+                    }
+                }
+                v.on_input(|move e| font_menu_track_reply(move e))
             }
-        })
+        }
     }
 }
 
@@ -3239,6 +3444,7 @@ fn draw(s: ShellState, mut v: ui.View<Msg>) needs { std.sys.Clock } {
         if s.show_settings && s.settings_category == 0 && s.font_menu_open {
             draw_font_menu_panel(
                 mut v, pal, s.system_fonts, s.l.settings.font.name(),
+                s.font_filter.clone(), s.font_menu_first,
                 s.font_menu_x, s.font_menu_y, s.font_menu_h,
             )
         }
@@ -3331,6 +3537,13 @@ priv fn build_shell() -> ShellState
         font_menu_x: 0.0,
         font_menu_y: 0.0,
         font_menu_h: 0.0,
+        font_filter: "",
+        font_menu_first: 0,
+        font_focus_pending: false,
+        preview_first: 0,
+        preview_filter: "",
+        preview_count: 0,
+        preview_ready: false,
         applied_app_font: "",
         home_dir: pirsa.util.home_dir() ?? "",
         sized_mode: 255u8,
@@ -3410,6 +3623,38 @@ priv fn apply_fonts(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: ShellState)
         ui.app.Runner.font(mut r, FACE_CATEGORY, app_font, 0u8)
         s.applied_app_font = app_font.clone()
     }
+}
+
+/// Registers the font menu's visible-window families on the preview
+/// face slots, so each row renders in its own font. Re-runs only when
+/// the window (scroll position, filter, or result count) changes;
+/// `Runner.font` calls are the expensive part (host font resolution)
+/// and bumping the font epoch forces re-measure, so steady frames
+/// while the menu sits open are free.
+priv fn apply_preview_fonts(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: ShellState)
+    needs { ui.WindowHost } {
+    if !s.font_menu_open {
+        return
+    }
+    let indices = filtered_font_indices(s.system_fonts, s.font_filter)
+    let total = indices.len()
+    let first = clamp_font_first(s.font_menu_first, total)
+    if s.preview_ready && first == s.preview_first
+        && s.font_filter == s.preview_filter && total == s.preview_count {
+        return
+    }
+    for pos in 0..FONT_PREVIEW_SLOTS {
+        let slot_at = first + pos
+        if slot_at < total {
+            ui.app.Runner.font(
+                mut r, FACE_PREVIEW0 + pos.to_u8(), s.system_fonts[indices[slot_at]], 0u8,
+            )
+        }
+    }
+    s.preview_first = first
+    s.preview_filter = s.font_filter.clone()
+    s.preview_count = total
+    s.preview_ready = true
 }
 
 /// Centers the live window in the work area of the display under the pointer
@@ -3575,12 +3820,19 @@ pub fn run_gui() -> u8 needs {
                                         cmds.focus(ui.key("root").child("content").child("searchrow").child("search"))
                                     }
                                 }
+                                if s.font_focus_pending {
+                                    s.font_focus_pending = false
+                                    cmds.focus(
+                                        ui.key("root").child("font-menu-layer").child("font-menu").child("font-filter"),
+                                    )
+                                }
                             }
                         }
                     },
                 )
                 apply_hotkeys(mut r, mut state)
                 apply_fonts(mut r, mut state)
+                apply_preview_fonts(mut r, mut state)
                 apply_icons(mut r, mut state)
                 if state.tick_due {
                     state.tick_due = false
@@ -3767,7 +4019,7 @@ priv fn font_dropdown_probe_draw(s: FontDropdownProbe, mut v: ui.View<Msg>) {
         }
         if s.open {
             draw_font_menu_panel(
-                mut v, pal, fonts, "Segoe UI", 300.0, 100.0, font_menu_list_height(fonts.len()),
+                mut v, pal, fonts, "Segoe UI", "", 0, 300.0, 100.0, font_menu_list_height(fonts.len()),
             )
         }
     }
@@ -3836,6 +4088,13 @@ test "files typing completes from the loaded snapshot without the worker" {
             font_menu_x: 0.0,
             font_menu_y: 0.0,
             font_menu_h: 0.0,
+            font_filter: "",
+            font_menu_first: 0,
+            font_focus_pending: false,
+            preview_first: 0,
+            preview_filter: "",
+            preview_count: 0,
+            preview_ready: false,
             applied_app_font: "",
             home_dir: "C:\\Users\\me",
             sized_mode: 255u8,
