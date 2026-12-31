@@ -1576,6 +1576,10 @@ pub fn Launcher.set_file_result_font_size(mut l: Launcher, size: u8) {
     l.settings.set_file_result_font_size(size)
 }
 
+pub fn Launcher.set_calc_history_font_size(mut l: Launcher, size: u8) {
+    l.settings.set_calc_history_font_size(size)
+}
+
 pub fn Launcher.set_animations(mut l: Launcher, enabled: bool) {
     l.settings.animations = enabled
 }

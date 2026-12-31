@@ -95,6 +95,8 @@ pub enum Msg {
     ToggleAnimations
     FontSizeDown
     FontSizeUp
+    CalcHistoryFontSizeDown
+    CalcHistoryFontSizeUp
     DepthDown
     DepthUp
     Tick
@@ -938,6 +940,20 @@ priv fn handle_msg(
             let size = s.l.settings.file_result_font_size
             if size < pirsa.settings.FILE_RESULT_FONT_SIZE_MAX {
                 s.l.set_file_result_font_size(size + 1)
+                save_settings(mut s)
+            }
+        }
+        Msg.CalcHistoryFontSizeDown => {
+            let size = s.l.settings.calc_history_font_size
+            if size > pirsa.settings.CALC_HISTORY_FONT_SIZE_MIN {
+                s.l.set_calc_history_font_size(size - 1)
+                save_settings(mut s)
+            }
+        }
+        Msg.CalcHistoryFontSizeUp => {
+            let size = s.l.settings.calc_history_font_size
+            if size < pirsa.settings.CALC_HISTORY_FONT_SIZE_MAX {
+                s.l.set_calc_history_font_size(size + 1)
                 save_settings(mut s)
             }
         }
@@ -2295,10 +2311,11 @@ fn draw_calculator(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
                     w: .Fill, h: .Fixed(40.0), gap: 12.0, align: .Center,
                     pad: ui.Insets { left: 13.0, top: 0.0, right: 16.0, bottom: 0.0, specified: true },
                 }) { mut v =>
-                    let expr_style = color_text(mut v, pal.fg, 18.0, FACE_UI)
+                    let hist_size = s.l.settings.calc_history_font_size.to_f32()
+                    let expr_style = color_text(mut v, pal.fg, hist_size, FACE_UI)
                     v.label_styled(display_expression(item.expression), expr_style)
                     v.spacer("grow", .Fill, .Fixed(1.0))
-                    let st = color_text(mut v, pal.accent, 18.0, FACE_UI_SEMIBOLD)
+                    let st = color_text(mut v, pal.accent, hist_size, FACE_UI_SEMIBOLD)
                     v.label_styled(item.primary, st)
                 }
             }
@@ -2776,6 +2793,29 @@ fn draw_appearance(s: ShellState, mut v: ui.View<Msg>, pal: Palette) {
                     v.label_styled("${s.l.settings.file_result_font_size}", val_style)
                 }
                 button(mut v, pal, "file-font-size-plus", "+", .FontSizeUp, false, false)
+            }
+        }
+        divider(mut v, pal, "font-div-2")
+        v.row("calc-font-size-row", ui.Box {
+            w: .Fill, h: .Hug, gap: 16.0, align: .Center,
+            pad: ui.Insets { left: 16.0, top: 12.0, right: 16.0, bottom: 12.0, specified: true },
+        }) { mut v =>
+            v.col("calc-font-size-txt", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                let title_style = color_text(mut v, pal.fg, 14.0, FACE_UI)
+                v.label_styled("Calculator history font size", title_style)
+                let desc_style = color_text(mut v, pal.muted, 12.0, FACE_UI)
+                v.label_styled("Font size (10-24 px) used in calculator history rows.", desc_style)
+            }
+            v.row("calc-font-size-stepper", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                button(mut v, pal, "calc-font-size-minus", "−", .CalcHistoryFontSizeDown, false, false)
+                let val_style = v.style(ui.Style {
+                    color: .Some(pal.fg),
+                    font: ui.Font.aligned(14.0, FACE_UI, .Center),
+                })
+                v.col("calc-size-val", ui.Box { w: .Fixed(30.0), h: .Fixed(32.0), align: .Center, justify: .Center }) { mut v =>
+                    v.label_styled("${s.l.settings.calc_history_font_size}", val_style)
+                }
+                button(mut v, pal, "calc-font-size-plus", "+", .CalcHistoryFontSizeUp, false, false)
             }
         }
     }

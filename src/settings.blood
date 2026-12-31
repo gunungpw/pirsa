@@ -6,6 +6,12 @@ pub const FILE_RESULT_FONT_SIZE_MIN: u8 = 10
 pub const FILE_RESULT_FONT_SIZE_MAX: u8 = 24
 /// Default file-search result font size (logical pixels).
 pub const FILE_RESULT_FONT_SIZE_DEFAULT: u8 = 14
+/// Smallest `calc_history_font_size` accepted from settings.
+pub const CALC_HISTORY_FONT_SIZE_MIN: u8 = 10
+/// Largest `calc_history_font_size` accepted from settings.
+pub const CALC_HISTORY_FONT_SIZE_MAX: u8 = 24
+/// Default calculator history font size (logical pixels).
+pub const CALC_HISTORY_FONT_SIZE_DEFAULT: u8 = 18
 
 /// The font family used by the whole app (one choice for all UI text).
 @derive(Eq)
@@ -605,6 +611,8 @@ pub struct Settings {
     pub corner_radius: CornerRadius
     /// Font size (logical pixels) used for file-search result rows.
     pub file_result_font_size: u8
+    /// Font size (logical pixels) used for calculator history rows.
+    pub calc_history_font_size: u8
     /// Whether UI motion (transitions, fades, scroll glides) is enabled.
     pub animations: bool
     /// Recordable key chords for launcher commands.
@@ -619,6 +627,7 @@ pub fn default_settings() -> Settings {
         theme: ThemeChoice.Dark,
         corner_radius: CornerRadius.Medium,
         file_result_font_size: FILE_RESULT_FONT_SIZE_DEFAULT,
+        calc_history_font_size: CALC_HISTORY_FONT_SIZE_DEFAULT,
         animations: true,
         bindings: default_bindings(),
         clipboard_paused: false,
@@ -627,6 +636,10 @@ pub fn default_settings() -> Settings {
 
 pub fn Settings.set_file_result_font_size(mut s: Settings, size: u8) {
     s.file_result_font_size = std.num.clamp(size, FILE_RESULT_FONT_SIZE_MIN, FILE_RESULT_FONT_SIZE_MAX)
+}
+
+pub fn Settings.set_calc_history_font_size(mut s: Settings, size: u8) {
+    s.calc_history_font_size = std.num.clamp(size, CALC_HISTORY_FONT_SIZE_MIN, CALC_HISTORY_FONT_SIZE_MAX)
 }
 
 pub fn Settings.binding(s: Settings, action: pirsa.keybind.BindingAction) -> Option<pirsa.keybind.KeyChord> {
@@ -718,7 +731,8 @@ priv fn settings_equal(a: Settings, b: Settings) -> bool {
         return false
     }
     if a.theme != b.theme || a.corner_radius != b.corner_radius
-        || a.file_result_font_size != b.file_result_font_size || a.animations != b.animations
+        || a.file_result_font_size != b.file_result_font_size
+        || a.calc_history_font_size != b.calc_history_font_size || a.animations != b.animations
         || a.clipboard_paused != b.clipboard_paused {
         return false
     }
@@ -772,6 +786,14 @@ pub fn from_value(table: toml.Value) -> Settings {
                     }
                 }
             }
+            if appearance.get_int("calc-history-font-size") is .Some(value) {
+                if value >= 0 && value <= 255 {
+                    let size = value.to_u8()
+                    if size >= CALC_HISTORY_FONT_SIZE_MIN && size <= CALC_HISTORY_FONT_SIZE_MAX {
+                        settings.calc_history_font_size = size
+                    }
+                }
+            }
             if appearance.get_bool("animations") is .Some(enabled) {
                 settings.animations = enabled
             }
@@ -811,6 +833,7 @@ pub fn append_toml(s: Settings, mut lines: Vec<str>) {
     lines.push("theme = ${pirsa.scope.toml_quote(s.theme.key())}")
     lines.push("corner-radius = ${pirsa.scope.toml_quote(s.corner_radius.key())}")
     lines.push("file-result-font-size = ${s.file_result_font_size}")
+    lines.push("calc-history-font-size = ${s.calc_history_font_size}")
     lines.push("animations = ${s.animations}")
     lines.push("")
     lines.push("[bindings]")

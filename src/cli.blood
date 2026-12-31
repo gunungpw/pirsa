@@ -947,6 +947,9 @@ fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.C
         } else if command == "font-size" {
             let size = parse_u64_opt(rest) ?? 14
             l.set_file_result_font_size(size.to_u8())
+        } else if command == "calc-font-size" {
+            let size = parse_u64_opt(rest) ?? 18
+            l.set_calc_history_font_size(size.to_u8())
         } else if command == "animations" {
             l.set_animations(flag_from(rest))
         } else if command == "clipboard-paused" {
