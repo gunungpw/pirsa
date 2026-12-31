@@ -705,6 +705,11 @@ priv fn splice_bytes(word: str, from: u64, to: u64, insert: str) -> str {
     out
 }
 
+/// Whether `token` is within one scalar edit of `query`. Kept
+/// scalar-based on purpose: `std.text.damerau_levenshtein` is
+/// byte-based, so a one-scalar deletion of a multibyte character
+/// (`résumé` -> `rsumé`) costs more than its cap of 1, and a scalar
+/// transposition costs 2 — byte distance cannot express this check.
 priv fn within_one_edit(query: Vec<u32>, token: str) -> bool {
     let token_chars: Vec<u32> = []
     for c in token.chars() {

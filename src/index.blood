@@ -75,7 +75,9 @@ priv fn new_id_index() -> IdIndex {
 }
 
 /// FNV-1a over separator/case-folded bytes in `text[start..end]`, so a
-/// display path and its derived item id hash identically.
+/// display path and its derived item id hash identically. The fold
+/// (`/` -> `\`, ASCII upper -> lower) is Pirsa-specific, so the loop
+/// stays hand-rolled; std's hasher has no fold-then-hash form.
 priv fn fnv_folded(text: str, start: u64, end: u64) -> u64 {
     let hash: u64 = 0xcbf29ce484222325
     let i: u64 = start

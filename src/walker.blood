@@ -32,22 +32,21 @@ pub fn trim_separators(path: str) -> str {
     path[0..end].clone()
 }
 
-/// The parent directory of a path, or `.None` at a root.
+/// The parent directory of a path, or `.None` at a root. Delegates to
+/// `std.path` under the host flavor; std spells a drive root `C:\`
+/// where Pirsa's root check treats it as `.None`, so those (and empty)
+/// parents map back to `.None`.
 pub fn parent_path(path: str) -> Option<str> {
     let trimmed = trim_separators(path)
-    let i = trimmed.len()
-    while i > 0 {
-        let b = trimmed.byte(i - 1)
-        if b == '\\' || b == '/' {
-            let parent = trimmed[0..i - 1].clone()
-            if parent.is_empty() || is_root_text(parent) {
-                return .None
-            }
-            return .Some(parent)
-        }
-        i -= 1
+    let parent = match std.path.parent_view_in(std.path.host_flavor(), trimmed) {
+        .Some(parent) => parent.to_owned(),
+        .None => return .None,
     }
-    .None
+    if parent.is_empty() || is_root_text(parent) {
+        .None
+    } else {
+        .Some(parent)
+    }
 }
 
 priv fn is_root_text(text: str) -> bool {

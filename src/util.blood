@@ -108,16 +108,7 @@ pub fn data_directory() -> Option<str> needs { std.sys.Env } {
 
 /// The user's home directory (`USERPROFILE`, falling back to `HOME`).
 pub fn home_dir() -> Option<str> needs { std.sys.Env } {
-    let profile = std.sys.Env.var_non_empty("USERPROFILE") ?? ""
-    if !profile.is_empty() {
-        return .Some(profile)
-    }
-    let home = std.sys.Env.var_non_empty("HOME") ?? ""
-    if !home.is_empty() {
-        .Some(home)
-    } else {
-        .None
-    }
+    std.sys.home_dir()
 }
 
 /// Joins a directory and a relative name with the platform separator.
@@ -200,7 +191,10 @@ pub fn write_text_atomic(path: str, text: str) needs { std.sys.Fs } fails { std.
     std.sys.Fs.write_atomic(path, bytes.view_of())?
 }
 
-/// The last path component (file name) of a path, if any.
+/// The last path component (file name) of a path, if any. Delegates to
+/// `std.path` under the host flavor, then re-applies Pirsa's trailing-
+/// separator trim (std leaves a trailing component on root-only paths,
+/// where Pirsa answers `.None`).
 pub fn file_name(path: str) -> Option<str> {
     let end = path.len()
     while end > 0 {
@@ -214,19 +208,9 @@ pub fn file_name(path: str) -> Option<str> {
     if end == 0 {
         return .None
     }
-    let start = end
-    while start > 0 {
-        let byte = path.byte(start - 1)
-        if byte == '\\' || byte == '/' {
-            break
-        }
-        start -= 1
-    }
-    let name = path[start..end]
-    if name.is_empty() {
-        .None
-    } else {
-        .Some(name.clone())
+    match std.path.file_name_view_in(std.path.host_flavor(), path[0..end]) {
+        .Some(name) => .Some(name.to_owned()),
+        .None => .None,
     }
 }
 
@@ -244,39 +228,20 @@ pub fn file_name_view(path: str) -> Option<view str> from { path } {
     if end == 0 {
         return .None
     }
-    let start = end
-    while start > 0 {
-        let byte = path.byte(start - 1)
-        if byte == '\\' || byte == '/' {
-            break
-        }
-        start -= 1
-    }
-    if start == end {
-        .None
-    } else {
-        .Some(path[start..end])
-    }
+    std.path.file_name_view_in(std.path.host_flavor(), path[0..end])
 }
 
 /// The extension of a file name without the dot, if it has one.
 pub fn extension_of(name: str) -> Option<str> {
-    let dot: Option<u64> = .None
-    for i in 0..name.len() {
-        if name.byte(i) == '.' {
-            dot = .Some(i)
+    match std.path.extension_view_in(std.path.host_flavor(), name) {
+        .Some(extension) => {
+            if extension.is_empty() {
+                .None
+            } else {
+                .Some(extension.to_owned())
+            }
         }
-    }
-    let .Some(let_dot) = dot else { return .None }
-    // A leading dot does not start an extension (`/.gitignore` has none).
-    if let_dot == 0 {
-        return .None
-    }
-    let extension = name[let_dot + 1..]
-    if extension.is_empty() {
-        .None
-    } else {
-        .Some(extension.clone())
+        .None => .None,
     }
 }
 

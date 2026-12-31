@@ -96,18 +96,9 @@ pub fn SearchScope.add_include(mut s: SearchScope, path: str) {
 }
 
 priv fn sort_by_path_key(mut paths: Vec<str>) {
-    // Insertion sort keeps this simple and deterministic.
-    let n = paths.len()
-    for i in 1..n {
-        let value = paths[i].clone()
-        let key = pirsa.util.path_key(value)
-        let j = i
-        while j > 0 && pirsa.util.path_key(paths[j - 1]) > key {
-            paths[j] = paths[j - 1].clone()
-            j -= 1
-        }
-        paths[j] = value
-    }
+    // Stable std sort by normalized path key (equal keys keep their
+    // original order, matching the old insertion sort).
+    std.sort.sort_by_key(mut paths, |path| pirsa.util.path_key(path))
 }
 
 pub fn SearchScope.remove_include(mut s: SearchScope, path: str) {
@@ -213,12 +204,12 @@ pub fn SearchScope.fingerprint(s: SearchScope) -> u64 {
 }
 
 priv fn feed_hash(hash: u64, text: str) -> u64 {
-    let prime: u64 = 0x0000_0100_0000_01b3
-    let h = hash
-    for i in 0..text.len() {
-        h = (h ^ text.byte(i).to_u64()).wrapping_mul(prime)
-    }
-    (h ^ 0xff).wrapping_mul(prime)
+    // Continue the FNV-1a state with `text`, then fold in 0xff so field
+    // boundaries stay unambiguous (same values as the hand-rolled loop).
+    let h = std.hash.Fnv64 { h: hash }
+    std.hash.Fnv64.update(mut h, std.bytes.of_str(text).view_of())
+    let h = std.hash.Fnv64.finish(h)
+    (h ^ 0xff).wrapping_mul(0x0000_0100_0000_01b3)
 }
 
 fn dedupe_roots(roots: Vec<str>) -> Vec<str> {

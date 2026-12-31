@@ -225,12 +225,7 @@ pub fn clipboard_entry_new(text: str, copied_at: i64) -> ClipboardEntry {
 }
 
 pub fn char_count(s: str) -> u64 {
-    let n: u64 = 0
-    for c in s.chars() {
-        let _ = c
-        n += 1
-    }
-    n
+    std.text.char_count(s)
 }
 
 /// Whitespace-collapsed one-line preview, truncated safely.
