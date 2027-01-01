@@ -1715,6 +1715,17 @@ fn draw_empty(
     }
 }
 
+/// True while a Files query is debouncing or awaiting the worker response.
+fn file_search_busy(s: ShellState) -> bool {
+    s.file_search_pending || s.file_search_schedule_dirty || s.file_search_in_flight
+}
+
+/// The Files empty state is hidden during an in-flight query so typing never
+/// flashes "No files match" before the worker returns.
+fn files_empty_visible(s: ShellState) -> bool {
+    s.l.query.trim().is_empty() || !file_search_busy(s)
+}
+
 fn empty_text(s: ShellState) -> (str, str) {
     let query = s.l.query.trim()
     match s.l.mode() {
@@ -1734,9 +1745,6 @@ fn empty_text(s: ShellState) -> (str, str) {
         pirsa.app.Mode.Files => {
             if query.is_empty() {
                 ("Search files and folders", "Press F5 to rebuild the index if nothing appears.")
-            } else if s.file_search_pending || s.file_search_schedule_dirty
-                || s.file_search_in_flight {
-                ("Searching files…", "Results appear as soon as the search finishes.")
             } else if !s.file_index_ready {
                 ("Indexing files…", "Results appear as soon as the scan lands.")
             } else {
@@ -3318,8 +3326,10 @@ fn draw_body(s: ShellState, mut v: ui.View<Msg>, pal: Palette) needs { std.sys.C
         pirsa.app.Mode.Files => {
             draw_filter_bar(s, mut v, pal)
             if s.l.row_count() == 0 {
-                let (title, subtitle) = empty_text(s)
-                draw_empty(s, mut v, pal, pirsa.icons.FOLDER, title, subtitle)
+                if files_empty_visible(s) {
+                    let (title, subtitle) = empty_text(s)
+                    draw_empty(s, mut v, pal, pirsa.icons.FOLDER, title, subtitle)
+                }
             } else {
                 draw_file_rows(s, mut v, pal)
             }
@@ -4278,16 +4288,14 @@ test "files typing debounces into a worker search" {
         assert s.l.mode() == pirsa.app.Mode.Files
         assert s.l.row_count() == 0
         assert s.file_search_pending
-        let (pending_title, _) = empty_text(s)
-        assert pending_title.starts_with("Searching files")
+        assert !files_empty_visible(s)
         match cmd_ch.try_recv() {
             .Err(_) => {}
             .Ok(_) => assert false,
         }
         let _ = handle_msg(mut s, Msg.FileSearchDebounce, cmd_ch, event_ch)
         assert s.file_search_in_flight
-        let (inflight_title, _) = empty_text(s)
-        assert inflight_title.starts_with("Searching files")
+        assert !files_empty_visible(s)
         let generation = match cmd_ch.try_recv() {
             .Ok(pirsa.worker.Cmd.Search { generation, term, .. }) => {
                 assert term == "alp"
