@@ -2,11 +2,18 @@ namespace pirsa.worker
 
 /// Commands handled by the background index worker.
 pub enum Cmd {
-    /// Walk every configured root, persist the entries, and replace the
-    /// in-memory snapshot.
+    /// Walk every configured root, persist the entries, and update the
+    /// worker-owned in-memory snapshot.
     Scan { generation: u64, config: pirsa.index.IndexConfig, include_entries: bool }
     /// Rescan the Start Menu and `shell:AppsFolder` for applications.
     ScanApps { generation: u64, env: pirsa.platform.AppScanEnv }
+    /// Search the worker-owned file snapshot asynchronously.
+    Search {
+        generation: u64,
+        term: str,
+        now: i64,
+        frecency: pirsa.rank.FrecencyConfig
+    }
     /// Record one launch in the shared usage map and persist it.
     RecordUsage { item_id: str, now: i64 }
     /// Clear all launch history and persist the empty usage overlay.
@@ -16,7 +23,6 @@ pub enum Cmd {
     /// Exit the worker loop and emit `Event.Stopped`.
     Stop
 }
-
 /// Events emitted by the background index worker.
 pub enum Event {
     ScanDone {
@@ -35,23 +41,32 @@ pub enum Event {
         upserts: Vec<pirsa.store.EntryMeta>
     }
     AppsDone { generation: u64, apps: Vec<pirsa.core.AppEntry>, warning: Option<str> }
+    SearchDone { generation: u64, hits: Vec<pirsa.store.EntryMeta> }
+    IndexLoaded { entry_count: u64, usage: Map<str, pirsa.rank.UsageStats> }
     UsageSaved { ok: bool }
     UsageSnapshot { usage: Map<str, pirsa.rank.UsageStats> }
     Stopped
 }
-
-/// Worker loop: owns the usage map and store database for the lifetime
-/// of one forked task. File search itself runs on the GUI's snapshot
-/// (loaded at startup and maintained from `ScanDone` diffs), so the
-/// worker keeps no second copy of the index.
+/// Worker loop: owns the usage map, store database, and the authoritative
+/// in-memory file snapshot for the lifetime of one forked task. File scans
+/// update the snapshot incrementally and file searches run here so the GUI
+/// thread never blocks on indexing or ranking.
 pub fn worker_main(
     db_path: str, cmds: std.sync.Channel<Cmd>, events: std.sync.Channel<Event>,
 ) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, pirsa.platform.win_scan }
     fails { std.sys.IoError } {
-    let loaded = pirsa.store.ensure_current_schema(db_path, false)?
-    // Keep one in-memory usage map instead of
-    // re-reading and cloning it from the store on every command.
+    let loaded = pirsa.store.ensure_current_schema(db_path, true)?
     let usage = loaded.usage
+    let meta = loaded.meta
+    let entries = loaded.entries
+    let generation = loaded.generation
+    let snapshot = pirsa.index.Snapshot.from_entries(entries)
+    let store_dirty = false
+    // The worker owns the full store snapshot; startup no longer blocks the
+    // GUI on decoding it. Announce readiness so the UI can update usage/count.
+    let _ = events.send(Event.IndexLoaded {
+        entry_count: entries.len(), usage: usage.clone(),
+    })
 
     loop {
         let cmd = match try cmds.recv() {
@@ -59,33 +74,26 @@ pub fn worker_main(
             .Err(_) => break,
         }
         match cmd {
-            Cmd.Scan { generation, config, include_entries } => {
+            Cmd.Scan { generation: scan_generation, config, include_entries } => {
                 let now = pirsa.util.now_secs()
-                let (entries, report) = pirsa.walker.walk_parallel(
+                let (walked, report) = pirsa.walker.walk_parallel(
                     config.roots, config.compiled, now,
                 )
                 let complete = report.is_complete(config.roots.len())
-                let loaded = match try pirsa.store.load(db_path) {
-                    .Ok(loaded) => loaded,
-                    .Err(_) => {
-                        send_scan_failed(events, generation)
-                        continue
-                    }
-                }
                 let fingerprint_text = "${config.fingerprint}"
                 let complete_text = if complete { "1" } else { "0" }
                 let meta_changed =
-                    loaded.meta.lookup_str(pirsa.store.META_FINGERPRINT)
+                    meta.lookup_str(pirsa.store.META_FINGERPRINT)
                         != .Some(fingerprint_text.clone())
-                    || loaded.meta.lookup_str(pirsa.store.META_INDEX_COMPLETE)
+                    || meta.lookup_str(pirsa.store.META_INDEX_COMPLETE)
                         != .Some(complete_text.clone())
-                let next_generation = loaded.generation + 1
-                let previous = loaded.entries
-                let (merged, diff) = pirsa.store.diff_entries(previous, entries)
-                let changed = diff.changed || meta_changed
+                let next_generation = generation + 1
+                let previous = std.mem.take(mut entries)
+                let (merged, diff) = pirsa.store.diff_entries(move previous, move walked)
+                let changed = diff.changed || meta_changed || store_dirty
                 let count = merged.len()
+                let commit_failed = false
                 if changed {
-                    let meta = loaded.meta
                     meta.insert(
                         pirsa.store.META_FINGERPRINT.clone(), fingerprint_text,
                     )
@@ -93,19 +101,33 @@ pub fn worker_main(
                         pirsa.store.META_INDEX_COMPLETE.clone(), complete_text,
                     )
                     match try pirsa.store.commit(
-                        db_path, next_generation, meta, loaded.usage, merged,
+                        db_path, next_generation, meta, usage, merged,
                     ) {
-                        .Ok(_) => {}
+                        .Ok(_) => {
+                            generation = next_generation
+                            store_dirty = false
+                        }
                         .Err(_) => {
-                            send_scan_failed(events, generation)
-                            continue
+                            store_dirty = true
+                            commit_failed = true
                         }
                     }
+                    if diff.full {
+                        snapshot = pirsa.index.Snapshot.from_entries(merged)
+                    } else if diff.changed {
+                        snapshot.apply_changes(diff.removed.clone(), diff.upserts.clone())
+                    }
+                }
+                entries = move merged
+                if commit_failed {
+                    send_scan_failed(events, scan_generation)
+                    continue
                 }
                 let send_entries = include_entries || diff.full
-                let payload: Vec<pirsa.store.EntryMeta> = if send_entries { merged } else { [] }
+                let payload: Vec<pirsa.store.EntryMeta> =
+                    if send_entries { entries.clone() } else { [] }
                 let _ = events.send(Event.ScanDone {
-                    generation: generation,
+                    generation: scan_generation,
                     entry_count: count,
                     entries: payload,
                     complete: complete,
@@ -116,12 +138,19 @@ pub fn worker_main(
                     upserts: diff.upserts,
                 })
             }
-            Cmd.ScanApps { generation, env } => {
+            Cmd.ScanApps { generation: apps_generation, env } => {
                 let scan = pirsa.platform.scan_with_env(env)
                 let _ = events.send(Event.AppsDone {
-                    generation: generation,
+                    generation: apps_generation,
                     apps: scan.apps,
                     warning: scan.warning,
+                })
+            }
+            Cmd.Search { generation: search_generation, term, now, frecency } => {
+                let hits = snapshot.search_at(term, 5000, usage, frecency, now)
+                let _ = events.send(Event.SearchDone {
+                    generation: search_generation,
+                    hits: hits,
                 })
             }
             Cmd.RecordUsage { item_id, now } => {
@@ -156,7 +185,6 @@ pub fn worker_main(
     }
     let _ = events.send(Event.Stopped)
 }
-
 priv fn send_scan_failed(events: std.sync.Channel<Event>, generation: u64) {
     let none_removed: Vec<str> = []
     let none_upserts: Vec<pirsa.store.EntryMeta> = []
@@ -281,6 +309,22 @@ priv fn worker_test() -> bool
                 assert changed && !full
                 assert removed.is_empty() && upserts.len() == 1
                 assert upserts[0].name() == "extra.txt"
+            }
+            _ => assert false,
+        }
+
+        // Search runs against the worker-owned snapshot.
+        let _ = cmd_ch.try_send(Cmd.Search {
+            generation: 77u64,
+            term: "annual",
+            now: 100i64,
+            frecency: pirsa.rank.default_frecency_config(),
+        })
+        match event_ch.recv_timeout(2_000_000_000) {
+            .Ok(Event.SearchDone { generation, hits }) => {
+                assert generation == 77u64
+                assert hits.len() == 1
+                assert hits[0].name() == "annual-report.txt"
             }
             _ => assert false,
         }

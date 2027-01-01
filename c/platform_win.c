@@ -816,6 +816,16 @@ static void pirsa_center_hwnd(HWND hwnd) {
     pirsa_center_hwnd_on(hwnd, pirsa_target_monitor(hwnd));
 }
 
+// Centers the main pkg/ui window on the foreground window's monitor.
+int pirsa_center_window_main(void) {
+    HWND hwnd = FindWindowW(L"BloodUiWindowClass", L"Pirsa");
+    if (!hwnd) {
+        return 0;
+    }
+    pirsa_center_hwnd(hwnd);
+    return 1;
+}
+
 // Theme corner radius for the main window, in logical points. The rounded
 // window region is rebuilt for the current size and DPI on resize.
 static HWND g_pirsa_region_hwnd = NULL;

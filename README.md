@@ -65,17 +65,20 @@ same layering as namespaces in one binary package, plus a native GUI shell:
 - **File index**: dual name/path text indices, tombstones and compaction,
   frecency+recency empty-query ordering, ranked search with tie-breaks,
   synchronous reindex, snapshot load from the store.
-- **Background index worker + watcher** (`pirsa.worker` and Win32 watcher):
-  a forked `PoolTasks` worker owns the snapshot/store and handles `Scan`,
-  `ScanApps`, `Search`, `RecordUsage`, `ClearUsage`, `GetUsage`, and `Stop`
-  commands over `std.sync.Channel`s, emitting `ScanDone`, `AppsDone`,
-  `SearchDone`, `UsageSaved`, `UsageSnapshot`, and `Stopped` events. Scans send
-  only the incremental diff unless a full entry list is requested; the GUI
-  runs Files-mode searches and usage persistence through the worker. A pure
-  Blood `pirsa.platform.Watcher` built on `std.sys`'s Windows IOCP directory
-  change primitives reports changes, with scoped watches refreshed before each
-  scan so newly created top-level directories are watched too. `pirsa --watch
-  [SECONDS]` runs the worker + watcher end-to-end and rescans on changes.
+- **Background index worker + watcher** (`pirsa.worker` and `watch` package):
+  a forked `PoolTasks` worker owns the usage map, store database, and
+  authoritative in-memory file snapshot and handles `Scan`, `ScanApps`,
+  `Search`, `RecordUsage`, `ClearUsage`, `GetUsage`, and `Stop` commands over
+  `std.sync.Channel`s, emitting `ScanDone`, `AppsDone`, `SearchDone`,
+  `IndexLoaded`, `UsageSaved`, `UsageSnapshot`, and `Stopped` events. Startup
+  no longer blocks on decoding the full store in the GUI; the worker announces
+  the loaded snapshot and usage asynchronously. Scans update the snapshot
+  incrementally and send only the incremental diff unless a full entry list is
+  requested; Files-mode searches are debounced and run through the worker.
+  Directory changes are watched through the `watch` package with scoped ignore
+  patterns, coalesced events, and filtering of Pirsa's own data directory.
+  `pirsa --watch [SECONDS]` runs the worker + watcher end-to-end and rescans on
+  changes.
 - **Calculator**: tokenizer + recursive-descent evaluator in pure Blood with
   assignment, variables across evaluations, `to`/`in` conversions, percentages,
   functions (`sqrt`, `log`/`ln`/`log2`, trig, `exp`, `abs`, rounding…), an SI
@@ -100,11 +103,12 @@ same layering as namespaces in one binary package, plus a native GUI shell:
   - Launching/opening via **`ShellExecuteW`** (UTF-8 in, UTF-16 internally)
     (C).
   - Clipboard Unicode read/write through `ui.Window.clipboard_read` /
-    `clipboard_write` (using a hidden window for headless CLI/session paths);
-    only the clipboard sequence number stays C.
-  - Directory watching and global hotkeys in pure Blood (`std.sys`
-    `pal_watch_win_*` IOCP primitives and `ui.Window.register_hotkey` /
-    `unregister_hotkey` with `KeyIn.Hotkey` bindings).
+    `clipboard_write` (GUI copies use the live launcher window; a hidden
+    window is used only for headless CLI/session paths); only the clipboard
+    sequence number stays C.
+  - Directory watching via the `watch` package and global hotkeys via
+    `ui.Window.register_hotkey` / `unregister_hotkey` with `KeyIn.Hotkey`
+    bindings.
   - Hidden tray window thread with `Shell_NotifyIconW` using the restored
     `assets/icon.ico` Pirsa icon and right-click menu (Open / Settings /
     Quit), plus single-instance mutex with second-launch wake-up (C).
@@ -143,7 +147,7 @@ same layering as namespaces in one binary package, plus a native GUI shell:
     `--add-root`, `--remove-root`, `--watch`, and session `usage-save`) refuse
     to run while the GUI instance owns the single-instance mutex, preventing
     concurrent-writer overwrites.
-- **Tests**: 166 Blood tests cover search/fuzzy, ranking, settings/themes,
+- **Tests**: 168 Blood tests cover search/fuzzy, ranking, settings/themes,
   config round-trips and corrupt repair, atomic text writes and asset
   resolution, store durability, Rust bincode store import/journal replay/
   dual-format writes, bincode varint/checksum round trips, walker exclusions,
@@ -166,14 +170,12 @@ same layering as namespaces in one binary package, plus a native GUI shell:
 - **Clipboard capture** polls the clipboard sequence number on the GUI timer
   instead of a dedicated watcher thread; paused copies are skipped without
   reading, matching the capture semantics.
-- **Watcher scope**: `std.sys`'s Windows IOCP watch primitive is
-  recursive-only, so scoped roots also observe excluded subtrees and may
-  trigger coalesced rescans after excluded-tree churn.
 - **Store**: the JSON snapshot is an extra file alongside the Rust bincode
   generation files; both are written on each changed-entry commit, while
   usage-only commits go through the separate `usage.json` overlay.
-- **GUI repaint**: the shell still rebuilds its view tree on each 120 ms tick
-  while visible; the hidden tray fast path skips tree construction entirely.
+- **GUI repaint**: the shell still rebuilds its view tree on each 350 ms tick
+  while visible; the hidden tray fast path skips tree construction entirely,
+  and a 25 ms search-poll timer runs only while a Files search is in flight.
 
 ## Build and run
 

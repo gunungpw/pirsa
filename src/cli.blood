@@ -762,6 +762,7 @@ priv fn print_rows(l: pirsa.app.Launcher) needs { std.sys.Stdio } {
 fn cmd_session() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.mem.Arena, pirsa.platform.win, pirsa.platform.win_scan, ui.WindowHost } {
     let (settings, scope) = pirsa.config.load_settings_and_scope()
     let l = pirsa.app.launcher_with_history(settings, scope)
+    let _ = l.load_persisted_usage()
 
     let bytes = std.bytes.Bytes.new()
     loop {

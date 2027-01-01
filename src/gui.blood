@@ -100,6 +100,8 @@ pub enum Msg {
     DepthDown
     DepthUp
     Tick
+    FileSearchDebounce
+    SearchPoll
 }
 
 struct Palette {
@@ -165,6 +167,13 @@ struct ShellState {
     hotkeys_dirty: bool
     watcher_restart: bool
     tick_due: bool
+    file_index_ready: bool = false
+    symbols_loaded: bool = false
+    file_search_pending: bool = false
+    file_search_schedule_dirty: bool = false
+    file_search_deadline_ns: u64 = 0u64
+    file_search_in_flight: bool = false
+    pending_copy: Option<str> = .None
 }
 
 @derive(Copy)
@@ -200,35 +209,6 @@ fn palette_of(theme: pirsa.settings.ThemeChoice, corner: pirsa.settings.CornerRa
 
 // --- update helpers -----------------------------------------------------
 
-priv fn load_existing_snapshot(mut l: pirsa.app.Launcher) -> u64
-    needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    let directory = match pirsa.util.data_directory() {
-        .Some(directory) => directory,
-        .None => return 0,
-    }
-    let db_path = std.path.join(directory, "index")
-    let store_dir = pirsa.store.store_directory(db_path)
-    let has_snapshot = (std.sys.Fs.exists(std.path.join(store_dir, "store-0.bin")) ?? false)
-        || (std.sys.Fs.exists(std.path.join(store_dir, "store-1.bin")) ?? false)
-    if !has_snapshot {
-        let has_usage = std.sys.Fs.exists(std.path.join(store_dir, "usage.bin")) ?? false
-        if has_usage {
-            let _ = l.load_usage_from_path(db_path)
-        }
-        return 0
-    }
-    match try pirsa.store.load(db_path) {
-        .Ok(loaded) => {
-            let snapshot = pirsa.index.Snapshot.from_entries_owned(loaded.entries)
-            let count = snapshot.len()
-            l.set_index_snapshot(snapshot)
-            l.set_usage(loaded.usage)
-            count
-        }
-        .Err(_) => 0,
-    }
-}
-
 priv fn load_symbols(mut l: pirsa.app.Launcher) needs { std.sys.Env, std.sys.Fs } {
     match pirsa.util.read_text_override_or_asset("PIRSA_UNICODE_TSV", "assets\\unicode-symbols.tsv") {
         .Some(text) => {
@@ -237,6 +217,16 @@ priv fn load_symbols(mut l: pirsa.app.Launcher) needs { std.sys.Env, std.sys.Fs 
         }
         .None => {}
     }
+}
+
+/// Loads the Unicode symbol table on first Unicode-mode entry instead of
+/// parsing 300 KB of TSV during every launcher startup.
+priv fn ensure_symbols(mut s: ShellState) needs { std.sys.Env, std.sys.Fs } {
+    if s.symbols_loaded {
+        return
+    }
+    s.symbols_loaded = true
+    load_symbols(mut s.l)
 }
 
 priv fn save_settings(mut s: ShellState) needs { std.sys.Env, std.sys.Fs } {
@@ -348,7 +338,7 @@ priv fn request_scan(
     s.watcher_restart = true
     let generation = s.next_scan_generation + 1
     let config = pirsa.index.IndexConfig.from_scope(s.l.scope)
-    let include_entries = s.l.snapshot.is_empty()
+    let include_entries = false
     match cmd_ch.try_send(pirsa.worker.Cmd.Scan {
         generation: generation, config: config, include_entries: include_entries,
     }) {
@@ -420,6 +410,13 @@ priv fn complete_activation(
     mut s: ShellState, activation: pirsa.app.Activation,
     cmd_ch: std.sync.Channel<pirsa.worker.Cmd>,
 ) needs { std.sys.Clock, std.sys.Fs, std.mem.Arena, pirsa.platform.win, ui.WindowHost } {
+    match activation {
+        pirsa.app.Activation.Copy { text } => {
+            s.pending_copy = .Some(text.clone())
+            return
+        }
+        _ => {}
+    }
     let usage_id = activation_usage_id(s.l, activation)
     let is_reveal = match activation {
         pirsa.app.Activation.RevealFile { .. } => true,
@@ -477,23 +474,45 @@ priv fn handle_msg(
     match msg {
         Msg.EditSearch { text } => {
             match s.l.begin_query_at(text, pirsa.util.now_secs()) {
-                .Some((generation, term)) => {
-                    let _ = generation
-                    if !s.l.snapshot.is_empty() {
-                        // The GUI snapshot holds the indexed entries, so
-                        // complete the search now. While it is still
-                        // empty (first scan running), the pending query
-                        // is completed by the ScanDone snapshot install.
-                        s.l.search_files_now(term)
-                    }
-                }
-                .None => {}
+                .Some(_) => schedule_file_search(mut s),
+                .None => clear_pending_file_search(mut s),
             }
             s.list_scroll = 0
             return false
         }
+        Msg.FileSearchDebounce => {
+            if s.file_search_pending && s.l.mode() == pirsa.app.Mode.Files {
+                let term = s.l.query.trim().clone()
+                s.file_search_pending = false
+                s.file_search_schedule_dirty = false
+                s.file_search_deadline_ns = 0u64
+                if !term.is_empty() {
+                    match cmd_ch.try_send(pirsa.worker.Cmd.Search {
+                        generation: s.l.file_search.generation,
+                        term: term,
+                        now: pirsa.util.now_secs(),
+                        frecency: s.l.frecency,
+                    }) {
+                        .Ok(_) => {
+                            s.file_search_in_flight = true
+                            s.status = "Searching files..."
+                        }
+                        .Err(_) => {
+                            s.file_search_in_flight = false
+                            s.status = "Index worker unavailable."
+                        }
+                    }
+                }
+            }
+            return false
+        }
+        Msg.SearchPoll => {
+            drain_worker_events(mut s, event_ch)
+            return false
+        }
         Msg.ClearSearch => {
             let _ = s.l.begin_query_at("", pirsa.util.now_secs())
+            clear_pending_file_search(mut s)
             s.list_scroll = 0
         }
         Msg.Navigate { delta } => {
@@ -561,6 +580,7 @@ priv fn handle_msg(
             show_mode_window(mut s)
         }
         Msg.OpenUnicode => {
+            ensure_symbols(mut s)
             s.l.open_unicode()
             show_mode_window(mut s)
         }
@@ -598,6 +618,7 @@ priv fn handle_msg(
                 s.show_settings = false
             } else if !s.l.query.is_empty() {
                 s.l.query_changed("")
+                clear_pending_file_search(mut s)
                 s.list_scroll = 0
             } else if s.window_visible {
                 s.window_visible = false
@@ -996,63 +1017,149 @@ priv fn handle_msg(
                 }
             }
 
-            // Drain background index results without blocking the UI.
-            loop {
-                match event_ch.try_recv() {
-                    .Ok(event) => match event {
-                        pirsa.worker.Event.ScanDone { generation, entry_count, entries, complete, heartbeat, changed, full, removed, upserts } => {
-                            if generation >= s.scan_generation {
-                                s.scan_in_flight = false
-                                let count = entry_count
-                                if changed || s.l.snapshot.is_empty() {
-                                    if full || s.l.snapshot.is_empty() {
-                                        s.l.set_file_entries(entries)
-                                    } else {
-                                        s.l.apply_file_changes(removed, upserts)
-                                    }
-                                }
-                                s.indexed_count = count
-                                let _ = heartbeat
-                                if complete {
-                                    s.status = "Indexed ${count} files."
-                                } else {
-                                    s.status = "Indexed ${count} files (incomplete)."
-                                }
-                            }
-                        }
-                        pirsa.worker.Event.AppsDone { generation, apps, warning } => {
-                            if generation >= s.apps_generation {
-                                s.l.set_apps(apps, warning)
-                                s.list_scroll = 0
-                            }
-                        }
-                        pirsa.worker.Event.UsageSaved { ok } => {
-                            if !ok {
-                                s.status = "Could not save usage."
-                            }
-                        }
-                        pirsa.worker.Event.UsageSnapshot { usage } => {
-                            s.l.set_usage(usage)
-                            s.now = pirsa.util.now_secs()
-                            s.status = "Usage refreshed."
-                        }
-                        _ => {}
-                    },
-                    .Err(_) => break,
-                }
-            }
+            drain_worker_events(mut s, event_ch)
             return refocus
         }
     }
     true
 }
 
+// --- worker event draining ---------------------------------------------
+
+/// Clears any pending debounced Files query and its worker poll state.
+priv fn clear_pending_file_search(mut s: ShellState) {
+    s.file_search_pending = false
+    s.file_search_schedule_dirty = false
+    s.file_search_deadline_ns = 0u64
+    s.file_search_in_flight = false
+}
+
+/// Marks a new Files query for the 60ms debounce timer.
+priv fn schedule_file_search(mut s: ShellState) {
+    s.file_search_pending = true
+    s.file_search_schedule_dirty = true
+    s.file_search_deadline_ns = 0u64
+    s.file_search_in_flight = false
+}
+
+/// Applies worker events without blocking the render loop. File search is
+/// owned by the worker; the GUI only displays the newest generation.
+priv fn drain_worker_events(
+    mut s: ShellState, event_ch: std.sync.Channel<pirsa.worker.Event>,
+) needs { std.sys.Clock } {
+    loop {
+        match event_ch.try_recv() {
+            .Ok(event) => match event {
+                pirsa.worker.Event.ScanDone { generation, entry_count, complete, .. } => {
+                    if generation >= s.scan_generation {
+                        s.scan_in_flight = false
+                        s.indexed_count = entry_count
+                        s.file_index_ready = true
+                        if s.l.mode() == pirsa.app.Mode.Files && !s.l.query.trim().is_empty() {
+                            schedule_file_search(mut s)
+                        }
+                        if complete {
+                            s.status = "Indexed ${entry_count} files."
+                        } else {
+                            s.status = "Indexed ${entry_count} files (incomplete)."
+                        }
+                    }
+                }
+                pirsa.worker.Event.SearchDone { generation, hits } => {
+                    let applied = s.l.apply_file_search_hits(generation, hits)
+                    if generation == s.l.file_search.generation {
+                        s.file_search_in_flight = false
+                        if applied {
+                            keep_selection_visible(mut s)
+                            s.status = "Found ${s.l.row_count()} files."
+                        }
+                    }
+                }
+                pirsa.worker.Event.IndexLoaded { entry_count, usage } => {
+                    s.l.set_usage(usage)
+                    s.indexed_count = entry_count
+                    s.file_index_ready = true
+                    if s.l.mode() == pirsa.app.Mode.Search {
+                        s.l.recompute()
+                    }
+                    if s.l.mode() == pirsa.app.Mode.Files && !s.l.query.trim().is_empty() {
+                        schedule_file_search(mut s)
+                    }
+                }
+                pirsa.worker.Event.AppsDone { generation, apps, warning } => {
+                    if generation >= s.apps_generation {
+                        s.l.set_apps(apps, warning)
+                        s.list_scroll = 0
+                    }
+                }
+                pirsa.worker.Event.UsageSaved { ok } => {
+                    if !ok {
+                        s.status = "Could not save usage."
+                    }
+                }
+                pirsa.worker.Event.UsageSnapshot { usage } => {
+                    s.l.set_usage(usage)
+                    s.now = pirsa.util.now_secs()
+                    s.status = "Usage refreshed."
+                }
+                _ => {}
+            },
+            .Err(_) => break,
+        }
+    }
+}
+
+/// Updates the debounce deadline in post-turn time where the Runner host
+/// monotonic clock is available, and cancels stale pending searches.
+priv fn service_file_search(
+    mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: ShellState,
+) {
+    if s.l.mode() != pirsa.app.Mode.Files || s.l.query.trim().is_empty() {
+        if s.file_search_pending || s.file_search_deadline_ns != 0u64 || s.file_search_in_flight {
+            clear_pending_file_search(mut s)
+        }
+        return
+    }
+    if s.file_search_pending && s.file_search_schedule_dirty {
+        let now = ui.app.Runner.now_ns(r)
+        s.file_search_deadline_ns = now + 60_000_000u64
+        s.file_search_schedule_dirty = false
+    }
+}
+
+/// Writes a GUI clipboard activation through the live main window instead
+/// of spawning a hidden helper window.
+priv fn service_pending_copy(
+    mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: ShellState,
+) needs { ui.WindowHost, pirsa.platform.win } {
+    if s.pending_copy is .None {
+        return
+    }
+    let taken = std.mem.take(mut s.pending_copy)
+    match taken {
+        .Some(text) => {
+            let wrote = false
+            let updated = ui.app.Runner.with_window(mut r, ui.app.MAIN, |mut sh| {
+                wrote = sh.clipboard_write(text)
+            })
+            if updated && wrote {
+                s.l.record_clipboard_own_write(pirsa.platform.clipboard_sequence())
+                s.status = "Copied ${text}"
+                s.window_visible = false
+            } else {
+                s.status = "Could not write the clipboard"
+            }
+            ui.app.Runner.invalidate(mut r, ui.app.MAIN)
+        }
+        .None => {}
+    }
+}
 // --- post-turn GUI services ---------------------------------------------
 
 /// Applies a pending watcher rebuild from the scope/settings currently in `s`.
 priv fn apply_watcher(
     mut watcher: pirsa.platform.Watcher, mut s: ShellState,
-) needs { std.sys.Fs, std.sys.Env } {
+) needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
     if !s.watcher_restart {
         return
     }
@@ -1627,7 +1734,7 @@ fn empty_text(s: ShellState) -> (str, str) {
         pirsa.app.Mode.Files => {
             if query.is_empty() {
                 ("Search files and folders", "Press F5 to rebuild the index if nothing appears.")
-            } else if s.l.snapshot.is_empty() {
+            } else if !s.file_index_ready {
                 ("Indexing files…", "Results appear as soon as the scan lands.")
             } else {
                 ("No files match \"${query}\"", "Try a different name, or press F5 to refresh.")
@@ -3561,8 +3668,7 @@ priv fn build_shell() -> ShellState
     needs { std.sys.Env, std.sys.Fs, std.sys.Clock, pirsa.platform.win, std.mem.Arena } {
     let (settings, scope) = pirsa.config.load_settings_and_scope()
     let l = pirsa.app.launcher_with_history(settings, scope)
-    let files = load_existing_snapshot(mut l)
-    load_symbols(mut l)
+    let files: u64 = 0
     let _shell = pirsa.platform.shell_start()
     let clipboard_sequence = pirsa.platform.clipboard_sequence()
     let show_on_start = false
@@ -3727,22 +3833,6 @@ priv fn apply_preview_fonts(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: Shell
     s.preview_ready = true
 }
 
-/// Centers the live window in the work area of the display under the pointer
-/// (falling back to the window's current display).
-priv fn center_window(mut sh: ui.Window, w: f32, h: f32) needs { ui.WindowHost } {
-    let display = match sh.display_at_pointer() {
-        .Some(value) => value,
-        .None => match sh.window_display() {
-            .Some(value) => value,
-            .None => return,
-        },
-    }
-    let work = display.visible_rect()
-    let x = work.x + (work.w - w) / 2.0
-    let y = work.y + (work.h - h) / 2.0
-    let _ = sh.set_panel_origin(x, y)
-}
-
 /// Resizes the window to the updated per-mode geometry (Settings 980x680,
 /// Files 1500x820, Calculator 780x560, Search/Clipboard/Unicode 780x480).
 priv fn apply_window_size(
@@ -3782,8 +3872,10 @@ priv fn apply_window_size(
                 ui.engine.EV_RESIZE, 0u32,
                 (ow * 16u32).to_i32(), (oh * 16u32).to_i32(),
             )
-            center_window(mut sh, w, h)
         })
+        // Center on the monitor of the foreground window (matching the
+        // original Rust behavior) after the new size is applied.
+        pirsa.platform.center_window()
         resized = true
     }
     let radius = s.l.settings.corner_radius.radius_lg()
@@ -3824,6 +3916,12 @@ fn shell_window(s: ShellState, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     })
     sh.on_close(.HideWindow)
     sh.every("tick", std.time.millis(350), .Tick)
+    if s.file_search_pending && s.file_search_deadline_ns > 0u64 {
+        sh.at("file-search", s.file_search_deadline_ns, .FileSearchDebounce)
+    }
+    if s.file_search_in_flight {
+        sh.every("search-poll", std.time.millis(25), .SearchPoll)
+    }
 }
 
 fn draw_main(_win: ui.app.Main, s: ShellState, mut v: ui.View<Msg>) needs { std.sys.Clock } {
@@ -3904,6 +4002,8 @@ pub fn run_gui() -> u8 needs {
                 apply_fonts(mut r, mut state)
                 apply_preview_fonts(mut r, mut state)
                 apply_icons(mut r, mut state)
+                service_pending_copy(mut r, mut state)
+                service_file_search(mut r, mut state)
                 if state.tick_due {
                     state.tick_due = false
                     service_clipboard(mut r, mut state)
@@ -4109,11 +4209,10 @@ test "relative times and parent paths" {
     assert settings_title(3) == "Maintenance"
 }
 
-test "files typing completes from the loaded snapshot without the worker" {
+test "files typing debounces into a worker search" {
     provide {
         ui.WindowHost,
         std.sys.Host,
-        std.tasks.PoolTasks,
         std.mem.Arena,
         pirsa.platform.win,
         pirsa.platform.win_scan,
@@ -4122,11 +4221,6 @@ test "files typing completes from the loaded snapshot without the worker" {
             pirsa.settings.default_settings(),
             pirsa.scope.default_with_profile("C:\\Users\\me"),
         )
-        let entries: Vec<pirsa.store.EntryMeta> = [
-            pirsa.store.EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 0),
-            pirsa.store.EntryMeta.from_info("C:\\work\\notes.md", false, 20, 200, 0),
-        ]
-        l.set_file_entries(entries)
         l.open_files()
         let s = ShellState {
             l: l,
@@ -4179,11 +4273,30 @@ test "files typing completes from the loaded snapshot without the worker" {
         let event_ch = std.sync.Channel.unbounded<pirsa.worker.Event>()
         let _ = handle_msg(mut s, Msg.EditSearch { text: "alp" }, cmd_ch, event_ch)
         assert s.l.mode() == pirsa.app.Mode.Files
-        assert s.l.row_count() == 1
+        assert s.l.row_count() == 0
+        assert s.file_search_pending
         match cmd_ch.try_recv() {
             .Err(_) => {}
             .Ok(_) => assert false,
         }
+        let _ = handle_msg(mut s, Msg.FileSearchDebounce, cmd_ch, event_ch)
+        assert s.file_search_in_flight
+        let generation = match cmd_ch.try_recv() {
+            .Ok(pirsa.worker.Cmd.Search { generation, term, .. }) => {
+                assert term == "alp"
+                generation
+            }
+            _ => { assert false; 0u64 }
+        }
+        let hits: Vec<pirsa.store.EntryMeta> = [
+            pirsa.store.EntryMeta.from_info("C:\\work\\alpha.txt", false, 10, 100, 0),
+        ]
+        let _ = event_ch.try_send(pirsa.worker.Event.SearchDone {
+            generation: generation, hits: hits,
+        })
+        let _ = handle_msg(mut s, Msg.SearchPoll, cmd_ch, event_ch)
+        assert s.l.row_count() == 1
+        assert !s.file_search_in_flight
         std.sync.Channel.release(move cmd_ch)
         std.sync.Channel.release(move event_ch)
     }

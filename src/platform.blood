@@ -12,6 +12,7 @@ extern service win {
     fn pirsa_clipboard_sequence() -> i32 = "pirsa_clipboard_sequence"
     fn pirsa_shell_start() -> i32 = "pirsa_shell_start"
     fn pirsa_focus_window() -> i32 = "pirsa_focus_window"
+    fn pirsa_center_window_main() -> i32 = "pirsa_center_window_main"
     fn pirsa_list_system_fonts(out_path: std.ffi.CStr) -> i32 = "pirsa_list_system_fonts"
     fn pirsa_apply_window_frame() = "pirsa_apply_window_frame"
     fn pirsa_set_window_corner(radius_pt: i32) -> i32 = "pirsa_set_window_corner"
@@ -116,7 +117,7 @@ priv fn watcher_config(move ignore: Vec<str>) -> watch.Config {
     watch.Config { ignore: ignore, coalesce_ms: 250, gitignore: false }
 }
 
-priv fn Watcher.attach_root(mut w: Watcher, root: str) -> Option<u32> needs { std.sys.Fs } {
+priv fn Watcher.attach_root(mut w: Watcher, root: str) -> Option<u32> needs { std.sys.Fs, std.os.Libc } {
     let taken = std.mem.replace(mut w.inner, .None)
     match taken {
         .Some(inner) => {
@@ -134,7 +135,7 @@ priv fn Watcher.attach_root(mut w: Watcher, root: str) -> Option<u32> needs { st
 
 /// Starts a recursive watcher for `roots`. Any previously active watches are
 /// stopped first.
-pub fn Watcher.start(mut w: Watcher, roots: Vec<str>) -> bool needs { std.sys.Fs } {
+pub fn Watcher.start(mut w: Watcher, roots: Vec<str>) -> bool needs { std.sys.Fs, std.os.Libc } {
     w.stop()
     w.skip_prefix = ""
     let inner = match try watch.Watch.open(watcher_config([])) {
@@ -166,7 +167,7 @@ pub fn Watcher.start(mut w: Watcher, roots: Vec<str>) -> bool needs { std.sys.Fs
 /// index store rewrite during a scan cannot retrigger a rescan.
 pub fn Watcher.start_scoped(
     mut w: Watcher, roots: Vec<str>, scope: pirsa.scope.CompiledScope,
-) -> bool needs { std.sys.Fs, std.sys.Env } {
+) -> bool needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
     w.stop()
     let data_dir = pirsa.util.data_directory() ?? ""
     w.skip_prefix = data_dir.clone()
@@ -248,7 +249,7 @@ pub fn Watcher.poll(mut w: Watcher) -> bool
 
 /// Consumes the watcher and closes its backend. Owners must call this
 /// (or `stop`) before the `Watcher` value goes out of scope.
-pub fn Watcher.close(move w: Watcher) needs { std.sys.Fs } {
+pub fn Watcher.close(move w: Watcher) needs { std.sys.Fs, std.os.Libc } {
     let inner = w.inner
     match move inner {
         .Some(value) => watch.Watch.close(move value),
@@ -258,7 +259,7 @@ pub fn Watcher.close(move w: Watcher) needs { std.sys.Fs } {
 
 /// Closes the watcher backend, leaving the `Watcher` reusable. Safe to
 /// call repeatedly.
-pub fn Watcher.stop(mut w: Watcher) needs { std.sys.Fs } {
+pub fn Watcher.stop(mut w: Watcher) needs { std.sys.Fs, std.os.Libc } {
     let taken = std.mem.replace(mut w.inner, .None)
     match taken {
         .Some(inner) => watch.Watch.close(move inner),
@@ -314,6 +315,11 @@ pub fn set_window_corner(radius: f32) needs { win } {
 /// Brings the main launcher window to the foreground after a hotkey/tray open.
 pub fn focus_window() needs { win } {
     let _ = win.pirsa_focus_window()
+}
+
+/// Centers the main window on the monitor of the foreground window.
+pub fn center_window() needs { win } {
+    let _ = win.pirsa_center_window_main()
 }
 
 /// Starts the tray icon + hidden message window thread.
