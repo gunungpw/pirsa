@@ -4281,6 +4281,7 @@ test "files typing debounces into a worker search" {
             hotkeys_dirty: false,
             watcher_restart: false,
             tick_due: false,
+            file_index_ready: true,
         }
         let cmd_ch = std.sync.Channel.unbounded<pirsa.worker.Cmd>()
         let event_ch = std.sync.Channel.unbounded<pirsa.worker.Event>()
@@ -4312,6 +4313,28 @@ test "files typing debounces into a worker search" {
         let _ = handle_msg(mut s, Msg.SearchPoll, cmd_ch, event_ch)
         assert s.l.row_count() == 1
         assert !s.file_search_in_flight
+        // Typing a new query keeps the previous result row visible until the
+        // next worker response, then shows the empty state only on certainty.
+        let _ = handle_msg(mut s, Msg.EditSearch { text: "zzz" }, cmd_ch, event_ch)
+        assert s.l.row_count() == 1
+        assert !files_empty_visible(s)
+        let _ = handle_msg(mut s, Msg.FileSearchDebounce, cmd_ch, event_ch)
+        let next_generation = match cmd_ch.try_recv() {
+            .Ok(pirsa.worker.Cmd.Search { generation, term, .. }) => {
+                assert term == "zzz"
+                generation
+            }
+            _ => { assert false; 0u64 }
+        }
+        let no_hits: Vec<pirsa.store.EntryMeta> = []
+        let _ = event_ch.try_send(pirsa.worker.Event.SearchDone {
+            generation: next_generation, hits: no_hits,
+        })
+        let _ = handle_msg(mut s, Msg.SearchPoll, cmd_ch, event_ch)
+        assert s.l.row_count() == 0
+        assert files_empty_visible(s)
+        let (no_match_title, _) = empty_text(s)
+        assert no_match_title.starts_with("No files match")
         std.sync.Channel.release(move cmd_ch)
         std.sync.Channel.release(move event_ch)
     }

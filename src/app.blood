@@ -767,8 +767,9 @@ pub fn Launcher.begin_query_at(
         }
         l.file_search.generation = l.file_search.generation.wrapping_add(1)
         let generation = l.file_search.generation
-        l.file_search.entries = []
-        l.rows = []
+        // Keep the previous hits visible while the debounced worker search
+        // runs; the live rows are replaced exactly when the matching
+        // generation returns. This avoids blank flicker while typing.
         return .Some((generation, term))
     }
 
@@ -2382,6 +2383,19 @@ test "files mode async search applies current generation and ignores stale hits"
                 let names_after = file_row_names(l)
                 assert names_after.len() == 1
                 assert names_after[0].name() == "alpha.txt"
+                // A new query keeps the old hits visible while it is pending;
+                // only the matching response replaces them.
+                match l.begin_query_at("bravo", 100) {
+                    .Some(next_request) => {
+                        assert l.row_count() == 1
+                        let bravo_hits = l.snapshot.search_at("bravo", 5000, l.usage, l.frecency, 100)
+                        assert l.apply_file_search_hits(next_request.0, bravo_hits)
+                        let names_next = file_row_names(l)
+                        assert names_next.len() == 1
+                        assert names_next[0].name() == "bravo.pdf"
+                    }
+                    .None => assert false,
+                }
             }
             .None => assert false,
         }
